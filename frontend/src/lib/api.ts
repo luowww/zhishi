@@ -167,7 +167,7 @@ export const authApi = {
   },
 }
 
-async function request<T = any>(
+export async function request<T = any>(
   method: string,
   path: string,
   body?: any,

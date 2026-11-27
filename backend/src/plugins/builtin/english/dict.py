@@ -5,10 +5,13 @@
 2. `api.dictionaryapi.dev` —— 官方免费接口，只有英文释义、偏慢（~1.3s），当兜底
 3. 都失败返回空 dict —— 前端只保留发音按钮，不影响做题
 
-**只在用户点开词条时才查**（钩子只给 ``dictUrl``）。题目列表一次 20 题、每题
+**只在用户点开词条/悬浮时查**（钩子只给 ``dictUrl``）。题目列表一次 20 题、每题
 好几个生词，如果在钩子里同步查会拖慢首屏。
 
-缓存是进程内的简单 LRU：同一个词在会话里只查一次。
+缓存策略（进程内，见下面「缓存」一节）：
+- LRU：同一个词在会话里只查一次（卷面正文里同一个词会反复出现）
+- 未命中短期缓存（``_MISS_TTL``）：查不到也记下来，避免 hover 扫一行就重查十次
+- 并发去重：同一个词同时被多个请求要时只打一次网络
 """
 
 from __future__ import annotations
@@ -16,15 +19,14 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 logger = logging.getLogger(__name__)
 
-_CACHE: dict[str, dict] = {}
-_CACHE_ORDER: list[str] = []
 _CACHE_MAX = 500
-_LOCK = threading.Lock()
 _TIMEOUT = 4
 
 _UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Zhishi/0.1"
@@ -132,41 +134,142 @@ def _from_dictionaryapi(word: str) -> dict:
     }
 
 
-# ---- 对外 ----
+# ---- 缓存 ----
+
+
+# 查不到的词也缓存，但只留一段时间（词源临时抽风 / 网络抖动时不要一直空着）
+_MISS_TTL = 6 * 3600
+
+# word -> (释义 dict, 写入时间)；空 dict 表示「查过但没查到」
+_CACHE: dict[str, tuple[dict, float]] = {}
+_CACHE_ORDER: list[str] = []
+# 正在查的词 -> 事件；同一个词并发请求时只有第一个真的去打网络
+_INFLIGHT: dict[str, threading.Event] = {}
+_LOCK = threading.Lock()
+_STATS = {"hits": 0, "misses": 0, "network": 0}
+
+
+def _cache_get(key: str) -> dict | None:
+    """取缓存。返回 None 表示没缓存；返回空 dict 表示缓存过「没查到」。"""
+    now = time.time()
+    with _LOCK:
+        entry = _CACHE.get(key)
+        if entry is None:
+            return None
+        data, ts = entry
+        if not data and (now - ts) > _MISS_TTL:
+            _CACHE.pop(key, None)
+            try:
+                _CACHE_ORDER.remove(key)
+            except ValueError:
+                pass
+            return None
+        _STATS["hits"] += 1
+        return data
 
 
 def _cache_put(word: str, data: dict) -> None:
     with _LOCK:
         if word not in _CACHE:
             _CACHE_ORDER.append(word)
-        _CACHE[word] = data
+        _CACHE[word] = (data, time.time())
         while len(_CACHE_ORDER) > _CACHE_MAX:
             old = _CACHE_ORDER.pop(0)
             _CACHE.pop(old, None)
 
 
+def _normalize(word: str) -> str:
+    return (word or "").strip().lower()
+
+
+# ---- 对外 ----
+
+
 def lookup(word: str) -> dict:
     """查一个英文词，返回 ``{word, phonetic, meanings}``；查不到返回空 dict。"""
-    key = (word or "").strip().lower()
+    key = _normalize(word)
     if not key or len(key) > 40:
         return {}
-    with _LOCK:
-        cached = _CACHE.get(key)
+    cached = _cache_get(key)
     if cached is not None:
         return cached
 
+    # 并发去重：同一个词被别人正在查，就等它的结果，不重复打网络
+    with _LOCK:
+        event = _INFLIGHT.get(key)
+        owner = event is None
+        if owner:
+            event = threading.Event()
+            _INFLIGHT[key] = event
+        _STATS["misses"] += 1
+
+    if not owner:
+        event.wait(timeout=_TIMEOUT * 2 + 1)
+        return _cache_get(key) or {}
+
     data: dict = {}
-    for source in (_from_youdao, _from_dictionaryapi):
-        try:
-            data = source(key)
-        except Exception:
-            logger.debug("查词源 %s 失败：%s", source.__name__, key, exc_info=True)
-            data = {}
-        if data:
+    try:
+        for source in (_from_youdao, _from_dictionaryapi):
+            try:
+                data = source(key)
+            except Exception:
+                logger.debug("查词源 %s 失败：%s", source.__name__, key, exc_info=True)
+                data = {}
+            if data:
+                break
+    finally:
+        _cache_put(key, data)
+        with _LOCK:
+            _INFLIGHT.pop(key, None)
+            _STATS["network"] += 1
+        event.set()
+
+    return data
+
+
+def lookup_many(words: list[str], limit: int = 20) -> dict[str, dict]:
+    """批量查词（卷面正文预热 / 一次 hover 多个词）。
+
+    命中缓存的不再请求；未命中的并发查（最多 4 个线程）。返回 ``{word: 释义}``，
+    查不到的词对应空 dict。
+    """
+    keys: list[str] = []
+    for raw in words or []:
+        key = _normalize(str(raw or ""))
+        if key and len(key) <= 40 and key not in keys:
+            keys.append(key)
+        if len(keys) >= max(1, limit):
             break
 
-    _cache_put(key, data)
-    return data
+    out: dict[str, dict] = {}
+    pending: list[str] = []
+    for key in keys:
+        cached = _cache_get(key)
+        if cached is None:
+            pending.append(key)
+        else:
+            out[key] = cached
+
+    if pending:
+        with ThreadPoolExecutor(max_workers=min(4, len(pending))) as pool:
+            for key, data in zip(pending, pool.map(lookup, pending)):
+                out[key] = data
+    return out
+
+
+def stats() -> dict:
+    """缓存状态（排查 / 探针用）。"""
+    with _LOCK:
+        return {"size": len(_CACHE), "max": _CACHE_MAX, "miss_ttl": _MISS_TTL, **_STATS}
+
+
+def clear_cache() -> None:
+    with _LOCK:
+        _CACHE.clear()
+        _CACHE_ORDER.clear()
+        _INFLIGHT.clear()
+        for key in _STATS:
+            _STATS[key] = 0
 
 
 def cache_size() -> int:

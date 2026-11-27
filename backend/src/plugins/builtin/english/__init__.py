@@ -1,25 +1,32 @@
-"""英语插件：给英文题挂发音和生词。
+"""英语插件：英文题挂发音和生词，外加「卷子」（卷面 + 听力 + 做题）。
 
-第一版**不依赖任何外部服务**：
-- 发音交给浏览器 / 系统 TTS（Web Speech API），插件只给 ``{text, lang}``；
-  以后要接真人录音或云端 TTS，把 ``audio.src`` 填上，前端会自动优先用 src。
-- 生词是从题干里抽出来的（去停用词、去重、按出现顺序取前几个），
-  音标和释义等接了词典再补。
+四个面都用上了（见 ``plugins/api.py``）：
 
-产出挂在实体的 ``extensions.english`` 上，前端用内置的
-``AudioButton`` / ``WordChip`` 渲染——插件不碰前端代码。
+- ``api.route``：``/dict``（查词）、``/dict/batch``（批量查词）、``/papers``（卷子 CRUD、
+  听力音频上传/播放，见 ``routes.py``）
+- ``api.tool``：``english_lookup_word`` / ``english_list_english_papers``（见 ``tools.py``）
+- ``api.on``：``question.presented`` 挂发音按钮 + 生词 chip
+- ``api.prompt_section``：告诉 Tina 英语题的讲法
+
+发音**不依赖任何外部服务**：交给浏览器 / 系统 TTS（Web Speech API），插件只给
+``{text, lang}``；以后要接真人录音或云端 TTS，把 ``audio.src`` 填上，前端会自动优先用 src。
+
+产出挂在实体的 ``extensions.english`` 上（``audio`` / ``words`` / ``paper``），
+前端用内置渲染器画——插件不碰前端代码。
 """
 
 from __future__ import annotations
 
+import builtins
 import re
 
 from ...hooks import add_extension
+from . import routes, tools
 
 PLUGIN = {
     "id": "english",
     "name": "英语",
-    "description": "英文题的发音与生词（浏览器 TTS，无需联网）",
+    "description": "英文题的发音与生词、卷子（卷面 + 听力 + 做题）、查词（浏览器 TTS，无需联网）",
     "default_enabled": True,
 }
 
@@ -76,16 +83,19 @@ def attach_english_extras(payload: dict) -> dict:
     """钩子：题目要发给前端前，英文题挂上发音按钮和生词。
 
     **不在这里查词典**——题目列表一次 20 题、每题好几个生词，同步查会拖慢首屏。
-    只给每个词一个 ``dictUrl``，用户点开时才查（见 ``dict.py``）。
+    只给每个词一个 ``dictUrl``，用户 hover / 点开时才查（见 ``dict.py``）。
+
+    注意：本包里有个 ``dict.py``（词典模块），``from . import routes`` 之后包属性
+    ``dict`` 就指向那个模块了，所以这里判类型用 ``builtins.dict``，不能写裸 ``dict``。
     """
-    if not isinstance(payload, dict):
+    if not isinstance(payload, builtins.dict):
         return payload
 
     stem = str(payload.get("stem") or "")
     option_text = " ".join(
         str(opt.get("text") or "")
         for opt in (payload.get("options") or [])
-        if isinstance(opt, dict)
+        if isinstance(opt, builtins.dict)
     )
     sample = f"{stem} {option_text}".strip()
     if not sample or _english_ratio(sample) < _EN_RATIO_THRESHOLD:
@@ -102,7 +112,7 @@ def attach_english_extras(payload: dict) -> dict:
             {
                 "word": word,
                 "audio": {"text": word, "lang": "en-US"},
-                # 前端点开时才请求，避免首屏一次查几十个词
+                # 前端 hover / 点开时才请求，避免首屏一次查几十个词
                 "dictUrl": f"/api/v1/plugins/{PLUGIN['id']}/dict?word={word}",
             }
             for word in words
@@ -113,17 +123,28 @@ def attach_english_extras(payload: dict) -> dict:
     return add_extension(payload, PLUGIN["id"], data)
 
 
-def dict_endpoint(word: str = "") -> dict:
-    """GET /api/v1/plugins/english/dict?word=xxx —— 查音标和中文释义。"""
-    from .dict import lookup
-
-    return lookup(word)
-
-
 def register(api) -> None:
-    api.route("/dict", dict_endpoint)
+    # ---- 接口 ----
+    api.route("/dict", routes.dict_lookup)
+    api.route("/dict/batch", routes.dict_batch, methods=("POST",))
+    api.route("/papers", routes.list_papers_route)
+    api.route("/papers", routes.create_paper_route, methods=("POST",))
+    api.route("/papers/{paper_id}", routes.get_paper_route)
+    api.route("/papers/{paper_id}", routes.delete_paper_route, methods=("DELETE",))
+    api.route("/papers/{paper_id}/audio", routes.upload_audio_route, methods=("POST",))
+    api.route("/papers/{paper_id}/audio/{audio_id}", routes.get_audio_route)
+
+    # ---- 工具 ----
+    api.tool(tools.lookup_word)
+    api.tool(tools.list_english_papers)
+
+    # ---- 钩子 ----
     api.on("question.presented", attach_english_extras)
+
+    # ---- 提示词 ----
     api.prompt_section(
         "用户问到英语题时：先说明题干在问什么，讲生词给中文释义，"
-        "需要发音时提醒用户点题干旁的发音按钮（不要用音标符号硬凑）。"
+        "需要发音时提醒用户点题干旁的发音按钮（不要用音标符号硬凑）。\n"
+        "学生要查单词可以直接调 english_lookup_word（只查单个词，别整句）。"
+        "学生问「卷子/听力」时用 english_list_english_papers 看看上传过哪些卷子。"
     )

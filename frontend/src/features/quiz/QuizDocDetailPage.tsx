@@ -56,7 +56,7 @@ import { SectionHeader } from "@/components/blocks/SectionHeader"
 import { ChapterMindMap } from "@/components/blocks/ChapterMindMap"
 import { QuestionGenJobsBanner } from "./QuestionGenJobsBanner"
 import { QuizStartDialog } from "./QuizStartDialog"
-import { questionsApi, quizApi, analyticsApi, kbApi, getThumbnailUrl } from "@/lib/api"
+import { questionsApi, quizApi, analyticsApi, kbApi, getThumbnailUrl, studyPlanApi } from "@/lib/api"
 import { accuracyPercent, formatAccuracy, splitTagLabels } from "@/lib/utils"
 import { useKbDocuments } from "@/hooks/useKbDocuments"
 import type { KnowledgeDoc, LearningPathChapter, LearningPathResult, Question, QuestionGenJob, QuestionListResult, QuizSession, TagStatsResult } from "@/types"
@@ -122,6 +122,7 @@ export function QuizDocDetailPage() {
   const [expandedChapter, setExpandedChapter] = useState<number | null>(null)
   const [chapterView, setChapterView] = useState<"list" | "map">("list")
   const [startingChapter, setStartingChapter] = useState<string | null>(null)
+  const [startingStudyPlan, setStartingStudyPlan] = useState<string | null>(null)
   const [chapterLearnFilter, setChapterLearnFilter] = useState<"all" | "unread" | "read">("all")
   const wasGeneratingRef = useRef(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -354,6 +355,21 @@ export function QuizDocDetailPage() {
       setError(err instanceof Error ? err.message : "开始练习失败")
     } finally {
       setStartingChapter(null)
+    }
+  }
+
+  /** 学习这一章：让 Agent 把本章知识点和题目编排成关卡，进学习路径页 */
+  const handleStartStudyPlan = async (ch: LearningPathChapter) => {
+    if (!docId || !ch.id) return
+    setStartingStudyPlan(ch.id)
+    setError(null)
+    try {
+      const plan = await studyPlanApi.create(docId, ch.id)
+      navigate(`/quiz/study-plan/${plan.id}`)
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "开始学习失败")
+    } finally {
+      setStartingStudyPlan(null)
     }
   }
 
@@ -838,7 +854,7 @@ export function QuizDocDetailPage() {
                   const open = expandedChapter === i
                   const chapterQs = ch.id ? questionsByChapter.get(ch.id) || [] : []
                   const filteredCount = chapterQs.length
-                  const quizBusy = starting || startingChapter !== null
+                  const quizBusy = starting || startingChapter !== null || startingStudyPlan !== null
                   return (
                     <div key={`${ch.id || ch.order}-${ch.title}-${i}`} className="hover:bg-surface-soft/80 transition-colors">
                       <div className="flex items-center gap-1 pr-2">
@@ -894,6 +910,25 @@ export function QuizDocDetailPage() {
                             <Play className="w-3.5 h-3.5" strokeWidth={2} />
                           )}
                           刷这一章
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="shrink-0"
+                          disabled={!ch.id || quizBusy}
+                          title={
+                            !ch.id
+                              ? "目录缺少章节 id"
+                              : "知识点与题目交替编排：看懂知识点再做题，答错会重新出现，直到答对"
+                          }
+                          onClick={() => void handleStartStudyPlan(ch)}
+                        >
+                          {startingStudyPlan === ch.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <ListChecks className="w-3.5 h-3.5" strokeWidth={2} />
+                          )}
+                          学习这一章
                         </Button>
                       </div>
                       {points.length > 0 && (

@@ -1541,3 +1541,64 @@ export const notesApi = {
     return request<NoteListResult>("GET", `/api/v1/notes/tips/${documentId}`)
   },
 }
+
+// ─── 关卡式学习刷题 ────────────────────────────────────
+
+export const studyPlanApi = {
+  /** 为一章生成学习路径（后台编排，返回时 status 通常是 generating，靠轮询拿结果） */
+  create(documentId: string, chapterId: string) {
+    return request<import("@/types").StudyPlan>("POST", "/api/v1/study-plans", {
+      document_id: documentId,
+      chapter_id: chapterId,
+    })
+  },
+
+  /** 该文档的全部学习路径（续做入口） */
+  list(documentId: string) {
+    return request<{ plans: import("@/types").StudyPlan[] }>(
+      "GET",
+      `/api/v1/study-plans?document_id=${encodeURIComponent(documentId)}`,
+    )
+  },
+
+  get(planId: string) {
+    return request<import("@/types").StudyPlan>(
+      "GET",
+      `/api/v1/study-plans/${encodeURIComponent(planId)}`,
+    )
+  },
+
+  /** 点「我记住了」：本关开始做题，返回第一道题 */
+  remembered(planId: string) {
+    return request<import("@/types").StudyPlan>(
+      "POST",
+      `/api/v1/study-plans/${encodeURIComponent(planId)}/remembered`,
+    )
+  },
+
+  /** 判题 + 重排：答对出队，答错插回本轮队列后面的随机位置 */
+  answer(
+    planId: string,
+    data: {
+      question_id: string
+      user_answer?: string
+      status?: "unknown"
+      time_spent_seconds?: number
+      attachments?: string[]
+    },
+  ) {
+    return request<import("@/types").StudyPlanAnswerResult>(
+      "POST",
+      `/api/v1/study-plans/${encodeURIComponent(planId)}/answer`,
+      data,
+    )
+  },
+
+  /** 重来本关：队列恢复成关卡原始顺序 */
+  reset(planId: string) {
+    return request<import("@/types").StudyPlan>(
+      "POST",
+      `/api/v1/study-plans/${encodeURIComponent(planId)}/reset`,
+    )
+  },
+}

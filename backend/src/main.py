@@ -27,6 +27,7 @@ from .api.kb import router as kb_router
 from .api.questions import router as questions_router
 from .api.materials import router as materials_router
 from .api.quiz import router as quiz_router
+from .api.study_plan import router as study_plan_router
 from .api.tutor import router as tutor_router
 from .api.chat import router as chat_router
 from .api.companion import router as companion_router
@@ -121,6 +122,7 @@ app.include_router(kb_router)
 app.include_router(questions_router)
 app.include_router(materials_router)
 app.include_router(quiz_router)
+app.include_router(study_plan_router)
 app.include_router(tutor_router)
 app.include_router(chat_router)
 app.include_router(companion_router)

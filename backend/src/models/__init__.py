@@ -11,6 +11,7 @@ from .kb import (
 from .question import GlobalQuestion, QuestionMaterial, QuestionProvenance, QuestionRef
 from .learning_path import DocumentLearningPath
 from .quiz import QuizAnswer, QuizSession, QuizSessionQuestion, TutorMessage, TutorSession
+from .study_plan import ChapterStudyPlan, ChapterStudyPlanProgress
 from .tracking import (
     DailyActivity,
     NoteFolder,
@@ -42,6 +43,8 @@ __all__ = [
     "QuizAnswer",
     "TutorSession",
     "TutorMessage",
+    "ChapterStudyPlan",
+    "ChapterStudyPlanProgress",
     "DailyActivity",
     "UserAchievement",
     "UserNote",

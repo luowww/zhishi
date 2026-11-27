@@ -910,3 +910,68 @@ export interface PageLayout {
   /** 右侧面板标题 */
   rightPanelTitle?: string
 }
+
+// ─── 关卡式学习刷题（/quiz/study-plan/:planId）─────────────
+
+/** 一关的知识点：title 是知识点名，points 是「你需要知道的关键点」 */
+export interface StudyPlanKnowledgePoint {
+  title: string
+  points: string[]
+  tip?: string | null
+}
+
+/** 一关 = 一个知识点 + 这一关要做的题（知识点 → 题目 交错编排） */
+export interface StudyPlanLevel {
+  index: number
+  knowledge_point: StudyPlanKnowledgePoint
+  question_ids: string[]
+  /** 本关题数（后端补上的便捷字段） */
+  question_count?: number
+}
+
+/** 学习进度（计划本身不可变，续做只看这个） */
+export interface StudyPlanProgress {
+  current_level: number
+  level_total: number
+  /** 已通关的关卡数 */
+  cleared_levels: number
+  status: "active" | "completed" | string
+  /** 本轮剩余题目 id（队首就是当前该做的题） */
+  queue: string[]
+  /** 本轮已答对 */
+  cleared: string[]
+  /** {题目 id: 本关答错次数} */
+  attempts: Record<string, number>
+  remaining: number
+  /** true = 本关还没点「我记住了」，前端展示知识点卡片 */
+  awaiting_knowledge: boolean
+  next_question_id?: string | null
+}
+
+export interface StudyPlan {
+  id: string
+  document_id: string
+  chapter_id: string
+  chapter_title?: string | null
+  status: "pending" | "generating" | "ready" | "failed" | string
+  model?: string | null
+  error?: string | null
+  created_at?: string | null
+  updated_at?: string | null
+  levels: StudyPlanLevel[]
+  progress?: StudyPlanProgress | null
+  /** 当前关卡 */
+  level?: StudyPlanLevel | null
+  /** 当前该做的题（结构与 QuizSessionQuestion 一致，可直接喂给做题组件） */
+  next_question?: QuizSessionQuestion | null
+  completed: boolean
+}
+
+/** 关卡学习的一次作答结果：plan 全量 + 判题结果 */
+export interface StudyPlanAnswerResult extends StudyPlan {
+  answer: QuizAnswerResult
+  /** 本关是否通过（队列清空） */
+  level_cleared: boolean
+  plan_completed: boolean
+  next_question_id?: string | null
+}

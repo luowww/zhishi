@@ -1,0 +1,68 @@
+"""关卡式学习路径：计划（生成后不再改）+ 进度（单独存，便于续做）。
+
+命名说明：`StudyPlan` 已被 models/tracking.py 的「学习计划」（title/goal）占用，
+这里是「按章节切关卡的刷题路径」，所以叫 ChapterStudyPlan，表名 chapter_study_plans。
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+
+from sqlalchemy import DateTime, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from ..core.database import Base
+
+
+def _uuid() -> str:
+    return uuid.uuid4().hex
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class ChapterStudyPlan(Base):
+    """一章一份学习路径（知识点 → 题目 → 知识点 → 题目）。
+
+    plan_json: {"levels":[{"index":0,
+                           "knowledge_point":{"title","points","tip"},
+                           "question_ids":["..."]}]}
+    """
+
+    __tablename__ = "chapter_study_plans"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    document_id: Mapped[str] = mapped_column(String(36), index=True, nullable=False)
+    chapter_id: Mapped[str] = mapped_column(String(36), index=True, nullable=False)
+    chapter_title: Mapped[str | None] = mapped_column(String(200))
+    plan_json: Mapped[str | None] = mapped_column(Text)
+    # pending / generating / ready / failed
+    status: Mapped[str] = mapped_column(String(20), default="pending")
+    model: Mapped[str | None] = mapped_column(String(100))
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now)
+
+
+class ChapterStudyPlanProgress(Base):
+    """学习进度（计划本身不可变，续做只动这张表）。
+
+    - queue_json：本轮还没答对的题目 id 顺序（队首就是当前该做的题）
+    - cleared_json：本轮已答对的题目 id
+    - attempts_json：{题目 id: 本关答错次数}
+    - session_id：当前挂靠的 QuizSession（每次作答要落一条 QuizAnswer）
+    """
+
+    __tablename__ = "chapter_study_plan_progress"
+
+    plan_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    current_level: Mapped[int] = mapped_column(Integer, default=0)
+    queue_json: Mapped[str | None] = mapped_column(Text)
+    cleared_json: Mapped[str | None] = mapped_column(Text)
+    attempts_json: Mapped[str | None] = mapped_column(Text)
+    # active / completed
+    status: Mapped[str] = mapped_column(String(20), default="active")
+    session_id: Mapped[str | None] = mapped_column(String(36))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now)

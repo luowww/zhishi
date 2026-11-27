@@ -1,0 +1,854 @@
+"""关卡式学习刷题：把一章的知识点与题目编排成「知识点 → 题目」的关卡。
+
+编排规则（见 build_levels）：
+- 一个知识点一关，关卡里挂该知识点命中的题目；
+- 知识点来自 learning_path Agent 已经提取的章节 key_points（拿不到就退化成题目标签）；
+- 题目来自题库（QuestionProvenance.chapter_id），不够时复用出题 Agent 补几道。
+
+判题/重排规则（见 reschedule_after_wrong + StudyPlanService.answer）：
+- 答对：出队、记进 cleared；
+- 答错（含 partial）：随机插回「当前位置之后」的位置，至少隔开 1 题，队列只有 1 题就留在队首；
+- 队列空 = 本关通过，current_level + 1，等用户再点「我记住了」；
+- 全部通关 → progress.status = completed。
+
+判题本身完全复用 services/quiz.py（quiz_service.submit_answer），不重写。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import random
+import re
+from datetime import datetime
+from typing import Optional
+
+from sqlalchemy.orm import Session
+
+from ..core.database import SessionLocal
+from ..core.errors import AppError, NotFoundError
+from ..models import (
+    ChapterStudyPlan,
+    ChapterStudyPlanProgress,
+    Document,
+    DocumentLearningPath,
+    GlobalQuestion,
+    QuestionProvenance,
+    QuizAnswer,
+    QuizSession,
+    QuizSessionQuestion,
+)
+from ..tools.learning_path_tools import clean_key_points, resolve_chapter_id
+from ..utils import absolutize_image_refs, document_image_base, parse_tags
+from .quiz import quiz_service
+
+logger = logging.getLogger(__name__)
+
+# 一章最多切几关（关卡太多用户做不完，也没必要）
+MAX_LEVELS = 6
+# 该章题目少于这个数时，试着让出题 Agent 补几道
+MIN_CHAPTER_QUESTIONS = 3
+# 补题时最多看几页，避免一次把整本书重新出题
+MAX_GEN_PAGES = 6
+
+
+# ---- 纯函数：重排 + 编排 ----
+
+def reschedule_after_wrong(
+    queue: list[str],
+    question_id: str,
+    rand: Optional[random.Random] = None,
+) -> list[str]:
+    """答错的题插回本轮队列「当前位置之后」的随机位置。
+
+    - 先把它从队列里摘掉；
+    - 摘完为空（队列原本只有这一题）→ 留在队首，原样返回；
+    - 否则插入位置 p ∈ [1, len(rest)]：
+      p = 0 会紧接下一题（等于没隔开），所以至少隔开 1 题；
+      p = len(rest) 就是排到队尾。
+    """
+    rest = list(queue)
+    try:
+        rest.remove(question_id)
+    except ValueError:
+        # 不在队列里也允许，按新题插回
+        pass
+    if not rest:
+        return [question_id]
+    rng = rand or random
+    pos = rng.randint(1, len(rest))
+    return rest[:pos] + [question_id] + rest[pos:]
+
+
+def _match_knowledge_point(points: list[str], tags: list[str]) -> Optional[str]:
+    """题目 tag 命中哪个知识点（短标签，包含关系也算命中）。"""
+    for tag in tags or []:
+        if not tag:
+            continue
+        for point in points:
+            if tag == point or tag in point or point in tag:
+                return point
+    return None
+
+
+def build_levels(
+    chapter_title: str,
+    key_points: list[str],
+    questions: list[tuple[str, list[str]]],
+) -> list[dict]:
+    """把「章节知识点 + 该章题目」编排成交错的关卡列表。
+
+    questions: [(question_id, tags)]，顺序沿用题库里的原始顺序。
+    返回 [{"index", "knowledge_point": {title, points, tip}, "question_ids": [...]}]
+    """
+    if not questions:
+        return []
+
+    qids = [qid for qid, _tags in questions]
+    tags_by_qid = {qid: tags for qid, tags in questions}
+
+    points = [str(p).strip() for p in (key_points or []) if str(p or "").strip()]
+    points = list(dict.fromkeys(points))[:MAX_LEVELS]
+    if not points:
+        # 目录没给要点：用题目标签兜底
+        from_tags: list[str] = []
+        for _qid, tags in questions:
+            for tag in tags or []:
+                if tag and tag not in from_tags:
+                    from_tags.append(tag)
+        points = from_tags[:MAX_LEVELS]
+    if not points:
+        points = [chapter_title or "本章要点"]
+
+    buckets: dict[str, list[str]] = {p: [] for p in points}
+    leftover: list[str] = []
+    for qid in qids:
+        target = _match_knowledge_point(points, tags_by_qid.get(qid) or [])
+        if target is None:
+            leftover.append(qid)
+        else:
+            buckets[target].append(qid)
+
+    # 没命中知识点的题也都要用上：补到当前题数最少的关
+    for qid in leftover:
+        target = min(points, key=lambda p: (len(buckets[p]), points.index(p)))
+        buckets[target].append(qid)
+
+    levels: list[dict] = []
+    for point in points:
+        level_qids = buckets.get(point) or []
+        if not level_qids:
+            continue
+        related: list[str] = []
+        for qid in level_qids:
+            for tag in tags_by_qid.get(qid) or []:
+                if tag != point and tag not in related:
+                    related.append(tag)
+        levels.append({
+            "index": len(levels),
+            "knowledge_point": {
+                "title": point,
+                "points": [point] + related[:5],
+                "tip": f"看完要点点「我记住了」，开始第 {len(levels) + 1} 关的 {len(level_qids)} 道题。",
+            },
+            "question_ids": level_qids,
+        })
+    return levels
+
+
+def parse_level_points(text: str) -> list[dict]:
+    """解析模型返回的「知识点关键点」JSON（容忍 ```json 围栏、前后废话）。"""
+    raw = (text or "").strip()
+    if not raw:
+        return []
+    if raw.startswith("```"):
+        raw = re.sub(r"^```(?:json)?\s*", "", raw)
+        raw = re.sub(r"\s*```$", "", raw)
+    start, end = raw.find("{"), raw.rfind("}")
+    if start >= 0 and end > start:
+        raw = raw[start : end + 1]
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    items = data.get("levels") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return []
+
+    out: list[dict] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or "").strip()
+        points = item.get("points")
+        if isinstance(points, str):
+            points = [points]
+        if not isinstance(points, list):
+            points = []
+        clean: list[str] = []
+        for raw_point in points:
+            text_point = str(raw_point or "").strip()
+            if text_point and len(text_point) <= 40 and text_point not in clean:
+                clean.append(text_point)
+        if not title or not clean:
+            continue
+        out.append({
+            "title": title,
+            "points": clean[:6],
+            "tip": str(item.get("tip") or "").strip(),
+        })
+    return out
+
+
+def merge_level_points(levels: list[dict], parsed: list[dict]) -> list[dict]:
+    """把模型写的关键点合进关卡（按知识点名匹配，没匹配上的关卡保持原样）。"""
+    by_title = {item["title"]: item for item in parsed}
+    merged: list[dict] = []
+    for level in levels:
+        kp = dict(level.get("knowledge_point") or {})
+        title = str(kp.get("title") or "").strip()
+        hit = by_title.get(title)
+        if hit:
+            kp["points"] = [title] + [p for p in hit["points"] if p != title]
+            if hit.get("tip"):
+                kp["tip"] = hit["tip"]
+        merged.append({**level, "knowledge_point": kp})
+    return merged
+
+
+def _loads_list(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    if not isinstance(data, list):
+        return []
+    return [str(x) for x in data if str(x or "").strip()]
+
+
+def _loads_dict(raw: str | None) -> dict[str, int]:
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out: dict[str, int] = {}
+    for k, v in data.items():
+        try:
+            out[str(k)] = int(v)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _iso(value: Optional[datetime]) -> Optional[str]:
+    return value.isoformat() if value else None
+
+
+class StudyPlanService:
+    """关卡式学习路径服务。"""
+
+    # 是否让模型给每个知识点写「你需要知道的关键点」（关掉就走规则版，探针用）
+    enable_llm = True
+
+    # ---- 计划生成 ----
+
+    def _load_chapter(self, db: Session, document_id: str, chapter_id: str) -> tuple[str, list[str]]:
+        """从学习路径里取章节标题 + 知识点标签。"""
+        rec = (
+            db.query(DocumentLearningPath)
+            .filter(DocumentLearningPath.document_id == document_id)
+            .first()
+        )
+        path: dict | None = None
+        if rec and rec.path_json:
+            try:
+                parsed = json.loads(rec.path_json)
+                if isinstance(parsed, dict):
+                    path = parsed
+            except (TypeError, ValueError):
+                path = None
+        if not path:
+            return "", []
+        cid = resolve_chapter_id(path, chapter_id) or chapter_id
+        for ch in path.get("chapters") or []:
+            if not isinstance(ch, dict):
+                continue
+            if str(ch.get("id") or "").strip() != cid:
+                continue
+            title = str(ch.get("title") or "").strip()
+            points = clean_key_points(ch.get("key_points") or [])
+            return title, points
+        return "", []
+
+    def collect_chapter_questions(
+        self, db: Session, document_id: str, chapter_id: str
+    ) -> list[tuple[str, list[str]]]:
+        """该章题目（题目 id + tags），按页码/子题序号排。"""
+        rows = (
+            db.query(
+                GlobalQuestion.id,
+                GlobalQuestion.tags,
+                QuestionProvenance.page_number,
+                GlobalQuestion.sub_index,
+                GlobalQuestion.created_at,
+            )
+            .join(QuestionProvenance, QuestionProvenance.question_id == GlobalQuestion.id)
+            .filter(
+                QuestionProvenance.document_id == document_id,
+                QuestionProvenance.chapter_id == chapter_id,
+            )
+            .all()
+        )
+        seen: set[str] = set()
+        picked: list[tuple] = []
+        for qid, tags, page, sub, created in rows:
+            if qid in seen:
+                continue
+            seen.add(qid)
+            picked.append((qid, tags, page, sub, created))
+        picked.sort(
+            key=lambda r: (
+                r[2] if r[2] is not None else 10**9,
+                r[3] if r[3] is not None else 10**9,
+                r[4].timestamp() if r[4] else 0,
+            )
+        )
+        return [(r[0], parse_tags(r[1])) for r in picked]
+
+    def _chapter_pages(self, db: Session, plan: ChapterStudyPlan) -> list[int]:
+        """该章覆盖的页码：先用已有题目的溯源页，再退化到按章标题搜分页文本。"""
+        rows = (
+            db.query(QuestionProvenance.page_number)
+            .filter(
+                QuestionProvenance.document_id == plan.document_id,
+                QuestionProvenance.chapter_id == plan.chapter_id,
+                QuestionProvenance.page_number.isnot(None),
+            )
+            .all()
+        )
+        pages = sorted({int(r[0]) for r in rows if r[0] is not None})
+        if pages:
+            return pages[:MAX_GEN_PAGES]
+
+        title = (plan.chapter_title or "").strip()
+        if not title:
+            return []
+        try:
+            from ..core.storage import storage
+
+            found: list[int] = []
+            needle = title[:12]
+            for num, page_path in storage.list_pages(plan.document_id):
+                try:
+                    text = page_path.read_text(encoding="utf-8")
+                except OSError:
+                    continue
+                if needle and needle in text:
+                    found.append(int(num))
+                if len(found) >= MAX_GEN_PAGES:
+                    break
+            return found
+        except Exception as exc:  # 分页文件缺失不该让整个计划失败
+            logger.info("关卡学习：定位章节页码失败 doc=%s: %s", plan.document_id, exc)
+            return []
+
+    async def _chapter_context(self, db: Session, plan: ChapterStudyPlan) -> str:
+        """章节原文片段（给模型写关键点用）。"""
+        pages = self._chapter_pages(db, plan)[:3]
+        if not pages:
+            return ""
+        try:
+            from ..core.storage import storage
+
+            wanted = set(pages)
+            chunks: list[str] = []
+            for num, page_path in storage.list_pages(plan.document_id):
+                if int(num) not in wanted:
+                    continue
+                try:
+                    text = page_path.read_text(encoding="utf-8")
+                except OSError:
+                    continue
+                chunks.append(text.strip()[:1200])
+            return "\n\n".join(c for c in chunks if c)[:3000]
+        except Exception as exc:
+            logger.info("关卡学习：读取章节原文失败 doc=%s: %s", plan.document_id, exc)
+            return ""
+
+    async def _enrich_levels(
+        self, db: Session, plan: ChapterStudyPlan, levels: list[dict]
+    ) -> tuple[list[dict], bool]:
+        """让模型给每个知识点写「你需要知道的关键点」；失败就保留规则版。"""
+        if not self.enable_llm or not levels:
+            return levels, False
+        try:
+            from ..core.llm import create_agent, predict_stream
+            from ..core.prompts import render_prompt
+
+            context = await self._chapter_context(db, plan)
+            titles = [
+                str((lv.get("knowledge_point") or {}).get("title") or "") for lv in levels
+            ]
+            instruction = (
+                f"章节：{plan.chapter_title or plan.chapter_id}\n"
+                f"知识点标签：{'、'.join(t for t in titles if t)}\n\n"
+                f"原文片段：\n{context or '（没有原文片段，请只依据知识点标签与学科常识）'}"
+            )
+            agent = create_agent(
+                system_prompt=render_prompt("study_plan/knowledge_points.md.j2")
+            )
+            text = ""
+            async for chunk in predict_stream(agent, instruction):
+                content = chunk.get("content", "") if isinstance(chunk, dict) else str(chunk)
+                text += content
+            parsed = parse_level_points(text)
+            if not parsed:
+                logger.info("关卡学习：模型没有给出可用关键点，保留规则版")
+                return levels, False
+            return merge_level_points(levels, parsed), True
+        except Exception as exc:
+            logger.warning("关卡学习：生成关键点失败，保留规则版: %s", exc)
+            return levels, False
+
+    async def _try_generate_questions(self, db: Session, plan: ChapterStudyPlan) -> None:
+        """该章题目太少时，复用出题 Agent 给这一章补几道。失败不影响主流程。"""
+        pages = self._chapter_pages(db, plan)
+        if not pages:
+            logger.info(
+                "关卡学习：章节 %s 没有可用页码，跳过补题", plan.chapter_id
+            )
+            return
+        # 出题 Agent 自己开 Session，先把当前事务提交掉，别占着 SQLite 写锁
+        db.commit()
+        try:
+            from ..agents.question_gen_agent import generate_for_document
+
+            await generate_for_document(
+                plan.document_id, page_numbers=pages, questions_per_page=2
+            )
+        except Exception as exc:
+            logger.warning(
+                "关卡学习：补题失败 doc=%s chapter=%s: %s",
+                plan.document_id,
+                plan.chapter_id,
+                exc,
+            )
+
+    async def _build_levels(self, db: Session, plan: ChapterStudyPlan) -> list[dict]:
+        title, key_points = self._load_chapter(db, plan.document_id, plan.chapter_id)
+        if not plan.chapter_title and title:
+            plan.chapter_title = title
+        questions = self.collect_chapter_questions(db, plan.document_id, plan.chapter_id)
+        if len(questions) < MIN_CHAPTER_QUESTIONS:
+            await self._try_generate_questions(db, plan)
+            questions = self.collect_chapter_questions(db, plan.document_id, plan.chapter_id)
+        return build_levels(title or (plan.chapter_title or ""), key_points, questions)
+
+    def create_plan(self, db: Session, *, document_id: str, chapter_id: str) -> ChapterStudyPlan:
+        """建一条 generating 状态的计划，真正的编排交给后台任务。"""
+        document = db.get(Document, document_id)
+        if document is None:
+            raise NotFoundError("文档不存在")
+        cid = str(chapter_id or "").strip()
+        if not cid:
+            raise AppError("缺少章节 id")
+        title, _points = self._load_chapter(db, document_id, cid)
+        plan = ChapterStudyPlan(
+            document_id=document_id,
+            chapter_id=cid,
+            chapter_title=title or None,
+            status="generating",
+        )
+        db.add(plan)
+        db.commit()
+        db.refresh(plan)
+        return plan
+
+    async def generate_plan(self, plan_id: str) -> None:
+        """后台编排：写 plan_json + 初始化进度。"""
+        db = SessionLocal()
+        try:
+            plan = db.get(ChapterStudyPlan, plan_id)
+            if plan is None:
+                return
+            try:
+                levels = await self._build_levels(db, plan)
+                levels, used_llm = await self._enrich_levels(db, plan, levels)
+            except Exception as exc:  # 生成失败要留下原因，前端好提示
+                logger.warning("关卡学习：编排失败 plan=%s: %s", plan_id, exc)
+                plan.status = "failed"
+                plan.error = f"编排失败：{exc}"[:500]
+                db.commit()
+                return
+
+            if not levels:
+                plan.status = "failed"
+                plan.error = "这一章还没有题目，先在文档页给这一章出题后再来"
+                db.commit()
+                return
+
+            plan.plan_json = json.dumps({"levels": levels}, ensure_ascii=False)
+            plan.status = "ready"
+            plan.error = None
+            # 知识点/题目都来自已有 Agent 产物，编排本身是确定性的；
+            # 用了模型写关键点时标记一下，便于排查
+            plan.model = "llm-keypoints" if used_llm else "rule-based"
+            if db.get(ChapterStudyPlanProgress, plan.id) is None:
+                db.add(
+                    ChapterStudyPlanProgress(
+                        plan_id=plan.id,
+                        current_level=0,
+                        queue_json="[]",
+                        cleared_json="[]",
+                        attempts_json="{}",
+                        status="active",
+                    )
+                )
+            db.commit()
+        finally:
+            db.close()
+
+    def schedule_generation(self, plan_id: str):
+        """接口里调用：在事件循环内挂后台 task 立即返回，前端轮询 status。"""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            asyncio.run(self.generate_plan(plan_id))
+            return None
+        task = loop.create_task(self.generate_plan(plan_id))
+        # 保存强引用，否则可能在跑完前被 GC
+        _tasks.add(task)
+        task.add_done_callback(_tasks.discard)
+        return task
+
+    # ---- 读取 ----
+
+    def _levels(self, plan: ChapterStudyPlan) -> list[dict]:
+        if not plan.plan_json:
+            return []
+        try:
+            data = json.loads(plan.plan_json)
+        except (TypeError, ValueError):
+            return []
+        levels = data.get("levels") if isinstance(data, dict) else None
+        if not isinstance(levels, list):
+            return []
+        return [lv for lv in levels if isinstance(lv, dict)]
+
+    def _get_plan(self, db: Session, plan_id: str) -> ChapterStudyPlan:
+        plan = db.get(ChapterStudyPlan, plan_id)
+        if plan is None:
+            raise NotFoundError("学习路径不存在")
+        return plan
+
+    def _state(
+        self, plan: ChapterStudyPlan, progress: ChapterStudyPlanProgress | None
+    ) -> dict:
+        levels = self._levels(plan)
+        total = len(levels)
+        current = int(getattr(progress, "current_level", 0) or 0) if progress else 0
+        current = max(0, min(current, max(0, total - 1)))
+        return {
+            "current_level": current,
+            "queue": _loads_list(progress.queue_json) if progress else [],
+            "cleared": _loads_list(progress.cleared_json) if progress else [],
+            "attempts": _loads_dict(progress.attempts_json) if progress else {},
+            "status": (progress.status if progress and progress.status else "active"),
+            "session_id": progress.session_id if progress else None,
+            "level_total": total,
+        }
+
+    def _progress_out(self, state: dict) -> dict:
+        queue = state["queue"]
+        completed = state["status"] == "completed"
+        return {
+            "current_level": state["current_level"],
+            "level_total": state["level_total"],
+            "cleared_levels": state["level_total"] if completed else state["current_level"],
+            "status": state["status"],
+            "queue": queue,
+            "cleared": state["cleared"],
+            "attempts": state["attempts"],
+            "remaining": len(queue),
+            # 队列空 = 本关还没点「我记住了」（或刚通关，等下一关的要点展示）
+            "awaiting_knowledge": (not completed) and (not queue),
+            "next_question_id": queue[0] if queue and not completed else None,
+        }
+
+    def _question_payload(
+        self, db: Session, question_id: str, document_id: Optional[str]
+    ) -> Optional[dict]:
+        """一道题的渲染数据（结构与刷题页的 QuizSessionQuestion 对齐）。"""
+        gq = db.get(GlobalQuestion, question_id)
+        if gq is None:
+            return None
+        image_base = document_image_base(document_id)
+        item = {
+            "question_id": gq.id,
+            "order_index": 0,
+            "stem": absolutize_image_refs(gq.stem or "", image_base),
+            "question_type": gq.question_type,
+            "options": json.loads(gq.options) if gq.options else None,
+            "source_type": gq.source_type,
+            "html_content": gq.html_content,
+            "answer_params": gq.answer_params,
+            "material_id": gq.material_id,
+            "sub_index": gq.sub_index,
+            "answered": False,
+        }
+        from ..plugins.hooks import emit_entity
+
+        item = emit_entity("question", item)
+        from .question import question_service
+
+        question_service.attach_materials(db, [item])
+        return item
+
+    def plan_out(self, db: Session, plan: ChapterStudyPlan) -> dict:
+        """计划 + 进度 + 当前关卡 + 当前该做的题（前端一个请求就能渲染）。"""
+        levels = self._levels(plan)
+        progress = db.get(ChapterStudyPlanProgress, plan.id)
+        state = self._state(plan, progress)
+        out = {
+            "id": plan.id,
+            "document_id": plan.document_id,
+            "chapter_id": plan.chapter_id,
+            "chapter_title": plan.chapter_title,
+            "status": plan.status,
+            "model": plan.model,
+            "error": plan.error,
+            "created_at": _iso(plan.created_at),
+            "updated_at": _iso(plan.updated_at),
+            "levels": levels,
+            "progress": None,
+            "level": None,
+            "next_question": None,
+            "completed": False,
+        }
+        if plan.status != "ready":
+            return out
+
+        completed = state["status"] == "completed"
+        out["completed"] = completed
+        out["progress"] = self._progress_out(state)
+        if not completed and 0 <= state["current_level"] < len(levels):
+            level = levels[state["current_level"]]
+            qids = [str(q) for q in (level.get("question_ids") or [])]
+            out["level"] = {**level, "question_ids": qids, "question_count": len(qids)}
+            if state["queue"]:
+                out["next_question"] = self._question_payload(
+                    db, state["queue"][0], plan.document_id
+                )
+        return out
+
+    def get_plan(self, db: Session, plan_id: str) -> dict:
+        return self.plan_out(db, self._get_plan(db, plan_id))
+
+    def list_plans(self, db: Session, document_id: str) -> dict:
+        """该文档的全部学习路径（续做入口）。"""
+        rows = (
+            db.query(ChapterStudyPlan)
+            .filter(ChapterStudyPlan.document_id == document_id)
+            .order_by(ChapterStudyPlan.created_at.desc())
+            .all()
+        )
+        return {"plans": [self.plan_out(db, plan) for plan in rows]}
+
+    # ---- 做题 ----
+
+    def _require_ready(self, db: Session, plan_id: str) -> tuple[ChapterStudyPlan, ChapterStudyPlanProgress, dict]:
+        plan = self._get_plan(db, plan_id)
+        if plan.status == "failed":
+            raise AppError(plan.error or "学习路径生成失败，请重新生成")
+        if plan.status != "ready":
+            raise AppError("学习路径还在生成中，稍等一下")
+        levels = self._levels(plan)
+        if not levels:
+            raise AppError("学习路径还没有关卡")
+        progress = db.get(ChapterStudyPlanProgress, plan.id)
+        if progress is None:
+            progress = ChapterStudyPlanProgress(
+                plan_id=plan.id,
+                current_level=0,
+                queue_json="[]",
+                cleared_json="[]",
+                attempts_json="{}",
+                status="active",
+            )
+            db.add(progress)
+            db.commit()
+            db.refresh(progress)
+        return plan, progress, self._state(plan, progress)
+
+    def _save(self, db: Session, progress: ChapterStudyPlanProgress, state: dict) -> None:
+        progress.current_level = int(state["current_level"])
+        progress.queue_json = json.dumps(state["queue"], ensure_ascii=False)
+        progress.cleared_json = json.dumps(state["cleared"], ensure_ascii=False)
+        progress.attempts_json = json.dumps(state["attempts"], ensure_ascii=False)
+        progress.status = state["status"]
+        progress.session_id = state.get("session_id")
+        db.commit()
+
+    def remembered(self, db: Session, plan_id: str) -> dict:
+        """用户点「我记住了」：把本关题目排进队列，返回第一道题。"""
+        plan, progress, state = self._require_ready(db, plan_id)
+        if state["status"] == "completed":
+            return self.plan_out(db, plan)
+        levels = self._levels(plan)
+        level = levels[state["current_level"]]
+        if not state["queue"]:
+            state["queue"] = [str(q) for q in (level.get("question_ids") or [])]
+            state["cleared"] = []
+            state["attempts"] = {}
+            self._save(db, progress, state)
+        return self.plan_out(db, plan)
+
+    def reset_level(self, db: Session, plan_id: str) -> dict:
+        """重来本关：队列恢复成关卡原始顺序，换一场会话记新一轮作答。"""
+        plan, progress, state = self._require_ready(db, plan_id)
+        if state["status"] == "completed":
+            raise AppError("这份学习路径已经全部通关")
+        levels = self._levels(plan)
+        level = levels[state["current_level"]]
+        state["queue"] = [str(q) for q in (level.get("question_ids") or [])]
+        state["cleared"] = []
+        state["attempts"] = {}
+        state["session_id"] = None
+        self._save(db, progress, state)
+        return self.plan_out(db, plan)
+
+    def _session_for_attempt(
+        self,
+        db: Session,
+        plan: ChapterStudyPlan,
+        progress: ChapterStudyPlanProgress,
+        level: dict,
+        question_id: str,
+    ) -> QuizSession:
+        """每次作答都要落一条 QuizAnswer，而 quiz_answers 有 (session_id, question_id)
+        唯一约束 —— 同一道题在同一场会话里只能记一条。所以：
+        沿用本计划的会话；如果这道题已经在里面答过了，就换一场新会话，
+        这样「答错 → 重排 → 再答对」两笔记录都在库里。
+        """
+        session = db.get(QuizSession, progress.session_id) if progress.session_id else None
+        if session is not None:
+            answered = (
+                db.query(QuizAnswer)
+                .filter_by(session_id=session.id, question_id=question_id)
+                .first()
+            )
+            if answered is not None:
+                session = None
+        base_title = f"关卡学习 · {plan.chapter_title or plan.chapter_id}"
+
+        if session is None:
+            session = QuizSession(
+                document_id=plan.document_id,
+                title=base_title[:200],
+                status="active",
+                mode="instant",
+            )
+            db.add(session)
+            db.flush()
+            progress.session_id = session.id
+
+        have = {
+            r[0]
+            for r in db.query(QuizSessionQuestion.question_id)
+            .filter(QuizSessionQuestion.session_id == session.id)
+            .all()
+        }
+        next_index = len(have)
+        for qid in [str(q) for q in (level.get("question_ids") or [])]:
+            if qid in have:
+                continue
+            db.add(
+                QuizSessionQuestion(
+                    session_id=session.id, question_id=qid, order_index=next_index
+                )
+            )
+            have.add(qid)
+            next_index += 1
+        db.commit()
+        return session
+
+    async def answer(
+        self,
+        db: Session,
+        plan_id: str,
+        *,
+        question_id: str,
+        user_answer: Optional[str],
+        status_hint: Optional[str] = None,
+        time_spent_seconds: Optional[int] = None,
+        attachments: Optional[list[str]] = None,
+    ) -> dict:
+        """判题（复用 quiz_service）→ 按对错重排队列 → 返回下一题/过关状态。"""
+        plan, progress, state = self._require_ready(db, plan_id)
+        if state["status"] == "completed":
+            raise AppError("这份学习路径已经全部通关")
+        if not state["queue"]:
+            raise AppError("这一关还没开始，先点「我记住了」")
+        if question_id not in state["queue"]:
+            raise AppError("这道题不在本关的待答队列里")
+
+        levels = self._levels(plan)
+        level = levels[state["current_level"]]
+        session = self._session_for_attempt(db, plan, progress, level, question_id)
+
+        result = await quiz_service.submit_answer(
+            db,
+            session,
+            question_id,
+            user_answer,
+            status_hint,
+            time_spent_seconds,
+            None,
+            attachments=attachments,
+        )
+        status = str(result.get("status") or "wrong")
+
+        queue = list(state["queue"])
+        level_cleared = False
+        if status == "correct":
+            queue.remove(question_id)
+            if question_id not in state["cleared"]:
+                state["cleared"].append(question_id)
+            state["queue"] = queue
+            if not queue:
+                level_cleared = True
+                state["current_level"] = state["current_level"] + 1
+                state["queue"] = []
+                state["cleared"] = []
+                state["attempts"] = {}
+                state["session_id"] = None
+                if state["current_level"] >= len(levels):
+                    state["current_level"] = len(levels) - 1
+                    state["status"] = "completed"
+        else:
+            # 答错（含 partial）→ 随机插回后面的位置，直到答对才出队
+            state["queue"] = reschedule_after_wrong(queue, question_id)
+            state["attempts"][question_id] = int(state["attempts"].get(question_id) or 0) + 1
+
+        self._save(db, progress, state)
+
+        out = self.plan_out(db, plan)
+        out["answer"] = result
+        out["level_cleared"] = level_cleared
+        out["plan_completed"] = state["status"] == "completed"
+        out["next_question_id"] = (out.get("progress") or {}).get("next_question_id")
+        return out
+
+
+# 后台任务的强引用，避免被 GC
+_tasks: set[asyncio.Task] = set()
+
+# 模块级单例：调用方仍用 study_plan_service.xxx()
+study_plan_service = StudyPlanService()

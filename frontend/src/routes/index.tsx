@@ -24,6 +24,7 @@ import { QuizQuestionDetailPage } from "@/features/quiz/QuizQuestionDetailPage"
 import { QuizQuestionListPage } from "@/features/quiz/QuizQuestionListPage"
 import { QuizGroupDetailPage } from "@/features/quiz/QuizGroupDetailPage"
 import { QuizPracticePage } from "@/features/quiz/QuizPracticePage"
+import { StudyPlanPage } from "@/features/quiz/StudyPlanPage"
 import { QuizPage } from "@/features/quiz/QuizPage"
 import { QuestionGenDocPage } from "@/features/question-gen/QuestionGenDocPage"
 import { CompanionReadPage } from "@/features/companion/CompanionReadPage"
@@ -100,6 +101,7 @@ export function AppRoutes() {
       <Route path="/quiz/doc/:docId/questions" element={<RequireServer><QuizQuestionListPage /></RequireServer>} />
       <Route path="/quiz/question/:questionId" element={<RequireServer><QuizQuestionDetailPage /></RequireServer>} />
       <Route path="/quiz/session" element={<RequireServer><QuizPage /></RequireServer>} />
+      <Route path="/quiz/study-plan/:planId" element={<RequireServer><StudyPlanPage /></RequireServer>} />
       <Route path="/question-gen" element={<Navigate to="/quiz" replace />} />
       <Route path="/question-gen/doc/:documentId" element={<RequireServer><QuestionGenDocPage /></RequireServer>} />
       <Route path="/companion" element={<Navigate to="/quiz" replace />} />

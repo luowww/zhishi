@@ -8,6 +8,7 @@ import {
   Settings,
   ListChecks,
   Zap,
+  Languages,
 } from "lucide-react"
 
 export const navGroups: NavGroup[] = [
@@ -28,6 +29,7 @@ export const navGroups: NavGroup[] = [
     title: "学习",
     items: [
       { label: "任务", to: "/tasks", icon: ListChecks },
+      { label: "英语卷子", to: "/english/papers", icon: Languages },
       { label: "进度", to: "/analytics", icon: BarChart3 },
     ],
   },

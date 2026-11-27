@@ -44,7 +44,7 @@ export function EnglishPaperPage() {
     <AppShell maxWidth={860}>
       <button
         type="button"
-        onClick={() => navigate("/english")}
+        onClick={() => navigate("/english/papers")}
         className="mb-2 inline-flex items-center gap-1 text-caption text-ink-soft hover:text-sea"
       >
         <ArrowLeft className="w-3.5 h-3.5" strokeWidth={2} />

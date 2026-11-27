@@ -30,6 +30,8 @@ import { QuestionGenDocPage } from "@/features/question-gen/QuestionGenDocPage"
 import { CompanionReadPage } from "@/features/companion/CompanionReadPage"
 import { DocParsePage } from "@/features/doc-parse/DocParsePage"
 import { TasksPage } from "@/features/tasks/TasksPage"
+import { EnglishPapersPage } from "@/features/english/EnglishPapersPage"
+import { EnglishPaperPage } from "@/features/english/PaperPage"
 
 function RequireServer({ children }: { children: React.ReactElement }) {
   const { checkServer, authPhase } = useAuth()
@@ -102,6 +104,8 @@ export function AppRoutes() {
       <Route path="/quiz/question/:questionId" element={<RequireServer><QuizQuestionDetailPage /></RequireServer>} />
       <Route path="/quiz/session" element={<RequireServer><QuizPage /></RequireServer>} />
       <Route path="/quiz/study-plan/:planId" element={<RequireServer><StudyPlanPage /></RequireServer>} />
+      <Route path="/english/papers" element={<RequireServer><EnglishPapersPage /></RequireServer>} />
+      <Route path="/english/paper/:paperId" element={<RequireServer><EnglishPaperPage /></RequireServer>} />
       <Route path="/question-gen" element={<Navigate to="/quiz" replace />} />
       <Route path="/question-gen/doc/:documentId" element={<RequireServer><QuestionGenDocPage /></RequireServer>} />
       <Route path="/companion" element={<Navigate to="/quiz" replace />} />

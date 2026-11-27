@@ -224,6 +224,62 @@ export interface EntityDict {
   examples?: string[]
 }
 
+/** 卷子里的一段听力音频（插件自己的接口下发的地址） */
+export interface EntityPaperAudio {
+  id: string
+  label?: string
+  /** 相对路径，前端拼 getApiBase() 后播放 */
+  src: string
+  mime?: string
+  size?: number
+}
+
+/** 卷面的一页（纯文本，前端按行渲染并挂单词 tooltip） */
+export interface EntityPaperPage {
+  number: number
+  title?: string
+  text: string
+}
+
+/** 卷子里的一道题：不含答案/解析（判题接口才会给） */
+export interface EntityPaperQuestion {
+  id: string
+  stem: string
+  question_type?: string
+  options?: QuestionOption[]
+  difficulty?: number | null
+  tags?: string[]
+  material_id?: string | null
+  sub_index?: number | null
+  chapter_id?: string | null
+  user_answer_status?: string | null
+  attempt_count?: number
+  /** 题目自己的插件扩展（发音按钮 / 生词），由 question.presented 钩子填 */
+  extensions?: EntityExtensions | null
+}
+
+/** 英语卷子（extensions.<plugin>.paper）：卷面 + 听力 + 题目，全部由插件产出 */
+export interface EntityPaper {
+  paper_id: string
+  document_id?: string
+  title: string
+  /** exam=真题 / exercise=练习 / listening=纯听力 */
+  kind?: string
+  created_at?: string
+  audio?: EntityPaperAudio[]
+  pages?: EntityPaperPage[]
+  questions?: EntityPaperQuestion[]
+  answer_key?: Record<string, string>
+  /** 卷面正文太长被截断（避免一个 JSON 塞下整本书） */
+  truncated?: boolean
+  stats?: {
+    page_count?: number
+    question_count?: number
+    answered_count?: number
+    audio_count?: number
+  }
+}
+
 /**
  * 单个插件的扩展数据。
  *
@@ -234,6 +290,7 @@ export interface EntityExtensionData {
   audio?: EntityAudio[]
   words?: EntityWord[]
   dict?: EntityDict
+  paper?: EntityPaper
   [key: string]: unknown
 }
 
@@ -948,7 +1005,7 @@ export interface StudyPlanProgress {
   next_question_id?: string | null
 }
 
-export interface StudyPlan {
+export interface ChapterStudyPlan {
   id: string
   document_id: string
   chapter_id: string
@@ -968,7 +1025,7 @@ export interface StudyPlan {
 }
 
 /** 关卡学习的一次作答结果：plan 全量 + 判题结果 */
-export interface StudyPlanAnswerResult extends StudyPlan {
+export interface StudyPlanAnswerResult extends ChapterStudyPlan {
   answer: QuizAnswerResult
   /** 本关是否通过（队列清空） */
   level_cleared: boolean

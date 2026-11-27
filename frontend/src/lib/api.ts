@@ -167,7 +167,7 @@ export const authApi = {
   },
 }
 
-async function request<T = any>(
+export async function request<T = any>(
   method: string,
   path: string,
   body?: any,
@@ -1547,7 +1547,7 @@ export const notesApi = {
 export const studyPlanApi = {
   /** 为一章生成学习路径（后台编排，返回时 status 通常是 generating，靠轮询拿结果） */
   create(documentId: string, chapterId: string) {
-    return request<import("@/types").StudyPlan>("POST", "/api/v1/study-plans", {
+    return request<import("@/types").ChapterStudyPlan>("POST", "/api/v1/study-plans", {
       document_id: documentId,
       chapter_id: chapterId,
     })
@@ -1555,14 +1555,14 @@ export const studyPlanApi = {
 
   /** 该文档的全部学习路径（续做入口） */
   list(documentId: string) {
-    return request<{ plans: import("@/types").StudyPlan[] }>(
+    return request<{ plans: import("@/types").ChapterStudyPlan[] }>(
       "GET",
       `/api/v1/study-plans?document_id=${encodeURIComponent(documentId)}`,
     )
   },
 
   get(planId: string) {
-    return request<import("@/types").StudyPlan>(
+    return request<import("@/types").ChapterStudyPlan>(
       "GET",
       `/api/v1/study-plans/${encodeURIComponent(planId)}`,
     )
@@ -1570,7 +1570,7 @@ export const studyPlanApi = {
 
   /** 点「我记住了」：本关开始做题，返回第一道题 */
   remembered(planId: string) {
-    return request<import("@/types").StudyPlan>(
+    return request<import("@/types").ChapterStudyPlan>(
       "POST",
       `/api/v1/study-plans/${encodeURIComponent(planId)}/remembered`,
     )
@@ -1596,7 +1596,7 @@ export const studyPlanApi = {
 
   /** 重来本关：队列恢复成关卡原始顺序 */
   reset(planId: string) {
-    return request<import("@/types").StudyPlan>(
+    return request<import("@/types").ChapterStudyPlan>(
       "POST",
       `/api/v1/study-plans/${encodeURIComponent(planId)}/reset`,
     )

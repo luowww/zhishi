@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { EmptyState } from "@/components/ui/empty-state"
 import { studyPlanApi } from "@/lib/api"
-import type { QuizAnswerResult, QuizSessionQuestion, StudyPlan } from "@/types"
+import type { ChapterStudyPlan, QuizAnswerResult, QuizSessionQuestion } from "@/types"
 import { QuizQuestionInput } from "./QuizQuestionInput"
 import { QuizAnswerFeedback, getSubmitButtonLabel } from "./QuizAnswerFeedback"
 import { StudyPlanLevelCard } from "./StudyPlanLevelCard"
@@ -25,7 +25,7 @@ export function StudyPlanPage() {
   const { planId } = useParams<{ planId: string }>()
   const navigate = useNavigate()
 
-  const [plan, setPlan] = useState<StudyPlan | null>(null)
+  const [plan, setPlan] = useState<ChapterStudyPlan | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 

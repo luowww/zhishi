@@ -1034,6 +1034,8 @@ export interface ChapterStudyPlan {
   error?: string | null
   created_at?: string | null
   updated_at?: string | null
+  /** 这份计划专属的 Tina 会话（生成成功时建好；学习页右侧挂它） */
+  chat_session_id?: string | null
   levels: StudyPlanLevel[]
   progress?: StudyPlanProgress | null
   /** 当前关卡 */

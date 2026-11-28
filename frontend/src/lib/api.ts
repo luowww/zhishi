@@ -1618,4 +1618,22 @@ export const studyPlanApi = {
       }
     >("POST", `/api/v1/study-plans/${encodeURIComponent(planId)}/ask`, data)
   },
+
+  /**
+   * 把 Tina 答完的一轮答疑回写进计划进度。
+   * 学习页的答疑走 Tina（右侧面板），答完再写回来，知识点下面才留得住。
+   */
+  recordDoubt(
+    planId: string,
+    data: {
+      level_index?: number
+      doubt_id?: string
+      question: string
+      answer: string
+    },
+  ) {
+    return request<
+      { level_index: number; doubt_id: string } & import("@/types").StudyPlanDoubtEntry
+    >("POST", `/api/v1/study-plans/${encodeURIComponent(planId)}/doubts`, data)
+  },
 }

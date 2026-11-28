@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { useNavigate, useParams, useLocation } from "react-router-dom"
 import {
   ChevronLeft,
@@ -6,17 +6,20 @@ import {
   HelpCircle,
   LifeBuoy,
   Loader2,
+  MessageCircle,
   PartyPopper,
   RotateCcw,
   XCircle,
 } from "lucide-react"
 import { AppShell } from "@/components/layout/AppShell"
 import { PageHeader } from "@/components/blocks/PageHeader"
+import { SplitPane } from "@/components/layout/SplitPane"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { EmptyState } from "@/components/ui/empty-state"
 import { cn } from "@/lib/utils"
 import { studyPlanApi } from "@/lib/api"
+import { TinaPanel, type TinaPanelHandle } from "@/features/chat/TinaPanel"
 import type { ChapterStudyPlan, QuizAnswerResult, QuizSessionQuestion } from "@/types"
 import { QuizQuestionInput } from "./QuizQuestionInput"
 import { QuizAnswerFeedback, getSubmitButtonLabel } from "./QuizAnswerFeedback"
@@ -37,6 +40,23 @@ const STUCK_REASON_OPTIONS = [
 
 /** 同一道题错到第 3 次，才把「我卡住了」露出来 */
 const STUCK_AFTER_WRONG = 3
+
+/**
+ * 宽屏才把 Tina 挂到右侧；窄屏改用覆盖层 + 悬浮按钮，
+ * 免得「知识点卡片」和聊天挤成上下两半（SplitPane 的堆叠模式）。
+ */
+function useIsWide(query = "(min-width: 1024px)"): boolean {
+  const subscribe = useCallback(
+    (onChange: () => void) => {
+      const mql = window.matchMedia(query)
+      mql.addEventListener("change", onChange)
+      return () => mql.removeEventListener("change", onChange)
+    },
+    [query],
+  )
+  const getSnapshot = useCallback(() => window.matchMedia(query).matches, [query])
+  return useSyncExternalStore(subscribe, getSnapshot, () => false)
+}
 
 /**
  * 关卡式学习刷题页：知识点（一关）→ 做题 → 下一个知识点 → 做题 …
@@ -79,6 +99,17 @@ export function StudyPlanPage() {
   const [asking, setAsking] = useState<string | null>(null)
   /** 「我卡住了」的原因面板是否展开 */
   const [stuckOpen, setStuckOpen] = useState(false)
+
+  const wide = useIsWide()
+  const panelRef = useRef<TinaPanelHandle>(null)
+  /** 这份计划专属的 Tina 会话（后端生成成功时就建好了） */
+  const [chatSessionId, setChatSessionId] = useState<string | null>(null)
+  /** 窄屏：Tina 以覆盖层出现 */
+  const [tinaOpen, setTinaOpen] = useState(false)
+  /** 待发给 Tina 的消息（面板可能还没挂上，挂上后再发） */
+  const [outbox, setOutbox] = useState<string | null>(null)
+  /** 正在等 Tina 回答的那一问：答完回写进计划进度，知识点下面才看得到 */
+  const pendingDoubtRef = useRef<{ doubtId?: string; question: string } | null>(null)
   const questionStartRef = useRef<number>(Date.now())
 
   const resetInputs = useCallback(() => {
@@ -122,6 +153,50 @@ export function StudyPlanPage() {
     }, 1500)
     return () => clearInterval(timer)
   }, [planId, generating])
+
+  // 计划就绪后带出它专属的 Tina 会话（右栏直接打开这一份）
+  useEffect(() => {
+    const sid = plan?.chat_session_id
+    if (sid) setChatSessionId((prev) => prev ?? sid)
+  }, [plan?.chat_session_id])
+
+  // 面板挂上之后，把排队的那条消息发出去（窄屏要先掀开覆盖层，挂载晚一拍）
+  useEffect(() => {
+    if (!outbox) return
+    const panel = panelRef.current
+    if (!panel) return
+    panel.sendMessage(outbox)
+    setOutbox(null)
+  }, [outbox, tinaOpen, wide])
+
+  /** 发一句话给 Tina：窄屏先掀开覆盖层，面板没挂上就排队等它 */
+  const sendToTina = useCallback(
+    (text: string) => {
+      if (!wide) setTinaOpen(true)
+      setOutbox(text)
+    },
+    [wide],
+  )
+
+  /** 拼一条带关卡上下文的提问——Tina 不知道我们在第几关、在问哪个概念 */
+  const askMessage = useCallback(
+    (question: string, doubtId?: string) => {
+      const kp = plan?.level?.knowledge_point
+      const label = doubtId
+        ? (kp?.doubts || []).find((d) => d.id === doubtId)?.label
+        : undefined
+      return [
+        `【学习关卡】第 ${(plan?.progress?.current_level ?? 0) + 1} / ${plan?.levels?.length ?? 0} 关`,
+        kp?.title ? `知识点：${kp.title}` : "",
+        label ? `我不太懂这个概念：${label}` : "",
+        `我的问题：${question}`,
+        "两三句话说清楚就行，别直接给后面题目的答案。",
+      ]
+        .filter(Boolean)
+        .join("\n")
+    },
+    [plan],
+  )
 
   const handleRemembered = async () => {
     if (!plan || remembering) return
@@ -197,6 +272,19 @@ export function StudyPlanPage() {
       setPlan(res)
       setLastResult(res.answer)
       setLevelCleared(!!res.level_cleared)
+      // 和「我不会」一样，接着让 Tina 讲（右侧面板直接收到这条）
+      const reasonLabel = stuckReason
+        ? STUCK_REASON_OPTIONS.find((opt) => opt.value === stuckReason)?.label
+        : undefined
+      sendToTina(
+        [
+          "【学习关卡】这道题我不会，请给点提示，别直接给答案。",
+          `题目：${question.stem}`,
+          reasonLabel ? `我卡在这一步：${reasonLabel}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+      )
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "标记失败，稍后再试")
     } finally {
@@ -212,25 +300,45 @@ export function StudyPlanPage() {
     setQuestion(plan?.next_question ?? null)
   }
 
-  /** 「我有疑惑」：点概念或自由提问，回答由后端落进进度，回来还能看到 */
-  const handleAsk = async (payload: { doubtId?: string; question?: string }) => {
+  /**
+   * 「我有疑惑」：点概念或自由提问 → 直接问右侧的 Tina。
+   * 答完由 handleTinaDone 回写进计划进度，所以「答疑」区块和以前一样能续看。
+   */
+  const handleAsk = (payload: { doubtId?: string; question?: string }) => {
     if (!plan || asking) return
-    const key = payload.doubtId ?? "free"
-    setAsking(key)
+    const doubts = plan.level?.knowledge_point?.doubts || []
+    const question =
+      payload.question ||
+      doubts.find((d) => d.id === payload.doubtId)?.label ||
+      "这一关我有点没跟上"
+    setAsking(payload.doubtId ?? "free")
     setError(null)
-    try {
-      const res = await studyPlanApi.ask(plan.id, {
-        doubt_id: payload.doubtId,
-        question: payload.question,
-        level_index: plan.progress?.current_level,
-      })
-      setPlan(res)
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "提问失败，稍后再试")
-    } finally {
-      setAsking(null)
-    }
+    pendingDoubtRef.current = { doubtId: payload.doubtId, question }
+    sendToTina(askMessage(question, payload.doubtId))
   }
+
+  /** Tina 说完这一轮：把这一问的答疑回写进计划进度（与「我有疑惑」同一份 doubts_json） */
+  const handleTinaDone = useCallback(
+    async (text: string) => {
+      const pending = pendingDoubtRef.current
+      if (!pending || !plan) return
+      pendingDoubtRef.current = null
+      setAsking(null)
+      try {
+        await studyPlanApi.recordDoubt(plan.id, {
+          level_index: plan.progress?.current_level,
+          doubt_id: pending.doubtId,
+          question: pending.question,
+          answer: text,
+        })
+        const res = await studyPlanApi.get(plan.id)
+        setPlan(res)
+      } catch {
+        // 回写失败不影响聊天里已经给出的回答
+      }
+    },
+    [plan],
+  )
 
   const handleReset = async () => {
     if (!plan || resetting) return
@@ -280,6 +388,18 @@ export function StudyPlanPage() {
         <ChevronLeft className="w-4 h-4" />
         {cameFromStudy ? "返回学习" : "返回目录"}
       </Button>
+      {plan?.chat_session_id && (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() =>
+            navigate(`/chat?session=${encodeURIComponent(plan.chat_session_id as string)}`)
+          }
+        >
+          <MessageCircle className="w-4 h-4" strokeWidth={2} />
+          去聊天里看
+        </Button>
+      )}
       {!completed && progress && !awaitingKnowledge && (
         <Button variant="ghost" size="sm" onClick={() => void handleReset()} disabled={resetting}>
           {resetting ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />}
@@ -289,8 +409,9 @@ export function StudyPlanPage() {
     </PageHeader>
   )
 
-  return (
-    <AppShell maxWidth={760}>
+  // 关卡内容：宽屏放左栏，窄屏就是整页
+  const content = (
+    <>
       {header}
 
       {loading ? (
@@ -502,6 +623,78 @@ export function StudyPlanPage() {
                 }}
               />
             </Card>
+          )}
+        </>
+      )}
+    </>
+  )
+
+  /** 右侧的 Tina：会话就是这份学习路径专属的那个，答疑都落在里面 */
+  const tina = (
+    <TinaPanel
+      ref={panelRef}
+      sessionId={chatSessionId}
+      onSessionChange={setChatSessionId}
+      sceneContext={{ kind: "study", note: plan ? `study-plan:${plan.id}` : undefined }}
+      onAssistantDone={(text) => void handleTinaDone(text)}
+      showHistory={false}
+      maxContentWidth={620}
+      className="h-full"
+    />
+  )
+
+  return (
+    <AppShell maxWidth={null} noPadding>
+      {wide ? (
+        <SplitPane
+          className="h-full"
+          storageKey="zhishi.study.split"
+          defaultRatio={0.56}
+          leftMinWidth={420}
+          rightMinWidth={360}
+          separatorLabel="调整题目和 Tina 的宽度"
+          left={
+            <div className="h-full overflow-y-auto scroll-thin px-4 py-4 md:px-6 md:py-5">
+              <div className="mx-auto w-full" style={{ maxWidth: 760 }}>
+                {content}
+              </div>
+            </div>
+          }
+          right={<div className="h-full border-l border-line-light">{tina}</div>}
+        />
+      ) : (
+        <>
+          <div className="h-full overflow-y-auto scroll-thin p-4">
+            <div className="mx-auto w-full" style={{ maxWidth: 760 }}>
+              {content}
+            </div>
+          </div>
+
+          {/* 窄屏：Tina 走覆盖层，平时只露一个悬浮按钮 */}
+          {!tinaOpen && (
+            <button
+              type="button"
+              onClick={() => setTinaOpen(true)}
+              className="fixed bottom-24 right-4 z-40 inline-flex items-center gap-1.5 rounded-full bg-ink px-4 py-2.5 text-small text-paper"
+            >
+              <MessageCircle className="h-4 w-4" strokeWidth={2} />
+              问 Tina
+            </button>
+          )}
+          {tinaOpen && (
+            <div className="fixed inset-0 z-50 flex flex-col bg-paper">
+              <div className="flex items-center justify-between border-b border-line-light px-4 py-2.5">
+                <span className="text-small font-medium text-ink-primary">Tina</span>
+                <button
+                  type="button"
+                  onClick={() => setTinaOpen(false)}
+                  className="text-small text-ink-soft hover:text-primary"
+                >
+                  收起
+                </button>
+              </div>
+              <div className="min-h-0 flex-1">{tina}</div>
+            </div>
           )}
         </>
       )}

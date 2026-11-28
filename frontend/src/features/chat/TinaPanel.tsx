@@ -197,6 +197,11 @@ export interface TinaPanelProps {
   onQuizMode?: (state: TinaQuizModeState) => void
   /** 首屏历史恢复完成 */
   onReady?: () => void
+  /**
+   * 一轮回答说完（流式结束）时把整段正文抛给外部。
+   * 学习页用它把「这一关的答疑」回写进计划进度（后端存 doubts_json）。
+   */
+  onAssistantDone?: (text: string) => void
   /** 是否显示历史会话栏（桌面内联栏 + 手机抽屉），默认 true */
   showHistory?: boolean
   /** 消息流/输入框最大宽度 px，默认 860 */
@@ -226,6 +231,7 @@ export function TinaPanel({
   hideHistoryBefore,
   onQuizMode,
   onReady,
+  onAssistantDone,
   showHistory = true,
   maxContentWidth = 860,
   onOpenLibrary,
@@ -250,6 +256,8 @@ export function TinaPanel({
   onQuizModeRef.current = onQuizMode
   const onOpenLibraryRef = useRef(onOpenLibrary)
   onOpenLibraryRef.current = onOpenLibrary
+  const onAssistantDoneRef = useRef(onAssistantDone)
+  onAssistantDoneRef.current = onAssistantDone
 
   const [internalSessionId, setInternalSessionId] = useState<string | null>(null)
   const activeSessionId = controlled ? sessionIdProp ?? null : internalSessionId
@@ -588,6 +596,8 @@ export function TinaPanel({
       try {
         let messageCitations: Citation[] = []
         let pendingRealId: string | null = null
+        /** 这一轮的正文（不含思考），说完抛给 onAssistantDone */
+        let collected = ""
         const applyStreamPiece = (piece: string, reasoning: boolean) => {
           patchAssistant((m) => {
             if (reasoning) {
@@ -596,6 +606,7 @@ export function TinaPanel({
               }
               return { ...m, reasoning_content: (m.reasoning_content || "") + piece }
             }
+            collected += piece
             const content = m.content + piece
             const blocks = appendTextBlock(m.payload?.blocks as never, piece)
             return {
@@ -761,6 +772,8 @@ export function TinaPanel({
             liveAssistantIdRef.current = pendingRealId
             setMessages((prev) => prev.map((m) => (m.id === prevId ? { ...m, id: pendingRealId! } : m)))
           }
+          // flush 之后 collected 才是完整正文
+          if (collected.trim()) onAssistantDoneRef.current?.(collected)
         }
       } catch (err: unknown) {
         const msg = err instanceof Error ? err.message : "请稍后重试"

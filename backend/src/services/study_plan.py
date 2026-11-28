@@ -1460,6 +1460,7 @@ class StudyPlanService:
         question_id: str,
         user_answer: Optional[str],
         status_hint: Optional[str] = None,
+        stuck_reason: Optional[str] = None,
         time_spent_seconds: Optional[int] = None,
         attachments: Optional[list[str]] = None,
     ) -> dict:
@@ -1512,9 +1513,16 @@ class StudyPlanService:
 
         self._save(db, progress, state)
 
-        # 「我不会」和「我卡住了」在数据层是同一件事：自动记一条 reason=unknown
+        # 「我不会」和「我卡住了」在数据层是同一件事：都记一条卡住记录。
+        # 区别只在原因——「我卡住了」带了用户选的原因（concept/apply/…），
+        # 「我不会」没带，就按 unknown 落库。
         if status == "unknown":
-            self._save_stuck(db, plan, question_id=question_id, reason="unknown")
+            self._save_stuck(
+                db,
+                plan,
+                question_id=question_id,
+                reason=normalize_stuck_reason(stuck_reason) if stuck_reason else "unknown",
+            )
 
         out = self.plan_out(db, plan)
         out["answer"] = result

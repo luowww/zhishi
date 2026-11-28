@@ -25,6 +25,9 @@ class StudyPlanAnswerSubmit(BaseModel):
     # unknown = 用户标记「我不会」，判题逻辑复用刷题服务（按错处理 → 重排队列），
     # 同时自动记一条 reason=unknown 的卡住记录
     status: Optional[str] = None
+    # 「我卡住了」比「我不会」多一个原因：同一道题错到第 3 次才出现，
+    # 带上来就按这个 reason 落库（不再多记一条 unknown），不带就还是 unknown
+    stuck_reason: Optional[str] = None
     time_spent_seconds: Optional[int] = None
     attachments: list[str] = []
 

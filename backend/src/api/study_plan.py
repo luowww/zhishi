@@ -68,7 +68,8 @@ async def answer(
 ):
     """判题 + 重排：答对出队，答错插回本轮队列后面的随机位置。
 
-    `status=unknown`（点「我不会」）会额外记一条 reason=unknown 的卡住记录。
+    `status=unknown`（点「我不会」）会额外记一条卡住记录：默认 reason=unknown，
+    带 `stuck_reason`（点「我卡住了」）时按用户选的原因落库。
     """
     return await study_plan_service.answer(
         db,
@@ -76,6 +77,7 @@ async def answer(
         question_id=body.question_id,
         user_answer=body.user_answer,
         status_hint=body.status,
+        stuck_reason=body.stuck_reason,
         time_spent_seconds=body.time_spent_seconds,
         attachments=body.attachments,
     )

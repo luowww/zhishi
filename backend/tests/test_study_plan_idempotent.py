@@ -188,3 +188,43 @@ def test_answer_unknown_records_stuck(db, service):
     assert len(rows) == 1
     assert rows[0].question_id == "q_test_1"
     assert rows[0].reason == "unknown"
+
+
+def test_answer_unknown_keeps_stuck_reason(db, service):
+    """点「我卡住了」带原因时，卡住记录按这个 reason 落库（不再记一条 unknown）。"""
+    plan = _make_plan(db, queue=["q_test_1"])
+
+    out = asyncio.run(
+        service.answer(
+            db,
+            plan.id,
+            question_id="q_test_1",
+            user_answer=None,
+            status_hint="unknown",
+            stuck_reason="apply",
+        )
+    )
+
+    assert out["answer"]["status"] == "unknown"
+    rows = db.query(StudyPlanStuck).filter_by(plan_id=plan.id).all()
+    assert len(rows) == 1
+    assert rows[0].reason == "apply"
+
+
+def test_answer_unknown_normalizes_bad_stuck_reason(db, service):
+    """前端给了不认识的原因 → 按 unknown 落库，不报错。"""
+    plan = _make_plan(db, queue=["q_test_1"])
+
+    asyncio.run(
+        service.answer(
+            db,
+            plan.id,
+            question_id="q_test_1",
+            user_answer=None,
+            status_hint="unknown",
+            stuck_reason="whatever",
+        )
+    )
+
+    row = db.query(StudyPlanStuck).filter_by(plan_id=plan.id).one()
+    assert row.reason == "unknown"

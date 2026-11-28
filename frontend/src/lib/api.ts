@@ -1586,6 +1586,8 @@ export const studyPlanApi = {
       question_id: string
       user_answer?: string
       status?: "unknown"
+      /** 点「我卡住了」时带的原因（concept/apply/careless/no_idea）；不带按 unknown 落库 */
+      stuck_reason?: string
       time_spent_seconds?: number
       attachments?: string[]
     },

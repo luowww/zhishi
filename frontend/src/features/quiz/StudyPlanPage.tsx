@@ -1,11 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useNavigate, useParams, useLocation } from "react-router-dom"
-import { ChevronLeft, ChevronRight, Loader2, PartyPopper, RotateCcw, XCircle } from "lucide-react"
+import {
+  ChevronLeft,
+  ChevronRight,
+  HelpCircle,
+  LifeBuoy,
+  Loader2,
+  PartyPopper,
+  RotateCcw,
+  XCircle,
+} from "lucide-react"
 import { AppShell } from "@/components/layout/AppShell"
 import { PageHeader } from "@/components/blocks/PageHeader"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { EmptyState } from "@/components/ui/empty-state"
+import { cn } from "@/lib/utils"
 import { studyPlanApi } from "@/lib/api"
 import type { ChapterStudyPlan, QuizAnswerResult, QuizSessionQuestion } from "@/types"
 import { QuizQuestionInput } from "./QuizQuestionInput"
@@ -13,6 +23,20 @@ import { QuizAnswerFeedback, getSubmitButtonLabel } from "./QuizAnswerFeedback"
 import { StudyPlanLevelCard } from "./StudyPlanLevelCard"
 import { StudyPlanProgress } from "./StudyPlanProgress"
 import { buildUserAnswerPayload, canSubmitAnswer, isAiGradedQuestion } from "./quizQuestionUtils"
+
+/**
+ * 「我卡住了」的原因选项：取值和 backend `STUCK_REASONS` 对齐
+ * （unknown 是点「我不会」时后端自动记的，free 留给自由输入，这里不列）。
+ */
+const STUCK_REASON_OPTIONS = [
+  { value: "concept", label: "概念没懂" },
+  { value: "apply", label: "懂概念但不会做" },
+  { value: "careless", label: "看错 / 算错" },
+  { value: "no_idea", label: "完全没思路" },
+] as const
+
+/** 同一道题错到第 3 次，才把「我卡住了」露出来 */
+const STUCK_AFTER_WRONG = 3
 
 /**
  * 关卡式学习刷题页：知识点（一关）→ 做题 → 下一个知识点 → 做题 …
@@ -53,6 +77,8 @@ export function StudyPlanPage() {
   const [resetting, setResetting] = useState(false)
   /** 正在问的疑惑点（疑惑点 id 或 "free"），null 表示没在问 */
   const [asking, setAsking] = useState<string | null>(null)
+  /** 「我卡住了」的原因面板是否展开 */
+  const [stuckOpen, setStuckOpen] = useState(false)
   const questionStartRef = useRef<number>(Date.now())
 
   const resetInputs = useCallback(() => {
@@ -147,6 +173,37 @@ export function StudyPlanPage() {
     }
   }
 
+  /**
+   * 「我不会」/「我卡住了」：都标成 unknown 交给后端——
+   * 按答错处理（这题排回本轮队列）+ 记一条卡住记录。
+   * 区别只有原因：点「我卡住了」会带上用户选的那一条（concept/apply/…），
+   * 点「我不会」不带，后端按 unknown 落库。
+   */
+  const handleUnknown = async (stuckReason?: string) => {
+    if (!plan || !question || submitting) return
+    setSubmitting(true)
+    setError(null)
+    setStuckOpen(false)
+    try {
+      const res = await studyPlanApi.answer(plan.id, {
+        question_id: question.question_id,
+        status: "unknown",
+        stuck_reason: stuckReason,
+        time_spent_seconds: Math.max(
+          0,
+          Math.round((Date.now() - questionStartRef.current) / 1000),
+        ),
+      })
+      setPlan(res)
+      setLastResult(res.answer)
+      setLevelCleared(!!res.level_cleared)
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "标记失败，稍后再试")
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   const handleNext = () => {
     setLastResult(null)
     setLevelCleared(false)
@@ -199,6 +256,9 @@ export function StudyPlanPage() {
   const completed = !!plan?.completed
   const awaitingKnowledge = !completed && !!progress?.awaiting_knowledge
   const qtype = question?.question_type || "single_choice"
+  /** 这道题已经答错（含标「我不会」）几次；错满 3 次才给「我卡住了」 */
+  const wrongTimes = question ? (progress?.attempts?.[question.question_id] ?? 0) : 0
+  const canAskStuck = wrongTimes >= STUCK_AFTER_WRONG
 
   /** 「返回」去哪：从学习首页来的回 /study，否则回这本书的资料目录 */
   const backTo = cameFromStudy
@@ -359,19 +419,72 @@ export function StudyPlanPage() {
                   </div>
                 </div>
               ) : (
-                <div className="flex flex-wrap items-center gap-3">
-                  <Button
-                    variant="primary"
-                    size="md"
-                    onClick={() => void handleSubmit()}
-                    disabled={submitting}
-                  >
-                    {getSubmitButtonLabel(submitting, qtype, false)}
-                  </Button>
-                  {isAiGradedQuestion(qtype) && (
-                    <span className="text-caption text-ink-tertiary">
-                      这道题由 AI 判分，写完再提交
-                    </span>
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Button
+                      variant="primary"
+                      size="md"
+                      onClick={() => void handleSubmit()}
+                      disabled={submitting}
+                    >
+                      {getSubmitButtonLabel(submitting, qtype, false)}
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="md"
+                      onClick={() => void handleUnknown()}
+                      disabled={submitting}
+                    >
+                      <HelpCircle className="w-4 h-4" strokeWidth={2} />
+                      我不会
+                    </Button>
+                    {canAskStuck && (
+                      <Button
+                        variant="ghost"
+                        size="md"
+                        onClick={() => setStuckOpen((open) => !open)}
+                        aria-expanded={stuckOpen}
+                        className={cn(stuckOpen && "text-primary")}
+                      >
+                        <LifeBuoy className="w-4 h-4" strokeWidth={2} />
+                        我卡住了
+                      </Button>
+                    )}
+                    {isAiGradedQuestion(qtype) && (
+                      <span className="text-caption text-ink-tertiary">
+                        这道题由 AI 判分，写完再提交
+                      </span>
+                    )}
+                  </div>
+
+                  {/* 错满 3 次才出现：选一个原因，下一轮就按这个方向讲 */}
+                  {stuckOpen && canAskStuck && (
+                    <div className="rounded-[4px] border border-line-light bg-paper px-4 py-3">
+                      <p className="text-small text-ink-soft">
+                        卡在哪一步？选一个，就按这个方向讲。
+                      </p>
+                      <div className="mt-2.5 flex flex-wrap gap-2">
+                        {STUCK_REASON_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => void handleUnknown(opt.value)}
+                            className={cn(
+                              "inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-small text-ink-soft transition-colors",
+                              submitting
+                                ? "opacity-50"
+                                : "hover:border-primary/45 hover:text-primary",
+                            )}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="mt-2 text-caption text-ink-disabled">
+                        和「我不会」一样：这题排回本轮，答对才算过。
+                      </p>
+                    </div>
                   )}
                 </div>
               )}

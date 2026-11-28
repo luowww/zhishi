@@ -331,10 +331,43 @@
   animation: row-in 340ms ease-out both;
 }
 
+/* 编排卡片从右侧滑入 */
+@keyframes slide-in-right {
+  from { opacity: 0; transform: translateX(24px) scale(0.98); }
+  to   { opacity: 1; transform: translateX(0) scale(1); }
+}
+.animate-slide-in-right {
+  animation: slide-in-right 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* 编排中：一道绿光从卡片左侧扫到右侧（渐变 → 无色） */
+@keyframes card-sweep {
+  0%   { transform: translateX(-120%); opacity: 0; }
+  15%  { opacity: 1; }
+  85%  { opacity: 1; }
+  100% { transform: translateX(120%); opacity: 0; }
+}
+.animate-card-sweep {
+  animation: card-sweep 1.7s ease-in-out infinite;
+}
+
+/* 封面移出屏幕（点「学这一章」后） */
+@keyframes cover-out {
+  from { opacity: 1; transform: translateX(0) rotateY(-7deg); }
+  to   { opacity: 0; transform: translateX(-110%) rotateY(-14deg); }
+}
+.animate-cover-out {
+  transform-origin: left center;
+  animation: cover-out 460ms cubic-bezier(0.4, 0, 1, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-cover-open,
   .animate-unfold-right,
-  .animate-row-in {
+  .animate-row-in,
+  .animate-slide-in-right,
+  .animate-card-sweep,
+  .animate-cover-out {
     animation: none;
   }
 }

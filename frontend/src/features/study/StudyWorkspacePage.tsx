@@ -28,6 +28,7 @@ import type {
   QuizSession,
 } from "@/types"
 import type { StudyPlanListItem } from "./types"
+import { OrchestrateCard, type OrchestrateState } from "./OrchestrateCard"
 
 /**
  * 学习工作台：**封面在左，点开后目录从封面右侧延伸出来**。
@@ -59,6 +60,9 @@ export function StudyWorkspacePage() {
   /** 导图视图（默认关，目录要条目不要细节） */
   const [mapView, setMapView] = useState(false)
   const [busy, setBusy] = useState<{ chapterId: string; kind: "study" | "quiz" } | null>(null)
+  /** 点「学这一章」后最右侧那张编排卡片 */
+  const [orch, setOrch] = useState<OrchestrateState | null>(null)
+  const [orchRetryChapter, setOrchRetryChapter] = useState<LearningPathChapter | null>(null)
   const [error, setError] = useState<string | null>(null)
   const pathPollRef = useRef<number | null>(null)
   const autoOpenedRef = useRef(false)
@@ -199,14 +203,63 @@ export function StudyWorkspacePage() {
     }
     setBusy({ chapterId: chapter.id, kind: "study" })
     setError(null)
+    setOrchRetryChapter(chapter)
     try {
       const plan = await studyPlanApi.create(docId, chapter.id)
-      navigate(`/study/chapter/${encodeURIComponent(plan.id)}`, { state: { from: "study" } })
+      // 不立刻跳走：右侧先出编排卡片，排完再让用户点「点击进入学习」
+      setOrch({ phase: "generating", planId: plan.id, chapterTitle: chapter.title })
+      void loadPlans()
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "这一章的关卡没生成成功，稍后再试")
+      setOrch({
+        phase: "failed",
+        planId: null,
+        chapterTitle: chapter.title,
+        error: err instanceof Error ? err.message : "这一章的关卡没生成成功",
+      })
+    } finally {
       setBusy(null)
     }
   }
+
+  /** 编排中：轮询这份计划，排完就换成「几关 / 每关几题」 */
+  useEffect(() => {
+    if (orch?.phase !== "generating") return
+    const planId = orch.planId
+    let cancelled = false
+    const timer = window.setInterval(() => {
+      studyPlanApi
+        .get(planId)
+        .then((plan) => {
+          if (cancelled) return
+          if (plan.status === "ready") {
+            const counts = (plan.levels || []).map((lv) => lv.question_count ?? lv.question_ids?.length ?? 0)
+            setOrch({
+              phase: "ready",
+              planId,
+              chapterTitle: orch.chapterTitle,
+              levelCount: counts.length,
+              minQuestions: counts.length ? Math.min(...counts) : 0,
+              maxQuestions: counts.length ? Math.max(...counts) : 0,
+              totalQuestions: counts.reduce((sum, n) => sum + n, 0),
+            })
+            void loadPlans()
+          } else if (plan.status === "failed") {
+            setOrch({
+              phase: "failed",
+              planId,
+              chapterTitle: orch.chapterTitle,
+              error: plan.error || "这一章没能排成关卡",
+            })
+          }
+        })
+        .catch(() => {})
+    }, 1500)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [orch, loadPlans])
 
   /** 刷这一章的题目：直接拿这一章已有题目开一场练习 */
   const handleQuizChapter = async (chapter: LearningPathChapter) => {
@@ -251,12 +304,16 @@ export function StudyWorkspacePage() {
         leftMinWidth={280}
         rightMinWidth={420}
         separatorLabel="调整封面和目录的宽度"
-        leftClassName="hidden overflow-hidden md:block"
+        leftClassName={cn(
+          "hidden overflow-hidden transition-all duration-500 ease-out md:block",
+          // 点「学这一章」后封面栏整体收掉，目录顺势铺开，最右侧再出编排卡片
+          orch && "!basis-0 !min-w-0 !max-w-0 opacity-0",
+        )}
         rightClassName="overflow-hidden"
         left={
           <div className="flex h-full flex-col">
             <div className="shrink-0 border-b border-line-light px-4 py-3">
-              <PageHeader title="学习" subtitle="点封面，目录从右边展开">
+              <PageHeader title="学习">
                 <Button variant="ghost" size="sm" onClick={() => navigate("/study")}>
                   <ChevronLeft className="w-4 h-4" />
                   返回学习
@@ -276,7 +333,8 @@ export function StudyWorkspacePage() {
                 className={cn(
                   "group relative w-full max-w-[150px] max-h-[26vh] sm:max-w-[240px] sm:max-h-[46vh] transition-transform duration-300",
                   "focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
-                  opened ? "animate-cover-open" : "hover:-translate-y-0.5",
+                  orch && "animate-cover-out pointer-events-none",
+                  !orch && (opened ? "animate-cover-open" : "hover:-translate-y-0.5"),
                 )}
               >
                 <div className="aspect-[3/4] max-h-[26vh] overflow-hidden rounded-lg border border-line-soft bg-surface shadow-[0_10px_30px_-12px_rgba(20,40,40,0.35)] sm:max-h-[46vh]">
@@ -312,7 +370,6 @@ export function StudyWorkspacePage() {
                 <p className="mt-1 text-caption text-ink-tertiary">
                   {chapters.length > 0 ? `${chapters.length} 章` : "目录待提取"}
                   {ongoingCount > 0 ? ` · ${ongoingCount} 章在学` : ""}
-                  {chapters.length > 0 ? (opened ? " · 点封面可收起" : " · 点封面展开目录") : ""}
                 </p>
               </div>
               </div>
@@ -320,15 +377,12 @@ export function StudyWorkspacePage() {
           </div>
         }
         right={
-          <div className="flex h-full flex-col border-l border-line-light">
+          <div className="flex h-full min-h-0">
+            <div className="flex h-full min-w-0 flex-1 flex-col border-l border-line-light">
             <div className="shrink-0 px-4 pt-4 md:px-5">
               <SectionHeader
                 title={path?.title || "书本目录"}
-                subtitle={
-                  chapters.length
-                    ? `${chapters.length} 章 · 点一章展开`
-                    : "待提取"
-                }
+                subtitle={chapters.length ? `${chapters.length} 章` : "待提取"}
               >
                 {/* 窄屏把封面栏藏起来了，返回入口挪到这里 */}
                 <Button
@@ -490,6 +544,21 @@ export function StudyWorkspacePage() {
                 </ul>
               )}
             </div>
+          </div>
+            {orch && (
+              <OrchestrateCard
+                state={orch}
+                onEnter={(planId) =>
+                  navigate(`/study/chapter/${encodeURIComponent(planId)}`, {
+                    state: { from: "study" },
+                  })
+                }
+                onRetry={() => {
+                  if (orchRetryChapter) void handleStudyChapter(orchRetryChapter)
+                }}
+                onClose={() => setOrch(null)}
+              />
+            )}
           </div>
         }
       />

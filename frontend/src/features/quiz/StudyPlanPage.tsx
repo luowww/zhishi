@@ -1,18 +1,15 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
-import { useNavigate, useParams, useLocation } from "react-router-dom"
+import { useNavigate, useParams } from "react-router-dom"
 import {
-  ChevronLeft,
   ChevronRight,
   HelpCircle,
   LifeBuoy,
   Loader2,
   MessageCircle,
   PartyPopper,
-  RotateCcw,
   XCircle,
 } from "lucide-react"
 import { AppShell } from "@/components/layout/AppShell"
-import { PageHeader } from "@/components/blocks/PageHeader"
 import { SplitPane } from "@/components/layout/SplitPane"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -20,6 +17,7 @@ import { EmptyState } from "@/components/ui/empty-state"
 import { cn } from "@/lib/utils"
 import { studyPlanApi } from "@/lib/api"
 import { TinaPanel, type TinaPanelHandle } from "@/features/chat/TinaPanel"
+import { useUI } from "@/context/UIContext"
 import type {
   ChapterStudyPlan,
   QuizAnswerResult,
@@ -30,7 +28,7 @@ import { QuizQuestionInput } from "./QuizQuestionInput"
 import { QuizAnswerFeedback, getSubmitButtonLabel } from "./QuizAnswerFeedback"
 import { StudyPlanLevelCard } from "./StudyPlanLevelCard"
 import { StudyPlanProgress } from "./StudyPlanProgress"
-import { buildUserAnswerPayload, canSubmitAnswer, isAiGradedQuestion } from "./quizQuestionUtils"
+import { buildUserAnswerPayload, canSubmitAnswer } from "./quizQuestionUtils"
 
 /**
  * 「我卡住了」的原因选项：取值和 backend `STUCK_REASONS` 对齐
@@ -73,17 +71,6 @@ function useIsWide(query = "(min-width: 1024px)"): boolean {
 export function StudyPlanPage() {
   const { planId } = useParams<{ planId: string }>()
   const navigate = useNavigate()
-  const location = useLocation()
-
-  /**
-   * 从学习首页进来时（学习首页 navigate 时带了 state.from = "study"），
-   * 「返回」应该回 /study；从资料页的「学习这一章」进来则回资料页目录。
-   *
-   * 这里读 location.state 而不是 navigate(-1)：state 会随 history entry 一起
-   * 存进浏览器历史，刷新/从旧路径 redirect 过来都还在；而 -1 在直接打开链接
-   * （没有上一条历史）时会跑出 App，且 redirect 之后语义也不确定。
-   */
-  const cameFromStudy = (location.state as { from?: string } | null)?.from === "study"
 
   const [plan, setPlan] = useState<ChapterStudyPlan | null>(null)
   const [loading, setLoading] = useState(true)
@@ -106,6 +93,15 @@ export function StudyPlanPage() {
   const [stuckOpen, setStuckOpen] = useState(false)
 
   const wide = useIsWide()
+  // 进入关卡页就收起左侧导航（这一页要专注），离开时还原
+  const { sidebarCollapsed, setSidebarCollapsed } = useUI()
+  useEffect(() => {
+    const restore = sidebarCollapsed
+    setSidebarCollapsed(true)
+    return () => setSidebarCollapsed(restore)
+    // 只在挂载/卸载时跑一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const panelRef = useRef<TinaPanelHandle>(null)
   /** 这份计划专属的 Tina 会话（后端生成成功时就建好了） */
   const [chatSessionId, setChatSessionId] = useState<string | null>(null)
@@ -113,6 +109,8 @@ export function StudyPlanPage() {
   const [tinaOpen, setTinaOpen] = useState(false)
   /** 待发给 Tina 的消息（面板可能还没挂上，挂上后再发） */
   const [outbox, setOutbox] = useState<string | null>(null)
+  const outboxRef = useRef<string | null>(null)
+  outboxRef.current = outbox
   /** 正在等 Tina 回答的那一问：答完回写进计划进度，知识点下面才看得到 */
   const pendingDoubtRef = useRef<{ doubtId?: string; question: string } | null>(null)
   /** Tina 首屏历史恢复完的次数：每次挂载 +1，用它触发「换题收起历史」 */
@@ -172,9 +170,12 @@ export function StudyPlanPage() {
     if (!outbox) return
     const panel = panelRef.current
     if (!panel) return
+    // 先把「这一题之前的消息」收起，再发这条 —— 否则刚发的提问会被一起收掉
+    panel.hideHistoryFromNow()
     panel.sendMessage(outbox)
     setOutbox(null)
-  }, [outbox, tinaOpen, wide])
+    // tinaEpoch：窄屏覆盖层刚挂载时 panelRef 还是空，等它 onReady 后再发
+  }, [outbox, tinaOpen, wide, tinaEpoch])
 
   /**
    * 换一道题就把 Tina 里「这道题之前的消息」收起来（new.md：每一题都会隐藏）。
@@ -183,6 +184,8 @@ export function StudyPlanPage() {
   const currentQuestionId = question?.question_id ?? null
   useEffect(() => {
     if (tinaEpoch === 0) return
+    // 有排队待发的消息时先不收起：那条 effect 会「先收起再发送」
+    if (outboxRef.current) return
     panelRef.current?.hideHistoryFromNow()
   }, [currentQuestionId, tinaEpoch])
 
@@ -404,50 +407,9 @@ export function StudyPlanPage() {
   const wrongTimes = question ? (progress?.attempts?.[question.question_id] ?? 0) : 0
   const canAskStuck = wrongTimes >= STUCK_AFTER_WRONG
 
-  /** 「返回」去哪：从学习首页来的回 /study，否则回这本书的资料目录 */
-  const backTo = cameFromStudy
-    ? "/study"
-    : plan
-      ? `/quiz/doc/${encodeURIComponent(plan.document_id)}`
-      : "/quiz"
-
-  const header = (
-    <PageHeader
-      title={plan?.chapter_title || "章节学习"}
-      subtitle={
-        levels.length
-          ? `${levels.length} 个知识点 · 一个一个来，答对才进下一关`
-          : "知识点 → 题目 交错编排"
-      }
-    >
-      <Button variant="ghost" size="sm" onClick={() => navigate(backTo)}>
-        <ChevronLeft className="w-4 h-4" />
-        {cameFromStudy ? "返回学习" : "返回目录"}
-      </Button>
-      {chatSessionId && (
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => navigate(`/chat?session=${encodeURIComponent(chatSessionId)}`)}
-        >
-          <MessageCircle className="w-4 h-4" strokeWidth={2} />
-          去聊天里看
-        </Button>
-      )}
-      {!completed && progress && !awaitingKnowledge && (
-        <Button variant="ghost" size="sm" onClick={() => void handleReset()} disabled={resetting}>
-          {resetting ? <Loader2 className="w-4 h-4 animate-spin" /> : <RotateCcw className="w-4 h-4" />}
-          重来本关
-        </Button>
-      )}
-    </PageHeader>
-  )
-
   // 关卡内容：宽屏放左栏，窄屏就是整页
   const content = (
     <>
-      {header}
-
       {loading ? (
         <div className="flex items-center justify-center py-20 gap-2 text-ink-tertiary">
           <Loader2 className="w-5 h-5 animate-spin" />
@@ -502,11 +464,14 @@ export function StudyPlanPage() {
         </Card>
       ) : (
         <>
-          <StudyPlanProgress
-            levels={levels}
-            progress={progress}
-            onAskLevel={handleAskLevel}
-          />
+          {/* 开场（知识点）时把胶囊进度条收起来：这一屏只留「第 N 关 → 点 → 开始吧」 */}
+          {!awaitingKnowledge && (
+            <StudyPlanProgress
+              levels={levels}
+              progress={progress}
+              onAskLevel={handleAskLevel}
+            />
+          )}
 
           {error && (
             <div className="mb-4 rounded-md border border-danger/25 bg-danger-soft px-3 py-2 text-small text-danger">
@@ -565,11 +530,6 @@ export function StudyPlanPage() {
                     lastResult={lastResult}
                     documentId={plan.document_id}
                   />
-                  {lastResult.status !== "correct" && (
-                    <p className="text-caption text-ink-tertiary">
-                      这道题会排回本轮队列（至少隔开 1 题），稍后再做一次，答对才算过。
-                    </p>
-                  )}
                   <div className="flex flex-wrap gap-3">
                     <Button variant="primary" size="md" onClick={handleNext}>
                       {levelCleared ? "看下一个知识点" : "下一题"}
@@ -609,11 +569,6 @@ export function StudyPlanPage() {
                         我卡住了
                       </Button>
                     )}
-                    {isAiGradedQuestion(qtype) && (
-                      <span className="text-caption text-ink-tertiary">
-                        这题由 AI 判分，意思对就算对
-                      </span>
-                    )}
                   </div>
 
                   {/* 错满 3 次才出现：选一个原因，下一轮就按这个方向讲 */}
@@ -640,9 +595,6 @@ export function StudyPlanPage() {
                           </button>
                         ))}
                       </div>
-                      <p className="mt-2 text-caption text-ink-disabled">
-                        和「我不会」一样：这题排回本轮，答对才算过。
-                      </p>
                     </div>
                   )}
                 </div>

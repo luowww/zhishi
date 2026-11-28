@@ -80,7 +80,7 @@ export function StudyHomePage() {
 
   return (
     <AppShell maxWidth={1180}>
-      <PageHeader title="学习" subtitle="挑一本书：封面在左，目录从右边展开，点一章开始学">
+      <PageHeader title="学习">
         <Button variant="ghost" size="md" onClick={() => navigate("/study/practice")}>
           <History className="w-4 h-4" strokeWidth={2} />
           刷题记录
@@ -144,11 +144,7 @@ export function StudyHomePage() {
 
         {/* 书本：和资料页一样的摆放，点开进学习工作台 */}
         <section>
-          <SectionHeader
-            title="选一本书开始"
-            subtitle="点开是封面 + 目录，再点一章开始学"
-            className="mb-3"
-          />
+          <SectionHeader title="选一本书开始" className="mb-3" />
           {loadingDocs ? (
             <div className="flex items-center justify-center gap-2 py-16 text-ink-tertiary">
               <Loader2 className="h-5 w-5 animate-spin" />

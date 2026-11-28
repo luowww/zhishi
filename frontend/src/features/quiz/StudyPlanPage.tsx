@@ -400,13 +400,11 @@ export function StudyPlanPage() {
         <ChevronLeft className="w-4 h-4" />
         {cameFromStudy ? "返回学习" : "返回目录"}
       </Button>
-      {plan?.chat_session_id && (
+      {chatSessionId && (
         <Button
           variant="ghost"
           size="sm"
-          onClick={() =>
-            navigate(`/chat?session=${encodeURIComponent(plan.chat_session_id as string)}`)
-          }
+          onClick={() => navigate(`/chat?session=${encodeURIComponent(chatSessionId)}`)}
         >
           <MessageCircle className="w-4 h-4" strokeWidth={2} />
           去聊天里看

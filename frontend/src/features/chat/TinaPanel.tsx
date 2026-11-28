@@ -567,6 +567,10 @@ export function TinaPanel({
               if (chunk.session_id && !sessionIdRef.current) {
                 const sid = String(chunk.session_id)
                 sessionIdRef.current = sid
+                // 这一轮自己建出来的会话：先记成「已应用」，
+                // 否则受控模式下外部把 id 传回来会再 applySession 一次，
+                // 把正在流式的这条回复和欢迎语一起冲掉
+                appliedSessionRef.current = sid
                 commitSessionId(sid)
                 loadSessions()
               }
@@ -764,6 +768,8 @@ export function TinaPanel({
               if (chunk.session_id && !sessionIdRef.current) {
                 const sid = String(chunk.session_id)
                 sessionIdRef.current = sid
+                // 同上：自己建出来的会话不要再被受控 prop 触发一次 applySession
+                appliedSessionRef.current = sid
                 commitSessionId(sid)
                 loadSessions()
               }
@@ -1014,16 +1020,25 @@ export function TinaPanel({
 
   // 刷题模式：只看最近这几轮（hideHistoryBefore 指定从哪条开始显示）
   const visibleMessages = useMemo(() => {
-    // 学习页换题时调 hideHistoryFromNow()：把「那一刻之前的消息」整段收起
+    // 欢迎语不算「历史」：任何情况下都留着，否则收起之后整屏空白
+    const head = messages.length && messages[0].id === "welcome" ? messages.slice(0, 1) : []
+    const rest = messages.slice(head.length)
+
+    let cut = -1
     if (hideThroughId) {
-      const cut = messages.findIndex((m) => m.id === hideThroughId)
+      // 学习页换题时调 hideHistoryFromNow()：把「那一刻之前的消息」整段收起
+      const idx = rest.findIndex((m) => m.id === hideThroughId)
       // 那条消息不在了（切了会话 / 被删）就不过滤，免得整屏空白
-      if (cut < 0) return messages
-      return messages.slice(cut + 1)
+      if (idx < 0) return messages
+      cut = idx
+    } else if (hideHistoryBefore) {
+      const idx = rest.findIndex((m) => m.id === hideHistoryBefore)
+      if (idx <= 0) return messages
+      cut = idx - 1
+    } else {
+      return messages
     }
-    if (!hideHistoryBefore) return messages
-    const idx = messages.findIndex((m) => m.id === hideHistoryBefore)
-    return idx > 0 ? messages.slice(idx) : messages
+    return [...head, ...rest.slice(cut + 1)]
   }, [messages, hideHistoryBefore, hideThroughId])
 
   return (

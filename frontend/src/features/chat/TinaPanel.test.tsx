@@ -204,6 +204,23 @@ describe("TinaPanel", () => {
     expect(screen.queryByText("历史消息甲")).not.toBeInTheDocument()
   })
 
+  it("hideHistoryFromNow：新对话里收起历史不会把欢迎语也收掉", async () => {
+    // sessionId=null 是受控的「新对话」：面板里只有欢迎语
+    const panelRef: { current: TinaPanelHandle | null } = { current: null }
+    renderPanel({ sessionId: null, ref: panelRef })
+    await waitFor(() => expect(screen.getByText(/我是 Tina/)).toBeInTheDocument())
+
+    panelRef.current?.hideHistoryFromNow()
+
+    const box = screen.getByPlaceholderText("有什么想问 Tina 的…")
+    fireEvent.change(box, { target: { value: "这一题没思路" } })
+    fireEvent.keyDown(box, { key: "Enter" })
+    await waitFor(() => expect(screen.getByText("你好呀")).toBeInTheDocument())
+    // 收起之后：欢迎语还在（不然右栏整屏空白）+ 新的一轮照常显示
+    expect(screen.getByText(/我是 Tina/)).toBeInTheDocument()
+    expect(screen.getByText("这一题没思路")).toBeInTheDocument()
+  })
+
   it("受控会话：外部换 sessionId 就切过去", async () => {
     vi.mocked(chatApi.getHistory).mockImplementation(async (id: string) => {
       return { messages: [{ id: `h-${id}`, role: "assistant", content: `来自 ${id} 的消息` }] } as never

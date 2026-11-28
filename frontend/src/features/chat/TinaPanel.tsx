@@ -1,0 +1,1224 @@
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
+import type React from "react"
+import { flushSync } from "react-dom"
+import { History, Plus, X } from "lucide-react"
+import { useNavigate } from "react-router-dom"
+import { useKeyboardInset } from "@/hooks/useKeyboardInset"
+import { ChatCitationSidebar } from "@/components/blocks/ChatCitationSidebar"
+import { chatApi, kbApi, normalizeChatHistory } from "@/lib/api"
+import type { ChatQuestionWidget } from "@/features/chat/ChatQuestionCard"
+import type { ChatTipPayload } from "@/features/chat/ChatTipCard"
+import {
+  appendOnboardingBlock,
+  appendCanvasBlock,
+  appendPlotBlock,
+  appendTextBlock,
+  appendTipBlock,
+  appendWidgetBlock,
+  collectCanvasHistory,
+  updateWidgetInPayload,
+} from "@/features/chat/chatBlocks"
+import type { ChatMessage, Citation, QuizSessionSummary } from "@/types"
+import {
+  ChatCanvasSidebar,
+  ChatHtmlFrame,
+  type ChatCanvasItem,
+  type ChatHtmlCanvas,
+  type ChatQuizCanvas,
+  type QuizPanelHandlers,
+} from "@/features/chat/ChatCanvasSidebar"
+import { ChatFunctionPlot, type ChatPlotPayload } from "@/features/chat/ChatFunctionPlot"
+import { QuizRunnerPanel } from "@/features/chat/QuizRunnerPanel"
+import { createSmoothStream } from "@/features/chat/smoothStream"
+import { cn } from "@/lib/utils"
+import { GLITCH_THINK, isGlitchCmd, playTinaGlitch } from "@/features/chat/tinaGlitch"
+import { parseTinaBursts, TINA_MOODS, type TinaMood } from "@/features/chat/tinaBursts"
+import { TinaFacePanel } from "@/features/chat/TinaFacePanel"
+import { useTinaCrisis } from "@/context/TinaCrisisContext"
+import { remainingCrisisPages } from "@/data/nav"
+import { TinaComposer } from "./TinaComposer"
+import { TinaHistoryList, TinaHistorySidebar, type TinaSessionItem } from "./TinaHistorySidebar"
+import { TinaMessageList } from "./TinaMessageList"
+
+// ─── 内部小工具（原来都在 ChatPage 里） ─────────────────
+
+function latestTinaMood(msgs: ChatMessage[]): TinaMood {
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i]
+    if (m.role !== "assistant" || !m.content) continue
+    const bursts = parseTinaBursts(m.content)
+    for (let j = bursts.length - 1; j >= 0; j--) {
+      if (bursts[j].mood) return bursts[j].mood as TinaMood
+    }
+  }
+  return "NORMAL"
+}
+
+/** 本会话内每发一次 /tina 切换一次脸；与其它会话互不影响 */
+function sessionTinaFaceOn(msgs: ChatMessage[]): boolean {
+  let on = false
+  for (const m of msgs) {
+    if (m.role === "user" && m.content.trim() === "/tina") on = !on
+  }
+  return on
+}
+
+function paintCrisis(msgs: ChatMessage[], crisis: boolean): ChatMessage[] {
+  if (!crisis) return msgs
+  return msgs.map((m) => (m.role === "assistant" ? { ...m, crimson: true } : m))
+}
+
+function mapHistoryItems(items: Array<Record<string, unknown>>): ChatMessage[] {
+  const msgs: ChatMessage[] = []
+  for (let i = 0; i < items.length; i++) {
+    const m = items[i]
+    const role = (m.role as ChatMessage["role"]) || "user"
+    const content = String(m.content || "")
+    if (role === "user" && content === "开始引导") continue
+    msgs.push({
+      id: String(m.id || `h-${i}`),
+      role,
+      content,
+      time: String(m.time || m.created_at || "—"),
+      citations: (m.citations as Citation[]) || undefined,
+      reasoning_content: m.reasoning_content ? String(m.reasoning_content) : undefined,
+      payload: (m.payload as ChatMessage["payload"]) || undefined,
+      attachments: Array.isArray(m.attachments) ? (m.attachments as string[]) : undefined,
+    })
+  }
+  return msgs
+}
+
+const welcomeMessage: ChatMessage = {
+  id: "welcome",
+  role: "assistant",
+  content: "你好！我是 Tina，你的知识管理助手。\n你可以问我课程知识、让我从题库出一道题，或整理笔记、生成学习路径。",
+  time: "刚刚",
+}
+
+const HISTORY_SIDEBAR_KEY = "zhishi_chat_history_sidebar"
+const LAST_SESSION_KEY = "zhishi_chat_last_session"
+const CANVAS_SIDE_KEY = "zhishi.chat.canvasSide"
+
+function readHistorySidebarOpen(): boolean {
+  try {
+    return localStorage.getItem(HISTORY_SIDEBAR_KEY) === "open"
+  } catch {
+    return false
+  }
+}
+
+function persistHistorySidebarOpen(open: boolean) {
+  try {
+    localStorage.setItem(HISTORY_SIDEBAR_KEY, open ? "open" : "closed")
+  } catch {
+    /* ignore */
+  }
+}
+
+function readLastSessionId(): string | null {
+  try {
+    return localStorage.getItem(LAST_SESSION_KEY)
+  } catch {
+    return null
+  }
+}
+
+function persistLastSessionId(id: string | null) {
+  try {
+    if (id) localStorage.setItem(LAST_SESSION_KEY, id)
+    else localStorage.removeItem(LAST_SESSION_KEY)
+  } catch {
+    /* ignore */
+  }
+}
+
+// ─── 对外类型 ──────────────────────────────────────────
+
+/**
+ * 当前场景上下文：把「用户正在干什么」塞给对话。
+ * 现在内部只用到刷题（调 /quiz-context），后续场景加字段即可。
+ */
+export interface TinaSceneContext {
+  /** 场景标识：quiz / study / note … */
+  kind: string
+  /** 刷题场景：正在刷哪场会话 */
+  quizSessionId?: string | null
+  /** 刷题场景：当前第几题 */
+  questionId?: string | null
+  /** 其它场景的补充说明（后端暂未支持，先透传保留） */
+  note?: string
+}
+
+/** 刷题画布状态（onQuizMode 抛给外部） */
+export interface TinaQuizModeState {
+  /** 是否开着刷题画布 */
+  active: boolean
+  /** 当前刷题会话（null = 还在选会话） */
+  quizSessionId: string | null
+  title: string | null
+}
+
+/** 命令式句柄：给路由层补发系统消息用（如危机流程的「X已经被删除了」） */
+export interface TinaPanelHandle {
+  /** 发一条消息；正在流式接收时会排队，等这轮结束后自动发 */
+  sendMessage: (text: string) => void
+  /** 当前是否正在流式接收 */
+  isStreaming: () => boolean
+}
+
+export interface TinaPanelProps {
+  /**
+   * 受控会话 id：传了就完全由外部决定当前会话（null = 新对话）。
+   * 不传则自己恢复（initialSessionId > 上次会话 > 最近一条）。
+   */
+  sessionId?: string | null
+  /** 会话变化通知（新建 / 切换 / 后端首次返回 id 都会回调） */
+  onSessionChange?: (id: string | null) => void
+  /** 首屏恢复时优先打开的会话（非受控模式用，如 URL 里的 ?session=） */
+  initialSessionId?: string | null
+  /** 打开即自动发一条消息（只发一次） */
+  initialPrompt?: string
+  /** initialPrompt 已发出（外部可借机清掉 URL） */
+  onInitialPromptSent?: () => void
+  /** 当前场景上下文：内部调 quiz-context 告知后端 */
+  sceneContext?: TinaSceneContext | null
+  /** 隐藏某条消息之前的记录（传消息 id，刷题模式只看最近几轮用） */
+  hideHistoryBefore?: string | null
+  /** 把刷题画布状态抛给外部 */
+  onQuizMode?: (state: TinaQuizModeState) => void
+  /** 首屏历史恢复完成 */
+  onReady?: () => void
+  /** 是否显示历史会话栏（桌面内联栏 + 手机抽屉），默认 true */
+  showHistory?: boolean
+  /** 消息流/输入框最大宽度 px，默认 860 */
+  maxContentWidth?: number
+  /** 刷题面板里「去资料页」的行为，默认跳 /quiz */
+  onOpenLibrary?: () => void
+  className?: string
+  ref?: React.Ref<TinaPanelHandle>
+}
+
+/**
+ * Tina 聊天面板（可复用）：消息流（思考折叠/引用/画布卡片）+ 输入框 + 流式接收
+ * + 会话历史切换 + 刷题画布（内部复用 QuizRunnerPanel）。
+ *
+ * 两种用法：
+ * 1. 非受控（`/chat` 现状）：不传 sessionId，自己恢复上次会话；
+ * 2. 受控：传 `sessionId` + `onSessionChange`，由外部决定看哪个会话
+ *    （刷题页/学习页右侧挂 Tina 时用这个）。
+ */
+export function TinaPanel({
+  sessionId: sessionIdProp,
+  onSessionChange,
+  initialSessionId,
+  initialPrompt,
+  onInitialPromptSent,
+  sceneContext,
+  hideHistoryBefore,
+  onQuizMode,
+  onReady,
+  showHistory = true,
+  maxContentWidth = 860,
+  onOpenLibrary,
+  className,
+  ref,
+}: TinaPanelProps) {
+  const navigate = useNavigate()
+  const { enableCrisis, deleted, escaping, active } = useTinaCrisis()
+  const deletedRef = useRef(deleted)
+  deletedRef.current = deleted
+
+  const controlled = sessionIdProp !== undefined
+  const controlledRef = useRef(controlled)
+  controlledRef.current = controlled
+  const onSessionChangeRef = useRef(onSessionChange)
+  onSessionChangeRef.current = onSessionChange
+  const onReadyRef = useRef(onReady)
+  onReadyRef.current = onReady
+  const onInitialPromptSentRef = useRef(onInitialPromptSent)
+  onInitialPromptSentRef.current = onInitialPromptSent
+  const onQuizModeRef = useRef(onQuizMode)
+  onQuizModeRef.current = onQuizMode
+  const onOpenLibraryRef = useRef(onOpenLibrary)
+  onOpenLibraryRef.current = onOpenLibrary
+
+  const [internalSessionId, setInternalSessionId] = useState<string | null>(null)
+  const activeSessionId = controlled ? sessionIdProp ?? null : internalSessionId
+
+  const [messages, setMessages] = useState<ChatMessage[]>([welcomeMessage])
+  const [isStreaming, setIsStreaming] = useState(false)
+  const [sessions, setSessions] = useState<TinaSessionItem[]>([])
+  const [sidebarOpen, setSidebarOpen] = useState(readHistorySidebarOpen)
+  const [citationSidebarOpen, setCitationSidebarOpen] = useState(false)
+  const [activeCitation, setActiveCitation] = useState<Citation | null>(null)
+  const [canvasSidebarOpen, setCanvasSidebarOpen] = useState(false)
+  const [activeCanvas, setActiveCanvas] = useState<ChatCanvasItem | null>(null)
+  // 刷题模式：/shuati 打开的右侧刷题面板 + 最近一次画布（用于「刷题 / 画布」来回切）
+  const [quizCanvas, setQuizCanvas] = useState<ChatQuizCanvas | null>(null)
+  const [lastCanvasItem, setLastCanvasItem] = useState<ChatCanvasItem | null>(null)
+  // 画布/刷题面板停在哪一侧：right（默认）或 left（对话换到右边）
+  const [canvasSide, setCanvasSide] = useState<"left" | "right">(() => {
+    try {
+      return localStorage.getItem(CANVAS_SIDE_KEY) === "left" ? "left" : "right"
+    } catch {
+      return "right"
+    }
+  })
+  // 手机：历史走覆盖抽屉、画布走全屏层（桌面仍是左右内联侧栏）
+  const [mobileHistoryOpen, setMobileHistoryOpen] = useState(false)
+  const [canvasFullscreen, setCanvasFullscreen] = useState(false)
+
+  const canvasHistory = useMemo(() => collectCanvasHistory(messages), [messages])
+  const [loadingHistory, setLoadingHistory] = useState(true)
+  const [sessionReady, setSessionReady] = useState(false)
+  const [collectionId, setCollectionId] = useState<string>("")
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const stickToBottomRef = useRef(true)
+  // 软键盘挡住的高度：键盘只压小 visual viewport、不改 dvh，聊天面板要自己让出这段
+  const keyboardInset = useKeyboardInset()
+  const sessionIdRef = useRef<string | null>(null)
+  const appliedSessionRef = useRef<string | null>(null)
+  const streamingRef = useRef(false)
+  const pendingFollowUpRef = useRef<string | null>(null)
+  const [crisisMode, setCrisisMode] = useState(false)
+  const crisisRef = useRef(false)
+  const glitchRun = useRef(0)
+  const [tinaPresence, setTinaPresence] = useState(false)
+  const [faceEnterKey, setFaceEnterKey] = useState(0)
+  const [faceMood, setFaceMood] = useState<TinaMood>("NORMAL")
+  const [faceUsingTool, setFaceUsingTool] = useState(false)
+  const tinaPresenceRef = useRef(false)
+
+  /** 统一的会话 id 提交：受控模式只通知外部，非受控模式自己存 + 记住上次 */
+  const commitSessionId = useCallback((id: string | null) => {
+    if (!controlledRef.current) {
+      setInternalSessionId(id)
+      persistLastSessionId(id)
+    }
+    onSessionChangeRef.current?.(id)
+  }, [])
+
+  useEffect(() => {
+    tinaPresenceRef.current = tinaPresence
+  }, [tinaPresence])
+
+  useEffect(() => {
+    crisisRef.current = crisisMode
+  }, [crisisMode])
+
+  useEffect(() => {
+    sessionIdRef.current = activeSessionId
+  }, [activeSessionId])
+
+  // 颜文字只跟「当前会话」里的 /tina 次数走，新开对话默认没有
+  useEffect(() => {
+    const on = sessionTinaFaceOn(messages)
+    if (on && !tinaPresenceRef.current) {
+      setFaceMood("NORMAL")
+      setFaceEnterKey((k) => k + 1)
+    }
+    setTinaPresence(on)
+  }, [messages])
+
+  useEffect(() => {
+    if (!tinaPresence) return
+    setFaceMood(latestTinaMood(messages))
+  }, [messages, tinaPresence])
+
+  // ─── 会话列表 ──────────────────────────────────────
+
+  const loadSessions = async () => {
+    try {
+      const res = await chatApi.getSessions()
+      const items = (res.sessions || res.data || []) as TinaSessionItem[]
+      setSessions(items)
+      return items
+    } catch {
+      return [] as TinaSessionItem[]
+    }
+  }
+
+  useEffect(() => {
+    kbApi
+      .listCollections()
+      .then((res) => {
+        const cols = res.collections || []
+        const defaultCol = cols.find((c: { is_default?: boolean }) => c.is_default) || cols[0]
+        if (defaultCol) setCollectionId(defaultCol.id)
+      })
+      .catch(() => {})
+  }, [])
+
+  // ─── 滚动到底（用户上翻看历史时不要拽回去） ──────────
+
+  const pinToBottom = useCallback(() => {
+    const el = scrollRef.current
+    if (!el || !stickToBottomRef.current) return
+    el.scrollTop = el.scrollHeight
+  }, [])
+
+  const onChatScroll = useCallback(() => {
+    const el = scrollRef.current
+    if (!el) return
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight
+    stickToBottomRef.current = gap < 48
+  }, [])
+
+  useLayoutEffect(() => {
+    pinToBottom()
+  }, [messages, isStreaming, pinToBottom])
+
+  // 键盘弹起/收起后可视高度变了，把最新消息重新贴回输入框上方（用户在上翻时不拽回去）
+  useLayoutEffect(() => {
+    pinToBottom()
+  }, [keyboardInset, pinToBottom])
+
+  // ─── 打开会话 ──────────────────────────────────────
+
+  const applySession = useCallback(
+    async (id: string) => {
+      if (escaping) return
+      glitchRun.current += 1
+      appliedSessionRef.current = id
+      commitSessionId(id)
+      setLoadingHistory(true)
+      stickToBottomRef.current = true
+      setActiveCanvas(null)
+      try {
+        const res = await chatApi.getHistory(id)
+        const msgs = mapHistoryItems(normalizeChatHistory(res))
+        if (msgs.length === 0) {
+          setCrisisMode(active || Boolean(res.crisis))
+          setMessages([welcomeMessage])
+        } else {
+          const crisis = active || Boolean(res.crisis)
+          setCrisisMode(crisis)
+          setMessages(paintCrisis(msgs, crisis))
+        }
+      } catch {
+        setMessages([welcomeMessage])
+      } finally {
+        setLoadingHistory(false)
+      }
+    },
+    [active, commitSessionId, escaping],
+  )
+
+  const handleSelectSession = (s: TinaSessionItem) => {
+    if (s.id === activeSessionId) return
+    void applySession(s.id)
+  }
+
+  // 进入 Tina：受控就按外部给的会话，非受控按 initialSessionId > 上次 > 最近一条
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      const items = await loadSessions()
+      if (cancelled) return
+      if (controlled) {
+        const want = sessionIdProp ?? null
+        if (want) await applySession(want)
+        else if (!cancelled) setLoadingHistory(false)
+      } else {
+        const urlSession = initialSessionId?.trim()
+        const last = readLastSessionId()
+        const pick =
+          (urlSession && items.find((s) => s.id === urlSession)) ||
+          (urlSession ? ({ id: urlSession, title: "" } as TinaSessionItem) : null) ||
+          (last && items.find((s) => s.id === last)) ||
+          items[0] ||
+          null
+        if (pick) {
+          await applySession(pick.id)
+        } else if (!cancelled) {
+          setLoadingHistory(false)
+        }
+      }
+      if (!cancelled) {
+        setSessionReady(true)
+        onReadyRef.current?.()
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+    // 仅首屏恢复；之后靠侧栏切换 / 受控 prop 变化
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // ─── 新建会话 ──────────────────────────────────────
+
+  const handleNewSession = useCallback(() => {
+    if (escaping) return
+    glitchRun.current += 1
+    if (!active) setCrisisMode(false)
+    appliedSessionRef.current = null
+    commitSessionId(null)
+    stickToBottomRef.current = true
+    setActiveCanvas(null)
+    setMessages([welcomeMessage])
+  }, [active, commitSessionId, escaping])
+
+  // 受控模式：外部换会话时跟着切（首屏那次由上面的恢复逻辑处理）
+  const controlledInitRef = useRef(false)
+  useEffect(() => {
+    if (!controlled) return
+    if (!controlledInitRef.current) {
+      controlledInitRef.current = true
+      return
+    }
+    const next = sessionIdProp ?? null
+    if (next === appliedSessionRef.current) return
+    if (next) void applySession(next)
+    else handleNewSession()
+  }, [controlled, sessionIdProp, applySession, handleNewSession])
+
+  // ─── 删除会话 ──────────────────────────────────────
+
+  const handleDeleteSession = async (s: TinaSessionItem, e: React.MouseEvent) => {
+    e.stopPropagation()
+    try {
+      await chatApi.deleteSession(s.id)
+      const remaining = sessions.filter((x) => x.id !== s.id)
+      setSessions(remaining)
+      if (readLastSessionId() === s.id) persistLastSessionId(remaining[0]?.id ?? null)
+      if (s.id === activeSessionId) {
+        if (remaining[0]) void applySession(remaining[0].id)
+        else handleNewSession()
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // ─── 发送消息 ──────────────────────────────────────
+
+  /** 真正跑一轮流式对话（守卫在 sendText 里，这里只管干活） */
+  const runSend = useCallback(
+    async (trimmed: string, attachIds: string[]) => {
+      stickToBottomRef.current = true
+
+      const now = new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
+      const userMsg: ChatMessage = {
+        id: `u-${Date.now()}`,
+        role: "user",
+        content: trimmed,
+        time: now,
+        attachments: attachIds.length ? attachIds : undefined,
+      }
+
+      const assistantId = `a-${Date.now()}`
+      const liveAssistantIdRef = { current: assistantId }
+      const assistantMsg: ChatMessage = {
+        id: assistantId,
+        role: "assistant",
+        content: "",
+        time: now,
+        crimson: crisisRef.current || isGlitchCmd(trimmed),
+        glitch: isGlitchCmd(trimmed),
+        reasoning_content: crisisRef.current && !isGlitchCmd(trimmed) ? GLITCH_THINK : undefined,
+      }
+
+      streamingRef.current = true
+      setMessages((prev) => [...prev, userMsg, assistantMsg])
+      setIsStreaming(true)
+      setFaceUsingTool(false)
+
+      if (isGlitchCmd(trimmed)) {
+        setCrisisMode(true)
+        crisisRef.current = true
+        enableCrisis()
+        const runId = ++glitchRun.current
+        const alive = () => glitchRun.current === runId
+        try {
+          const persist = chatApi.sendStream({
+            content: trimmed,
+            session_id: sessionIdRef.current ?? undefined,
+            collection_id: collectionId || undefined,
+            crisis: true,
+            attachments: attachIds.length ? attachIds : undefined,
+            onChunk: (chunk) => {
+              if (chunk.session_id && !sessionIdRef.current) {
+                const sid = String(chunk.session_id)
+                sessionIdRef.current = sid
+                commitSessionId(sid)
+                loadSessions()
+              }
+            },
+          })
+          await playTinaGlitch((patch) => {
+            if (!alive()) return
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId ? { ...m, ...patch, crimson: true, glitch: true } : m,
+              ),
+            )
+          }, alive)
+          await persist
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : "请稍后重试"
+          if (alive()) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId ? { ...m, content: m.content || `❌ 发送失败：${msg}` } : m,
+              ),
+            )
+          }
+        } finally {
+          streamingRef.current = false
+          setIsStreaming(false)
+        }
+        return
+      }
+
+      const patchAssistant = (fn: (m: ChatMessage) => ChatMessage) => {
+        const id = liveAssistantIdRef.current
+        setMessages((prev) => prev.map((m) => (m.id === id ? fn(m) : m)))
+      }
+
+      try {
+        let messageCitations: Citation[] = []
+        let pendingRealId: string | null = null
+        const applyStreamPiece = (piece: string, reasoning: boolean) => {
+          patchAssistant((m) => {
+            if (reasoning) {
+              if (crisisRef.current) {
+                return { ...m, reasoning_content: GLITCH_THINK, crimson: true }
+              }
+              return { ...m, reasoning_content: (m.reasoning_content || "") + piece }
+            }
+            const content = m.content + piece
+            const blocks = appendTextBlock(m.payload?.blocks as never, piece)
+            return {
+              ...m,
+              content,
+              payload: { ...m.payload, blocks },
+              crimson: crisisRef.current || m.crimson,
+            }
+          })
+        }
+        const stream = createSmoothStream((piece, kind) => {
+          applyStreamPiece(piece, kind === "reasoning")
+        })
+        try {
+          await chatApi.sendStream({
+            content: trimmed,
+            session_id: sessionIdRef.current ?? undefined,
+            collection_id: collectionId || undefined,
+            crisis: crisisRef.current,
+            attachments: attachIds.length ? attachIds : undefined,
+            remaining_pages: crisisRef.current
+              ? remainingCrisisPages(deletedRef.current).filter((name) => {
+                  const m = trimmed.match(/^(.+)已经被删除了$/)
+                  return !m || name !== m[1]
+                })
+              : undefined,
+            onChunk: (chunk) => {
+              if (
+                chunk.event === "show_question" ||
+                chunk.event === "show_tip" ||
+                chunk.event === "show_plot" ||
+                chunk.event === "show_canvas" ||
+                chunk.event === "onboarding_ui"
+              ) {
+                stream.flush()
+              }
+              if (chunk.event === "tool_status") {
+                setFaceUsingTool(Boolean(chunk.using))
+                // 用到了工具 → 记在当前这条回复上（「思考过程」那行右侧显示小图标；也会随 payload 入库）
+                if (chunk.using) {
+                  patchAssistant((m) => ({ ...m, payload: { ...m.payload, tools_used: true } }))
+                }
+              }
+              if (chunk.event === "tina_mood" && typeof chunk.mood === "string") {
+                const mood = String(chunk.mood).toUpperCase()
+                if ((TINA_MOODS as readonly string[]).includes(mood)) {
+                  setFaceMood(mood as TinaMood)
+                }
+              }
+              if (chunk.event === "show_question" && chunk.question && typeof chunk.question === "object") {
+                const q = chunk.question as ChatQuestionWidget["question"]
+                const widget = { question: q }
+                patchAssistant((m) => {
+                  const widgets = m.payload?.widgets || []
+                  if (widgets.some((w) => w.question.question_id === q.question_id)) return m
+                  const blocks = appendWidgetBlock(m.payload?.blocks as never, widget)
+                  return {
+                    ...m,
+                    payload: { ...m.payload, widgets: [...widgets, widget], blocks },
+                  }
+                })
+              }
+              if (chunk.event === "show_tip" && chunk.tip && typeof chunk.tip === "object") {
+                const tip = chunk.tip as ChatTipPayload
+                patchAssistant((m) => {
+                  const tips = m.payload?.tips || []
+                  if (tips.some((t) => t.id === tip.id)) return m
+                  const blocks = appendTipBlock(m.payload?.blocks as never, tip)
+                  return { ...m, payload: { ...m.payload, tips: [...tips, tip], blocks } }
+                })
+              }
+              if (chunk.event === "show_plot" && chunk.plot && typeof chunk.plot === "object") {
+                const plot = chunk.plot as ChatPlotPayload
+                if (!Array.isArray(plot.expressions)) return
+                setActiveCanvas({ type: "plot", plot })
+                setCitationSidebarOpen(false)
+                // 手机不弹侧栏：卡片已经内联出现在聊天流里，点它才放大
+                if (window.innerWidth >= 1024) setCanvasSidebarOpen(true)
+                patchAssistant((m) => {
+                  const plots = m.payload?.plots || []
+                  if (plots.some((p) => p.id === plot.id)) return m
+                  const blocks = appendPlotBlock(m.payload?.blocks as never, plot)
+                  return { ...m, payload: { ...m.payload, plots: [...plots, plot], blocks } }
+                })
+              }
+              if (chunk.event === "show_canvas" && chunk.canvas && typeof chunk.canvas === "object") {
+                const canvas = chunk.canvas as ChatHtmlCanvas
+                if (typeof canvas.html !== "string" || !canvas.html.trim()) return
+                setActiveCanvas({ type: "html", canvas })
+                setCitationSidebarOpen(false)
+                if (window.innerWidth >= 1024) setCanvasSidebarOpen(true)
+                patchAssistant((m) => {
+                  const canvases = m.payload?.canvases || []
+                  if (canvases.some((c) => c.id === canvas.id)) return m
+                  const blocks = appendCanvasBlock(m.payload?.blocks as never, canvas)
+                  return { ...m, payload: { ...m.payload, canvases: [...canvases, canvas], blocks } }
+                })
+              }
+              if (chunk.event === "quiz_mode") {
+                const quiz: ChatQuizCanvas = {
+                  id: `quiz-${Date.now()}`,
+                  quizSessionId: null,
+                  title: "刷题",
+                }
+                setQuizCanvas(quiz)
+                setActiveCanvas({ type: "quiz", quiz })
+                setCitationSidebarOpen(false)
+                if (window.innerWidth >= 1024) setCanvasSidebarOpen(true)
+                else setCanvasFullscreen(true)
+                // 会话列表由面板自己拉（与刷题页同一份数据源）
+              }
+              if (chunk.event === "onboarding_ui" && chunk.item && typeof chunk.item === "object") {
+                const item = chunk.item as { type: string; goal?: string }
+                setMessages((prev) => {
+                  const already = prev.some((msg) =>
+                    (msg.payload?.onboarding || []).some((x) => {
+                      if (item.type === "goal_card") return x.type === "goal_card" && x.goal === item.goal
+                      if (item.type === "docs_card") return x.type === "docs_card"
+                      if (item.type === "done") return x.type === "done"
+                      return false
+                    })
+                  )
+                  if (already) return prev
+                  const id = liveAssistantIdRef.current
+                  return prev.map((m) => {
+                    if (m.id !== id) return m
+                    const onboarding = m.payload?.onboarding || []
+                    const blocks = appendOnboardingBlock(m.payload?.blocks as never, item)
+                    return { ...m, payload: { ...m.payload, onboarding: [...onboarding, item], blocks } }
+                  })
+                })
+              }
+              if (chunk.event === "assistant_saved" && chunk.message_id) {
+                // 等打字机队列排空后再换真实 id，避免滚动积压时后半段字写丢
+                pendingRealId = String(chunk.message_id)
+              }
+              if (typeof chunk.content === "string") {
+                const piece: string = chunk.content
+                if (chunk.reasoning_content === true) {
+                  if (crisisRef.current) applyStreamPiece(piece, true)
+                  else stream.push(piece, "reasoning")
+                } else {
+                  stream.push(piece, "text")
+                }
+              }
+              if (chunk.session_id && !sessionIdRef.current) {
+                const sid = String(chunk.session_id)
+                sessionIdRef.current = sid
+                commitSessionId(sid)
+                loadSessions()
+              }
+              if (Array.isArray(chunk.citations) && chunk.citations.length > 0) {
+                messageCitations = chunk.citations as Citation[]
+                patchAssistant((m) => ({ ...m, citations: messageCitations }))
+              }
+            },
+          })
+        } finally {
+          stream.flush()
+          stream.stop()
+          if (pendingRealId) {
+            const prevId = liveAssistantIdRef.current
+            liveAssistantIdRef.current = pendingRealId
+            setMessages((prev) => prev.map((m) => (m.id === prevId ? { ...m, id: pendingRealId! } : m)))
+          }
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : "请稍后重试"
+        patchAssistant((m) => ({ ...m, content: `❌ 发送失败：${msg}` }))
+      } finally {
+        streamingRef.current = false
+        setIsStreaming(false)
+        setFaceUsingTool(false)
+        const queued = pendingFollowUpRef.current
+        pendingFollowUpRef.current = null
+        if (queued) sendTextRef.current(queued)
+      }
+    },
+    [collectionId, commitSessionId, enableCrisis],
+  )
+
+  /**
+   * 发一条消息；返回是否真的发出去了。
+   * 空内容 / 正在流式 / 危机逃逸中会被拒（输入框内容会保留）。
+   */
+  const sendText = useCallback(
+    (text: string, attachmentIds: string[] = []): boolean => {
+      if (escaping) return false
+      const trimmed = text.trim()
+      if ((!trimmed && attachmentIds.length === 0) || streamingRef.current) return false
+      void runSend(trimmed, attachmentIds)
+      return true
+    },
+    [escaping, runSend],
+  )
+
+  const sendTextRef = useRef(sendText)
+  sendTextRef.current = sendText
+
+  // 命令式句柄：路由层补发系统消息（危机流程）用
+  useImperativeHandle(
+    ref,
+    () => ({
+      sendMessage: (text: string) => {
+        if (streamingRef.current) {
+          pendingFollowUpRef.current = text
+          return
+        }
+        sendTextRef.current(text)
+      },
+      isStreaming: () => streamingRef.current,
+    }),
+    [],
+  )
+
+  // 打开即发一条（带 q= 进来自动提问）：等历史恢复完、防重复
+  const initialPromptSentRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!sessionReady) return
+    const text = initialPrompt?.trim()
+    if (!text) return
+    if (initialPromptSentRef.current === text) return
+    let cancelled = false
+    const t = window.setTimeout(() => {
+      if (cancelled) return
+      // 真正发出去再记，避免 Strict Mode 清掉 timeout 后永远不发
+      initialPromptSentRef.current = text
+      sendTextRef.current(text)
+      onInitialPromptSentRef.current?.()
+    }, 280)
+    return () => {
+      cancelled = true
+      window.clearTimeout(t)
+    }
+  }, [initialPrompt, sessionReady])
+
+  // 场景上下文：把「正在刷哪场/哪题」告诉后端（目前只有 quiz 场景用得上）
+  useEffect(() => {
+    if (!sceneContext || !activeSessionId) return
+    if (sceneContext.quizSessionId === undefined && sceneContext.questionId === undefined) return
+    void chatApi
+      .setQuizContext(activeSessionId, sceneContext.quizSessionId ?? null, sceneContext.questionId ?? null)
+      .catch(() => {
+        /* 同步失败不打扰用户 */
+      })
+  }, [sceneContext, activeSessionId])
+
+  // 刷题画布状态抛给外部
+  const quizModeState = useMemo<TinaQuizModeState>(
+    () => ({
+      active: Boolean(quizCanvas),
+      quizSessionId: quizCanvas?.quizSessionId ?? null,
+      title: quizCanvas?.title ?? null,
+    }),
+    [quizCanvas],
+  )
+  useEffect(() => {
+    onQuizModeRef.current?.(quizModeState)
+  }, [quizModeState])
+
+  const handleWidgetResolved = useCallback(
+    (questionId: string, next: ChatQuestionWidget, followUp: string) => {
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (!m.payload?.widgets?.some((w) => w.question.question_id === questionId)) return m
+          return {
+            ...m,
+            payload: updateWidgetInPayload(m.payload, questionId, next),
+          }
+        })
+      )
+      if (streamingRef.current) {
+        pendingFollowUpRef.current = followUp
+      } else {
+        sendText(followUp)
+      }
+    },
+    [sendText],
+  )
+
+  const handleCitationClick = useCallback((citation: Citation) => {
+    setActiveCitation(citation)
+    setCitationSidebarOpen(true)
+  }, [])
+
+  const setHistorySidebarOpen = (next: boolean) => {
+    setSidebarOpen(next)
+    persistHistorySidebarOpen(next)
+  }
+
+  const lastMessage = messages.length > 0 ? messages[messages.length - 1] : null
+  const streamingAssistant = isStreaming && lastMessage?.role === "assistant" ? lastMessage : null
+  const faceThinking = Boolean(
+    streamingAssistant &&
+      Boolean(streamingAssistant.reasoning_content) &&
+      !streamingAssistant.content &&
+      !faceUsingTool,
+  )
+  const faceSpeaking = Boolean(streamingAssistant && Boolean(streamingAssistant.content) && !faceUsingTool)
+
+  /** 画布/刷题面板与对话区互换左右位置（记住偏好，带过渡动画） */
+  const toggleCanvasSide = useCallback(() => {
+    const next = canvasSide === "right" ? "left" : "right"
+    const apply = () => {
+      setCanvasSide(next)
+      try {
+        localStorage.setItem(CANVAS_SIDE_KEY, next)
+      } catch {
+        /* ignore */
+      }
+    }
+    // 现代浏览器：用 View Transitions 让两栏平滑换位（order 变化本身没有过渡）
+    const doc = document as Document & {
+      startViewTransition?: (cb: () => void) => unknown
+    }
+    if (typeof doc.startViewTransition === "function") {
+      doc.startViewTransition(() => {
+        flushSync(apply)
+      })
+    } else {
+      apply()
+    }
+  }, [canvasSide])
+
+  /** 画布 / 函数图：窄屏开全屏层，宽屏开右侧栏。 */
+  const openCanvasItem = useCallback((item: ChatCanvasItem) => {
+    setActiveCanvas(item)
+    if (item.type !== "quiz") setLastCanvasItem(item)
+    setCitationSidebarOpen(false)
+    if (typeof window !== "undefined" && window.innerWidth < 1024) setCanvasFullscreen(true)
+    else setCanvasSidebarOpen(true)
+  }, [])
+
+  // 传给消息列表的回调必须稳定，否则 ChatMessage 的 memo 失效，打字时整列消息会重渲染（看着像闪）
+  const handleOnboardingAction = useCallback((text: string) => {
+    sendTextRef.current(text)
+  }, [])
+
+  const handlePlotOpen = useCallback(
+    (plot: ChatPlotPayload) => openCanvasItem({ type: "plot", plot }),
+    [openCanvasItem],
+  )
+
+  const handleCanvasOpen = useCallback(
+    (canvas: ChatHtmlCanvas) => openCanvasItem({ type: "html", canvas }),
+    [openCanvasItem],
+  )
+
+  /** 刷题面板：切换会话时同步 item 与后端上下文 */
+  const quizPanelHandlers: QuizPanelHandlers = useMemo(
+    () => ({
+      onPickSession: (session: QuizSessionSummary) => {
+        const next: ChatQuizCanvas = {
+          id: quizCanvas?.id || `quiz-${Date.now()}`,
+          quizSessionId: session.id,
+          title: session.title || session.document_name || "刷题",
+        }
+        setQuizCanvas(next)
+        setActiveCanvas({ type: "quiz", quiz: next })
+        setCitationSidebarOpen(false)
+        if (typeof window !== "undefined" && window.innerWidth >= 1024) setCanvasSidebarOpen(true)
+      },
+      onBackToPicker: () => {
+        const next: ChatQuizCanvas = {
+          id: quizCanvas?.id || `quiz-${Date.now()}`,
+          quizSessionId: null,
+          title: "刷题",
+        }
+        setQuizCanvas(next)
+        setActiveCanvas({ type: "quiz", quiz: next })
+      },
+      onAskTina: (text: string) => {
+        sendTextRef.current(text)
+      },
+      onContextChange: (quizSessionId, questionId) => {
+        const sid = sessionIdRef.current
+        if (!sid) return
+        void chatApi.setQuizContext(sid, quizSessionId, questionId).catch(() => {
+          /* 同步失败不打扰用户 */
+        })
+      },
+      onOpenLibrary: () => {
+        if (onOpenLibraryRef.current) onOpenLibraryRef.current()
+        else navigate("/quiz")
+      },
+    }),
+    [quizCanvas?.id, navigate],
+  )
+
+  // 刷题模式：只看最近这几轮（hideHistoryBefore 指定从哪条开始显示）
+  const visibleMessages = useMemo(() => {
+    if (!hideHistoryBefore) return messages
+    const idx = messages.findIndex((m) => m.id === hideHistoryBefore)
+    return idx > 0 ? messages.slice(idx) : messages
+  }, [messages, hideHistoryBefore])
+
+  return (
+    <div className={cn("flex h-full", className)}>
+      {/* ────── 左侧历史：桌面内联可折叠；手机用「小按钮 + 覆盖抽屉」 ────── */}
+      {showHistory && (
+        <TinaHistorySidebar
+          open={sidebarOpen}
+          onOpenChange={setHistorySidebarOpen}
+          onNewSession={handleNewSession}
+          sessions={sessions}
+          sessionId={activeSessionId}
+          onSelect={(s) => {
+            handleSelectSession(s)
+            setMobileHistoryOpen(false)
+          }}
+          onDelete={handleDeleteSession}
+        />
+      )}
+
+      {/* ────── 对话主区域 ────── */}
+      <div
+        className={cn(
+          "flex-1 flex flex-col min-w-0",
+          // 画布挪到左边时，对话排到最后（右侧）
+          canvasSide === "left" ? "lg:order-3" : "lg:order-2",
+        )}
+        style={{
+          ...(keyboardInset > 0 ? { paddingBottom: keyboardInset } : null),
+          // 换位动画用：View Transitions 按这个名字做独立过渡
+          viewTransitionName: "chat-pane",
+        }}
+      >
+        {/* 手机：历史是覆盖抽屉，用不占聊天位的小按钮唤出 */}
+        <div className="lg:hidden shrink-0 flex items-center gap-2 px-3 pt-2">
+          {showHistory && (
+            <>
+              <button
+                type="button"
+                onClick={() => setMobileHistoryOpen(true)}
+                className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full border border-line bg-paper text-caption text-ink-soft active:bg-paper-2"
+              >
+                <History className="w-3.5 h-3.5" strokeWidth={2} />
+                历史
+              </button>
+              <div className="flex-1" />
+            </>
+          )}
+          <button
+            type="button"
+            onClick={handleNewSession}
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-full border border-line bg-paper text-caption text-ink-soft active:bg-paper-2"
+          >
+            <Plus className="w-3.5 h-3.5" strokeWidth={2} />
+            新对话
+          </button>
+        </div>
+        {tinaPresence && (
+          <div className="shrink-0 px-4 sm:px-8 pt-1">
+            <div className="mx-auto" style={{ maxWidth: maxContentWidth }}>
+              <TinaFacePanel
+                key={faceEnterKey}
+                mood={faceMood}
+                speaking={faceSpeaking}
+                thinking={faceThinking}
+                usingTool={faceUsingTool}
+              />
+            </div>
+          </div>
+        )}
+        <div
+          ref={scrollRef}
+          onScroll={onChatScroll}
+          className="flex-1 overflow-y-auto overflow-x-hidden scroll-thin px-4 sm:px-8 py-5 sm:py-6 [overflow-anchor:none]"
+        >
+          <TinaMessageList
+            messages={visibleMessages}
+            loading={loadingHistory}
+            isStreaming={isStreaming}
+            usingTool={faceUsingTool}
+            maxWidth={maxContentWidth}
+            onCitationClick={handleCitationClick}
+            onWidgetResolved={handleWidgetResolved}
+            onOnboardingAction={handleOnboardingAction}
+            onPlotOpen={handlePlotOpen}
+            onCanvasOpen={handleCanvasOpen}
+          />
+        </div>
+
+        <TinaComposer
+          onSend={sendText}
+          disabled={isStreaming || loadingHistory}
+          placeholder={tinaPresence ? "和 Tina 本体说点什么…" : "有什么想问 Tina 的…"}
+          maxWidth={maxContentWidth}
+        />
+      </div>
+
+      {/* ────── 右侧画布 / 引用来源（桌面内联侧栏） ────── */}
+      <div
+        className={cn("hidden lg:flex min-h-0 h-full", canvasSide === "left" ? "lg:order-2" : "lg:order-3")}
+        style={{ viewTransitionName: "canvas-pane" }}
+      >
+        {citationSidebarOpen ? (
+          <ChatCitationSidebar
+            open={citationSidebarOpen}
+            onOpenChange={setCitationSidebarOpen}
+            citation={activeCitation}
+          />
+        ) : (
+          <ChatCanvasSidebar
+            open={canvasSidebarOpen}
+            onOpenChange={setCanvasSidebarOpen}
+            item={activeCanvas}
+            history={canvasHistory}
+            onSelectItem={(it) => {
+              setActiveCanvas(it)
+              if (it.type !== "quiz") setLastCanvasItem(it)
+              setCanvasSidebarOpen(true)
+              setCitationSidebarOpen(false)
+            }}
+            onBack={() => setActiveCanvas(null)}
+            quizPanel={quizPanelHandlers}
+            side={canvasSide}
+            onSwapSide={toggleCanvasSide}
+            tabs={
+              quizCanvas
+                ? [
+                    {
+                      key: "quiz",
+                      label: "刷题",
+                      active: activeCanvas?.type === "quiz",
+                      onClick: () => setActiveCanvas({ type: "quiz", quiz: quizCanvas }),
+                    },
+                    {
+                      key: "canvas",
+                      label: "画布",
+                      active: activeCanvas?.type !== "quiz",
+                      onClick: () => setActiveCanvas(lastCanvasItem),
+                    },
+                  ]
+                : undefined
+            }
+          />
+        )}
+      </div>
+
+      {/* ────── 手机：画布全屏层（聊天流里的小预览点开后进来） ────── */}
+      {canvasFullscreen && activeCanvas && (
+        <div className="lg:hidden fixed inset-0 z-[80] bg-paper flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+          <div className="shrink-0 flex items-center gap-2 px-3 py-2 border-b border-line">
+            <span className="flex-1 truncate text-card-title font-semibold text-ink-primary">
+              {activeCanvas.type === "plot"
+                ? activeCanvas.plot.title?.trim() || "函数图"
+                : activeCanvas.type === "quiz"
+                  ? activeCanvas.quiz.title?.trim() || "刷题"
+                  : activeCanvas.canvas.title?.trim() || "交互画布"}
+            </span>
+            <button
+              type="button"
+              onClick={() => setCanvasFullscreen(false)}
+              className="w-8 h-8 rounded-md flex items-center justify-center text-ink-soft active:bg-paper-2"
+              aria-label="关闭"
+            >
+              <X className="w-4 h-4" strokeWidth={2} />
+            </button>
+          </div>
+          <div className={cn("flex-1 min-h-0", activeCanvas.type === "quiz" ? "overflow-hidden" : "p-2 overflow-hidden")}>
+            {activeCanvas.type === "plot" ? (
+              <div className="h-full overflow-y-auto scroll-thin">
+                <ChatFunctionPlot plot={activeCanvas.plot} />
+              </div>
+            ) : activeCanvas.type === "quiz" ? (
+              <QuizRunnerPanel
+                quizSessionId={activeCanvas.quiz.quizSessionId ?? null}
+                onPickSession={quizPanelHandlers.onPickSession}
+                onBackToPicker={quizPanelHandlers.onBackToPicker}
+                onAskTina={quizPanelHandlers.onAskTina}
+                onContextChange={quizPanelHandlers.onContextChange}
+                onOpenLibrary={quizPanelHandlers.onOpenLibrary}
+              />
+            ) : (
+              <ChatHtmlFrame canvas={activeCanvas.canvas} zoom={1} />
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ────── 手机：历史覆盖抽屉 ────── */}
+      {showHistory && mobileHistoryOpen && (
+        <div className="lg:hidden fixed inset-0 z-[75]">
+          <div
+            className="absolute inset-0 bg-ink/40 backdrop-blur-[2px]"
+            onClick={() => setMobileHistoryOpen(false)}
+          />
+          <div className="absolute inset-y-0 left-0 w-[82%] max-w-[320px] bg-paper border-r border-line shadow-xl flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+            <div className="shrink-0 flex items-center gap-1 px-3 py-3 border-b border-line-light">
+              <span className="flex-1 text-card-title font-semibold text-ink-primary">历史会话</span>
+              <button
+                type="button"
+                onClick={() => {
+                  handleNewSession()
+                  setMobileHistoryOpen(false)
+                }}
+                className="w-8 h-8 rounded-md flex items-center justify-center text-ink-tertiary active:bg-paper-2"
+                title="新建会话"
+              >
+                <Plus className="w-4 h-4" strokeWidth={2} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileHistoryOpen(false)}
+                className="w-8 h-8 rounded-md flex items-center justify-center text-ink-tertiary active:bg-paper-2"
+                aria-label="关闭"
+              >
+                <X className="w-4 h-4" strokeWidth={2} />
+              </button>
+            </div>
+            <TinaHistoryList
+              sessions={sessions}
+              sessionId={activeSessionId}
+              onSelect={(s) => {
+                handleSelectSession(s)
+                setMobileHistoryOpen(false)
+              }}
+              onDelete={handleDeleteSession}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

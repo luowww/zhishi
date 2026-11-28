@@ -21,3 +21,17 @@ class StudyPlanAnswerSubmit(BaseModel):
     status: Optional[str] = None
     time_spent_seconds: Optional[int] = None
     attachments: list[str] = []
+
+
+class StudyPlanAskDoubt(BaseModel):
+    """「我有疑惑」：点某个疑惑插入点，或自由提问。
+
+    - 只传 doubt_id：按该概念的默认问法问；
+    - 只传 question：自由提问（记在 "free" 下）；
+    - 都传：带着这个概念问这句；
+    - level_index 不传就用当前关卡。
+    """
+
+    doubt_id: Optional[str] = None
+    question: Optional[str] = None
+    level_index: Optional[int] = None

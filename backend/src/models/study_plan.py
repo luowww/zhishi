@@ -62,6 +62,9 @@ class ChapterStudyPlanProgress(Base):
     queue_json: Mapped[str | None] = mapped_column(Text)
     cleared_json: Mapped[str | None] = mapped_column(Text)
     attempts_json: Mapped[str | None] = mapped_column(Text)
+    # 答疑记录：{关卡下标: {疑惑点 id（或 "free"）: [{question, answer, at}]}}
+    # 挂在这张表而不是计划上——计划不可变，答疑是用户产生的进度
+    doubts_json: Mapped[str | None] = mapped_column(Text)
     # active / completed
     status: Mapped[str] = mapped_column(String(20), default="active")
     session_id: Mapped[str | None] = mapped_column(String(36))

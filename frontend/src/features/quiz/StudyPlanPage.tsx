@@ -40,6 +40,8 @@ export function StudyPlanPage() {
   const [submitting, setSubmitting] = useState(false)
   const [remembering, setRemembering] = useState(false)
   const [resetting, setResetting] = useState(false)
+  /** 正在问的疑惑点（疑惑点 id 或 "free"），null 表示没在问 */
+  const [asking, setAsking] = useState<string | null>(null)
   const questionStartRef = useRef<number>(Date.now())
 
   const resetInputs = useCallback(() => {
@@ -140,6 +142,26 @@ export function StudyPlanPage() {
     resetInputs()
     // 本关通过时后端不再给下一题 → question 为 null，回到「知识点展示」
     setQuestion(plan?.next_question ?? null)
+  }
+
+  /** 「我有疑惑」：点概念或自由提问，回答由后端落进进度，回来还能看到 */
+  const handleAsk = async (payload: { doubtId?: string; question?: string }) => {
+    if (!plan || asking) return
+    const key = payload.doubtId ?? "free"
+    setAsking(key)
+    setError(null)
+    try {
+      const res = await studyPlanApi.ask(plan.id, {
+        doubt_id: payload.doubtId,
+        question: payload.question,
+        level_index: plan.progress?.current_level,
+      })
+      setPlan(res)
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "提问失败，稍后再试")
+    } finally {
+      setAsking(null)
+    }
   }
 
   const handleReset = async () => {
@@ -268,7 +290,12 @@ export function StudyPlanPage() {
               levelTotal={levels.length}
               justCleared={levelCleared}
               remembering={remembering}
+              doubtAnswers={
+                progress?.doubts?.[String(progress?.current_level ?? 0)] ?? {}
+              }
+              asking={asking}
               onRemembered={() => void handleRemembered()}
+              onAsk={(payload) => void handleAsk(payload)}
             />
           ) : question ? (
             <Card className="p-5 sm:p-6">

@@ -65,3 +65,22 @@ async def answer(
 def reset_level(plan_id: str, db: Session = Depends(get_db)):
     """重来本关：队列恢复成关卡原始顺序。"""
     return study_plan_service.reset_level(db, plan_id)
+
+
+@router.post("/{plan_id}/ask")
+async def ask_doubt(
+    plan_id: str,
+    body: sp_schemas.StudyPlanAskDoubt,
+    db: Session = Depends(get_db),
+):
+    """「我有疑惑」：点某个疑惑插入点（或自由提问），回答挂在该知识点下面。
+
+    返回整份计划 + 这一次的 `doubt`，前端一次 `setPlan` 就能把答疑渲染出来。
+    """
+    return await study_plan_service.ask_doubt(
+        db,
+        plan_id,
+        level_index=body.level_index,
+        doubt_id=body.doubt_id,
+        question=body.question,
+    )

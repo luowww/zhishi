@@ -971,10 +971,27 @@ export interface PageLayout {
 // ─── 关卡式学习刷题（/quiz/study-plan/:planId）─────────────
 
 /** 一关的知识点：title 是知识点名，points 是「你需要知道的关键点」 */
+export interface StudyPlanDoubt {
+  /** 疑惑插入点 id（d1/d2…，计划内稳定） */
+  id: string
+  /** 概念名（点它就提问） */
+  label: string
+  /** 学生一般卡在哪（Agent 写的一句提示） */
+  why?: string | null
+}
+
+export interface StudyPlanDoubtEntry {
+  question: string
+  answer: string
+  at?: string
+}
+
 export interface StudyPlanKnowledgePoint {
   title: string
   points: string[]
   tip?: string | null
+  /** Agent 生成的疑惑插入点：关卡页渲染成可点概念，点了就问 */
+  doubts?: StudyPlanDoubt[]
 }
 
 /** 一关 = 一个知识点 + 这一关要做的题（知识点 → 题目 交错编排） */
@@ -999,6 +1016,8 @@ export interface StudyPlanProgress {
   cleared: string[]
   /** {题目 id: 本关答错次数} */
   attempts: Record<string, number>
+  /** 答疑记录：{关卡下标: {疑惑点 id / "free": [{question, answer, at}]}} */
+  doubts?: Record<string, Record<string, StudyPlanDoubtEntry[]>>
   remaining: number
   /** true = 本关还没点「我记住了」，前端展示知识点卡片 */
   awaiting_knowledge: boolean

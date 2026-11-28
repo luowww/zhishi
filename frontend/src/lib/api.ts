@@ -1601,4 +1601,16 @@ export const studyPlanApi = {
       `/api/v1/study-plans/${encodeURIComponent(planId)}/reset`,
     )
   },
+
+  /** 「我有疑惑」：点疑惑插入点（或自由提问），回答挂在该知识点下面 */
+  ask(
+    planId: string,
+    data: { doubt_id?: string; question?: string; level_index?: number },
+  ) {
+    return request<
+      import("@/types").ChapterStudyPlan & {
+        doubt: { level_index: number; doubt_id: string } & import("@/types").StudyPlanDoubtEntry
+      }
+    >("POST", `/api/v1/study-plans/${encodeURIComponent(planId)}/ask`, data)
+  },
 }

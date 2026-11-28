@@ -1,9 +1,18 @@
 """关卡式学习刷题：把一章的知识点与题目编排成「知识点 → 题目」的关卡。
 
-编排规则（见 build_levels）：
-- 一个知识点一关，关卡里挂该知识点命中的题目；
-- 知识点来自 learning_path Agent 已经提取的章节 key_points（拿不到就退化成题目标签）；
-- 题目来自题库（QuestionProvenance.chapter_id），不够时复用出题 Agent 补几道。
+编排走两条路，**优先让 Agent 选题**：
+
+1. **Agent 编排**（``_agent_levels``，主路径）：给模型一组检索工具
+   （``tools/study_plan_tools.py``：翻页看候选题、按知识点搜题、按 id 看详情、
+   检索本章原文、结构化提交），由它决定「哪个知识点配哪几道题、每关几道」。
+   知识点标签来自 learning_path Agent 提取的章节 key_points。
+2. **规则版兜底**（``build_levels``）：Agent 不可用/超时/提交不合法时，
+   按 tag 把题目分桶到知识点下——注意这条路的题量完全不受控（一个知识点可能
+   吞掉上百题），只用来保证「有东西可做」，不是正常路径。
+
+不管走哪条路，``normalize_agent_levels`` / ``build_levels`` 之后都要过一遍
+「题目 id 必须真实存在、跨关不重复、每关有上限」（``MAX_QUESTIONS_PER_LEVEL``）。
+题目不够时复用出题 Agent 补几道（``_try_generate_questions``）。
 
 判题/重排规则（见 reschedule_after_wrong + StudyPlanService.answer）：
 - 答对：出队、记进 cleared；
@@ -21,7 +30,7 @@ import json
 import logging
 import random
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy.orm import Session
@@ -47,6 +56,8 @@ logger = logging.getLogger(__name__)
 
 # 一章最多切几关（关卡太多用户做不完，也没必要）
 MAX_LEVELS = 6
+# 一关最多几道题：**只做兜底校验**，正常由 Agent 自己按知识点挑 3~6 道
+MAX_QUESTIONS_PER_LEVEL = 6
 # 该章题目少于这个数时，试着让出题 Agent 补几道
 MIN_CHAPTER_QUESTIONS = 3
 # 补题时最多看几页，避免一次把整本书重新出题
@@ -151,6 +162,8 @@ def build_levels(
                 "title": point,
                 "points": [point] + related[:5],
                 "tip": f"看完要点点「我记住了」，开始第 {len(levels) + 1} 关的 {len(level_qids)} 道题。",
+                # 规则版不生成疑惑插入点（前端仍可自由提问）
+                "doubts": [],
             },
             "question_ids": level_qids,
         })
@@ -201,6 +214,115 @@ def parse_level_points(text: str) -> list[dict]:
     return out
 
 
+def normalize_doubts(raw_doubts, *, limit: int = 4) -> list[dict]:
+    """把 Agent 给的疑惑插入点整理成 ``[{id, label, why}]``。
+
+    id 由位置生成（``d1``/``d2``…）：计划不可变，答疑记录按这个 id 落库，
+    所以同一份计划里必须稳定。
+
+    字段名要宽容：``submit_study_plan`` 的 ``levels`` 在工具 schema 里只是
+    ``array``（没有 item 结构），模型会自己起名——实测出现过 ``concept`` /
+    ``point`` / 直接给字符串三种写法。
+    """
+    items = raw_doubts
+    if isinstance(items, str):
+        items = [items]
+    if not isinstance(items, list):
+        return []
+
+    label_keys = ("label", "concept", "title", "name", "point", "text", "doubt", "keyword")
+    why_keys = ("why", "hint", "detail", "reason", "note", "desc", "description")
+
+    out: list[dict] = []
+    for item in items:
+        if isinstance(item, str):
+            label, why = item, ""
+        elif isinstance(item, dict):
+            label = ""
+            for key in label_keys:
+                value = item.get(key)
+                if isinstance(value, str) and value.strip():
+                    label = value.strip()
+                    break
+            if not label:  # 兜底：取第一个非空字符串值
+                for value in item.values():
+                    if isinstance(value, str) and value.strip():
+                        label = value.strip()
+                        break
+            why = ""
+            for key in why_keys:
+                value = item.get(key)
+                if isinstance(value, str) and value.strip():
+                    why = value.strip()
+                    break
+        else:
+            continue
+        label = label.strip(" 　·:：.。、,，;；-—_")
+        if not label or len(label) > 30:
+            continue
+        if any(d["label"] == label for d in out):
+            continue
+        out.append({"id": f"d{len(out) + 1}", "label": label[:20], "why": why[:40]})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def normalize_agent_levels(
+    raw_levels: list[dict],
+    candidate_ids: set[str],
+    *,
+    max_levels: int = MAX_LEVELS,
+    per_level_cap: int = MAX_QUESTIONS_PER_LEVEL,
+) -> list[dict]:
+    """把 Agent 提交的关卡整理成 plan_json 结构（模型输出不可信，必须校验）。
+
+    - 只留候选池里**真实存在**的题目 id（模型偶尔编 id）；
+    - 同一道题只留在第一次出现的那一关；
+    - 每关题数上限 ``per_level_cap``：选题是 Agent 的事，这里只防「一关挂 30 题」跑飞；
+    - 没有题目的关卡丢掉，关卡数上限 ``max_levels``。
+    """
+    out: list[dict] = []
+    seen: set[str] = set()
+    for raw in raw_levels or []:
+        if not isinstance(raw, dict):
+            continue
+        title = str(raw.get("title") or "").strip()
+        if not title:
+            continue
+        ids: list[str] = []
+        for item in raw.get("question_ids") or []:
+            qid = str(item or "").strip()
+            if not qid or qid in seen or qid not in candidate_ids:
+                continue
+            seen.add(qid)
+            ids.append(qid)
+            if len(ids) >= per_level_cap:
+                break
+        if not ids:
+            continue
+        points = [
+            str(p).strip() for p in (raw.get("points") or []) if str(p or "").strip()
+        ]
+        tip = str(raw.get("tip") or "").strip() or (
+            f"看完要点点「我记住了」，开始第 {len(out) + 1} 关的 {len(ids)} 道题。"
+        )
+        out.append({
+            "index": len(out),
+            "knowledge_point": {
+                "title": title[:40],
+                "points": [title] + [p for p in points if p != title],
+                "tip": tip[:60],
+                # 疑惑插入点：前端在关卡页渲染成可点概念，点了就向 Agent 提问
+                "doubts": normalize_doubts(raw.get("doubts")),
+            },
+            "question_ids": ids,
+        })
+        if len(out) >= max_levels:
+            break
+    return out
+
+
 def merge_level_points(levels: list[dict], parsed: list[dict]) -> list[dict]:
     """把模型写的关键点合进关卡（按知识点名匹配，没匹配上的关卡保持原样）。"""
     by_title = {item["title"]: item for item in parsed}
@@ -247,6 +369,40 @@ def _loads_dict(raw: str | None) -> dict[str, int]:
     return out
 
 
+def _loads_doubts(raw: str | None) -> dict[str, dict[str, list[dict]]]:
+    """答疑记录 JSON → {关卡下标: {疑惑点 id: [{question, answer, at}]}}（脏数据一律当空）。"""
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    out: dict[str, dict[str, list[dict]]] = {}
+    for level_key, bucket in data.items():
+        if not isinstance(bucket, dict):
+            continue
+        clean: dict[str, list[dict]] = {}
+        for doubt_key, entries in bucket.items():
+            if not isinstance(entries, list):
+                continue
+            rows = [
+                {
+                    "question": str(e.get("question") or ""),
+                    "answer": str(e.get("answer") or ""),
+                    "at": str(e.get("at") or ""),
+                }
+                for e in entries
+                if isinstance(e, dict)
+            ]
+            if rows:
+                clean[str(doubt_key)] = rows
+        if clean:
+            out[str(level_key)] = clean
+    return out
+
+
 def _iso(value: Optional[datetime]) -> Optional[str]:
     return value.isoformat() if value else None
 
@@ -256,6 +412,9 @@ class StudyPlanService:
 
     # 是否让模型给每个知识点写「你需要知道的关键点」（关掉就走规则版，探针用）
     enable_llm = True
+
+    # 是否让 Agent 检索题目并选题编排（关掉就整条走规则版分桶，调试/兜底用）
+    enable_agent_selection = True
 
     # ---- 计划生成 ----
 
@@ -382,6 +541,117 @@ class StudyPlanService:
             logger.info("关卡学习：读取章节原文失败 doc=%s: %s", plan.document_id, exc)
             return ""
 
+    def _candidates(self, db: Session, plan: ChapterStudyPlan) -> list[dict]:
+        """本章候选题目的完整信息，给 Agent 的检索工具用（保持题库顺序）。"""
+        rows = self.collect_chapter_questions(db, plan.document_id, plan.chapter_id)
+        if not rows:
+            return []
+        order = [qid for qid, _tags in rows]
+        tags_by_id = {qid: tags for qid, tags in rows}
+        pages = {
+            qid: page
+            for qid, page in db.query(
+                QuestionProvenance.question_id, QuestionProvenance.page_number
+            )
+            .filter(
+                QuestionProvenance.document_id == plan.document_id,
+                QuestionProvenance.chapter_id == plan.chapter_id,
+            )
+            .all()
+        }
+
+        out: list[dict] = []
+        for start in range(0, len(order), 500):  # SQLite 参数上限，分批查
+            chunk = order[start : start + 500]
+            for gq in (
+                db.query(GlobalQuestion).filter(GlobalQuestion.id.in_(chunk)).all()
+            ):
+                options = None
+                if gq.options:
+                    try:
+                        options = json.loads(gq.options)
+                    except (TypeError, ValueError):
+                        options = None
+                out.append({
+                    "id": gq.id,
+                    "stem": gq.stem or "",
+                    "tags": tags_by_id.get(gq.id) or [],
+                    "question_type": gq.question_type,
+                    "options": options,
+                    "answer": gq.answer,
+                    "explanation": gq.explanation,
+                    "difficulty": gq.difficulty,
+                    "page": pages.get(gq.id),
+                })
+        rank = {qid: i for i, qid in enumerate(order)}
+        out.sort(key=lambda q: rank.get(q["id"], 10 ** 9))
+        return out
+
+    async def _agent_levels(
+        self,
+        db: Session,
+        plan: ChapterStudyPlan,
+        title: str,
+        key_points: list[str],
+    ) -> list[dict]:
+        """让 Agent 检索题目并挑题编排（主路径）。失败返回 []，调用方退回规则版。
+
+        为什么不让 service 自己按 tag 分桶：一章上百题时「一个知识点吞掉 132 题」
+        根本做不完；挑哪几道题是这个知识点的事，交给模型判断。
+        """
+        if not self.enable_llm or not self.enable_agent_selection:
+            return []
+        candidates = self._candidates(db, plan)
+        if not candidates:
+            return []
+        try:
+            from ..core.llm import create_agent, predict_stream
+            from ..core.prompts import render_prompt
+            from ..tools.study_plan_tools import build_study_plan_tools
+
+            chapter_text = await self._chapter_context(db, plan)
+            tools, holder = build_study_plan_tools(
+                plan.document_id,
+                plan.chapter_id,
+                candidates,
+                chapter_title=title,
+                chapter_text=chapter_text,
+                key_points=key_points,
+            )
+            agent = create_agent(
+                tools=tools,
+                system_prompt=render_prompt("study_plan/select_questions.md.j2"),
+            )
+            instruction = (
+                f"章节：{title or plan.chapter_title or plan.chapter_id}\n"
+                f"知识点标签（来自本书目录的学习路径）："
+                f"{'、'.join(key_points) if key_points else '（目录没给，请按题目 tag 自己归纳）'}\n"
+                f"候选题目总数：{len(candidates)}\n\n"
+                f"章节原文片段（要查细节用 search_chapter_text）：\n"
+                f"{chapter_text[:1200] if chapter_text else '（没有原文片段，只依据题目本身判断）'}"
+            )
+            # 托管流式：工具循环由 tina 自己跑，这里只等它跑完
+            async for _chunk in predict_stream(agent, instruction):
+                pass
+
+            levels = normalize_agent_levels(
+                holder.get("levels") or [], {q["id"] for q in candidates}
+            )
+            if not levels:
+                logger.info("关卡学习：Agent 没提交可用编排，退回规则版 plan=%s", plan.id)
+                return []
+            logger.info(
+                "关卡学习：Agent 编排完成 plan=%s：%d 关，各关题数=%s（候选 %d 道）",
+                plan.id,
+                len(levels),
+                [len(lv["question_ids"]) for lv in levels],
+                len(candidates),
+            )
+            return levels
+        except Exception as exc:
+            logger.warning("关卡学习：Agent 编排失败，退回规则版 plan=%s: %s", plan.id, exc)
+            return []
+
     async def _enrich_levels(
         self, db: Session, plan: ChapterStudyPlan, levels: list[dict]
     ) -> tuple[list[dict], bool]:
@@ -479,8 +749,17 @@ class StudyPlanService:
             if plan is None:
                 return
             try:
-                levels = await self._build_levels(db, plan)
-                levels, used_llm = await self._enrich_levels(db, plan, levels)
+                # 规则版先跑一遍：它顺带负责「题目太少就补题」，同时作为兜底
+                fallback = await self._build_levels(db, plan)
+                title, key_points = self._load_chapter(
+                    db, plan.document_id, plan.chapter_id
+                )
+                levels = await self._agent_levels(db, plan, title, key_points)
+                if levels:
+                    mode = "agent-selection"
+                else:
+                    levels, used_llm = await self._enrich_levels(db, plan, fallback)
+                    mode = "llm-keypoints" if used_llm else "rule-based"
             except Exception as exc:  # 生成失败要留下原因，前端好提示
                 logger.warning("关卡学习：编排失败 plan=%s: %s", plan_id, exc)
                 plan.status = "failed"
@@ -497,9 +776,9 @@ class StudyPlanService:
             plan.plan_json = json.dumps({"levels": levels}, ensure_ascii=False)
             plan.status = "ready"
             plan.error = None
-            # 知识点/题目都来自已有 Agent 产物，编排本身是确定性的；
-            # 用了模型写关键点时标记一下，便于排查
-            plan.model = "llm-keypoints" if used_llm else "rule-based"
+            # 记一下这份编排是谁做的：agent-selection = 模型选题（正常路径），
+            # 另外两种是兜底，排查「一关几百题」时先看这里
+            plan.model = mode
             if db.get(ChapterStudyPlanProgress, plan.id) is None:
                 db.add(
                     ChapterStudyPlanProgress(
@@ -560,6 +839,7 @@ class StudyPlanService:
             "queue": _loads_list(progress.queue_json) if progress else [],
             "cleared": _loads_list(progress.cleared_json) if progress else [],
             "attempts": _loads_dict(progress.attempts_json) if progress else {},
+            "doubts": _loads_doubts(progress.doubts_json) if progress else {},
             "status": (progress.status if progress and progress.status else "active"),
             "session_id": progress.session_id if progress else None,
             "level_total": total,
@@ -576,6 +856,8 @@ class StudyPlanService:
             "queue": queue,
             "cleared": state["cleared"],
             "attempts": state["attempts"],
+            # {关卡下标: {疑惑点 id / "free": [{question, answer, at}]}}，刷新后还在
+            "doubts": state.get("doubts") or {},
             "remaining": len(queue),
             # 队列空 = 本关还没点「我记住了」（或刚通关，等下一关的要点展示）
             "awaiting_knowledge": (not completed) and (not queue),
@@ -844,6 +1126,123 @@ class StudyPlanService:
         out["level_cleared"] = level_cleared
         out["plan_completed"] = state["status"] == "completed"
         out["next_question_id"] = (out.get("progress") or {}).get("next_question_id")
+        return out
+
+    # ---- 答疑（「我有疑惑」）----
+
+    async def _answer_doubt(
+        self,
+        db: Session,
+        plan: ChapterStudyPlan,
+        level: dict,
+        doubt: Optional[dict],
+        question: str,
+    ) -> str:
+        """就本关的一个概念回答学生（纯文本，不落库）。"""
+        from ..core.llm import create_agent, predict_stream
+        from ..core.prompts import render_prompt
+
+        kp = level.get("knowledge_point") or {}
+        points = [str(p) for p in (kp.get("points") or []) if str(p or "").strip()]
+        chapter_text = await self._chapter_context(db, plan)
+
+        # 本关题目题干（最多 3 道，截断）：学生常问「这题为什么这么选」
+        stems: list[str] = []
+        for qid in [str(q) for q in (level.get("question_ids") or [])][:3]:
+            gq = db.get(GlobalQuestion, qid)
+            if gq is not None and (gq.stem or "").strip():
+                stems.append((gq.stem or "").strip()[:300])
+
+        lines = [
+            f"章节：{plan.chapter_title or plan.chapter_id}",
+            f"本关知识点：{kp.get('title') or ''}",
+        ]
+        if points:
+            lines.append("本关要点：\n- " + "\n- ".join(points[:6]))
+        if kp.get("tip"):
+            lines.append(f"关卡提示：{kp['tip']}")
+        if doubt:
+            lines.append(
+                f"学生点开的概念：{doubt.get('label')}"
+                + (f"（一般卡在：{doubt.get('why')}）" if doubt.get("why") else "")
+            )
+        lines.append(f"学生的问题：{question}")
+        if stems:
+            lines.append("本关的题目（供参考）：\n" + "\n".join(f"- {s}" for s in stems))
+        if chapter_text:
+            lines.append(f"章节原文片段：\n{chapter_text[:1500]}")
+
+        agent = create_agent(system_prompt=render_prompt("study_plan/answer_doubt.md.j2"))
+        text = ""
+        async for chunk in predict_stream(agent, "\n\n".join(lines)):
+            text += chunk.get("content", "") if isinstance(chunk, dict) else str(chunk)
+        return text.strip()
+
+    async def ask_doubt(
+        self,
+        db: Session,
+        plan_id: str,
+        *,
+        level_index: Optional[int] = None,
+        doubt_id: Optional[str] = None,
+        question: Optional[str] = None,
+    ) -> dict:
+        """「我有疑惑」：就本关的某个疑惑插入点（或自由提问）向 Agent 提问。
+
+        回答落到 ``progress.doubts_json``，所以关掉页面再回来还在。
+        """
+        plan, progress, state = self._require_ready(db, plan_id)
+        levels = self._levels(plan)
+        idx = state["current_level"] if level_index is None else int(level_index)
+        if idx < 0 or idx >= len(levels):
+            raise AppError("没有这一关")
+        level = levels[idx]
+        kp = level.get("knowledge_point") or {}
+
+        doubt: Optional[dict] = None
+        for item in kp.get("doubts") or []:
+            if not isinstance(item, dict):
+                continue
+            if str(item.get("id") or "") == str(doubt_id or ""):
+                doubt = item
+                break
+        if doubt_id and doubt is None:
+            # 计划是旧的（还没生成疑惑插入点）或前端传错了，当自由提问处理
+            doubt_id = None
+
+        text = str(question or "").strip()
+        if not text and doubt is not None:
+            text = f"我不太懂「{doubt.get('label')}」，能讲清楚一点吗？"
+        if not text:
+            raise AppError("先说说你哪里不明白")
+        if len(text) > 500:
+            text = text[:500]
+
+        if not self.enable_llm:
+            raise AppError("答疑需要模型，当前已关闭")
+        try:
+            answer = await self._answer_doubt(db, plan, level, doubt, text)
+        except Exception as exc:
+            logger.warning("关卡学习：答疑失败 plan=%s: %s", plan_id, exc)
+            raise AppError("答疑失败，稍后再试") from exc
+        if not answer:
+            raise AppError("这次没答上来，换个说法再问一次？")
+
+        doubts = _loads_doubts(progress.doubts_json)
+        bucket = doubts.setdefault(str(idx), {})
+        key = str(doubt.get("id")) if doubt is not None else "free"
+        entry = {
+            "question": text,
+            "answer": answer,
+            "at": _iso(datetime.now(timezone.utc)) or "",
+        }
+        # 同一概念最多留 5 轮，避免 JSON 越滚越大
+        bucket[key] = [*(bucket.get(key) or []), entry][-5:]
+        progress.doubts_json = json.dumps(doubts, ensure_ascii=False)
+        db.commit()
+
+        out = self.plan_out(db, plan)
+        out["doubt"] = {"level_index": idx, "doubt_id": key, **entry}
         return out
 
 

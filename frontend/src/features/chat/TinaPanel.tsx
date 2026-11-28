@@ -1038,6 +1038,9 @@ export function TinaPanel({
     } else {
       return messages
     }
+    if (cut < 0) return messages
+    // 收起之后可能一条不剩（这个会话里只有一条编排卡片）：保持空列表，
+    // 由下面渲染一句提示，而不是把历史又全放出来
     return [...head, ...rest.slice(cut + 1)]
   }, [messages, hideHistoryBefore, hideThroughId])
 
@@ -1114,18 +1117,31 @@ export function TinaPanel({
           onScroll={onChatScroll}
           className="flex-1 overflow-y-auto overflow-x-hidden scroll-thin px-4 sm:px-8 py-5 sm:py-6 [overflow-anchor:none]"
         >
-          <TinaMessageList
-            messages={visibleMessages}
-            loading={loadingHistory}
-            isStreaming={isStreaming}
-            usingTool={faceUsingTool}
-            maxWidth={maxContentWidth}
-            onCitationClick={handleCitationClick}
-            onWidgetResolved={handleWidgetResolved}
-            onOnboardingAction={handleOnboardingAction}
-            onPlotOpen={handlePlotOpen}
-            onCanvasOpen={handleCanvasOpen}
-          />
+          {visibleMessages.length === 0 && !loadingHistory ? (
+            // 收起历史后一条不剩时给一句提示，别让右栏看起来像坏了
+            <div className="flex h-full items-center justify-center px-6 text-center">
+              <p className="text-small leading-6 text-ink-tertiary">
+                这一题的对话从这里开始
+                <br />
+                <span className="text-caption text-ink-disabled">
+                  卡住就问：把题目或知识点丢进来，我按这一步讲
+                </span>
+              </p>
+            </div>
+          ) : (
+            <TinaMessageList
+              messages={visibleMessages}
+              loading={loadingHistory}
+              isStreaming={isStreaming}
+              usingTool={faceUsingTool}
+              maxWidth={maxContentWidth}
+              onCitationClick={handleCitationClick}
+              onWidgetResolved={handleWidgetResolved}
+              onOnboardingAction={handleOnboardingAction}
+              onPlotOpen={handlePlotOpen}
+              onCanvasOpen={handleCanvasOpen}
+            />
+          )}
         </div>
 
         <TinaComposer

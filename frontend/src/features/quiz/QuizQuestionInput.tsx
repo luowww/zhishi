@@ -195,8 +195,8 @@ export function QuizQuestionInput({
                 value={value}
                 onChange={(e) => updateBlank(idx, e.target.value)}
                 disabled={disabled}
-                // 卷子上的一条横线：不要方框，宽度跟着内容长
-                style={{ width: `${Math.max(5, value.length + 2)}ch` }}
+                // 卷子上的一条横线：宽度跟着内容长（用 em 而不是 ch，中文才不会被切）
+                style={{ width: `min(16rem, max(4.5rem, ${value.length + 1}em))` }}
                 className="mx-1 inline-block min-w-[4.5rem] max-w-[16rem] border-0 border-b border-line-strong bg-transparent px-1 pb-0.5 text-center align-baseline text-body text-ink-primary transition-colors focus:border-primary focus:outline-none"
                 placeholder={`${idx + 1}`}
                 aria-label={`第 ${idx + 1} 空`}

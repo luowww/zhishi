@@ -251,6 +251,8 @@ export function StudyWorkspacePage() {
         leftMinWidth={280}
         rightMinWidth={420}
         separatorLabel="调整封面和目录的宽度"
+        leftClassName="overflow-hidden"
+        rightClassName="overflow-hidden"
         left={
           <div className="flex h-full flex-col">
             <div className="shrink-0 border-b border-line-light px-4 py-3">
@@ -262,20 +264,22 @@ export function StudyWorkspacePage() {
               </PageHeader>
             </div>
 
-            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-5 px-5 py-6">
-              {/* 封面：点它就是「打开」 */}
+            <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto scroll-thin px-5 py-4">
+              {/* 用 my-auto 而不是 justify-center：内容超高时才不会被裁掉顶部 */}
+              <div className="my-auto flex w-full flex-col items-center gap-4">
+              {/* 封面：点它就是「打开」（窄屏限高，别把目录挤没了） */}
               <button
                 type="button"
                 onClick={toggleOpen}
                 aria-expanded={opened}
                 title={opened ? "收起目录" : "打开目录"}
                 className={cn(
-                  "group relative w-full max-w-[280px] transition-transform duration-300",
+                  "group relative w-full max-w-[240px] max-h-[46vh] transition-transform duration-300",
                   "focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                   opened ? "animate-cover-open" : "hover:-translate-y-0.5",
                 )}
               >
-                <div className="aspect-[3/4] overflow-hidden rounded-lg border border-line-soft bg-surface shadow-[0_10px_30px_-12px_rgba(20,40,40,0.35)]">
+                <div className="aspect-[3/4] max-h-[46vh] overflow-hidden rounded-lg border border-line-soft bg-surface shadow-[0_10px_30px_-12px_rgba(20,40,40,0.35)]">
                   {!coverError ? (
                     <img
                       src={getThumbnailUrl(docId)}
@@ -301,7 +305,7 @@ export function StudyWorkspacePage() {
                 />
               </button>
 
-              <div className="w-full max-w-[280px] text-center">
+              <div className="w-full max-w-[280px] pb-2 text-center">
                 <h2 className="font-display text-[17px] font-semibold leading-snug text-ink-primary">
                   {meta?.file_name || "这本书"}
                 </h2>
@@ -310,6 +314,7 @@ export function StudyWorkspacePage() {
                   {ongoingCount > 0 ? ` · ${ongoingCount} 章在学` : ""}
                   {chapters.length > 0 ? (opened ? " · 点封面可收起" : " · 点封面展开目录") : ""}
                 </p>
+              </div>
               </div>
             </div>
           </div>

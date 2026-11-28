@@ -44,7 +44,10 @@ export function StudyWorkspacePage() {
   const [generatingPath, setGeneratingPath] = useState(false)
 
   const [plans, setPlans] = useState<StudyPlanListItem[]>([])
-  const [chapterView, setChapterView] = useState<"list" | "map">("list")
+  // 默认就是思维导图（new.md：点开资料，右侧延伸出书本目录的思维导图）
+  const [chapterView, setChapterView] = useState<"list" | "map">("map")
+  /** 思维导图里点中的那一章（0 基下标） */
+  const [activeChapter, setActiveChapter] = useState<number | null>(null)
   const [starting, setStarting] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const pathPollRef = useRef<number | null>(null)
@@ -191,6 +194,8 @@ export function StudyWorkspacePage() {
   }
 
   const chapters = path?.chapters || []
+  const pickedChapter =
+    activeChapter != null ? chapters[activeChapter] ?? null : null
   const previewMode = meta?.preview_mode === "text" ? "text" : "markdown"
 
   return (
@@ -306,9 +311,53 @@ export function StudyWorkspacePage() {
                   />
                 </Card>
               ) : chapterView === "map" ? (
-                <Card className="overflow-hidden">
-                  <ChapterMindMap chapters={chapters} title={path?.title} />
-                </Card>
+                <div className="space-y-3">
+                  {/* 点中某一章 → 卡片放在导图**上方**，不用滚下去找「刷这一章」 */}
+                  {pickedChapter && (
+                    <div className="rounded-[4px] border border-primary/30 bg-paper px-4 py-3">
+                      <p className="text-small font-medium text-ink-primary">
+                        {pickedChapter.title}
+                      </p>
+                      {(pickedChapter.key_points?.length ?? 0) > 0 && (
+                        <p className="mt-1 text-caption text-ink-tertiary">
+                          {pickedChapter.key_points.slice(0, 3).join(" · ")}
+                        </p>
+                      )}
+                      <button
+                        type="button"
+                        disabled={Boolean(starting) || !pickedChapter.id}
+                        onClick={() =>
+                          void openChapter(pickedChapter.id as string, pickedChapter.title)
+                        }
+                        className={cn(
+                          "mt-3 inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-caption transition-colors",
+                          starting === pickedChapter.id
+                            ? "border-primary/45 bg-primary-soft text-primary"
+                            : "border-line text-ink-soft hover:border-primary/45 hover:text-primary",
+                        )}
+                      >
+                        {starting === pickedChapter.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <PlayCircle className="h-3.5 w-3.5" strokeWidth={2} />
+                        )}
+                        {planByChapter.get(pickedChapter.title) &&
+                        !planByChapter.get(pickedChapter.title)?.completed
+                          ? "继续这一章"
+                          : "刷这一章"}
+                        <ArrowRight className="h-3 w-3" strokeWidth={2} />
+                      </button>
+                    </div>
+                  )}
+                  <Card className="overflow-hidden">
+                    <ChapterMindMap
+                      chapters={chapters}
+                      title={path?.title}
+                      activeChapter={activeChapter}
+                      onPickChapter={(index) => setActiveChapter(index)}
+                    />
+                  </Card>
+                </div>
               ) : (
                 <ul className="space-y-2">
                   {chapters.map((ch) => {

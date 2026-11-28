@@ -1,120 +1,75 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { ArrowRight, BookOpen, ChevronRight, History, Loader2, XCircle } from "lucide-react"
+import { ArrowRight, ChevronRight, History, Loader2, Play } from "lucide-react"
 import { AppShell } from "@/components/layout/AppShell"
 import { PageHeader } from "@/components/blocks/PageHeader"
 import { SectionHeader } from "@/components/blocks/SectionHeader"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
 import { EmptyState } from "@/components/ui/empty-state"
+import { useKbDocuments } from "@/hooks/useKbDocuments"
 import { studyPlanApi } from "@/lib/api"
+import { QuizBookCard } from "@/features/quiz/QuizBookCard"
 import { planMetaLine, planStage, planTitle, STAGE_LABEL } from "./studyPlanDisplay"
-import type { StudyPlanStage } from "./studyPlanDisplay"
 import type { StudyPlanListItem } from "./types"
 
-/** 状态 → 徽标配色：生成中用中性，进行中用品牌青绿，已完成用墨绿，失败用砖红 */
-const STAGE_BADGE: Record<StudyPlanStage, "neutral" | "primary" | "success" | "danger"> = {
-  generating: "neutral",
-  active: "primary",
-  completed: "success",
-  failed: "danger",
-}
-
-function byUpdatedDesc(a: StudyPlanListItem, b: StudyPlanListItem): number {
-  return (b.updated_at || "").localeCompare(a.updated_at || "")
-}
-
 /**
- * 学习首页：所有章节关卡学习的续做入口。
+ * 学习首页：**摆放和资料页一样**——先把书（资料）铺出来。
  *
- * - 数据来自 `GET /api/v1/study-plans`（不带 document_id，跨书汇总）；
- * - 分「进行中的学习」「已完成」两段，按更新时间倒序；
- * - 有生成中的关卡时每 4 秒静默刷一次，生成完自然挪到进行中。
+ * new.md 的入口约定：点「学习」进来看到的还是资料那套摆放；
+ * 点开一本书才进「学习工作台」（左资料放大 / 右目录思维导图），
+ * 从目录里点一章才开始刷（那一页右侧是 Tina）。
+ *
+ * 上面再压一条「继续上次」：正在学的章节关卡，一键回到上次那一关。
  */
 export function StudyHomePage() {
   const navigate = useNavigate()
+  const { documents, loadingCollections, refreshDocuments } = useKbDocuments({
+    preferZone: "study",
+    ungroupedOnly: true,
+  })
+
   const [plans, setPlans] = useState<StudyPlanListItem[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
 
-  const fetchPlans = useCallback(async (silent: boolean) => {
-    if (!silent) setLoading(true)
+  const fetchPlans = useCallback(async () => {
+    setLoading(true)
     try {
       const res = await studyPlanApi.list()
       setPlans(res.plans || [])
       setError(null)
     } catch (err) {
-      if (!silent) setPlans([])
-      setError(err instanceof Error ? err.message : "学习列表加载失败")
+      setPlans([])
+      setError(err instanceof Error ? err.message : "学习记录加载失败")
     } finally {
-      if (!silent) setLoading(false)
+      setLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    void fetchPlans(false)
-  }, [fetchPlans, reloadKey])
+    void fetchPlans()
+    void refreshDocuments()
+  }, [fetchPlans, refreshDocuments, reloadKey])
 
   const ongoing = useMemo(
-    () => plans.filter((p) => planStage(p) !== "completed").sort(byUpdatedDesc),
+    () => plans.filter((p) => planStage(p) !== "completed"),
     [plans],
   )
   const finished = useMemo(
-    () => plans.filter((p) => planStage(p) === "completed").sort(byUpdatedDesc),
+    () => plans.filter((p) => planStage(p) === "completed"),
     [plans],
   )
 
-  const hasGenerating = ongoing.some((p) => planStage(p) === "generating")
-
-  // 生成中是后台任务，静默轮询等它变成 ready
-  useEffect(() => {
-    if (!hasGenerating) return
-    const timer = window.setInterval(() => void fetchPlans(true), 4000)
-    return () => window.clearInterval(timer)
-  }, [hasGenerating, fetchPlans])
-
   const openPlan = (plan: StudyPlanListItem) => {
-    // state.from = "study"：章节页据此把「返回」指回学习首页而不是资料页
     navigate(`/study/chapter/${encodeURIComponent(plan.id)}`, { state: { from: "study" } })
   }
 
-  const renderRows = (rows: StudyPlanListItem[]) => (
-    <ul className="space-y-2.5">
-      {rows.map((plan) => {
-        const stage = planStage(plan)
-        const meta = planMetaLine(plan)
-        return (
-          <li
-            key={plan.id}
-            className="rounded-[4px] border border-line-light bg-paper-2/50 px-4 py-3.5 sm:px-5"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <p className="text-title-s text-ink truncate-1">{planTitle(plan)}</p>
-                  <Badge variant={STAGE_BADGE[stage]}>{STAGE_LABEL[stage]}</Badge>
-                </div>
-                {meta && <p className="text-caption text-ink-disabled mt-1">{meta}</p>}
-              </div>
-              <Button
-                variant={stage === "completed" ? "secondary" : "primary"}
-                size="sm"
-                onClick={() => openPlan(plan)}
-              >
-                继续学习
-                <ChevronRight className="w-4 h-4" strokeWidth={2} />
-              </Button>
-            </div>
-          </li>
-        )
-      })}
-    </ul>
-  )
+  const loadingDocs = loadingCollections && documents.length === 0
 
   return (
-    <AppShell maxWidth={820}>
-      <PageHeader title="学习">
+    <AppShell maxWidth={1180}>
+      <PageHeader title="学习" subtitle="挑一本书：左边看资料，右边按目录一章一章学">
         <Button variant="ghost" size="md" onClick={() => navigate("/study/practice")}>
           <History className="w-4 h-4" strokeWidth={2} />
           刷题记录
@@ -125,64 +80,110 @@ export function StudyHomePage() {
         </Button>
       </PageHeader>
 
-      {loading ? (
-        <div className="flex items-center justify-center gap-2 py-20 text-caption text-ink-disabled">
-          <Loader2 className="w-4 h-4 animate-spin" />
-          正在翻学习记录…
-        </div>
-      ) : error && !plans.length ? (
-        <div className="rounded-[4px] border border-line-light bg-paper-2/50 py-4">
-          <EmptyState
-            icon={XCircle}
-            title="学习列表加载失败"
-            description={error}
-            size="sm"
-            primaryAction={{ label: "重试", onClick: () => setReloadKey((k) => k + 1) }}
-          />
-        </div>
-      ) : !plans.length ? (
-        <div className="rounded-[4px] border border-line-light bg-paper-2/50">
-          <EmptyState
-            icon={BookOpen}
-            title="还没有开始学习"
-            size="md"
-            primaryAction={{ label: "去资料页", onClick: () => navigate("/quiz") }}
-          />
-        </div>
-      ) : (
-        <div className="space-y-8">
-          {ongoing.length > 0 && (
-            <section>
-              <SectionHeader
-                title="进行中的学习"
-                subtitle={`${ongoing.length} 章`}
-                className="mb-3"
-              />
-              {renderRows(ongoing)}
-            </section>
-          )}
-
-          {finished.length > 0 && (
-            <section>
-              <SectionHeader title="已完成" subtitle={`${finished.length} 章`} className="mb-3" />
-              {renderRows(finished)}
-            </section>
-          )}
-
-          {error && (
-            <p className="text-caption text-danger">
-              {error}
-              <button
-                type="button"
-                className="ml-2 underline hover:text-sea"
-                onClick={() => setReloadKey((k) => k + 1)}
-              >
-                重试
-              </button>
+      <div className="space-y-7">
+        {/* 继续上次：正在学的关卡 */}
+        {loading ? (
+          <div className="flex items-center gap-2 text-small text-ink-tertiary">
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            正在翻学习记录…
+          </div>
+        ) : error ? (
+          <div className="flex items-center justify-between gap-3 rounded-[4px] border border-danger/25 bg-danger-soft px-4 py-3">
+            <p className="min-w-0 text-small text-danger">
+              学习记录加载失败：{error}
             </p>
+            <Button variant="ghost" size="sm" onClick={() => setReloadKey((k) => k + 1)}>
+              重试
+            </Button>
+          </div>
+        ) : ongoing.length > 0 ? (
+          <section>
+            <SectionHeader
+              title="继续上次"
+              subtitle={`${ongoing.length} 章正在学`}
+              className="mb-3"
+            />
+            <ul className="space-y-2">
+              {ongoing.slice(0, 3).map((plan) => (
+                <li key={plan.id}>
+                  <button
+                    type="button"
+                    onClick={() => openPlan(plan)}
+                    className="flex w-full items-center gap-3 rounded-[4px] border border-line-light bg-paper px-4 py-3 text-left transition-colors hover:border-primary/45"
+                  >
+                    <Play className="h-4 w-4 shrink-0 text-primary" strokeWidth={2} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-small font-medium text-ink-primary">
+                        {planTitle(plan)}
+                      </span>
+                      <span className="mt-0.5 block truncate text-caption text-ink-tertiary">
+                        {planMetaLine(plan)}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-caption text-ink-tertiary">
+                      {STAGE_LABEL[planStage(plan)]}
+                    </span>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-ink-tertiary" strokeWidth={2} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+
+        {/* 书本：和资料页一样的摆放，点开进学习工作台 */}
+        <section>
+          <SectionHeader
+            title="选一本书开始"
+            subtitle="点开就是：左资料 / 右目录"
+            className="mb-3"
+          />
+          {loadingDocs ? (
+            <div className="flex items-center justify-center gap-2 py-16 text-ink-tertiary">
+              <Loader2 className="h-5 w-5 animate-spin" />
+              加载资料…
+            </div>
+          ) : documents.length === 0 ? (
+            <EmptyState
+              icon={History}
+              title="还没有可学的资料"
+              description="先去上传并解析一本书，再回来按章节学。"
+              primaryAction={{ label: "去上传", onClick: () => navigate("/knowledge/upload") }}
+              secondaryAction={{ label: "去资料页", onClick: () => navigate("/quiz") }}
+            />
+          ) : (
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+              {documents.map((doc) => (
+                <QuizBookCard
+                  key={doc.id}
+                  doc={doc}
+                  onClick={() => navigate(`/study/workspace/${doc.id}`)}
+                />
+              ))}
+            </div>
           )}
-        </div>
-      )}
+        </section>
+
+        {/* 学完的章节：轻量回看入口 */}
+        {finished.length > 0 && (
+          <section>
+            <SectionHeader title="已学完" subtitle={`${finished.length} 章`} className="mb-3" />
+            <ul className="flex flex-wrap gap-2">
+              {finished.slice(0, 8).map((plan) => (
+                <li key={plan.id}>
+                  <button
+                    type="button"
+                    onClick={() => openPlan(plan)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-line px-3 py-1.5 text-caption text-ink-soft transition-colors hover:border-primary/45 hover:text-primary"
+                  >
+                    {planTitle(plan)}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
     </AppShell>
   )
 }

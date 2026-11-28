@@ -51,7 +51,7 @@ export function EnglishPaperPage() {
         返回卷子列表
       </button>
 
-      <PageHeader title={paper?.title || "卷子"} subtitle="卷面 · 听力 · 做题（鼠标停在单词上查释义）" />
+      <PageHeader title={paper?.title || "卷子"} subtitle="卷面 · 听力 · 题目" />
 
       {loading ? (
         <div className="flex items-center gap-2 text-small text-ink-tertiary">

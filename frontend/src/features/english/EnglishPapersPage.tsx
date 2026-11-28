@@ -113,10 +113,7 @@ export function EnglishPapersPage() {
         返回资料
       </button>
 
-      <PageHeader
-        title="英语卷子"
-        subtitle="上传英文卷子（PDF/图片）+ 听力音频，在软件里做题、看卷面、悬浮查词"
-      />
+      <PageHeader title="英语卷子" />
 
       <div className="space-y-5">
         <Card className="overflow-hidden">
@@ -125,10 +122,8 @@ export function EnglishPapersPage() {
               <UploadCloud className="h-4 w-4" strokeWidth={2} />
             </div>
             <div className="flex-1">
-              <h3 className="text-card-title font-semibold text-ink">上传卷子</h3>
-              <p className="text-caption text-ink-tertiary">
-                卷面走资料上传链路（自动解析/OCR），听力音频直接挂到这份卷子上
-              </p>
+              <h3 className="text-card-title font-semibold text-ink">上传</h3>
+              <p className="text-caption text-ink-tertiary">卷面和听力</p>
             </div>
           </div>
 
@@ -146,7 +141,7 @@ export function EnglishPapersPage() {
                 选择卷面
               </Button>
               <span className="text-small text-ink-soft">
-                {paperFile ? paperFile.name : "PDF / 图片（jpg、png、webp）"}
+                {paperFile ? paperFile.name : "PDF 或图片"}
               </span>
             </div>
 
@@ -164,7 +159,7 @@ export function EnglishPapersPage() {
                 选择听力音频
               </Button>
               <span className="text-small text-ink-soft">
-                {audioFiles.length ? `已选 ${audioFiles.length} 段：${audioFiles.map((f) => f.name).join("、")}` : "mp3 / m4a / wav，可多选（可稍后再补）"}
+                {audioFiles.length ? `已选 ${audioFiles.length} 段：${audioFiles.map((f) => f.name).join("、")}` : "mp3 / m4a / wav"}
               </span>
             </div>
 
@@ -176,10 +171,9 @@ export function EnglishPapersPage() {
               {error ? <span className="text-caption text-danger">{error}</span> : null}
             </div>
 
-            <p className="text-caption text-ink-disabled">
-              PDF 解析在后台进行，刚上传完卷面可能是空的；等资料页显示「已完成」再回来打开卷子。
-              同一份卷面重复上传会被资料库的去重挡住，此时请到资料页找到那份文档。
-            </p>
+            {stage ? (
+              <p className="text-caption text-ink-tertiary">{stage}</p>
+            ) : null}
           </div>
         </Card>
 
@@ -190,7 +184,7 @@ export function EnglishPapersPage() {
             </div>
             <div className="flex-1">
               <h3 className="text-card-title font-semibold text-ink">我的卷子</h3>
-              <p className="text-caption text-ink-tertiary">点开就能看卷面、听听力、做题</p>
+              <p className="text-caption text-ink-tertiary">按上传时间倒序</p>
             </div>
             <Badge variant="neutral" size="sm">
               {papers.length} 份

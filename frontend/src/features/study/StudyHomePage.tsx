@@ -145,7 +145,6 @@ export function StudyHomePage() {
           <EmptyState
             icon={BookOpen}
             title="还没有开始学习"
-            description="学习从资料页的某一章开始。"
             size="md"
             primaryAction={{ label: "去资料页", onClick: () => navigate("/quiz") }}
           />

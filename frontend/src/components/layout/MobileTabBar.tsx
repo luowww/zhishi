@@ -11,7 +11,7 @@ const TABS = [
   { to: "/", label: "首页", icon: Home, end: true },
   { to: "/chat", label: "Tina", icon: MessageSquare, end: false },
   { to: "/quiz", label: "资料", icon: Library, end: true },
-  { to: "/quiz/practice", label: "刷题", icon: Zap, end: false },
+  { to: "/study/practice", label: "刷题", icon: Zap, end: false },
   { to: "/notes", label: "笔记", icon: NotebookPen, end: false },
 ]
 

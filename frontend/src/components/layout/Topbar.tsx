@@ -15,6 +15,8 @@ const titleMap: Record<string, string> = {
   "/quiz": "资料",
   "/quiz/practice": "刷题",
   "/quiz/ongoing": "刷题",
+  "/study": "学习",
+  "/study/practice": "刷题记录",
   "/graph": "知识图谱",
   "/tasks": "任务",
   "/analytics": "进度",
@@ -30,6 +32,9 @@ function resolveTitle(pathname: string): string {
   if (pathname.startsWith("/quiz/doc/") || pathname.startsWith("/quiz/group/")) return "资料"
   if (pathname.startsWith("/quiz/session")) return "刷题"
   if (pathname.startsWith("/quiz/question/")) return "题目详情"
+  // 章节关卡（/study/chapter/:planId）统一显示「学习」：这里只有 pathname、拿不到章节名，
+  // 章节名交给页面自己的 PageHeader 显示，顶栏不重复也不再发一次请求
+  if (pathname.startsWith("/study/")) return "学习"
   return "知拾"
 }
 

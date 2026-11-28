@@ -79,7 +79,7 @@ MIN_CHAPTER_QUESTIONS = 3
 MAX_GEN_PAGES = 6
 
 # 这些状态的计划可以复用（用户连点「学习这一章」不该生成两份）
-REUSABLE_STATUSES = ("pending", "generating", "ready")
+REUSABLE_STATUSES = ("pending", "generating", "ready", "failed")
 
 # 编排结果写进 Tina 会话时用的消息类型（payload.type）与角色
 STUDY_PLAN_MESSAGE_TYPE = "study_plan"
@@ -784,6 +784,14 @@ class StudyPlanService:
                     document_id,
                     cid,
                 )
+                # 上次没排成功（比如那一章当时没题）：复用同一份重跑，
+                # 不要每点一次就新建一份 failed 记录堆在列表里
+                if existing.status == "failed":
+                    existing.status = "generating"
+                    existing.error = None
+                    existing.plan_json = None
+                    db.commit()
+                    db.refresh(existing)
                 return existing, False
         title, _points = self._load_chapter(db, document_id, cid)
         plan = ChapterStudyPlan(
@@ -804,7 +812,10 @@ class StudyPlanService:
 
         只看最近一份（updated_at desc 的第一条），并且：
         - 状态在 REUSABLE_STATUSES 且进度没通关 → 复用它；
-        - 已完成 / 失败 / 不可复用 → 返回 None，调用方新建一份。
+        - 已完成 / 没有记录 → 返回 None，调用方新建一份。
+
+        `failed` 也算可复用：上次没排成功（例如那一章当时没题）时复用同一份重跑，
+        避免用户每点一次「学这一章」就多堆一份失败记录。
 
         **绝不往前翻更旧的计划**：否则用户把最新一份刷通关后再点「学习这一章」，
         会被塞回一份很早以前的进度里——那不是「再学一遍」，是「穿越回去」。

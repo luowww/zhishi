@@ -251,7 +251,7 @@ export function StudyWorkspacePage() {
         leftMinWidth={280}
         rightMinWidth={420}
         separatorLabel="调整封面和目录的宽度"
-        leftClassName="overflow-hidden"
+        leftClassName="hidden overflow-hidden md:block"
         rightClassName="overflow-hidden"
         left={
           <div className="flex h-full flex-col">
@@ -274,12 +274,12 @@ export function StudyWorkspacePage() {
                 aria-expanded={opened}
                 title={opened ? "收起目录" : "打开目录"}
                 className={cn(
-                  "group relative w-full max-w-[240px] max-h-[46vh] transition-transform duration-300",
+                  "group relative w-full max-w-[150px] max-h-[26vh] sm:max-w-[240px] sm:max-h-[46vh] transition-transform duration-300",
                   "focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                   opened ? "animate-cover-open" : "hover:-translate-y-0.5",
                 )}
               >
-                <div className="aspect-[3/4] max-h-[46vh] overflow-hidden rounded-lg border border-line-soft bg-surface shadow-[0_10px_30px_-12px_rgba(20,40,40,0.35)]">
+                <div className="aspect-[3/4] max-h-[26vh] overflow-hidden rounded-lg border border-line-soft bg-surface shadow-[0_10px_30px_-12px_rgba(20,40,40,0.35)] sm:max-h-[46vh]">
                   {!coverError ? (
                     <img
                       src={getThumbnailUrl(docId)}
@@ -324,8 +324,22 @@ export function StudyWorkspacePage() {
             <div className="shrink-0 px-4 pt-4 md:px-5">
               <SectionHeader
                 title={path?.title || "书本目录"}
-                subtitle={chapters.length ? `${chapters.length} 章 · 点一章展开` : "待提取"}
+                subtitle={
+                  chapters.length
+                    ? `${chapters.length} 章 · 点一章展开`
+                    : "待提取"
+                }
               >
+                {/* 窄屏把封面栏藏起来了，返回入口挪到这里 */}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="md:hidden"
+                  onClick={() => navigate("/study")}
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  返回
+                </Button>
                 {chapters.length > 0 && (
                   <Button
                     variant="ghost"
@@ -342,6 +356,7 @@ export function StudyWorkspacePage() {
                   size="sm"
                   onClick={() => void handleRegenerate()}
                   disabled={generatingPath || loadingPath}
+                  className="hidden md:inline-flex"
                 >
                   {generatingPath ? (
                     <Loader2 className="w-4 h-4 animate-spin" />

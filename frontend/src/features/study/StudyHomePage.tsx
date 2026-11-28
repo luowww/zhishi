@@ -52,10 +52,21 @@ export function StudyHomePage() {
     void refreshDocuments()
   }, [fetchPlans, refreshDocuments, reloadKey])
 
-  const ongoing = useMemo(
-    () => plans.filter((p) => planStage(p) !== "completed"),
-    [plans],
-  )
+  // 失败的计划不进「继续上次」（没有可继续的进度），
+  // 它们只会在对应章节页里带着原因出现；
+  // 同一本书同一章可能有多份历史计划，只留最近更新的一份
+  const ongoing = useMemo(() => {
+    const seen = new Map<string, StudyPlanListItem>()
+    for (const plan of plans) {
+      if (planStage(plan) === "completed" || planStage(plan) === "failed") continue
+      const key = `${plan.document_id}::${plan.chapter_title || ""}`
+      const prev = seen.get(key)
+      if (!prev || (plan.updated_at || "") > (prev.updated_at || "")) seen.set(key, plan)
+    }
+    return [...seen.values()].sort((a, b) =>
+      (b.updated_at || "").localeCompare(a.updated_at || ""),
+    )
+  }, [plans])
   const finished = useMemo(
     () => plans.filter((p) => planStage(p) === "completed"),
     [plans],
@@ -69,7 +80,7 @@ export function StudyHomePage() {
 
   return (
     <AppShell maxWidth={1180}>
-      <PageHeader title="学习" subtitle="挑一本书：左边看资料，右边按目录一章一章学">
+      <PageHeader title="学习" subtitle="挑一本书：封面在左，目录从右边展开，点一章开始学">
         <Button variant="ghost" size="md" onClick={() => navigate("/study/practice")}>
           <History className="w-4 h-4" strokeWidth={2} />
           刷题记录
@@ -104,7 +115,7 @@ export function StudyHomePage() {
               className="mb-3"
             />
             <ul className="space-y-2">
-              {ongoing.slice(0, 3).map((plan) => (
+              {ongoing.map((plan) => (
                 <li key={plan.id}>
                   <button
                     type="button"
@@ -135,7 +146,7 @@ export function StudyHomePage() {
         <section>
           <SectionHeader
             title="选一本书开始"
-            subtitle="点开就是：左资料 / 右目录"
+            subtitle="点开是封面 + 目录，再点一章开始学"
             className="mb-3"
           />
           {loadingDocs ? (

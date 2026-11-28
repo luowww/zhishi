@@ -611,7 +611,7 @@ export function StudyPlanPage() {
                     )}
                     {isAiGradedQuestion(qtype) && (
                       <span className="text-caption text-ink-tertiary">
-                        这道题由 AI 判分，写完再提交
+                        这题由 AI 判分，意思对就算对
                       </span>
                     )}
                   </div>

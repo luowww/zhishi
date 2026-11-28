@@ -4,6 +4,10 @@ import type { ChatMessage as ChatMessageType, Citation } from "@/types"
 import { CitationCard } from "@/components/blocks/CitationCard"
 import { ChatQuestionCard, type ChatQuestionWidget } from "@/features/chat/ChatQuestionCard"
 import { ChatTipCard } from "@/features/chat/ChatTipCard"
+import {
+  StudyPlanMessageCard,
+  type StudyPlanMessagePayload,
+} from "@/features/chat/StudyPlanMessageCard"
 import { ChatPlotCard } from "@/features/chat/ChatPlotCard"
 import { ChatHtmlCard } from "@/features/chat/ChatHtmlCard"
 import type { ChatPlotPayload } from "@/features/chat/ChatFunctionPlot"
@@ -230,6 +234,12 @@ export const ChatMessage = memo(function ChatMessage({
   const crimson = Boolean(message.crimson)
   const glitch = Boolean(message.glitch)
   const blocks = !isUser && !glitch ? resolveChatBlocks(message) : null
+  // 「本章关卡已排好」这类结构化消息单独渲染成卡片（后端 payload.type 标记）
+  const rawPayload = message.payload as { type?: string } | undefined
+  const studyPlanPayload =
+    !isUser && rawPayload?.type === "study_plan"
+      ? (rawPayload as StudyPlanMessagePayload)
+      : null
 
   if (isUser) {
     const images = message.attachments || []
@@ -260,6 +270,8 @@ export const ChatMessage = memo(function ChatMessage({
           <div className="text-danger whitespace-pre-wrap break-all leading-relaxed">
             {message.content}
           </div>
+        ) : studyPlanPayload ? (
+          <StudyPlanMessageCard payload={studyPlanPayload} text={message.content} />
         ) : blocks ? (
           blocks.map((block, i) =>
             renderChatBlock(

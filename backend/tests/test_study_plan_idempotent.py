@@ -135,15 +135,21 @@ def test_force_new_always_creates(db, service):
     assert again.id == plan.id
 
 
-def test_latest_failed_creates_new(db, service):
-    """最近一份失败 → 新建（failed 不在复用状态里）。"""
+def test_latest_failed_is_reused_and_retried(db, service):
+    """最近一份失败 → 复用同一份重跑（不再每次点都新建一份失败记录）。"""
     older = _make_plan(db, age_minutes=30)
-    _make_plan(db, age_minutes=5, status="failed")
+    failed = _make_plan(db, age_minutes=5, status="failed")
+    failed.error = "这一章还没有题目"
+    failed.plan_json = None
+    db.commit()
 
     plan, created = service.create_or_get_plan(db, document_id="doc_test", chapter_id="ch1")
 
-    assert created is True
-    assert plan.id != older.id
+    assert created is False
+    assert plan.id == failed.id != older.id
+    # 复用后重置成 generating，等着重新编排
+    assert plan.status == "generating"
+    assert plan.error is None
 
 
 def test_stuck_reason_normalized(db, service):

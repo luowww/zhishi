@@ -35,12 +35,9 @@ export function StudyPlanProgress({ levels, progress, onAskLevel }: StudyPlanPro
             ? `全部 ${total} 关已通关`
             : `第 ${Math.min(current + 1, total)} / ${total} 关`}
         </span>
+        {/* 题数在题目卡片上已经有了，这里只留一句状态，别重复 */}
         <span className="text-caption text-ink-tertiary">
-          {progress
-            ? completed
-              ? "这一章学完啦"
-              : `本关还剩 ${progress.remaining} 题${progress.remaining === 0 ? "（还没开始）" : ""}`
-            : ""}
+          {progress && completed ? "这一章学完啦" : ""}
         </span>
       </div>
 

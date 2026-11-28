@@ -86,14 +86,12 @@ export function QuizAnswerFeedback({
         </div>
       )}
 
+      {/* 判分方式的内部差异（先字符串匹配、再由 AI 复判）不用讲给用户听，
+          只留一句「按语义判定」的说明，避免让人觉得判分不靠谱 */}
       {lastResult.string_match_status &&
         lastResult.grade_method === "ai" &&
         lastResult.string_match_status !== lastResult.status && (
-          <p className="text-caption text-ink-tertiary">
-            字符串匹配结果为「
-            {lastResult.string_match_status === "correct" ? "正确" : "错误"}
-            」，AI 已重新裁定。
-          </p>
+          <p className="text-caption text-ink-disabled">本题按语义判定（不要求字面完全一致）。</p>
         )}
 
       {!isUnknown &&

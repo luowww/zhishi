@@ -173,6 +173,11 @@ export interface TinaPanelHandle {
   sendMessage: (text: string) => void
   /** 当前是否正在流式接收 */
   isStreaming: () => boolean
+  /**
+   * 把此刻已有的消息整段收起，只显示之后的新对话。
+   * 学习页每换一道题调一次（new.md：每一题都会隐藏过去的消息）。
+   */
+  hideHistoryFromNow: () => void
 }
 
 export interface TinaPanelProps {
@@ -263,6 +268,10 @@ export function TinaPanel({
   const activeSessionId = controlled ? sessionIdProp ?? null : internalSessionId
 
   const [messages, setMessages] = useState<ChatMessage[]>([welcomeMessage])
+  /** 学习页换题时定的「历史收起到这里」：这条消息之前的都不显示（null = 不收起） */
+  const [hideThroughId, setHideThroughId] = useState<string | null>(null)
+  const messagesRef = useRef(messages)
+  messagesRef.current = messages
   const [isStreaming, setIsStreaming] = useState(false)
   const [sessions, setSessions] = useState<TinaSessionItem[]>([])
   const [sidebarOpen, setSidebarOpen] = useState(readHistorySidebarOpen)
@@ -820,6 +829,11 @@ export function TinaPanel({
         sendTextRef.current(text)
       },
       isStreaming: () => streamingRef.current,
+      /** 学习页换题：把此刻已有的消息整段收起，只留之后的新对话 */
+      hideHistoryFromNow: () => {
+        const list = messagesRef.current
+        setHideThroughId(list.length ? list[list.length - 1].id : null)
+      },
     }),
     [],
   )
@@ -1000,10 +1014,17 @@ export function TinaPanel({
 
   // 刷题模式：只看最近这几轮（hideHistoryBefore 指定从哪条开始显示）
   const visibleMessages = useMemo(() => {
+    // 学习页换题时调 hideHistoryFromNow()：把「那一刻之前的消息」整段收起
+    if (hideThroughId) {
+      const cut = messages.findIndex((m) => m.id === hideThroughId)
+      // 那条消息不在了（切了会话 / 被删）就不过滤，免得整屏空白
+      if (cut < 0) return messages
+      return messages.slice(cut + 1)
+    }
     if (!hideHistoryBefore) return messages
     const idx = messages.findIndex((m) => m.id === hideHistoryBefore)
     return idx > 0 ? messages.slice(idx) : messages
-  }, [messages, hideHistoryBefore])
+  }, [messages, hideHistoryBefore, hideThroughId])
 
   return (
     <div className={cn("flex h-full", className)}>

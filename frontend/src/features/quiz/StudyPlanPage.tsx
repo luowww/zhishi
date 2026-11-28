@@ -110,6 +110,8 @@ export function StudyPlanPage() {
   const [outbox, setOutbox] = useState<string | null>(null)
   /** 正在等 Tina 回答的那一问：答完回写进计划进度，知识点下面才看得到 */
   const pendingDoubtRef = useRef<{ doubtId?: string; question: string } | null>(null)
+  /** Tina 首屏历史恢复完的次数：每次挂载 +1，用它触发「换题收起历史」 */
+  const [tinaEpoch, setTinaEpoch] = useState(0)
   const questionStartRef = useRef<number>(Date.now())
 
   const resetInputs = useCallback(() => {
@@ -168,6 +170,16 @@ export function StudyPlanPage() {
     panel.sendMessage(outbox)
     setOutbox(null)
   }, [outbox, tinaOpen, wide])
+
+  /**
+   * 换一道题就把 Tina 里「这道题之前的消息」收起来（new.md：每一题都会隐藏）。
+   * 等首屏历史恢复完（tinaEpoch 变了）再收，否则收的是空列表。
+   */
+  const currentQuestionId = question?.question_id ?? null
+  useEffect(() => {
+    if (tinaEpoch === 0) return
+    panelRef.current?.hideHistoryFromNow()
+  }, [currentQuestionId, tinaEpoch])
 
   /** 发一句话给 Tina：窄屏先掀开覆盖层，面板没挂上就排队等它 */
   const sendToTina = useCallback(
@@ -637,6 +649,7 @@ export function StudyPlanPage() {
       onSessionChange={setChatSessionId}
       sceneContext={{ kind: "study", note: plan ? `study-plan:${plan.id}` : undefined }}
       onAssistantDone={(text) => void handleTinaDone(text)}
+      onReady={() => setTinaEpoch((n) => n + 1)}
       showHistory={false}
       maxContentWidth={620}
       className="h-full"

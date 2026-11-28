@@ -259,13 +259,12 @@ export function QuizBookListPage() {
           {ongoingCount > 0 ? (
             <button
               type="button"
-              onClick={() => navigate("/quiz/practice")}
+              onClick={() => navigate("/study/practice")}
               className="w-full flex items-center gap-3 rounded-2xl border border-sea/30 bg-sea-subtle/60 px-4 py-3.5 text-left hover:border-sea/50 transition-colors"
             >
               <Play className="w-5 h-5 text-sea shrink-0" strokeWidth={2} />
               <div className="min-w-0 flex-1">
                 <p className="text-body font-medium text-ink">有 {ongoingCount} 场刷题还没结束</p>
-                <p className="text-caption text-ink-soft">点这里继续上次的进度，不用从头刷</p>
               </div>
               <span className="text-caption text-sea shrink-0">去继续</span>
             </button>

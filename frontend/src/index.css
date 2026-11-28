@@ -300,6 +300,45 @@
   animation: msg-in 240ms ease-out both;
 }
 
+/* ─── 学习工作台：封面「打开」+ 目录从封面右侧「延伸」出来 ─── */
+
+/* 封面打开：像掀开书封，左侧留轴，微微后仰落定 */
+@keyframes cover-open {
+  from { opacity: 0.7; transform: perspective(1400px) rotateY(0deg) scale(1.03); }
+  to   { opacity: 1;   transform: perspective(1400px) rotateY(-7deg) scale(1); }
+}
+.animate-cover-open {
+  transform-origin: left center;
+  animation: cover-open 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* 目录整体从封面右缘展开（横向拉开） */
+@keyframes unfold-right {
+  from { opacity: 0; transform: scaleX(0.88) translateX(-16px); }
+  to   { opacity: 1; transform: scaleX(1) translateX(0); }
+}
+.animate-unfold-right {
+  transform-origin: left center;
+  animation: unfold-right 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* 目录条目逐条滑出（配合 animationDelay 做错落） */
+@keyframes row-in {
+  from { opacity: 0; transform: translateX(-10px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+.animate-row-in {
+  animation: row-in 340ms ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-cover-open,
+  .animate-unfold-right,
+  .animate-row-in {
+    animation: none;
+  }
+}
+
 @keyframes stream-caret {
   0%, 48% { opacity: 1; }
   50%, 100% { opacity: 0; }

@@ -6,11 +6,10 @@ import {
   FileText,
   List,
   Loader2,
-  Map as MapIcon,
+  Network,
   PlayCircle,
   RefreshCw,
   Sparkles,
-  XCircle,
 } from "lucide-react"
 import { AppShell } from "@/components/layout/AppShell"
 import { SplitPane } from "@/components/layout/SplitPane"
@@ -22,16 +21,22 @@ import { Card } from "@/components/ui/card"
 import { EmptyState } from "@/components/ui/empty-state"
 import { cn } from "@/lib/utils"
 import { getThumbnailUrl, kbApi, quizApi, studyPlanApi } from "@/lib/api"
-import type { DocumentContentMeta, LearningPathChapter, LearningPathResult, QuizSession } from "@/types"
+import type {
+  DocumentContentMeta,
+  LearningPathChapter,
+  LearningPathResult,
+  QuizSession,
+} from "@/types"
 import type { StudyPlanListItem } from "./types"
 
 /**
- * 学习工作台：**封面留在左边，目录从封面右侧延伸出来**。
+ * 学习工作台：**封面在左，点开后目录从封面右侧延伸出来**。
  *
- * 这里不展示正文——点开一本书看到的是放大的封面 + 这本书的目录思维导图；
- * 点目录里的某一章才「展开」出两个动作：
- * - 学习这一章：生成/继续 Agent 编排的关卡（知识点 → 题目），进 `/study/chapter/:planId`
- * - 刷这一章的题目：直接拿这一章已有题目开一场练习
+ * - 左边只有封面（不展示正文）；点封面 = 打开/收起，带「掀开书封 + 目录横向展开」的动画
+ * - 右边是这本书的目录，**只列章节条目**（不铺开知识点）
+ * - 点某一条目 → 就地展开两个动作：「学这一章」「刷这一章的题目」
+ *
+ * 导图视图是可选切换，默认不用（目录要的是条目，不是细节）。
  */
 export function StudyWorkspacePage() {
   const { docId = "" } = useParams<{ docId: string }>()
@@ -45,14 +50,18 @@ export function StudyWorkspacePage() {
   const [generatingPath, setGeneratingPath] = useState(false)
 
   const [plans, setPlans] = useState<StudyPlanListItem[]>([])
-  /** 默认思维导图：目录从封面右侧「延伸」出来 */
-  const [chapterView, setChapterView] = useState<"map" | "list">("map")
-  /** 展开的章节（0 基下标） */
+  /** 目录是否「打开」（封面点击切换；首次有目录后自动打开一次） */
+  const [opened, setOpened] = useState(false)
+  /** 每次打开 +1：给目录容器换 key，动画能重放 */
+  const [unfoldKey, setUnfoldKey] = useState(0)
+  /** 展开的那一章（0 基下标） */
   const [activeChapter, setActiveChapter] = useState<number | null>(null)
-  /** 正在开：study=生成/进关卡，quiz=开这一章的练习 */
+  /** 导图视图（默认关，目录要条目不要细节） */
+  const [mapView, setMapView] = useState(false)
   const [busy, setBusy] = useState<{ chapterId: string; kind: "study" | "quiz" } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const pathPollRef = useRef<number | null>(null)
+  const autoOpenedRef = useRef(false)
 
   // ─── 书名等元信息（只取 meta，不拉正文） ─────────────
   useEffect(() => {
@@ -134,7 +143,7 @@ export function StudyWorkspacePage() {
     return () => stopPathPoll()
   }, [docId, generatingPath, path?.status, path?.chapters?.length, stopPathPoll])
 
-  // ─── 这本书已有的关卡（「学习这一章」变成「继续」用） ──
+  // ─── 这本书已有的关卡（「学这一章」变「继续」用） ──────
   const loadPlans = useCallback(async () => {
     if (!docId) return
     try {
@@ -159,7 +168,28 @@ export function StudyWorkspacePage() {
     return map
   }, [plans])
 
-  /** 学习这一章：有关卡就继续，没有就生成一份再进 */
+  const chapters = path?.chapters || []
+
+  /** 打开/收起目录：每次打开都重放动画 */
+  const toggleOpen = useCallback(() => {
+    setOpened((prev) => {
+      const next = !prev
+      if (next) setUnfoldKey((k) => k + 1)
+      else setActiveChapter(null)
+      return next
+    })
+  }, [])
+
+  // 目录一到就自动「打开」一次（点书卡进来本身就是打开这个动作）
+  useEffect(() => {
+    if (autoOpenedRef.current) return
+    if (chapters.length === 0) return
+    autoOpenedRef.current = true
+    setOpened(true)
+    setUnfoldKey((k) => k + 1)
+  }, [chapters.length])
+
+  /** 学这一章：有关卡就继续，没有就生成一份再进 */
   const handleStudyChapter = async (chapter: LearningPathChapter) => {
     if (!chapter.id || busy) return
     const existing = planByChapter.get(chapter.title)
@@ -210,9 +240,6 @@ export function StudyWorkspacePage() {
     }
   }
 
-  const chapters = path?.chapters || []
-  const picked = activeChapter != null ? chapters[activeChapter] ?? null : null
-  const pickedPlan = picked ? planByChapter.get(picked.title) : undefined
   const ongoingCount = plans.filter((p) => !p.completed).length
 
   return (
@@ -220,14 +247,14 @@ export function StudyWorkspacePage() {
       <SplitPane
         className="h-full"
         storageKey="zhishi.study.workspace.split"
-        defaultRatio={0.42}
-        leftMinWidth={320}
+        defaultRatio={0.36}
+        leftMinWidth={280}
         rightMinWidth={420}
         separatorLabel="调整封面和目录的宽度"
         left={
           <div className="flex h-full flex-col">
-            <div className="shrink-0 border-b border-line-light px-4 py-3 md:px-6">
-              <PageHeader title="学习" subtitle="封面在左，目录往右延伸">
+            <div className="shrink-0 border-b border-line-light px-4 py-3">
+              <PageHeader title="学习" subtitle="点封面，目录从右边展开">
                 <Button variant="ghost" size="sm" onClick={() => navigate("/study")}>
                   <ChevronLeft className="w-4 h-4" />
                   返回学习
@@ -235,40 +262,53 @@ export function StudyWorkspacePage() {
               </PageHeader>
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto scroll-thin px-5 py-5 md:px-6">
-              <div className="mx-auto w-full max-w-[360px]">
-                {/* 放大的封面 */}
-                <div className="overflow-hidden rounded-xl border border-line-soft bg-surface shadow-sm">
-                  <div className="relative aspect-[3/4] bg-gradient-to-br from-primary/10 to-surface-soft">
-                    {!coverError ? (
-                      <img
-                        src={getThumbnailUrl(docId)}
-                        alt={meta?.file_name || "封面"}
-                        className="h-full w-full object-cover"
-                        onError={() => setCoverError(true)}
-                      />
-                    ) : (
-                      <div className="flex h-full flex-col items-center justify-center gap-2 text-ink-tertiary">
-                        <FileText className="h-10 w-10" strokeWidth={1.5} />
-                        <span className="line-clamp-2 px-3 text-center text-caption">
-                          {meta?.file_name || "这本书还没有封面"}
-                        </span>
-                      </div>
-                    )}
-                  </div>
+            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-5 px-5 py-6">
+              {/* 封面：点它就是「打开」 */}
+              <button
+                type="button"
+                onClick={toggleOpen}
+                aria-expanded={opened}
+                title={opened ? "收起目录" : "打开目录"}
+                className={cn(
+                  "group relative w-full max-w-[280px] transition-transform duration-300",
+                  "focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                  opened ? "animate-cover-open" : "hover:-translate-y-0.5",
+                )}
+              >
+                <div className="aspect-[3/4] overflow-hidden rounded-lg border border-line-soft bg-surface shadow-[0_10px_30px_-12px_rgba(20,40,40,0.35)]">
+                  {!coverError ? (
+                    <img
+                      src={getThumbnailUrl(docId)}
+                      alt={meta?.file_name || "封面"}
+                      className="h-full w-full object-cover"
+                      onError={() => setCoverError(true)}
+                    />
+                  ) : (
+                    <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-ink-tertiary">
+                      <FileText className="h-9 w-9" strokeWidth={1.5} />
+                      <span className="line-clamp-3 text-center text-caption">
+                        {meta?.file_name || "这本书还没有封面"}
+                      </span>
+                    </div>
+                  )}
                 </div>
+                {/* 书脊阴影：打开后压一条竖线，像书被掀开 */}
+                <span
+                  className={cn(
+                    "pointer-events-none absolute inset-y-0 left-0 w-[6px] rounded-l-lg bg-gradient-to-r from-ink/25 to-transparent transition-opacity duration-500",
+                    opened ? "opacity-100" : "opacity-0",
+                  )}
+                />
+              </button>
 
-                <h2 className="mt-4 font-display text-[20px] font-semibold leading-snug text-ink-primary">
+              <div className="w-full max-w-[280px] text-center">
+                <h2 className="font-display text-[17px] font-semibold leading-snug text-ink-primary">
                   {meta?.file_name || "这本书"}
                 </h2>
-                <p className="mt-1.5 text-caption text-ink-tertiary">
+                <p className="mt-1 text-caption text-ink-tertiary">
                   {chapters.length > 0 ? `${chapters.length} 章` : "目录待提取"}
                   {ongoingCount > 0 ? ` · ${ongoingCount} 章在学` : ""}
-                </p>
-
-                <p className="mt-4 flex items-start gap-2 text-caption leading-6 text-ink-tertiary">
-                  <MapIcon className="mt-1 h-3.5 w-3.5 shrink-0" strokeWidth={2} />
-                  点右边目录里的某一章，会展开「学习这一章」和「刷这一章的题目」。
+                  {chapters.length > 0 ? (opened ? " · 点封面可收起" : " · 点封面展开目录") : ""}
                 </p>
               </div>
             </div>
@@ -279,20 +319,19 @@ export function StudyWorkspacePage() {
             <div className="shrink-0 px-4 pt-4 md:px-5">
               <SectionHeader
                 title={path?.title || "书本目录"}
-                subtitle={`${chapters.length} 章 · 点一章展开`}
-                onTitleClick={
-                  chapters.length
-                    ? () => setChapterView((v) => (v === "map" ? "list" : "map"))
-                    : undefined
-                }
-                titleHint={
-                  chapters.length
-                    ? chapterView === "map"
-                      ? "换成列表 →"
-                      : "← 看思维导图"
-                    : undefined
-                }
+                subtitle={chapters.length ? `${chapters.length} 章 · 点一章展开` : "待提取"}
               >
+                {chapters.length > 0 && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setMapView((v) => !v)}
+                    className={cn(mapView && "text-primary")}
+                  >
+                    <Network className="w-4 h-4" strokeWidth={2} />
+                    {mapView ? "看目录" : "看导图"}
+                  </Button>
+                )}
                 <Button
                   variant="ghost"
                   size="sm"
@@ -336,123 +375,99 @@ export function StudyWorkspacePage() {
                     primaryAction={{ label: "提取目录", onClick: () => void handleRegenerate() }}
                   />
                 </Card>
-              ) : (
-                <div className="space-y-3">
-                  {/* 展开的那一章：两个动作 */}
-                  {picked && (
-                    <div className="rounded-[4px] border border-primary/30 bg-paper px-4 py-3.5">
-                      <p className="text-small font-medium text-ink-primary">{picked.title}</p>
-                      {(picked.key_points?.length ?? 0) > 0 && (
-                        <ul className="mt-2 space-y-1">
-                          {picked.key_points.slice(0, 5).map((point, i) => (
-                            <li
-                              key={`${i}-${point}`}
-                              className="flex gap-2 text-caption leading-6 text-ink-soft"
-                            >
-                              <span className="mt-[9px] h-1 w-1 shrink-0 rounded-full bg-primary/60" />
-                              <span className="min-w-0 break-words">{point}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          disabled={Boolean(busy) || !picked.id}
-                          onClick={() => void handleStudyChapter(picked)}
-                        >
-                          {busy?.chapterId === picked.id && busy?.kind === "study" ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                          ) : (
-                            <Sparkles className="w-4 h-4" strokeWidth={2} />
-                          )}
-                          {pickedPlan && !pickedPlan.completed ? "继续学习这一章" : "学习这一章"}
-                        </Button>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          disabled={Boolean(busy) || !picked.id}
-                          onClick={() => void handleQuizChapter(picked)}
-                        >
-                          {busy?.chapterId === picked.id && busy?.kind === "quiz" ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                          ) : (
-                            <PlayCircle className="w-4 h-4" strokeWidth={2} />
-                          )}
-                          刷这一章的题目
-                          <ArrowRight className="w-3.5 h-3.5" strokeWidth={2} />
-                        </Button>
-                      </div>
-                      <p className="mt-2 text-caption text-ink-disabled">
-                        「学习这一章」= 知识点→题目交错编排（Agent 出编排，右侧带 Tina）；
-                        「刷这一章」= 直接拿这一章已有题目开练。
-                      </p>
-                    </div>
-                  )}
-
-                  {chapterView === "map" ? (
-                    <Card className="overflow-hidden">
-                      <ChapterMindMap
-                        chapters={chapters}
-                        title={path?.title}
-                        activeChapter={activeChapter}
-                        onPickChapter={(index) =>
-                          setActiveChapter((prev) => (prev === index ? null : index))
-                        }
-                      />
-                    </Card>
-                  ) : (
-                    <ul className="space-y-2">
-                      {chapters.map((ch, index) => {
-                        const plan = planByChapter.get(ch.title)
-                        const isPicked = activeChapter === index
-                        return (
-                          <li key={ch.id || ch.title}>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setActiveChapter((prev) => (prev === index ? null : index))
-                              }
-                              className={cn(
-                                "flex w-full items-start justify-between gap-3 rounded-[4px] border px-3.5 py-3 text-left transition-colors",
-                                isPicked
-                                  ? "border-primary/45 bg-primary-soft/40"
-                                  : "border-line-light bg-paper hover:border-primary/30",
-                              )}
-                            >
-                              <span className="min-w-0">
-                                <span className="flex items-center gap-1.5 text-small font-medium text-ink-primary">
-                                  <MapIcon
-                                    className="h-3.5 w-3.5 shrink-0 text-ink-tertiary"
-                                    strokeWidth={2}
-                                  />
-                                  <span className="min-w-0 break-words">{ch.title}</span>
-                                </span>
-                                {(ch.key_points?.length ?? 0) > 0 && (
-                                  <span className="mt-1 line-clamp-2 block text-caption text-ink-tertiary">
-                                    {ch.key_points.slice(0, 3).join(" · ")}
-                                  </span>
-                                )}
-                              </span>
-                              <span className="shrink-0 text-caption text-ink-tertiary">
-                                {plan && !plan.completed ? "在学" : isPicked ? "收起" : "展开"}
-                              </span>
-                            </button>
-                          </li>
-                        )
-                      })}
-                    </ul>
-                  )}
-
-                  {!picked && chapters.length > 0 && (
-                    <p className="flex items-center gap-1.5 px-1 text-caption text-ink-disabled">
-                      <XCircle className="h-3.5 w-3.5" strokeWidth={2} />
-                      点上面目录里的任意一章，展开学习入口
-                    </p>
-                  )}
+              ) : !opened ? (
+                <div className="flex h-full items-center justify-center px-6 text-center">
+                  <p className="text-small text-ink-tertiary">
+                    目录收起来了 —— 点左边的封面展开
+                  </p>
                 </div>
+              ) : mapView ? (
+                <div className="animate-unfold-right">
+                  <Card className="overflow-hidden">
+                    <ChapterMindMap chapters={chapters} title={path?.title} />
+                  </Card>
+                </div>
+              ) : (
+                // 目录：只列章节条目，点一条就地展开两个动作
+                <ul key={unfoldKey} className="animate-unfold-right space-y-1.5">
+                  {chapters.map((ch, index) => {
+                    const plan = planByChapter.get(ch.title)
+                    const isOpen = activeChapter === index
+                    const busyStudy =
+                      busy?.chapterId === ch.id && busy?.kind === "study"
+                    const busyQuiz = busy?.chapterId === ch.id && busy?.kind === "quiz"
+                    return (
+                      <li
+                        key={ch.id || ch.title}
+                        className="animate-row-in"
+                        style={{ animationDelay: `${Math.min(index, 12) * 45}ms` }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setActiveChapter((prev) => (prev === index ? null : index))}
+                          aria-expanded={isOpen}
+                          className={cn(
+                            "flex w-full items-center gap-3 rounded-[4px] border px-3.5 py-2.5 text-left transition-colors",
+                            isOpen
+                              ? "border-primary/45 bg-primary-soft/40"
+                              : "border-line-light bg-paper hover:border-primary/30",
+                          )}
+                        >
+                          <span className="w-7 shrink-0 text-caption tabular-nums text-ink-tertiary">
+                            {index + 1}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate text-small font-medium text-ink-primary">
+                            {ch.title}
+                          </span>
+                          {plan && !plan.completed && (
+                            <span className="shrink-0 rounded-full bg-primary-soft px-2 py-0.5 text-caption text-primary">
+                              在学
+                            </span>
+                          )}
+                          <ArrowRight
+                            className={cn(
+                              "h-3.5 w-3.5 shrink-0 text-ink-tertiary transition-transform duration-200",
+                              isOpen && "rotate-90",
+                            )}
+                            strokeWidth={2}
+                          />
+                        </button>
+
+                        {/* 展开：只有两个动作，不铺知识点 */}
+                        {isOpen && (
+                          <div className="animate-row-in mt-1.5 flex flex-wrap gap-2 rounded-[4px] border border-line-light bg-paper-2/40 px-3.5 py-2.5">
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              disabled={Boolean(busy) || !ch.id}
+                              onClick={() => void handleStudyChapter(ch)}
+                            >
+                              {busyStudy ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <Sparkles className="w-4 h-4" strokeWidth={2} />
+                              )}
+                              {plan && !plan.completed ? "继续学这一章" : "学这一章"}
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              disabled={Boolean(busy) || !ch.id}
+                              onClick={() => void handleQuizChapter(ch)}
+                            >
+                              {busyQuiz ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <PlayCircle className="w-4 h-4" strokeWidth={2} />
+                              )}
+                              刷这一章的题目
+                            </Button>
+                          </div>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
               )}
             </div>
           </div>

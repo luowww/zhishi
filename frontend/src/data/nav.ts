@@ -4,13 +4,21 @@ import {
   MessageSquare,
   NotebookPen,
   Library,
+  GraduationCap,
   BarChart3,
   Settings,
   ListChecks,
-  Zap,
   Languages,
 } from "lucide-react"
 
+/**
+ * 侧栏分组。
+ *
+ * 「学习」是一级入口（/study = 学习首页，列进行中/已完成的章节关卡）；
+ * 「资料」语义收窄成「看资料 / 管理 / 出题」（/quiz）。
+ * 原来的「刷题 → /quiz/practice」不再单独占一行：它的入口收进学习首页
+ * （学习首页右上角「刷题记录」→ /study/practice），避免两个侧栏入口指向同一功能。
+ */
 export const navGroups: NavGroup[] = [
   {
     title: "",
@@ -21,8 +29,8 @@ export const navGroups: NavGroup[] = [
     items: [
       { label: "Tina", to: "/chat", icon: MessageSquare },
       { label: "笔记", to: "/notes", icon: NotebookPen },
+      { label: "学习", to: "/study", icon: GraduationCap },
       { label: "资料", to: "/quiz", icon: Library, end: true },
-      { label: "刷题", to: "/quiz/practice", icon: Zap },
     ],
   },
   {

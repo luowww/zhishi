@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Routes, Route, Navigate } from "react-router-dom"
+import { Routes, Route, Navigate, useParams } from "react-router-dom"
 import { useAuth } from "@/context/AuthContext"
 import { isServerConfigured } from "@/lib/api"
 import { DashboardPage } from "@/features/dashboard/DashboardPage"
@@ -25,6 +25,7 @@ import { QuizQuestionListPage } from "@/features/quiz/QuizQuestionListPage"
 import { QuizGroupDetailPage } from "@/features/quiz/QuizGroupDetailPage"
 import { QuizPracticePage } from "@/features/quiz/QuizPracticePage"
 import { StudyPlanPage } from "@/features/quiz/StudyPlanPage"
+import { StudyHomePage } from "@/features/study/StudyHomePage"
 import { QuizPage } from "@/features/quiz/QuizPage"
 import { QuestionGenDocPage } from "@/features/question-gen/QuestionGenDocPage"
 import { CompanionReadPage } from "@/features/companion/CompanionReadPage"
@@ -72,6 +73,20 @@ function RequireServer({ children }: { children: React.ReactElement }) {
   return children
 }
 
+/**
+ * 旧路径 `/quiz/study-plan/:planId` → `/study/chapter/:planId`。
+ * 带参数，所以不能写成静态 <Navigate>，要把 planId 原样搬过去（别把老链接弄成 404）。
+ */
+function LegacyStudyPlanRedirect() {
+  const { planId } = useParams<{ planId: string }>()
+  return (
+    <Navigate
+      to={planId ? `/study/chapter/${encodeURIComponent(planId)}` : "/study"}
+      replace
+    />
+  )
+}
+
 export function AppRoutes() {
   return (
     <Routes>
@@ -95,15 +110,20 @@ export function AppRoutes() {
       <Route path="/profile" element={<RequireServer><ProfilePage /></RequireServer>} />
       <Route path="/settings" element={<RequireServer><SettingsPage /></RequireServer>} />
       <Route path="/settings/plugins" element={<RequireServer><PluginsPage /></RequireServer>} />
+      {/* ─── 学习：学习首页 / 章节关卡 / 刷题记录 ─── */}
+      <Route path="/study" element={<RequireServer><StudyHomePage /></RequireServer>} />
+      <Route path="/study/chapter/:planId" element={<RequireServer><StudyPlanPage /></RequireServer>} />
+      <Route path="/study/practice" element={<RequireServer><QuizPracticePage /></RequireServer>} />
       <Route path="/quiz" element={<RequireServer><QuizBookListPage /></RequireServer>} />
-      <Route path="/quiz/practice" element={<RequireServer><QuizPracticePage /></RequireServer>} />
-      <Route path="/quiz/ongoing" element={<Navigate to="/quiz/practice" replace />} />
+      {/* 旧路径兜底：刷题、章节关卡都搬到了 /study 下，老链接不能 404 */}
+      <Route path="/quiz/practice" element={<Navigate to="/study/practice" replace />} />
+      <Route path="/quiz/ongoing" element={<Navigate to="/study/practice" replace />} />
+      <Route path="/quiz/study-plan/:planId" element={<LegacyStudyPlanRedirect />} />
       <Route path="/quiz/group/:groupId" element={<RequireServer><QuizGroupDetailPage /></RequireServer>} />
       <Route path="/quiz/doc/:docId" element={<RequireServer><QuizDocDetailPage /></RequireServer>} />
       <Route path="/quiz/doc/:docId/questions" element={<RequireServer><QuizQuestionListPage /></RequireServer>} />
       <Route path="/quiz/question/:questionId" element={<RequireServer><QuizQuestionDetailPage /></RequireServer>} />
       <Route path="/quiz/session" element={<RequireServer><QuizPage /></RequireServer>} />
-      <Route path="/quiz/study-plan/:planId" element={<RequireServer><StudyPlanPage /></RequireServer>} />
       <Route path="/english/papers" element={<RequireServer><EnglishPapersPage /></RequireServer>} />
       <Route path="/english/paper/:paperId" element={<RequireServer><EnglishPaperPage /></RequireServer>} />
       <Route path="/question-gen" element={<Navigate to="/quiz" replace />} />

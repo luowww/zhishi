@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { useNavigate, useParams } from "react-router-dom"
+import { useNavigate, useParams, useLocation } from "react-router-dom"
 import { ChevronLeft, ChevronRight, Loader2, PartyPopper, RotateCcw, XCircle } from "lucide-react"
 import { AppShell } from "@/components/layout/AppShell"
 import { PageHeader } from "@/components/blocks/PageHeader"
@@ -24,6 +24,17 @@ import { buildUserAnswerPayload, canSubmitAnswer, isAiGradedQuestion } from "./q
 export function StudyPlanPage() {
   const { planId } = useParams<{ planId: string }>()
   const navigate = useNavigate()
+  const location = useLocation()
+
+  /**
+   * 从学习首页进来时（学习首页 navigate 时带了 state.from = "study"），
+   * 「返回」应该回 /study；从资料页的「学习这一章」进来则回资料页目录。
+   *
+   * 这里读 location.state 而不是 navigate(-1)：state 会随 history entry 一起
+   * 存进浏览器历史，刷新/从旧路径 redirect 过来都还在；而 -1 在直接打开链接
+   * （没有上一条历史）时会跑出 App，且 redirect 之后语义也不确定。
+   */
+  const cameFromStudy = (location.state as { from?: string } | null)?.from === "study"
 
   const [plan, setPlan] = useState<ChapterStudyPlan | null>(null)
   const [loading, setLoading] = useState(true)
@@ -189,6 +200,13 @@ export function StudyPlanPage() {
   const awaitingKnowledge = !completed && !!progress?.awaiting_knowledge
   const qtype = question?.question_type || "single_choice"
 
+  /** 「返回」去哪：从学习首页来的回 /study，否则回这本书的资料目录 */
+  const backTo = cameFromStudy
+    ? "/study"
+    : plan
+      ? `/quiz/doc/${encodeURIComponent(plan.document_id)}`
+      : "/quiz"
+
   const header = (
     <PageHeader
       title={plan?.chapter_title || "章节学习"}
@@ -198,15 +216,9 @@ export function StudyPlanPage() {
           : "知识点 → 题目 交错编排"
       }
     >
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() =>
-          navigate(plan ? `/quiz/doc/${encodeURIComponent(plan.document_id)}` : "/quiz")
-        }
-      >
+      <Button variant="ghost" size="sm" onClick={() => navigate(backTo)}>
         <ChevronLeft className="w-4 h-4" />
-        返回目录
+        {cameFromStudy ? "返回学习" : "返回目录"}
       </Button>
       {!completed && progress && !awaitingKnowledge && (
         <Button variant="ghost" size="sm" onClick={() => void handleReset()} disabled={resetting}>

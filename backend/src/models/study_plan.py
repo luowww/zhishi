@@ -42,6 +42,8 @@ class ChapterStudyPlan(Base):
     status: Mapped[str] = mapped_column(String(20), default="pending")
     model: Mapped[str | None] = mapped_column(String(100))
     error: Mapped[str | None] = mapped_column(Text)
+    # 这份计划专属的 Tina 会话（学习页右侧挂它；生成成功后自动建）
+    chat_session_id: Mapped[str | None] = mapped_column(String(36))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now)
 
@@ -69,3 +71,22 @@ class ChapterStudyPlanProgress(Base):
     status: Mapped[str] = mapped_column(String(20), default="active")
     session_id: Mapped[str | None] = mapped_column(String(36))
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now)
+
+
+class StudyPlanStuck(Base):
+    """「我卡住了」记录（也是「我不会」的落库形态，两者在数据层是同一件事）。
+
+    只追加不改：一行就是用户在某道题上卡了一次。
+    reason 取值见 services/study_plan.py 的 STUCK_REASONS：
+    concept（概念没懂）/ apply（概念懂但不会做）/ careless（看错算错）/
+    no_idea（完全没思路）/ unknown（点「我不会」）/ free（自由说明）。
+    """
+
+    __tablename__ = "study_plan_stuck"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    plan_id: Mapped[str] = mapped_column(String(36), index=True, nullable=False)
+    # 允许为空：将来可能整关「卡住」（还没具体到某道题）
+    question_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    reason: Mapped[str] = mapped_column(String(20), default="unknown")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)

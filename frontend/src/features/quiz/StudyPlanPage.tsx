@@ -20,7 +20,12 @@ import { EmptyState } from "@/components/ui/empty-state"
 import { cn } from "@/lib/utils"
 import { studyPlanApi } from "@/lib/api"
 import { TinaPanel, type TinaPanelHandle } from "@/features/chat/TinaPanel"
-import type { ChapterStudyPlan, QuizAnswerResult, QuizSessionQuestion } from "@/types"
+import type {
+  ChapterStudyPlan,
+  QuizAnswerResult,
+  QuizSessionQuestion,
+  StudyPlanLevel,
+} from "@/types"
 import { QuizQuestionInput } from "./QuizQuestionInput"
 import { QuizAnswerFeedback, getSubmitButtonLabel } from "./QuizAnswerFeedback"
 import { StudyPlanLevelCard } from "./StudyPlanLevelCard"
@@ -329,6 +334,25 @@ export function StudyPlanPage() {
     sendToTina(askMessage(question, payload.doubtId))
   }
 
+  /** 点开某一关的「问 Tina 这个知识点」：带关卡上下文发给右侧面板 */
+  const handleAskLevel = useCallback(
+    (index: number, level: StudyPlanLevel) => {
+      const kp = level.knowledge_point
+      const levelTotal = plan?.levels?.length ?? 0
+      sendToTina(
+        [
+          `【学习关卡】第 ${index + 1} / ${levelTotal} 关`,
+          kp?.title ? `知识点：${kp.title}` : "",
+          kp?.points?.length ? `要点：${kp.points.slice(0, 5).join("；")}` : "",
+          "我的问题：这个知识点能再讲一遍吗？最好给一个做题时怎么用的例子。",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+      )
+    },
+    [plan, sendToTina],
+  )
+
   /** Tina 说完这一轮：把这一问的答疑回写进计划进度（与「我有疑惑」同一份 doubts_json） */
   const handleTinaDone = useCallback(
     async (text: string) => {
@@ -478,7 +502,11 @@ export function StudyPlanPage() {
         </Card>
       ) : (
         <>
-          <StudyPlanProgress levels={levels} progress={progress} />
+          <StudyPlanProgress
+            levels={levels}
+            progress={progress}
+            onAskLevel={handleAskLevel}
+          />
 
           {error && (
             <div className="mb-4 rounded-md border border-danger/25 bg-danger-soft px-3 py-2 text-small text-danger">

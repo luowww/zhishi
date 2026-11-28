@@ -86,7 +86,8 @@ describe("QuizQuestionInput", () => {
         onBlankAnswersChange={onBlankAnswersChange}
       />
     )
-    const inputs = screen.getAllByPlaceholderText(/空\d/) as HTMLInputElement[]
+    // 空位是卷子上的一条横线，用 aria-label 找（占位符只有序号）
+    const inputs = screen.getAllByLabelText(/第 \d+ 空/) as HTMLInputElement[]
     expect(inputs).toHaveLength(2)
     fireEvent.change(inputs[0], { target: { value: "北京" } })
     expect(onBlankAnswersChange).toHaveBeenCalledWith(["北京", ""])

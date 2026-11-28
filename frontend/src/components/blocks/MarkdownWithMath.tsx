@@ -26,6 +26,11 @@ interface MarkdownWithMathProps {
   proseClass?: string
   /** 图片相对路径的前缀（如文档图片接口 base），提供后 images/xxx 会拼成完整 URL */
   imageBaseUrl?: string
+  /**
+   * 行内模式：根节点用 span、段落用 span 代替 p，让内容接在前后文里不换行。
+   * 填空题题干（文字 + 空格输入框交错）要用这个，否则每段都会独立成行。
+   */
+  inline?: boolean
 }
 
 function findMatchingBrace(s: string, openIdx: number): number {
@@ -192,6 +197,7 @@ export const MarkdownWithMath = memo(function MarkdownWithMath({
   className,
   proseClass = markdownProseClass,
   imageBaseUrl,
+  inline = false,
 }: MarkdownWithMathProps) {
   if (!children) return null
 
@@ -206,39 +212,49 @@ export const MarkdownWithMath = memo(function MarkdownWithMath({
     return `${imageBaseUrl.replace(/\/$/, "")}/${cleaned}`
   }
 
-  return (
-    <div className={cn(proseClass, "overflow-x-auto scroll-thin", className)}>
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[rehypeKatex, rehypeInlineHtml]}
-        urlTransform={urlTransform}
-        components={{
-          // ```html 代码块 → 沙箱渲染成内联图示（简单图案/示意图）
-          "zhishi-inline-html": ({ node }: { node?: { properties?: { dataHtml?: string } } }) => (
-            <InlineHtmlFrame html={String(node?.properties?.dataHtml ?? "")} />
-          ),
-          // 宽表格自己横向滚动，别把整页撑宽（手机上尤其明显）
-          // 只传 children：避免 react-markdown 的 node 等非 DOM 属性落到 table 上
-          table: ({ children }) => (
-            <div className="overflow-x-auto scroll-thin">
-              <table>{children}</table>
-            </div>
-          ),
-          img: ({ src, alt, ...props }) => (
-            <img
-              {...props}
-              src={src}
-              alt={alt || ""}
-              loading="lazy"
-              decoding="async"
-              data-tip-image
-              className="max-w-full h-auto rounded-md"
-            />
-          ),
-        } as Components}
-      >
-        {processed}
-      </ReactMarkdown>
-    </div>
+  const body = (
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm, remarkMath]}
+      rehypePlugins={[rehypeKatex, rehypeInlineHtml]}
+      urlTransform={urlTransform}
+      components={{
+        // 行内模式：段落用 span，别让每段独立成行（填空题干靠这个接住输入框）
+        ...(inline
+          ? {
+              p: ({ children }: { children?: React.ReactNode }) => <span>{children}</span>,
+            }
+          : {}),
+        // ```html 代码块 → 沙箱渲染成内联图示（简单图案/示意图）
+        "zhishi-inline-html": ({ node }: { node?: { properties?: { dataHtml?: string } } }) => (
+          <InlineHtmlFrame html={String(node?.properties?.dataHtml ?? "")} />
+        ),
+        // 宽表格自己横向滚动，别把整页撑宽（手机上尤其明显）
+        // 只传 children：避免 react-markdown 的 node 等非 DOM 属性落到 table 上
+        table: ({ children }) => (
+          <div className="overflow-x-auto scroll-thin">
+            <table>{children}</table>
+          </div>
+        ),
+        img: ({ src, alt, ...props }) => (
+          <img
+            {...props}
+            src={src}
+            alt={alt || ""}
+            loading="lazy"
+            decoding="async"
+            data-tip-image
+            className="max-w-full h-auto rounded-md"
+          />
+        ),
+      } as Components}
+    >
+      {processed}
+    </ReactMarkdown>
   )
+
+  if (inline) {
+    return <span className={cn(proseClass, className)}>{body}</span>
+  }
+
+  return <div className={cn(proseClass, "overflow-x-auto scroll-thin", className)}>{body}</div>
 })

@@ -171,13 +171,14 @@ export function QuizQuestionInput({
 
     if (hasInlineBlanks) {
       return (
-        <div className="mb-6 text-body leading-relaxed">
+        <div className="mb-6 text-body leading-8 text-ink-primary">
           {parts.map((part, i) => {
             if (part.type === "text") {
               return (
                 <MarkdownWithMath
                   key={`t-${i}`}
-                  proseClass="prose prose-sm max-w-none inline prose-p:inline prose-p:my-0"
+                  inline
+                  proseClass="prose prose-sm max-w-none prose-p:inline prose-p:my-0 prose-p:leading-8"
                   className="inline"
                   imageBaseUrl={imageBase}
                 >
@@ -186,15 +187,19 @@ export function QuizQuestionInput({
               )
             }
             const idx = blankIndex++
+            const value = blankAnswers[idx] ?? ""
             return (
               <input
                 key={`b-${i}`}
                 type="text"
-                value={blankAnswers[idx] ?? ""}
+                value={value}
                 onChange={(e) => updateBlank(idx, e.target.value)}
                 disabled={disabled}
-                className="inline-block align-baseline mx-1 min-w-[6rem] max-w-[12rem] rounded border border-line-soft bg-surface px-2 py-1 text-body focus:outline-none focus:ring-2 focus:ring-primary/30"
-                placeholder={`空${idx + 1}`}
+                // 卷子上的一条横线：不要方框，宽度跟着内容长
+                style={{ width: `${Math.max(5, value.length + 2)}ch` }}
+                className="mx-1 inline-block min-w-[4.5rem] max-w-[16rem] border-0 border-b border-line-strong bg-transparent px-1 pb-0.5 text-center align-baseline text-body text-ink-primary transition-colors focus:border-primary focus:outline-none"
+                placeholder={`${idx + 1}`}
+                aria-label={`第 ${idx + 1} 空`}
               />
             )
           })}

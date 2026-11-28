@@ -733,18 +733,31 @@ class StudyPlanService:
             questions = self.collect_chapter_questions(db, plan.document_id, plan.chapter_id)
         return build_levels(title or (plan.chapter_title or ""), key_points, questions)
 
-    def create_plan(self, db: Session, *, document_id: str, chapter_id: str) -> ChapterStudyPlan:
+    def create_plan(
+        self,
+        db: Session,
+        *,
+        document_id: str,
+        chapter_id: str,
+        force_new: bool = False,
+    ) -> ChapterStudyPlan:
         """建一条 generating 状态的计划（幂等：见 create_or_get_plan）。"""
         plan, _created = self.create_or_get_plan(
-            db, document_id=document_id, chapter_id=chapter_id
+            db, document_id=document_id, chapter_id=chapter_id, force_new=force_new
         )
         return plan
 
     def create_or_get_plan(
-        self, db: Session, *, document_id: str, chapter_id: str
+        self,
+        db: Session,
+        *,
+        document_id: str,
+        chapter_id: str,
+        force_new: bool = False,
     ) -> tuple[ChapterStudyPlan, bool]:
-        """建计划；**幂等**——同 (文档, 章节) 已有可复用计划就返回它。
+        """建计划；**幂等**——同 (文档, 章节) 的最近一份计划还能做就直接用它。
 
+        ``force_new=True``（「这一章我要重学一遍」）跳过复用，一定新建。
         返回 (计划, 是否新建)。用户连点两次「学习这一章」也只会有一份计划。
         """
         document = db.get(Document, document_id)
@@ -753,16 +766,17 @@ class StudyPlanService:
         cid = str(chapter_id or "").strip()
         if not cid:
             raise AppError("缺少章节 id")
-        existing = self.find_reusable_plan(db, document_id=document_id, chapter_id=cid)
-        if existing is not None:
-            logger.info(
-                "关卡学习：复用已有计划 plan=%s status=%s doc=%s chapter=%s",
-                existing.id,
-                existing.status,
-                document_id,
-                cid,
-            )
-            return existing, False
+        if not force_new:
+            existing = self.find_reusable_plan(db, document_id=document_id, chapter_id=cid)
+            if existing is not None:
+                logger.info(
+                    "关卡学习：复用已有计划 plan=%s status=%s doc=%s chapter=%s",
+                    existing.id,
+                    existing.status,
+                    document_id,
+                    cid,
+                )
+                return existing, False
         title, _points = self._load_chapter(db, document_id, cid)
         plan = ChapterStudyPlan(
             document_id=document_id,
@@ -778,31 +792,39 @@ class StudyPlanService:
     def find_reusable_plan(
         self, db: Session, *, document_id: str, chapter_id: str
     ) -> Optional[ChapterStudyPlan]:
-        """同章已有的「可复用」计划：状态在 REUSABLE_STATUSES 且进度没通关。
+        """同章**最近一份**计划能不能接着做。
+
+        只看最近一份（updated_at desc 的第一条），并且：
+        - 状态在 REUSABLE_STATUSES 且进度没通关 → 复用它；
+        - 已完成 / 失败 / 不可复用 → 返回 None，调用方新建一份。
+
+        **绝不往前翻更旧的计划**：否则用户把最新一份刷通关后再点「学习这一章」，
+        会被塞回一份很早以前的进度里——那不是「再学一遍」，是「穿越回去」。
 
         章节 id 用目录里的 canonical id 比较（前端可能传章标题或旧 id），
-        所以这里按文档把候选捞出来再逐个比对，计划数量很少，代价可忽略。
+        所以按文档把计划捞出来再比对，计划数量很少，代价可忽略。
         """
         rows = (
             db.query(ChapterStudyPlan)
-            .filter(
-                ChapterStudyPlan.document_id == document_id,
-                ChapterStudyPlan.status.in_(REUSABLE_STATUSES),
-            )
+            .filter(ChapterStudyPlan.document_id == document_id)
             .order_by(ChapterStudyPlan.updated_at.desc(), ChapterStudyPlan.created_at.desc())
             .all()
         )
         if not rows:
             return None
         target = self._canonical_chapter_id(db, document_id, chapter_id)
-        for plan in rows:
-            if self._canonical_chapter_id(db, document_id, plan.chapter_id) != target:
-                continue
-            progress = db.get(ChapterStudyPlanProgress, plan.id)
-            if progress is not None and (progress.status or "") == "completed":
-                continue
-            return plan
-        return None
+        latest = next(
+            (p for p in rows if self._canonical_chapter_id(db, document_id, p.chapter_id) == target),
+            None,
+        )
+        if latest is None:
+            return None
+        if latest.status not in REUSABLE_STATUSES:
+            return None
+        progress = db.get(ChapterStudyPlanProgress, latest.id)
+        if progress is not None and (progress.status or "") == "completed":
+            return None
+        return latest
 
     def _canonical_chapter_id(self, db: Session, document_id: str, chapter_id: str) -> str:
         """章节 id 归一到目录里的 id（对不上就原样返回）。"""

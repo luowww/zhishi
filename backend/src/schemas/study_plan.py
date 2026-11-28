@@ -8,10 +8,15 @@ from pydantic import BaseModel
 
 
 class StudyPlanCreate(BaseModel):
-    """为一章生成学习路径。"""
+    """为一章生成学习路径。
+
+    - 幂等：同 (document_id, chapter_id) 的最近一份计划还能做就直接返回它；
+    - force_new=True：跳过复用，一定新建（「这一章我要重学一遍」）。
+    """
 
     document_id: str
     chapter_id: str
+    force_new: bool = False
 
 
 class StudyPlanAnswerSubmit(BaseModel):

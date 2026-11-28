@@ -22,11 +22,15 @@ router = APIRouter(prefix="/api/v1/study-plans", tags=["study-plan"])
 async def create_plan(body: sp_schemas.StudyPlanCreate, db: Session = Depends(get_db)):
     """生成学习路径。编排（可能要补题）走后台任务，立刻返回 generating 状态。
 
-    幂等：同 (document_id, chapter_id) 已有未通关的计划时直接返回那一份
-    （`reused=true`），重复点「学习这一章」不会生成两份。
+    幂等：同 (document_id, chapter_id) 的最近一份计划还没通关时直接返回那一份
+    （`reused=true`），重复点「学习这一章」不会生成两份；
+    传 `force_new=true` 则跳过复用、一定新建（「这一章我要重学一遍」）。
     """
     plan, created = study_plan_service.create_or_get_plan(
-        db, document_id=body.document_id, chapter_id=body.chapter_id
+        db,
+        document_id=body.document_id,
+        chapter_id=body.chapter_id,
+        force_new=body.force_new,
     )
     study_plan_service.schedule_generation(plan.id)
     out = study_plan_service.plan_out(db, plan)

@@ -30,7 +30,9 @@
 - **答疑记录**（progress.doubts_json）：`我有疑惑`（ask_doubt，模型现答）与
   Tina 回写（record_doubt，答完存回来）共用 `_append_doubt`，同一概念最多 5 轮。
 计划还会挂一条专属 Tina 会话（chapter_study_plans.chat_session_id），
-学习页右侧直接用它，左侧是关卡。
+学习页右侧直接用它，左侧是关卡。编排完成后会往这条会话里写一条
+``payload.type == "study_plan"`` 的结构化消息（见 ``_sync_plan_message``），
+所以「过去生成的编排」在 Tina 里翻得到；同一份计划重复编排只更新那一条，不追加。
 """
 
 from __future__ import annotations
@@ -50,6 +52,8 @@ from ..core.errors import AppError, NotFoundError
 from ..models import (
     ChapterStudyPlan,
     ChapterStudyPlanProgress,
+    ChatMessage,
+    ChatSession,
     Document,
     DocumentLearningPath,
     GlobalQuestion,
@@ -76,6 +80,10 @@ MAX_GEN_PAGES = 6
 
 # 这些状态的计划可以复用（用户连点「学习这一章」不该生成两份）
 REUSABLE_STATUSES = ("pending", "generating", "ready")
+
+# 编排结果写进 Tina 会话时用的消息类型（payload.type）与角色
+STUDY_PLAN_MESSAGE_TYPE = "study_plan"
+PLAN_MESSAGE_ROLE = "assistant"  # ChatMessage.role 的取值就是 user/assistant
 
 # 「我卡住了」的原因：unknown 是点「我不会」时自动记的，free 是自由说明
 STUCK_REASONS = ("concept", "apply", "careless", "no_idea", "unknown", "free")
@@ -906,22 +914,196 @@ class StudyPlanService:
                     )
                 )
             db.commit()
+            # 编排结果也落进那条会话：Tina 里能翻到「过去生成的编排」（幂等，见方法注释）
+            self._sync_plan_message(db, plan, levels)
         finally:
             db.close()
+
+    def _chapter_label(self, db: Session, plan: ChapterStudyPlan) -> str:
+        """章节名（会话标题 / 消息正文用）：空就退化成文档名，再不行「本章」。
+
+        以前直接用 ``plan.chapter_title or plan.chapter_id``，目录没给标题时
+        用户会在会话列表里看到一串 id，认不出这是哪一章。
+        """
+        title = (plan.chapter_title or "").strip()
+        if title:
+            return title
+        document = db.get(Document, plan.document_id) if plan.document_id else None
+        name = (getattr(document, "display_name", None) or "").strip()
+        return name or "本章"
+
+    def _chat_session_title(self, db: Session, plan: ChapterStudyPlan) -> str:
+        """计划专属会话的标题：``关卡学习 · {章节名}``，绝不出现 chapter_id。
+
+        章节名缺失时用文档名兜底；文档也查不到就只写「关卡学习」。
+        """
+        label = self._chapter_label(db, plan)
+        if label == "本章":
+            return "关卡学习"
+        return f"关卡学习 · {label}"[:200]
 
     def _ensure_chat_session(self, db: Session, plan: ChapterStudyPlan) -> Optional[str]:
         """给计划建一条 Tina 会话（学习页右侧挂它），失败不影响计划生成。
 
-        会话走 chat_service.create_session，不另造表；标题「关卡学习 · {章节名}」。
+        会话走 chat_service.create_session，不另造表；标题见 _chat_session_title。
         """
-        title = f"关卡学习 · {plan.chapter_title or plan.chapter_id}"[:200]
         try:
             from .chat import chat_service
 
-            session = chat_service.create_session(db, title=title, kind="chat")
+            session = chat_service.create_session(
+                db, title=self._chat_session_title(db, plan), kind="chat"
+            )
             return session.id
         except Exception as exc:  # 会话建不出来不该让整份计划失败
             logger.warning("关卡学习：创建 Tina 会话失败 plan=%s: %s", plan.id, exc)
+            return None
+
+    # ---- 编排结果 → Tina 会话里的那条结构化消息 ----
+
+    def _plan_message_payload(
+        self, db: Session, plan: ChapterStudyPlan, levels: list[dict]
+    ) -> dict:
+        """编排结果的结构化卡片数据（前端按 ``payload.type == "study_plan"`` 渲染）。
+
+        字段名是前端契约，别改::
+
+            {"type": "study_plan", "plan_id", "document_id", "chapter_id",
+             "chapter_title", "level_count",
+             "levels": [{"index", "title", "points", "doubts", "question_count"}],
+             "model"}
+
+        ``chapter_title`` 已做兜底（章节名为空时给文档名），前端直接显示即可；
+        ``model`` 说明这份编排是谁做的（agent-selection / llm-keypoints / rule-based）。
+        """
+        items: list[dict] = []
+        for idx, level in enumerate(levels):
+            if not isinstance(level, dict):
+                continue
+            kp = level.get("knowledge_point") or {}
+            points = [
+                str(p).strip() for p in (kp.get("points") or []) if str(p or "").strip()
+            ]
+            doubts = [
+                {"id": str(d.get("id")), "label": str(d.get("label") or "")}
+                for d in (kp.get("doubts") or [])
+                if isinstance(d, dict) and str(d.get("id") or "").strip()
+            ]
+            items.append({
+                "index": idx,
+                "title": str(kp.get("title") or "").strip(),
+                "points": points,
+                "doubts": doubts,
+                "question_count": len(level.get("question_ids") or []),
+            })
+        return {
+            "type": STUDY_PLAN_MESSAGE_TYPE,
+            "plan_id": plan.id,
+            "document_id": plan.document_id,
+            "chapter_id": plan.chapter_id,
+            "chapter_title": self._chapter_label(db, plan),
+            "level_count": len(items),
+            "levels": items,
+            "model": plan.model or "",
+        }
+
+    def _plan_message_content(
+        self, db: Session, plan: ChapterStudyPlan, levels: list[dict]
+    ) -> str:
+        """给用户看的一句话摘要（不是说明书，别写成功能清单）。"""
+        label = self._chapter_label(db, plan)
+        counts = [
+            len(level.get("question_ids") or [])
+            for level in levels
+            if isinstance(level, dict)
+        ]
+        if not counts:
+            return f"「{label}」还没排出关卡。"
+        low, high = min(counts), max(counts)
+        per_level = f"每关 {low} 道题" if low == high else f"每关 {low}~{high} 道题"
+        return f"把「{label}」排成了 {len(counts)} 关，{per_level}，一共 {sum(counts)} 道。"
+
+    def _find_plan_message(
+        self, db: Session, session_id: str, plan_id: str
+    ) -> Optional[ChatMessage]:
+        """会话里已经写过的「本计划」那条消息（幂等用）。
+
+        payload 是 JSON 文本列，SQLite 没有 JSON 查询，所以只把该会话里带
+        payload 的消息捞出来逐条解析——一条计划的会话消息很少，代价可忽略。
+        """
+        rows = (
+            db.query(ChatMessage)
+            .filter(ChatMessage.session_id == session_id, ChatMessage.payload.isnot(None))
+            .order_by(ChatMessage.created_at.asc(), ChatMessage.id.asc())
+            .all()
+        )
+        for row in rows:
+            try:
+                data = json.loads(row.payload or "")
+            except (TypeError, ValueError):
+                continue
+            if (
+                isinstance(data, dict)
+                and data.get("type") == STUDY_PLAN_MESSAGE_TYPE
+                and str(data.get("plan_id") or "") == plan_id
+            ):
+                return row
+        return None
+
+    def _sync_plan_message(
+        self, db: Session, plan: ChapterStudyPlan, levels: list[dict]
+    ) -> Optional[str]:
+        """把编排结果写进计划专属 Tina 会话，返回消息 id。
+
+        **幂等**：同一会话里已有 ``plan_id`` 相同的 study_plan 消息就原地更新
+        （content + payload），不再追加——重复生成/重复调度不该让 Tina 里堆一串
+        一模一样的卡片。会话被用户删了（chat_session_id 指向不存在的会话）就
+        重建一条并写回计划。写消息失败只记日志：计划本身已经 ready，不影响做题。
+        """
+        try:
+            session = (
+                db.get(ChatSession, plan.chat_session_id) if plan.chat_session_id else None
+            )
+            if session is None:
+                plan.chat_session_id = self._ensure_chat_session(db, plan)
+                db.commit()
+                session = (
+                    db.get(ChatSession, plan.chat_session_id)
+                    if plan.chat_session_id
+                    else None
+                )
+            if session is None:
+                return None
+
+            content = self._plan_message_content(db, plan, levels)
+            payload_json = json.dumps(
+                self._plan_message_payload(db, plan, levels), ensure_ascii=False
+            )
+            message = self._find_plan_message(db, session.id, plan.id)
+            if message is None:
+                message = ChatMessage(
+                    session_id=session.id,
+                    role=PLAN_MESSAGE_ROLE,
+                    content=content,
+                    payload=payload_json,
+                )
+                db.add(message)
+            else:
+                message.content = content
+                message.payload = payload_json
+            # 会话列表按 updated_at 排序：有新内容就顶到前面
+            session.updated_at = datetime.now(timezone.utc)
+            db.commit()
+            db.refresh(message)
+            logger.info(
+                "关卡学习：编排已写进 Tina 会话 plan=%s session=%s message=%s",
+                plan.id,
+                session.id,
+                message.id,
+            )
+            return message.id
+        except Exception as exc:
+            db.rollback()
+            logger.warning("关卡学习：写会话消息失败 plan=%s: %s", plan.id, exc)
             return None
 
     def _needs_generation(self, plan_id: str) -> bool:
@@ -1237,7 +1419,7 @@ class StudyPlanService:
             )
             if answered is not None:
                 session = None
-        base_title = f"关卡学习 · {plan.chapter_title or plan.chapter_id}"
+        base_title = self._chat_session_title(db, plan)
 
         if session is None:
             session = QuizSession(

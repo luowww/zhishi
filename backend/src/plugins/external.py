@@ -247,6 +247,16 @@ def _record_error(errors: Optional[list[dict]], plugin_id: str, message: str, pa
         errors.append({"plugin_id": plugin_id or path.name, "error": message, "path": str(path)})
 
 
+def _builtin_ids() -> frozenset[str]:
+    """仍在主包里的内置插件 id（它们的 ``storage/plugins/<id>/`` 是数据区，不是外部插件）。"""
+    try:
+        from .builtin import BUILTIN_PLUGINS
+
+        return frozenset(BUILTIN_PLUGINS)
+    except Exception:  # pragma: no cover - 内置插件包缺失时按没有处理
+        return frozenset()
+
+
 def iter_external(errors: Optional[list[dict]] = None) -> Iterator[ExternalPlugin]:
     """扫描 ``<storage_dir>/plugins/*/plugin.json``，逐个产出通过校验的插件。
 
@@ -265,10 +275,19 @@ def iter_external(errors: Optional[list[dict]] = None) -> Iterator[ExternalPlugi
     for child in children:
         if not child.is_dir() or child.name.startswith(".") or child.name.endswith(BACKUP_SUFFIX):
             continue
+        # 内置插件（还在主包里的，比如 english）的目录是它自己的数据区（卷子/音频），
+        # 不是「没清单的外部插件」——不能报错，否则设置页会显示一条莫名其妙的红字
+        if child.name in _builtin_ids():
+            logger.debug("跳过内置插件的数据目录：%s", child)
+            continue
         if not (child / MANIFEST_NAME).is_file():
             # 卸载后留下的「只有 data/」的目录是正常状态（代码删了、数据还在），不当错误报
             leftovers = {p.name for p in child.iterdir()}
             if leftovers and leftovers <= {DATA_DIR_NAME}:
+                continue
+            # 既没有清单、也没有任何 .py：多半是数据目录或残留，不是「插件坏了」
+            if not any(p.suffix == ".py" for p in child.iterdir() if p.is_file()):
+                logger.debug("跳过无清单也无代码的目录：%s", child)
                 continue
         manifest, err = read_manifest(child)
         if err:

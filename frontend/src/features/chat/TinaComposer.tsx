@@ -1,0 +1,179 @@
+import { useLayoutEffect, useRef, useState } from "react"
+import { ArrowUp } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import {
+  AttachImageButton,
+  AttachmentThumbnails,
+  CaptureImageButton,
+} from "@/components/blocks/ImageAttachments"
+import { useImageAttachments } from "@/hooks/useImageAttachments"
+import { cn } from "@/lib/utils"
+import { SLASH_COMMANDS, isGlitchCmd } from "@/features/chat/tinaGlitch"
+
+export interface TinaComposerProps {
+  /**
+   * 发送一条消息（文本 + 已上传的图片 id）。
+   * 返回 false 表示这次没发出去（外部拒绝），输入框内容会保留。
+   */
+  onSend: (text: string, attachmentIds: string[]) => boolean
+  /** 流式接收 / 加载历史中：禁用输入与发送 */
+  disabled?: boolean
+  /** 输入框占位文案 */
+  placeholder?: string
+  /** 内容最大宽度 px（默认 860） */
+  maxWidth?: number
+  className?: string
+}
+
+/**
+ * Tina 的输入区：多行输入 + 斜杠指令面板 + 图片附件（选图/拍照/粘贴）+ 发送。
+ * 输入内容与附件都由它自己管，外部只需要给 onSend。
+ */
+export function TinaComposer({
+  onSend,
+  disabled = false,
+  placeholder = "有什么想问 Tina 的…",
+  maxWidth = 860,
+  className,
+}: TinaComposerProps) {
+  const [input, setInput] = useState("")
+  const [slashIndex, setSlashIndex] = useState(0)
+  const attachments = useImageAttachments()
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+
+  // 多行输入自动长高（上限 200px）
+  useLayoutEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    el.style.height = "0px"
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`
+  }, [input])
+
+  const slashQuery = input.startsWith("/") ? input.trim() : ""
+  // 只保留「指令以输入为前缀」：输入 /tina 时同时出现 /tina 与 /tina?
+  const slashHits = slashQuery ? SLASH_COMMANDS.filter((c) => c.cmd.startsWith(slashQuery)) : []
+  const slashOpen = slashHits.length > 0 && !disabled
+
+  const handleSend = () => {
+    if (disabled || attachments.uploading) return
+    const ids = attachments.ids
+    if (!input.trim() && ids.length === 0) return
+    if (!onSend(input, ids)) return
+    setInput("")
+    attachments.clear()
+  }
+
+  return (
+    <div className={cn("px-4 sm:px-8 pt-3 pb-3", className)}>
+      <div className="mx-auto" style={{ maxWidth }}>
+        <div className="relative rounded-[24px] border border-line bg-surface shadow-xs focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/10 transition-all">
+          {slashOpen && (
+            <div className="absolute left-0 right-0 bottom-full mb-2 rounded-[4px] border border-line bg-paper shadow-sm overflow-hidden z-20">
+              <div className="px-3 py-1.5 text-caption text-ink-disabled border-b border-line-light">
+                指令
+              </div>
+              {slashHits.map((item, i) => (
+                <button
+                  key={item.cmd}
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault()
+                    setInput(item.cmd)
+                    setSlashIndex(0)
+                  }}
+                  className={cn(
+                    "w-full flex items-center gap-3 px-3 py-2.5 text-left text-small",
+                    i === slashIndex ? "bg-danger-soft text-danger" : "text-ink-soft hover:bg-paper-2",
+                  )}
+                >
+                  <span className="font-mono">{item.cmd}</span>
+                  <span className="text-caption text-ink-disabled">{item.hint}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {attachments.items.length > 0 && (
+            <AttachmentThumbnails
+              items={attachments.items}
+              onRemove={attachments.remove}
+              className="px-4 pt-3"
+            />
+          )}
+          <div className="flex items-end gap-2 pl-4 pr-2 py-2">
+            <CaptureImageButton
+              onFiles={attachments.addFiles}
+              disabled={disabled || attachments.uploading}
+              className="lg:hidden mb-0.5"
+            />
+            <AttachImageButton
+              onFiles={attachments.addFiles}
+              disabled={disabled || attachments.uploading}
+              className="mb-0.5"
+            />
+            <textarea
+              ref={inputRef}
+              value={input}
+              onChange={(e) => {
+                setInput(e.target.value)
+                setSlashIndex(0)
+              }}
+              onPaste={(e) => {
+                const files = e.clipboardData?.files
+                if (files?.length && Array.from(files).some((f) => f.type.startsWith("image/"))) {
+                  e.preventDefault()
+                  void attachments.addFiles(files)
+                }
+              }}
+              onKeyDown={(e) => {
+                if (slashOpen && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+                  e.preventDefault()
+                  setSlashIndex((n) => {
+                    const next = e.key === "ArrowDown" ? n + 1 : n - 1
+                    return (next + slashHits.length) % slashHits.length
+                  })
+                  return
+                }
+                if (slashOpen && e.key === "Tab") {
+                  e.preventDefault()
+                  setInput(slashHits[slashIndex]?.cmd || slashHits[0].cmd)
+                  return
+                }
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault()
+                  if (slashOpen && !isGlitchCmd(input) && input.trim() !== slashHits[slashIndex]?.cmd) {
+                    setInput(slashHits[slashIndex]?.cmd || slashHits[0].cmd)
+                    return
+                  }
+                  handleSend()
+                }
+              }}
+              placeholder={placeholder}
+              rows={1}
+              className="flex-1 resize-none bg-transparent py-2 text-body text-ink-primary placeholder:text-ink-tertiary focus:outline-none leading-relaxed"
+              style={{ maxHeight: "200px", overflowY: "auto" }}
+              disabled={disabled}
+            />
+            <Button
+              variant={(input.trim() || attachments.ids.length > 0) && !disabled ? "primary" : "secondary"}
+              size="icon"
+              onClick={handleSend}
+              disabled={
+                (!input.trim() && attachments.ids.length === 0) || disabled || attachments.uploading
+              }
+              aria-label="发送"
+              className="shrink-0 rounded-full mb-0.5"
+            >
+              <ArrowUp className="w-[18px] h-[18px]" strokeWidth={2} />
+            </Button>
+          </div>
+        </div>
+        {attachments.error && (
+          <div className="text-small text-danger mt-2 text-center">{attachments.error}</div>
+        )}
+        <div className="text-small text-ink-tertiary mt-2 text-center">
+          Enter 发送 · Shift + Enter 换行 · 可直接粘贴图片 · Tina 可能会出错，请核实重要信息
+        </div>
+      </div>
+    </div>
+  )
+}

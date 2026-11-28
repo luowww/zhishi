@@ -1,0 +1,213 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { MemoryRouter } from "react-router-dom"
+import { TinaCrisisProvider } from "@/context/TinaCrisisContext"
+
+// 只替换网络层，其它（uploadUrl / uploadsApi / quizApi…）保留真实实现
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>()
+  return {
+    ...actual,
+    chatApi: {
+      ...actual.chatApi,
+      getSessions: vi.fn(),
+      getHistory: vi.fn(),
+      sendStream: vi.fn(),
+      deleteSession: vi.fn(),
+      setQuizContext: vi.fn(),
+    },
+    kbApi: { ...actual.kbApi, listCollections: vi.fn() },
+    quizApi: { ...actual.quizApi, listSessionHistory: vi.fn() },
+  }
+})
+
+import { chatApi, kbApi, quizApi } from "@/lib/api"
+import { TinaPanel, type TinaPanelHandle } from "./TinaPanel"
+
+function renderPanel(props: Partial<React.ComponentProps<typeof TinaPanel>> = {}) {
+  return render(
+    <MemoryRouter>
+      <TinaCrisisProvider>
+        <TinaPanel {...props} />
+      </TinaCrisisProvider>
+    </MemoryRouter>,
+  )
+}
+
+/** 打开历史会话栏（桌面内联栏默认是折叠的，列表不渲染） */
+function openHistorySidebar() {
+  localStorage.setItem("zhishi_chat_history_sidebar", "open")
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  vi.mocked(kbApi.listCollections).mockResolvedValue({
+    collections: [{ id: "col-1", is_default: true }],
+  } as never)
+  vi.mocked(chatApi.getSessions).mockResolvedValue({
+    sessions: [{ id: "s1", title: "会话一" }],
+  } as never)
+  vi.mocked(chatApi.getHistory).mockResolvedValue({
+    messages: [{ id: "m1", role: "assistant", content: "历史消息甲", time: "10:00" }],
+  } as never)
+  vi.mocked(chatApi.sendStream).mockImplementation(async (options) => {
+    options.onChunk?.({ content: "你好呀" })
+    // 只有「新对话」（还没有 session_id）时后端才会回一个新会话 id
+    if (!options.session_id) options.onChunk?.({ session_id: "s-new" })
+    options.onChunk?.({ event: "assistant_saved", message_id: "real-1" })
+    return ""
+  })
+  vi.mocked(chatApi.setQuizContext).mockResolvedValue({ ok: true } as never)
+  vi.mocked(chatApi.deleteSession).mockResolvedValue({ ok: true } as never)
+  vi.mocked(quizApi.listSessionHistory).mockResolvedValue({ sessions: [] } as never)
+})
+
+describe("TinaPanel", () => {
+  it("首屏恢复会话：历史消息与会话列表都在", async () => {
+    openHistorySidebar()
+    renderPanel()
+    await waitFor(() => expect(screen.getByText("历史消息甲")).toBeInTheDocument())
+    expect(chatApi.getHistory).toHaveBeenCalledWith("s1")
+    // 会话列表里当前会话被标出来
+    expect(screen.getAllByText("会话一").length).toBeGreaterThan(0)
+  })
+
+  it("发消息走流式：内容出现、输入框清空、带上当前会话", async () => {
+    const onSessionChange = vi.fn()
+    renderPanel({ onSessionChange })
+    await waitFor(() => expect(screen.getByText("历史消息甲")).toBeInTheDocument())
+
+    const box = screen.getByPlaceholderText("有什么想问 Tina 的…")
+    fireEvent.change(box, { target: { value: "在吗" } })
+    fireEvent.keyDown(box, { key: "Enter" })
+
+    await waitFor(() => expect(screen.getByText("你好呀")).toBeInTheDocument())
+    expect(screen.getByText("在吗")).toBeInTheDocument()
+    expect(chatApi.sendStream).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(chatApi.sendStream).mock.calls[0][0]).toMatchObject({
+      content: "在吗",
+      session_id: "s1",
+      collection_id: "col-1",
+    })
+    // 已有会话：后端回的 session_id 不会顶掉当前会话
+    expect(onSessionChange).not.toHaveBeenCalledWith("s-new")
+    // 发出后输入框清空
+    expect((box as HTMLTextAreaElement).value).toBe("")
+  })
+
+  it("新对话发第一条：后端分配的会话 id 抛给外部", async () => {
+    const onSessionChange = vi.fn()
+    renderPanel({ onSessionChange })
+    await waitFor(() => expect(screen.getByText("历史消息甲")).toBeInTheDocument())
+
+    fireEvent.click(screen.getByText("新对话"))
+    const box = screen.getByPlaceholderText("有什么想问 Tina 的…")
+    fireEvent.change(box, { target: { value: "你好" } })
+    fireEvent.keyDown(box, { key: "Enter" })
+
+    await waitFor(() => expect(onSessionChange).toHaveBeenCalledWith("s-new"))
+    expect(vi.mocked(chatApi.sendStream).mock.calls[0][0].session_id).toBeUndefined()
+  })
+
+  it("initialPrompt：打开即自动发一条，且只发一次", async () => {
+    const onInitialPromptSent = vi.fn()
+    renderPanel({ initialPrompt: "帮我出两道题", onInitialPromptSent })
+    await waitFor(() => expect(chatApi.sendStream).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(chatApi.sendStream).mock.calls[0][0].content).toBe("帮我出两道题")
+    await waitFor(() => expect(onInitialPromptSent).toHaveBeenCalled())
+    expect(chatApi.sendStream).toHaveBeenCalledTimes(1)
+  })
+
+  it("hideHistoryBefore：只显示这条消息之后的记录", async () => {
+    vi.mocked(chatApi.getHistory).mockResolvedValue({
+      messages: [
+        { id: "m1", role: "user", content: "很早的问题" },
+        { id: "m2", role: "assistant", content: "很早的回答" },
+        { id: "m3", role: "user", content: "刚才的问题" },
+      ],
+    } as never)
+
+    renderPanel({ hideHistoryBefore: "m3" })
+    await waitFor(() => expect(screen.getByText("刚才的问题")).toBeInTheDocument())
+    expect(screen.queryByText("很早的问题")).not.toBeInTheDocument()
+    expect(screen.queryByText("很早的回答")).not.toBeInTheDocument()
+  })
+
+  it("sceneContext：把当前刷题场景同步给后端 quiz-context", async () => {
+    renderPanel({ sceneContext: { kind: "quiz", quizSessionId: "qs-1", questionId: "q-1" } })
+    await waitFor(() => expect(chatApi.setQuizContext).toHaveBeenCalledWith("s1", "qs-1", "q-1"))
+  })
+
+  it("/shuati：quiz_mode 事件把刷题面板挂到右侧画布栏", async () => {
+    const onQuizMode = vi.fn()
+    vi.mocked(chatApi.sendStream).mockImplementation(async (options) => {
+      options.onChunk?.({ event: "quiz_mode" })
+      options.onChunk?.({ content: "好，我们开始刷题" })
+      return ""
+    })
+
+    renderPanel({ onQuizMode })
+    await waitFor(() => expect(screen.getByText("历史消息甲")).toBeInTheDocument())
+
+    const box = screen.getByPlaceholderText("有什么想问 Tina 的…")
+    fireEvent.change(box, { target: { value: "/shuati" } })
+    fireEvent.keyDown(box, { key: "Enter" })
+
+    await waitFor(() => expect(screen.getByText("现在没有进行中的刷题")).toBeInTheDocument())
+    expect(vi.mocked(chatApi.sendStream).mock.calls[0][0].content).toBe("/shuati")
+    // 画布栏出现「刷题 / 画布」两个 tab
+    expect(screen.getByRole("button", { name: "刷题" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "画布" })).toBeInTheDocument()
+    // 状态抛给外部
+    expect(onQuizMode).toHaveBeenLastCalledWith({ active: true, quizSessionId: null, title: "刷题" })
+  })
+
+  it("命令式 sendMessage：路由层可以补发一条消息", async () => {
+    const panelRef: { current: TinaPanelHandle | null } = { current: null }
+    renderPanel({ ref: panelRef })
+    await waitFor(() => expect(screen.getByText("历史消息甲")).toBeInTheDocument())
+
+    panelRef.current?.sendMessage("X已经被删除了")
+    await waitFor(() =>
+      expect(vi.mocked(chatApi.sendStream).mock.calls[0][0].content).toBe("X已经被删除了"),
+    )
+  })
+
+  it("initialSessionId：首屏优先打开指定会话（URL ?session=）", async () => {
+    vi.mocked(chatApi.getSessions).mockResolvedValue({
+      sessions: [{ id: "s1", title: "会话一" }, { id: "s2", title: "会话二" }],
+    } as never)
+    vi.mocked(chatApi.getHistory).mockImplementation(
+      async (id: string) =>
+        ({ messages: [{ id: `h-${id}`, role: "assistant", content: `来自 ${id} 的消息` }] }) as never,
+    )
+
+    renderPanel({ initialSessionId: "s2" })
+    await waitFor(() => expect(screen.getByText("来自 s2 的消息")).toBeInTheDocument())
+    expect(chatApi.getHistory).toHaveBeenCalledWith("s2")
+  })
+
+  it("受控会话：外部换 sessionId 就切过去", async () => {
+    vi.mocked(chatApi.getHistory).mockImplementation(async (id: string) => {
+      return { messages: [{ id: `h-${id}`, role: "assistant", content: `来自 ${id} 的消息` }] } as never
+    })
+
+    const view = render(
+      <MemoryRouter>
+        <TinaCrisisProvider>
+          <TinaPanel sessionId="s1" />
+        </TinaCrisisProvider>
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(screen.getByText("来自 s1 的消息")).toBeInTheDocument())
+
+    view.rerender(
+      <MemoryRouter>
+        <TinaCrisisProvider>
+          <TinaPanel sessionId="s2" />
+        </TinaCrisisProvider>
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(screen.getByText("来自 s2 的消息")).toBeInTheDocument())
+  })
+})

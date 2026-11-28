@@ -1553,11 +1553,14 @@ export const studyPlanApi = {
     })
   },
 
-  /** 该文档的全部学习路径（续做入口） */
-  list(documentId: string) {
-    return request<{ plans: import("@/types").ChapterStudyPlan[] }>(
+  /** 该文档的全部学习路径；不传 documentId 时返回跨书汇总（学习首页用） */
+  list(documentId?: string) {
+    const suffix = documentId
+      ? `?document_id=${encodeURIComponent(documentId)}`
+      : ""
+    return request<{ plans: import("@/features/study/types").StudyPlanListItem[] }>(
       "GET",
-      `/api/v1/study-plans?document_id=${encodeURIComponent(documentId)}`,
+      `/api/v1/study-plans${suffix}`,
     )
   },
 

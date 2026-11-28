@@ -358,14 +358,14 @@ export function QuizDocDetailPage() {
     }
   }
 
-  /** 学习这一章：让 Agent 把本章知识点和题目编排成关卡，进学习路径页 */
+  /** 学习这一章：让 Agent 把本章知识点和题目编排成关卡，进学习关卡页 */
   const handleStartStudyPlan = async (ch: LearningPathChapter) => {
     if (!docId || !ch.id) return
     setStartingStudyPlan(ch.id)
     setError(null)
     try {
       const plan = await studyPlanApi.create(docId, ch.id)
-      navigate(`/quiz/study-plan/${plan.id}`)
+      navigate(`/study/chapter/${encodeURIComponent(plan.id)}`)
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "开始学习失败")
     } finally {

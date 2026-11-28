@@ -26,6 +26,7 @@ import { QuizGroupDetailPage } from "@/features/quiz/QuizGroupDetailPage"
 import { QuizPracticePage } from "@/features/quiz/QuizPracticePage"
 import { StudyPlanPage } from "@/features/quiz/StudyPlanPage"
 import { StudyHomePage } from "@/features/study/StudyHomePage"
+import { StudyWorkspacePage } from "@/features/study/StudyWorkspacePage"
 import { QuizPage } from "@/features/quiz/QuizPage"
 import { QuestionGenDocPage } from "@/features/question-gen/QuestionGenDocPage"
 import { CompanionReadPage } from "@/features/companion/CompanionReadPage"
@@ -112,6 +113,7 @@ export function AppRoutes() {
       <Route path="/settings/plugins" element={<RequireServer><PluginsPage /></RequireServer>} />
       {/* ─── 学习：学习首页 / 章节关卡 / 刷题记录 ─── */}
       <Route path="/study" element={<RequireServer><StudyHomePage /></RequireServer>} />
+      <Route path="/study/workspace/:docId" element={<RequireServer><StudyWorkspacePage /></RequireServer>} />
       <Route path="/study/chapter/:planId" element={<RequireServer><StudyPlanPage /></RequireServer>} />
       <Route path="/study/practice" element={<RequireServer><QuizPracticePage /></RequireServer>} />
       <Route path="/quiz" element={<RequireServer><QuizBookListPage /></RequireServer>} />

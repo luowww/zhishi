@@ -789,6 +789,14 @@ export function QuizDocDetailPage() {
             }
           >
             <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => navigate(`/study/workspace/${encodeURIComponent(docId || "")}`)}
+            >
+              <BookOpen className="w-4 h-4" />
+              学习工作台
+            </Button>
+            <Button
               variant="ghost"
               size="sm"
               onClick={() => void handleGeneratePath()}

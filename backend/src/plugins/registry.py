@@ -1,22 +1,33 @@
-"""插件注册表：内置领域插件 + 外部 MCP server。
+"""插件注册表：外部插件 + 内置插件 + 外部 MCP server。
 
-两条来源
+三个来源
 --------
-1. **内置插件**（``plugins/builtin/<id>/``）：Python 包，能注册 API 路由、Agent 工具、
-   钩子、提示词补充。这是主推形态——知拾的有价值扩展（发音、词典、判题器、
-   复习算法、出题模板）都得读自己的数据库，MCP 接不进来。
-2. **MCP server**（``config.yml`` 的 ``plugins.mcp_servers``）：逃生口，默认空。
+1. **外部插件**（``storage/plugins/<id>/plugin.json`` + 代码）：**主推形态**。
+   官方插件（bundled）、用户本地装的（local）、以后从插件服务器下的（remote）都落到这里，
+   见 :mod:`src.plugins.external`。能注册 API 路由、Agent 工具、钩子、提示词补充——
+   知拾的有价值扩展（发音、词典、判题器、复习算法、出题模板）都得读自己的数据库，
+   MCP 接不进来。
+2. **内置插件**（``plugins/builtin/<id>/``）：随主程序编译进来的老形态，
+   现在只剩英语插件，等它迁成外部插件（下一轮）之后这里就空了。
+3. **MCP server**（``config.yml`` 的 ``plugins.mcp_servers``）：逃生口，默认空。
    tina 自带客户端，零成本，想接 Notion / Obsidian / 某个学校服务时加一行配置就行。
 
 开关在 ``config.yml``::
 
     plugins:
       builtin:
-        english: true
+        english: true            # 内置插件
+      external:
+        hello: false             # 外部插件（不写默认启用）
+      allow_unsigned: false      # 是否允许加载没签名/没校验过的外部插件
       mcp_servers: []
 
-加载是**惰性 + 后台预热**的：启动时 ``warmup_async()`` 在后台线程跑一遍，
+加载是**惰性 + 后台预热**的：启动时 ``warmup_async()`` 在后台跑一遍，
 第一次对话就不用等连接。任何插件出错都只记日志，不影响主流程。
+
+路由挂载是**可重挂**的：``mount_routes(app)`` 记下 app 和插入位置，
+``reload()`` 之后 ``_sync_routes()`` 会把插件路由整体摘掉重挂，
+所以「停用 → 路由消失」「装完 → 路由立刻可用」都不用重启后端。
 """
 
 from __future__ import annotations
@@ -28,7 +39,7 @@ from typing import Any, Optional
 from tina.agent.core.tools import Tools
 
 from ..core.config import config
-from . import hooks
+from . import external, hooks
 from .api import PluginAPI
 from .builtin import iter_builtin
 
@@ -59,20 +70,40 @@ def _builtin_enabled(plugin_id: str, meta: dict) -> bool:
     return bool(meta.get("default_enabled", False))
 
 
+def _external_enabled(plugin_id: str) -> bool:
+    """外部插件的开关：``plugins.external.<id>``，**不写默认启用**。"""
+    raw = config.plugins.get("external")
+    if isinstance(raw, dict) and plugin_id in raw:
+        return bool(raw[plugin_id])
+    return True
+
+
 class PluginRegistry:
     """进程级单例。"""
 
     def __init__(self) -> None:
-        # 内置插件
+        # 插件（内置 + 外部共用 _apis：路由/工具/提示词的取用方不关心来源）
         self._apis: dict[str, PluginAPI] = {}
         self._builtin_tools: list[Tools] = []
         self._builtin_errors: list[dict] = []
         self._builtin_loaded = False
+        # 外部插件
+        self._external_tools: list[Tools] = []
+        self._external_errors: list[dict] = []
+        self._external_found: dict[str, external.ExternalPlugin] = {}
+        self._external_trust: dict[str, str] = {}
+        # 真正按「外部插件」加载成功的 id（不能只看 _apis：和内置插件同 id 时是同一个键）
+        self._external_active: set[str] = set()
+        self._external_loaded = False
         # MCP
         self._client: Optional[Any] = None
         self._mcp_tools: Optional[Tools] = None
         self._mcp_errors: list[dict] = []
         self._mcp_loaded = False
+        # 路由挂载（reload 后可重挂）
+        self._app: Optional[Any] = None
+        self._route_insert_index: Optional[int] = None
+        self._mounted_routes: list[Any] = []
 
         self._lock = threading.Lock()
 
@@ -93,6 +124,21 @@ class PluginRegistry:
             finally:
                 self._builtin_loaded = True
 
+    def _ensure_external(self) -> None:
+        """外部插件要读文件、import 代码，也是同步做（挂路由需要）。"""
+        if self._external_loaded:
+            return
+        with self._lock:
+            if self._external_loaded:
+                return
+            try:
+                self._load_external()
+            except Exception:
+                logger.warning("外部插件加载失败", exc_info=True)
+                self._external_errors.append({"plugin_id": "*", "error": "加载异常"})
+            finally:
+                self._external_loaded = True
+
     def _ensure_mcp(self) -> None:
         """MCP 要起子进程/建连接，可能慢，只在后台预热或首次用到时加载。"""
         if self._mcp_loaded:
@@ -110,6 +156,7 @@ class PluginRegistry:
 
     def _ensure_loaded(self) -> None:
         self._ensure_builtin()
+        self._ensure_external()
         self._ensure_mcp()
 
     def _load_builtin(self) -> None:
@@ -135,6 +182,95 @@ class PluginRegistry:
                 plugin_id,
                 len(api.tools.tools),
                 len(api.routes),
+            )
+
+    def _load_external(self) -> None:
+        """扫描并加载外部插件。每一步失败都只记 error，跳过这一个插件。"""
+        from .builtin import BUILTIN_PLUGINS
+
+        self._external_found = {}
+        self._external_trust = {}
+        self._external_active = set()
+        builtin_ids = set(BUILTIN_PLUGINS)
+
+        for pkg in external.iter_external(self._external_errors):
+            plugin_id = pkg.plugin_id
+            # 已经登记过（同 id 重复目录）就跳过，先到先得
+            if plugin_id in self._external_found:
+                self._external_errors.append(
+                    {"plugin_id": plugin_id, "error": "同一个 id 出现多次，只加载第一个", "path": str(pkg.path)}
+                )
+                continue
+            self._external_found[plugin_id] = pkg
+
+            if plugin_id in builtin_ids:
+                self._external_errors.append(
+                    {
+                        "plugin_id": plugin_id,
+                        "error": "与内置插件同 id，已跳过外部版本（先卸掉内置那份）",
+                        "path": str(pkg.path),
+                    }
+                )
+                continue
+            # 信任依据先算出来，停用的插件也要能在 status 里看到它为什么不可信
+            trusted, basis = external.trust_of(pkg)
+            self._external_trust[plugin_id] = basis
+            if not _external_enabled(plugin_id):
+                logger.info("外部插件 %s 已禁用（plugins.external.%s: false）", plugin_id, plugin_id)
+                continue
+            if not trusted:
+                self._external_errors.append(
+                    {
+                        "plugin_id": plugin_id,
+                        "error": (
+                            "插件未签名、也没有 sha256 校验记录，已跳过；"
+                            "确认可信后把 config.yml 的 plugins.allow_unsigned 设为 true，"
+                            "或通过安装接口安装"
+                        ),
+                        "path": str(pkg.path),
+                    }
+                )
+                continue
+
+            # 幂等：先清钩子 + 清模块，reload 时不会叠加、也不会拿到旧代码
+            hooks.unregister_plugin(plugin_id)
+            external.unload_plugin_modules(plugin_id)
+            try:
+                meta, register = external.load_plugin(pkg)
+            except Exception as exc:
+                logger.warning("外部插件 %s 加载失败", plugin_id, exc_info=True)
+                self._external_errors.append(
+                    {"plugin_id": plugin_id, "error": f"加载失败：{exc}", "path": str(pkg.path)}
+                )
+                external.unload_plugin_modules(plugin_id)
+                continue
+
+            api = PluginAPI(plugin_id)
+            try:
+                register(api)
+            except Exception as exc:
+                logger.warning("外部插件 %s 注册失败", plugin_id, exc_info=True)
+                self._external_errors.append(
+                    {"plugin_id": plugin_id, "error": f"register(api) 失败：{exc}", "path": str(pkg.path)}
+                )
+                hooks.unregister_plugin(plugin_id)
+                external.unload_plugin_modules(plugin_id)
+                continue
+
+            self._apis[plugin_id] = api
+            self._external_active.add(plugin_id)
+            if api.tools.tools:
+                self._external_tools.append(api.tools)
+            # 清单里的 description 是可选的，插件自己的 PLUGIN 元信息兜底
+            if not pkg.manifest.get("description") and meta.get("description"):
+                pkg.manifest["description"] = str(meta["description"])
+            logger.info(
+                "外部插件已加载：%s v%s（%d 个工具、%d 个接口，信任依据 %s）",
+                plugin_id,
+                pkg.version,
+                len(api.tools.tools),
+                len(api.routes),
+                basis,
             )
 
     def _load_mcp(self) -> None:
@@ -207,7 +343,7 @@ class PluginRegistry:
     def tools(self) -> Optional[list[Tools]]:
         """插件工具包列表；没有任何插件工具时返回 None。"""
         self._ensure_loaded()
-        out: list[Tools] = list(self._builtin_tools)
+        out: list[Tools] = [*self._builtin_tools, *self._external_tools]
         if self._mcp_tools is not None and self._mcp_tools.tools:
             out.append(self._mcp_tools)
         return out or None
@@ -218,25 +354,56 @@ class PluginRegistry:
         return self._client if self._mcp_tools is not None else None
 
     def mount_routes(self, app) -> None:
-        """把内置插件注册的接口挂到 FastAPI app 上。
+        """把插件注册的接口挂到 FastAPI app 上。
 
         必须在 app 创建后、开始服务前调用（见 ``main.py``）。
         插件接口走 ``/api/v1/plugins/<plugin_id><path>``。
 
-        这里只加载内置插件（纯 Python，毫秒级）——MCP 要起子进程/建连接，
+        这里只同步加载内置 + 外部插件（纯 Python 注册，毫秒级）——MCP 要起子进程/建连接，
         交给 ``warmup_async()`` 在后台做，不能拖慢启动。
+
+        记下 app 与插入位置，之后 ``reload()`` 才能把插件路由整体摘掉重挂
+        （停用插件 → 路由消失，装完插件 → 路由立刻可用，都不用重启）。
         """
         self._ensure_builtin()
+        self._ensure_external()
+        self._app = app
+        if self._route_insert_index is None:
+            # 插在当前位置，保证在 SPA 兜底路由之前（否则 /api/v1/plugins/** 会被兜底吃掉）
+            self._route_insert_index = len(app.router.routes)
+        self._sync_routes()
+
+    def _sync_routes(self) -> None:
+        """摘掉上一轮挂的插件路由，按当前 ``_apis`` 重新挂。"""
+        app = self._app
+        if app is None:
+            return
+        routes = app.router.routes
+        for route in self._mounted_routes:
+            try:
+                routes.remove(route)
+            except ValueError:  # pragma: no cover - 已被别人摘掉
+                pass
+        self._mounted_routes = []
+
         from fastapi import APIRouter
 
-        for plugin_id, api in self._apis.items():
+        index = self._route_insert_index if self._route_insert_index is not None else len(routes)
+        mounted: list[Any] = []
+        for plugin_id, api in list(self._apis.items()):
             if not api.routes:
                 continue
             router = APIRouter(prefix=f"/api/v1/plugins/{plugin_id}", tags=[f"plugin:{plugin_id}"])
             for path, handler, methods in api.routes:
                 router.add_api_route(path, handler, methods=list(methods))
-            app.include_router(router)
+            for route in router.routes:
+                routes.insert(index, route)
+                index += 1
+                mounted.append(route)
             logger.info("插件 %s 已挂载 %d 个接口", plugin_id, len(api.routes))
+        self._mounted_routes = mounted
+        # /docs 的 schema 有缓存，清掉才看得到新挂/摘掉的接口
+        app.openapi_schema = None
 
     def prompt_section(self) -> str:
         """给系统提示词用的插件段落；没有插件时返回空串。"""
@@ -265,11 +432,12 @@ class PluginRegistry:
     def status(self) -> dict:
         """插件状态（设置页用）。
 
-        只同步加载内置插件（毫秒级）；MCP 由启动时的 warmup_async 在后台连，
+        只同步加载内置 + 外部插件（毫秒级）；MCP 由启动时的 warmup_async 在后台连，
         这里只报当前已连上的，不为了看一眼状态去等 15 秒超时。
         """
         self._ensure_builtin()
-        from .builtin import BUILTIN_PLUGINS, iter_builtin
+        self._ensure_external()
+        from .builtin import BUILTIN_PLUGINS
 
         all_meta = {pid: meta for pid, meta, _fn in iter_builtin()}
         builtin = []
@@ -285,8 +453,31 @@ class PluginRegistry:
                     "routes": [path for path, _h, _m in api.routes] if api else [],
                     "tools": api.tools.tools_names if api else [],
                     "prompt": bool(api.prompt_parts) if api else False,
+                    # 新增字段：来源 / 官方 / 版本（老前端忽略即可）
+                    "source": "builtin",
+                    "official": True,  # 随主程序编译发布，等同于官方
+                    "version": str(meta.get("version") or ""),
+                    "path": None,
                 }
             )
+
+        ext_list = []
+        for plugin_id, pkg in self._external_found.items():
+            # 只有真按「外部插件」加载过才算 enabled；和内置插件同 id 时不能借用内置那份 api
+            api = self._apis.get(plugin_id) if plugin_id in self._external_active else None
+            item = pkg.summary()
+            item.update(
+                {
+                    "enabled": api is not None,
+                    "routes": [path for path, _h, _m in api.routes] if api else [],
+                    "tools": api.tools.tools_names if api else [],
+                    "prompt": bool(api.prompt_parts) if api else False,
+                    "source": "external",
+                    "trust": self._external_trust.get(plugin_id, ""),
+                    "data_dir": str(pkg.path / external.DATA_DIR_NAME),
+                }
+            )
+            ext_list.append(item)
 
         mcp_servers: dict[str, list[str]] = {}
         if self._mcp_tools is not None:
@@ -296,6 +487,7 @@ class PluginRegistry:
                 mcp_servers.setdefault(sid, []).append(tool.name)
         return {
             "builtin": builtin,
+            "external": ext_list,
             "mcp": {
                 "configured": bool(_mcp_server_configs()),
                 "connected": self._mcp_tools is not None,
@@ -305,11 +497,15 @@ class PluginRegistry:
                 ],
             },
             "hooks": hooks.describe(),
-            "errors": [*self._builtin_errors, *self._mcp_errors],
+            "errors": [*self._builtin_errors, *self._external_errors, *self._mcp_errors],
+            # 外部插件相关（设置页展示用）
+            "plugins_dir": str(external.plugins_root()),
+            "api_version": external.PLUGIN_API_VERSION,
+            "allow_unsigned": config.plugins_allow_unsigned,
         }
 
     def reload(self) -> None:
-        """改完配置后重建（会断开 MCP 会话、清掉钩子）。
+        """改完配置 / 装完插件后重建（会断开 MCP 会话、清掉钩子、重挂路由）。
 
         管理员主动操作，所以这里**同步**加载（含 MCP），让调用方拿到最新状态。
         """
@@ -321,15 +517,24 @@ class PluginRegistry:
                     pass
             for plugin_id in self._apis:
                 hooks.unregister_plugin(plugin_id)
+            # 外部插件的模块要清掉，否则 reload 拿到的还是旧代码
+            external.unload_all_plugin_modules()
             self._apis = {}
             self._builtin_tools = []
             self._builtin_errors = []
             self._builtin_loaded = False
+            self._external_tools = []
+            self._external_errors = []
+            self._external_found = {}
+            self._external_trust = {}
+            self._external_active = set()
+            self._external_loaded = False
             self._client = None
             self._mcp_tools = None
             self._mcp_errors = []
             self._mcp_loaded = False
         self._ensure_loaded()
+        self._sync_routes()
 
 
 plugin_registry = PluginRegistry()

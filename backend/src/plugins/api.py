@@ -1,4 +1,4 @@
-"""插件注册接口：内置插件在 ``register(api)`` 里拿到的句柄。
+"""插件注册接口：插件在 ``register(api)`` 里拿到的句柄。
 
 一个领域插件（比如「英语」）往往要同时做几件事，所以 API 覆盖四个面：
 
@@ -7,6 +7,9 @@
 - ``api.on(event, fn)``          → 钩子（见 ``plugins/hooks.py``）
 - ``api.prompt_section(text)``   → 往系统提示词末尾追加领域说明
 
+另外提供 ``api.data_dir``：插件自己的数据目录（``storage/plugins/<id>/data``），
+安装/升级/卸载都不会动它。内置插件和外部插件拿到的是同一个路径。
+
 插件**不碰前端代码**：要出界面就往实体的 ``extensions`` 槽里塞数据，
 前端用内置的通用渲染器画（audio / words / dict / iframe …）。
 """
@@ -14,6 +17,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Callable, Optional
 
 from tina.agent.core.tools import Tools
@@ -32,6 +36,20 @@ class PluginAPI:
         self.tools = Tools(name=plugin_id)
         self.prompt_parts: list[str] = []
         self._tool_count = 0
+
+    # ---- 数据目录 ----
+
+    @property
+    def data_dir(self) -> Path:
+        """插件自己的数据目录 ``<storage_dir>/plugins/<plugin_id>/data``（自动创建）。
+
+        约定：插件的数据只写这里，安装/升级/卸载都不动它；别往主库加表。
+        """
+        from ..core.config import config
+
+        d = Path(config.storage_dir) / "plugins" / self.plugin_id / "data"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
 
     # ---- API 路由 ----
 

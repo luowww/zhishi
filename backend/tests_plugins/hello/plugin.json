@@ -1,0 +1,10 @@
+{
+  "id": "hello",
+  "name": "问候",
+  "version": "0.1.0",
+  "api_version": "1",
+  "entry": "main.py",
+  "description": "最小外部插件示例：一个 /ping 接口、一个工具、一个 question.presented 钩子",
+  "official": false,
+  "permissions": []
+}

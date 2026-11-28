@@ -195,6 +195,11 @@ class Config:
 
         形如：
             plugins:
+              builtin:
+                english: true
+              external:
+                hello: false
+              allow_unsigned: false
               mcp_servers:
                 - id: files
                   type: stdio
@@ -204,6 +209,26 @@ class Config:
         """
         raw = self._data.get("plugins")
         return raw if isinstance(raw, dict) else {}
+
+    @property
+    def plugins_dir(self) -> Path:
+        """外部插件安装目录：``<storage_dir>/plugins``（每个插件一个子目录）。"""
+        return self.storage_dir / "plugins"
+
+    @property
+    def plugins_allow_unsigned(self) -> bool:
+        """是否允许加载「没签名、也没 sha256 校验记录」的外部插件（默认 False）。
+
+        外部插件是进程内 Python 代码，等于完全信任（能读整个数据库），
+        所以默认只加载官方包 / 校验过的包 / 通过安装接口显式装的包。
+        手写 ``false`` 也要能正确识别，所以这里做字符串兜底。
+        """
+        raw = self.plugins.get("allow_unsigned", False)
+        if isinstance(raw, bool):
+            return raw
+        if isinstance(raw, (int, float)):
+            return bool(raw)
+        return str(raw).strip().lower() in {"1", "true", "yes", "on"}
 
     def mineru_settings_public(self) -> dict:
         """给前端的配置视图（含 token，本机单用户）。"""

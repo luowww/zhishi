@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { ArrowRight, BookOpen, ChevronRight, History, Loader2, RefreshCw, XCircle } from "lucide-react"
+import { ArrowRight, BookOpen, ChevronRight, History, Loader2, XCircle } from "lucide-react"
 import { AppShell } from "@/components/layout/AppShell"
 import { PageHeader } from "@/components/blocks/PageHeader"
 import { SectionHeader } from "@/components/blocks/SectionHeader"
@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { EmptyState } from "@/components/ui/empty-state"
 import { studyPlanApi } from "@/lib/api"
-import { formatUpdatedAt, planLevelText, planStage, planTitle, STAGE_LABEL } from "./studyPlanDisplay"
+import { planMetaLine, planStage, planTitle, STAGE_LABEL } from "./studyPlanDisplay"
 import type { StudyPlanStage } from "./studyPlanDisplay"
 import type { StudyPlanListItem } from "./types"
 
@@ -36,12 +36,10 @@ export function StudyHomePage() {
   const [plans, setPlans] = useState<StudyPlanListItem[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [refreshing, setRefreshing] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
 
   const fetchPlans = useCallback(async (silent: boolean) => {
-    if (silent) setRefreshing(true)
-    else setLoading(true)
+    if (!silent) setLoading(true)
     try {
       const res = await studyPlanApi.list()
       setPlans(res.plans || [])
@@ -50,8 +48,7 @@ export function StudyHomePage() {
       if (!silent) setPlans([])
       setError(err instanceof Error ? err.message : "学习列表加载失败")
     } finally {
-      setLoading(false)
-      setRefreshing(false)
+      if (!silent) setLoading(false)
     }
   }, [])
 
@@ -86,6 +83,7 @@ export function StudyHomePage() {
     <ul className="space-y-2.5">
       {rows.map((plan) => {
         const stage = planStage(plan)
+        const meta = planMetaLine(plan)
         return (
           <li
             key={plan.id}
@@ -97,9 +95,7 @@ export function StudyHomePage() {
                   <p className="text-title-s text-ink truncate-1">{planTitle(plan)}</p>
                   <Badge variant={STAGE_BADGE[stage]}>{STAGE_LABEL[stage]}</Badge>
                 </div>
-                <p className="text-caption text-ink-disabled mt-1">
-                  {planLevelText(plan)} · {formatUpdatedAt(plan.updated_at)}更新
-                </p>
+                {meta && <p className="text-caption text-ink-disabled mt-1">{meta}</p>}
               </div>
               <Button
                 variant={stage === "completed" ? "secondary" : "primary"}
@@ -118,13 +114,13 @@ export function StudyHomePage() {
 
   return (
     <AppShell maxWidth={820}>
-      <PageHeader title="学习" subtitle="进行中的关卡和已通关的章节">
+      <PageHeader title="学习">
         <Button variant="ghost" size="md" onClick={() => navigate("/study/practice")}>
           <History className="w-4 h-4" strokeWidth={2} />
           刷题记录
         </Button>
         <Button variant="primary" size="md" onClick={() => navigate("/quiz")}>
-          去资料挑书
+          去资料页
           <ArrowRight className="w-4 h-4" strokeWidth={2} />
         </Button>
       </PageHeader>
@@ -138,7 +134,7 @@ export function StudyHomePage() {
         <div className="rounded-[4px] border border-line-light bg-paper-2/50 py-4">
           <EmptyState
             icon={XCircle}
-            title="学习列表没打开"
+            title="学习列表加载失败"
             description={error}
             size="sm"
             primaryAction={{ label: "重试", onClick: () => setReloadKey((k) => k + 1) }}
@@ -149,10 +145,9 @@ export function StudyHomePage() {
           <EmptyState
             icon={BookOpen}
             title="还没有开始学习"
-            description="去资料页挑一本书，点某一章的「学习这一章」。"
+            description="学习从资料页的某一章开始。"
             size="md"
             primaryAction={{ label: "去资料页", onClick: () => navigate("/quiz") }}
-            secondaryAction={{ label: "刷题记录", onClick: () => navigate("/study/practice") }}
           />
         </div>
       ) : (
@@ -161,23 +156,16 @@ export function StudyHomePage() {
             <section>
               <SectionHeader
                 title="进行中的学习"
-                subtitle={`${ongoing.length} 章在学`}
+                subtitle={`${ongoing.length} 章`}
                 className="mb-3"
-              >
-                {hasGenerating && (
-                  <span className="inline-flex items-center gap-1.5 text-caption text-ink-disabled">
-                    <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
-                    生成中
-                  </span>
-                )}
-              </SectionHeader>
+              />
               {renderRows(ongoing)}
             </section>
           )}
 
           {finished.length > 0 && (
             <section>
-              <SectionHeader title="已完成" subtitle={`${finished.length} 章通关`} className="mb-3" />
+              <SectionHeader title="已完成" subtitle={`${finished.length} 章`} className="mb-3" />
               {renderRows(finished)}
             </section>
           )}

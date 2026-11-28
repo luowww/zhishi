@@ -29,10 +29,10 @@ export function planTitle(plan: StudyPlanListItem): string {
   return docId ? `资料 ${docId.slice(0, 8)}` : "未命名章节"
 }
 
-/** 「第 x/y 关」；current_level 是 0 基下标 */
+/** 「第 x/y 关」；已通关显示总关数；关卡还没生成出来时返回空串（这一段就不显示） */
 export function planLevelText(plan: StudyPlanListItem): string {
   const total = Number(plan.progress?.level_total ?? 0)
-  if (!Number.isFinite(total) || total <= 0) return "关卡待编排"
+  if (!Number.isFinite(total) || total <= 0) return ""
   if (planStage(plan) === "completed") return `共 ${total} 关`
   const raw = Number(plan.progress?.current_level ?? 0)
   const current = Math.min(Math.max((Number.isFinite(raw) ? raw : 0) + 1, 1), total)
@@ -61,4 +61,12 @@ export function formatUpdatedAt(iso?: string | null): string {
   }
   if (d.getFullYear() === now.getFullYear()) return `${d.getMonth() + 1}月${d.getDate()}日`
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`
+}
+
+/** 卡片第二行：`第 2/4 关 · 3 小时前更新`；哪段没数据就省掉哪段，不留孤零零的分隔符 */
+export function planMetaLine(plan: StudyPlanListItem): string {
+  const updated = formatUpdatedAt(plan.updated_at)
+  return [planLevelText(plan), updated === "—" ? "" : `${updated}更新`]
+    .filter(Boolean)
+    .join(" · ")
 }

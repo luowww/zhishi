@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { formatUpdatedAt, planLevelText, planStage, planTitle } from "./studyPlanDisplay"
+import { formatUpdatedAt, planLevelText, planMetaLine, planStage, planTitle } from "./studyPlanDisplay"
 import type { StudyPlanListItem } from "./types"
 
 function plan(overrides: Partial<StudyPlanListItem> = {}): StudyPlanListItem {
@@ -41,8 +41,9 @@ describe("planLevelText", () => {
     expect(planLevelText(plan({ completed: true }))).toBe("共 4 关")
   })
 
-  it("关卡还没编排出来时不留空", () => {
-    expect(planLevelText(plan({ progress: null }))).toBe("关卡待编排")
+  it("关卡还没生成出来时这一段留空（不写流程黑话）", () => {
+    expect(planLevelText(plan({ progress: null }))).toBe("")
+    expect(planLevelText(plan({ progress: { level_total: 0 } }))).toBe("")
   })
 })
 
@@ -54,6 +55,18 @@ describe("planStage", () => {
     expect(planStage(plan({ status: "failed" }))).toBe("failed")
     expect(planStage(plan({ completed: true }))).toBe("completed")
     expect(planStage(plan({ progress: { status: "completed" } }))).toBe("completed")
+  })
+})
+
+describe("planMetaLine", () => {
+  it("关卡 + 更新时间用 · 连起来", () => {
+    const line = planMetaLine(plan({ updated_at: new Date(Date.now() - 3 * 3_600_000).toISOString() }))
+    expect(line).toBe("第 2/4 关 · 3 小时前更新")
+  })
+
+  it("没有关卡进度时不留下孤零零的分隔符", () => {
+    const line = planMetaLine(plan({ progress: null, updated_at: null }))
+    expect(line).toBe("")
   })
 })
 

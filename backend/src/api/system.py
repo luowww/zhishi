@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal, Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
 from ..core.config import config
@@ -101,41 +101,205 @@ def put_mineru_settings(body: MineruSettingsUpdate) -> MineruSettingsOut:
     return _mineru_out()
 
 
-# ---- 插件（内置领域插件 + MCP）----
-
-
-@router.get("/plugins")
-def get_plugins() -> dict:
-    """插件状态：内置插件的接口/工具/开关，MCP server 的连接情况。"""
-    from ..plugins.registry import plugin_registry
-
-    return plugin_registry.status()
+# ---- 插件（外部插件 + 内置插件 + MCP）----
 
 
 class PluginToggle(BaseModel):
     enabled: bool
 
 
-@router.put("/plugins/{plugin_id}")
-def set_plugin_enabled(plugin_id: str, body: PluginToggle) -> dict:
-    """开关一个内置插件（写回 config.yml 并重载，不用重启后端）。"""
+def _plugin_source(plugin_id: str) -> str:
+    """判定插件来源：``builtin`` / ``external``；都没有就 404。"""
+    from ..plugins import external
     from ..plugins.builtin import BUILTIN_PLUGINS
-    from ..plugins.registry import plugin_registry
 
-    if plugin_id not in BUILTIN_PLUGINS:
-        raise AppError(f"没有这个内置插件：{plugin_id}")
+    if plugin_id in BUILTIN_PLUGINS:
+        return "builtin"
+    manifest, _err = external.read_manifest(external.plugin_dir(plugin_id))
+    if manifest is not None:
+        return "external"
+    raise AppError(f"没有这个插件：{plugin_id}", status_code=404)
 
+
+def _write_plugin_toggle(plugin_id: str, enabled: bool) -> str:
+    """把开关写回 config.yml（内置走 ``plugins.builtin``，外部走 ``plugins.external``）。"""
+    source = _plugin_source(plugin_id)
     plugins = dict(config.plugins)
-    builtin = dict(plugins.get("builtin") or {})
-    builtin[plugin_id] = bool(body.enabled)
-    plugins["builtin"] = builtin
+    raw = plugins.get(source)
+    bucket = dict(raw) if isinstance(raw, dict) else {}
+    bucket[plugin_id] = bool(enabled)
+    plugins[source] = bucket
     try:
         config.update_values({"plugins": plugins})
     except OSError as e:
         raise AppError(f"写入配置文件失败: {e}") from e
+    return source
 
+
+@router.get("/plugins")
+def get_plugins() -> dict:
+    """插件状态：外部插件 / 内置插件的接口、工具、开关，MCP server 的连接情况。"""
+    from ..plugins.registry import plugin_registry
+
+    return plugin_registry.status()
+
+
+@router.put("/plugins/{plugin_id}")
+def set_plugin_enabled(plugin_id: str, body: PluginToggle) -> dict:
+    """启用/停用一个插件（写回 config.yml 并重载，不用重启后端）。
+
+    兼容旧前端：新代码用 ``PATCH``，语义完全一样（内置/外部都能开停）。
+    """
+    from ..plugins.registry import plugin_registry
+
+    _write_plugin_toggle(plugin_id, body.enabled)
     plugin_registry.reload()
     return plugin_registry.status()
+
+
+@router.patch("/plugins/{plugin_id}")
+def patch_plugin_enabled(plugin_id: str, body: PluginToggle) -> dict:
+    """启用/停用一个插件（内置或外部）。写回 config.yml 并 reload。
+
+    停用外部插件会把它从内存里摘掉（钩子清掉、模块卸载、路由摘掉），
+    **但不动它的目录和 data/**；启用再 reload 一次就回来。
+    """
+    from ..plugins.registry import plugin_registry
+
+    _write_plugin_toggle(plugin_id, body.enabled)
+    plugin_registry.reload()
+    return plugin_registry.status()
+
+
+@router.post("/plugins/install")
+async def install_plugin(request: Request) -> dict:
+    """安装/升级一个外部插件。
+
+    两种 body（按 Content-Type 区分）：
+
+    - ``multipart/form-data``：``file`` 是插件 zip 包；可选表单字段 ``sha256`` 做校验
+    - ``application/json``：``{"path": "<本机插件目录>", "sha256": "..."}``
+
+    流程：解压到临时目录 → 校验 plugin.json + api_version → 原子替换
+    ``storage/plugins/<id>/``（旧版本备份成 ``<id>.bak``，``data/`` 保留）→ reload。
+    任何一步失败都回滚，不会把已装好的版本搞坏。
+    """
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    from ..core.paths import backend_dir
+    from ..plugins import external
+    from ..plugins.registry import plugin_registry
+
+    ctype = (request.headers.get("content-type") or "").lower()
+    expected: Optional[str] = None
+    tmp_dir: Optional[Path] = None
+    try:
+        if "application/json" in ctype:
+            try:
+                body = await request.json()
+            except Exception as e:  # noqa: BLE001 - 前端传错 body 要给中文提示
+                raise AppError(f"请求体不是合法 JSON：{e}") from e
+            if not isinstance(body, dict):
+                raise AppError("请求体必须是 JSON 对象")
+            raw_path = str(body.get("path") or "").strip()
+            if not raw_path:
+                raise AppError("JSON 安装需要 path 字段（本机插件目录的路径）")
+            expected = str(body.get("sha256") or "").strip() or None
+            target = Path(raw_path).expanduser()
+            if not target.is_absolute():
+                # 相对路径以 backend/ 为基准，和 storage_dir 的解析规则一致
+                target = (backend_dir() / target).resolve()
+            if not target.exists():
+                raise AppError(f"目录不存在：{target}")
+            result = external.install_from_directory(
+                target, source="local", expected_sha256=expected
+            )
+        elif "multipart/form-data" in ctype:
+            form = await request.form()
+            upload = form.get("file")
+            if upload is None or not hasattr(upload, "read"):
+                raise AppError("multipart 安装需要 file 字段（插件 zip 包）")
+            filename = str(getattr(upload, "filename", "") or "")
+            if not filename.lower().endswith(".zip"):
+                raise AppError("只接受 .zip 插件包")
+            expected = str(form.get("sha256") or "").strip() or None
+            tmp_dir = Path(tempfile.mkdtemp(prefix="zhishi-plugin-"))
+            zip_path = tmp_dir / "package.zip"
+            with open(zip_path, "wb") as f:
+                shutil.copyfileobj(upload.file, f)
+            result = external.install_from_zip(zip_path, source="local", expected_sha256=expected)
+        else:
+            raise AppError(
+                "安装需要 multipart/form-data（上传 zip 包）或 application/json（指定本机目录路径）"
+            )
+    finally:
+        if tmp_dir is not None:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    plugin_registry.reload()
+    status = plugin_registry.status()
+    installed = next(
+        (p for p in status["external"] if p["plugin_id"] == result["plugin_id"]), None
+    )
+    if installed is not None and not installed["enabled"]:
+        # 装好了但没跑起来：把原因直接回给设置页，别让用户自己去翻 errors
+        reason = next(
+            (
+                e["error"]
+                for e in status["errors"]
+                if e.get("plugin_id") == result["plugin_id"]
+            ),
+            "插件已安装但未启用",
+        )
+        result["message"] = f"{result['message']}，但加载失败：{reason}"
+    return {
+        "ok": True,
+        "install": result,
+        "plugin": installed,
+        "errors": status["errors"],
+        "plugins_dir": status["plugins_dir"],
+    }
+
+
+@router.delete("/plugins/{plugin_id}")
+def delete_plugin(plugin_id: str) -> dict:
+    """卸载一个外部插件：删代码，**保留 ``data/``**。
+
+    内置插件不能卸载（要停用请用 PATCH）。卸载后 reload，路由立刻消失。
+    """
+    from ..plugins import external
+    from ..plugins.builtin import BUILTIN_PLUGINS
+    from ..plugins.registry import plugin_registry
+
+    if plugin_id in BUILTIN_PLUGINS:
+        raise AppError(f"{plugin_id} 是内置插件，不能卸载；要停用请用 PATCH /plugins/{plugin_id}")
+
+    # 先清内存里的模块，再删目录，最后 reload（扫描不到 → 钩子/路由一起消失）
+    external.unload_plugin_modules(plugin_id)
+    result = external.uninstall(plugin_id)
+
+    plugins = dict(config.plugins)
+    raw = plugins.get("external")
+    if isinstance(raw, dict) and plugin_id in raw:
+        bucket = dict(raw)
+        bucket.pop(plugin_id, None)
+        plugins["external"] = bucket
+        try:
+            config.update_values({"plugins": plugins})
+        except OSError:
+            # 配置没清掉不影响卸载结果，下次 reload 也只会看到一个不存在的开关
+            pass
+
+    plugin_registry.reload()
+    status = plugin_registry.status()
+    return {
+        "ok": True,
+        "uninstall": result,
+        "errors": status["errors"],
+        "plugins_dir": status["plugins_dir"],
+    }
 
 
 @router.post("/plugins/reload")
@@ -148,3 +312,4 @@ def reload_plugins() -> dict:
 
     plugin_registry.reload()
     return plugin_registry.status()
+

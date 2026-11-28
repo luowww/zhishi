@@ -17,7 +17,8 @@ class StudyPlanCreate(BaseModel):
 class StudyPlanAnswerSubmit(BaseModel):
     question_id: str
     user_answer: Optional[str] = None
-    # unknown = 用户标记「我不会」，判题逻辑复用刷题服务（按错处理 → 重排队列）
+    # unknown = 用户标记「我不会」，判题逻辑复用刷题服务（按错处理 → 重排队列），
+    # 同时自动记一条 reason=unknown 的卡住记录
     status: Optional[str] = None
     time_spent_seconds: Optional[int] = None
     attachments: list[str] = []
@@ -35,3 +36,28 @@ class StudyPlanAskDoubt(BaseModel):
     doubt_id: Optional[str] = None
     question: Optional[str] = None
     level_index: Optional[int] = None
+
+
+class StudyPlanStuckCreate(BaseModel):
+    """「我卡住了」：记一条卡住原因（与「我不会」写同一张表）。
+
+    reason 取值：concept（概念没懂）/ apply（概念懂但不会做）/ careless（看错算错）/
+    no_idea（完全没思路）/ unknown（点「我不会」）/ free。
+    不认识的值一律按 unknown 落库，不 4xx——前端版本比后端旧时不该报错。
+    """
+
+    question_id: Optional[str] = None
+    reason: Optional[str] = "unknown"
+
+
+class StudyPlanDoubtWriteback(BaseModel):
+    """答疑记录回写（Tina 那边答完，把这一轮存进计划进度里）。
+
+    与「我有疑惑」共用 progress.doubts_json：同一概念最多保留 5 轮。
+    doubt_id 不传就记在 "free" 下；level_index 不传就用当前关卡。
+    """
+
+    level_index: Optional[int] = None
+    doubt_id: Optional[str] = None
+    question: str
+    answer: str = ""

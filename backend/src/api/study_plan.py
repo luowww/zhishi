@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from typing import Optional
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
@@ -18,17 +20,28 @@ router = APIRouter(prefix="/api/v1/study-plans", tags=["study-plan"])
 
 @router.post("")
 async def create_plan(body: sp_schemas.StudyPlanCreate, db: Session = Depends(get_db)):
-    """生成学习路径。编排（可能要补题）走后台任务，立刻返回 generating 状态。"""
-    plan = study_plan_service.create_plan(
+    """生成学习路径。编排（可能要补题）走后台任务，立刻返回 generating 状态。
+
+    幂等：同 (document_id, chapter_id) 已有未通关的计划时直接返回那一份
+    （`reused=true`），重复点「学习这一章」不会生成两份。
+    """
+    plan, created = study_plan_service.create_or_get_plan(
         db, document_id=body.document_id, chapter_id=body.chapter_id
     )
     study_plan_service.schedule_generation(plan.id)
-    return study_plan_service.plan_out(db, plan)
+    out = study_plan_service.plan_out(db, plan)
+    out["reused"] = not created
+    return out
 
 
 @router.get("")
-def list_plans(document_id: str, db: Session = Depends(get_db)):
-    """该文档的全部学习路径（续做入口）。"""
+def list_plans(document_id: Optional[str] = None, db: Session = Depends(get_db)):
+    """学习路径列表。
+
+    - 不传 `document_id`：「学习」首页用，返回全部计划（updated_at desc），
+      每项带 `document_title` / `completed` / `progress`；
+    - 传 `document_id`：只列该文档（续做入口，行为同旧版）。
+    """
     return study_plan_service.list_plans(db, document_id)
 
 
@@ -49,7 +62,10 @@ async def answer(
     body: sp_schemas.StudyPlanAnswerSubmit,
     db: Session = Depends(get_db),
 ):
-    """判题 + 重排：答对出队，答错插回本轮队列后面的随机位置。"""
+    """判题 + 重排：答对出队，答错插回本轮队列后面的随机位置。
+
+    `status=unknown`（点「我不会」）会额外记一条 reason=unknown 的卡住记录。
+    """
     return await study_plan_service.answer(
         db,
         plan_id,
@@ -58,6 +74,44 @@ async def answer(
         status_hint=body.status,
         time_spent_seconds=body.time_spent_seconds,
         attachments=body.attachments,
+    )
+
+
+@router.post("/{plan_id}/stuck")
+def record_stuck(
+    plan_id: str,
+    body: sp_schemas.StudyPlanStuckCreate,
+    db: Session = Depends(get_db),
+):
+    """「我卡住了」：记一条卡住原因，返回 `{ok, reason, attempts}`。
+
+    reason 取值：concept / apply / careless / no_idea / unknown / free。
+    """
+    return study_plan_service.record_stuck(
+        db,
+        plan_id,
+        question_id=body.question_id,
+        reason=body.reason,
+    )
+
+
+@router.post("/{plan_id}/doubts")
+def record_doubt(
+    plan_id: str,
+    body: sp_schemas.StudyPlanDoubtWriteback,
+    db: Session = Depends(get_db),
+):
+    """Tina 答完一轮，把答疑回写进计划进度（与「我有疑惑」同一份 doubts_json）。
+
+    返回写入后的整条记录 `{level_index, doubt_id, question, answer, at}`。
+    """
+    return study_plan_service.record_doubt(
+        db,
+        plan_id,
+        level_index=body.level_index,
+        doubt_id=body.doubt_id,
+        question=body.question,
+        answer=body.answer,
     )
 
 

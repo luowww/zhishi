@@ -21,6 +21,16 @@
 - 全部通关 → progress.status = completed。
 
 判题本身完全复用 services/quiz.py（quiz_service.submit_answer），不重写。
+
+配套的三块数据（都在本文件里）：
+- **建计划幂等**（create_or_get_plan）：同 (文档, 章节) 已有未通关的计划就复用，
+  用户连点「学习这一章」不会生成两份；
+- **卡住记录**（StudyPlanStuck 表）：`我卡住了` 的四种原因 + `我不会`（answer 时
+  status=unknown 自动记 reason=unknown）——两者在数据层是同一件事；
+- **答疑记录**（progress.doubts_json）：`我有疑惑`（ask_doubt，模型现答）与
+  Tina 回写（record_doubt，答完存回来）共用 `_append_doubt`，同一概念最多 5 轮。
+计划还会挂一条专属 Tina 会话（chapter_study_plans.chat_session_id），
+学习页右侧直接用它，左侧是关卡。
 """
 
 from __future__ import annotations
@@ -48,6 +58,7 @@ from ..models import (
     QuizSession,
     QuizSessionQuestion,
 )
+from ..models.study_plan import StudyPlanStuck
 from ..tools.learning_path_tools import clean_key_points, resolve_chapter_id
 from ..utils import absolutize_image_refs, document_image_base, parse_tags
 from .quiz import quiz_service
@@ -62,6 +73,19 @@ MAX_QUESTIONS_PER_LEVEL = 6
 MIN_CHAPTER_QUESTIONS = 3
 # 补题时最多看几页，避免一次把整本书重新出题
 MAX_GEN_PAGES = 6
+
+# 这些状态的计划可以复用（用户连点「学习这一章」不该生成两份）
+REUSABLE_STATUSES = ("pending", "generating", "ready")
+
+# 「我卡住了」的原因：unknown 是点「我不会」时自动记的，free 是自由说明
+STUCK_REASONS = ("concept", "apply", "careless", "no_idea", "unknown", "free")
+STUCK_REASON_DEFAULT = "unknown"
+
+
+def normalize_stuck_reason(reason: Optional[str]) -> str:
+    """收一下前端传来的卡住原因：不认识的值一律按 unknown（不报错）。"""
+    raw = str(reason or "").strip().lower()
+    return raw if raw in STUCK_REASONS else STUCK_REASON_DEFAULT
 
 
 # ---- 纯函数：重排 + 编排 ----
@@ -420,19 +444,7 @@ class StudyPlanService:
 
     def _load_chapter(self, db: Session, document_id: str, chapter_id: str) -> tuple[str, list[str]]:
         """从学习路径里取章节标题 + 知识点标签。"""
-        rec = (
-            db.query(DocumentLearningPath)
-            .filter(DocumentLearningPath.document_id == document_id)
-            .first()
-        )
-        path: dict | None = None
-        if rec and rec.path_json:
-            try:
-                parsed = json.loads(rec.path_json)
-                if isinstance(parsed, dict):
-                    path = parsed
-            except (TypeError, ValueError):
-                path = None
+        path = self._load_path(db, document_id)
         if not path:
             return "", []
         cid = resolve_chapter_id(path, chapter_id) or chapter_id
@@ -722,13 +734,35 @@ class StudyPlanService:
         return build_levels(title or (plan.chapter_title or ""), key_points, questions)
 
     def create_plan(self, db: Session, *, document_id: str, chapter_id: str) -> ChapterStudyPlan:
-        """建一条 generating 状态的计划，真正的编排交给后台任务。"""
+        """建一条 generating 状态的计划（幂等：见 create_or_get_plan）。"""
+        plan, _created = self.create_or_get_plan(
+            db, document_id=document_id, chapter_id=chapter_id
+        )
+        return plan
+
+    def create_or_get_plan(
+        self, db: Session, *, document_id: str, chapter_id: str
+    ) -> tuple[ChapterStudyPlan, bool]:
+        """建计划；**幂等**——同 (文档, 章节) 已有可复用计划就返回它。
+
+        返回 (计划, 是否新建)。用户连点两次「学习这一章」也只会有一份计划。
+        """
         document = db.get(Document, document_id)
         if document is None:
             raise NotFoundError("文档不存在")
         cid = str(chapter_id or "").strip()
         if not cid:
             raise AppError("缺少章节 id")
+        existing = self.find_reusable_plan(db, document_id=document_id, chapter_id=cid)
+        if existing is not None:
+            logger.info(
+                "关卡学习：复用已有计划 plan=%s status=%s doc=%s chapter=%s",
+                existing.id,
+                existing.status,
+                document_id,
+                cid,
+            )
+            return existing, False
         title, _points = self._load_chapter(db, document_id, cid)
         plan = ChapterStudyPlan(
             document_id=document_id,
@@ -739,7 +773,63 @@ class StudyPlanService:
         db.add(plan)
         db.commit()
         db.refresh(plan)
-        return plan
+        return plan, True
+
+    def find_reusable_plan(
+        self, db: Session, *, document_id: str, chapter_id: str
+    ) -> Optional[ChapterStudyPlan]:
+        """同章已有的「可复用」计划：状态在 REUSABLE_STATUSES 且进度没通关。
+
+        章节 id 用目录里的 canonical id 比较（前端可能传章标题或旧 id），
+        所以这里按文档把候选捞出来再逐个比对，计划数量很少，代价可忽略。
+        """
+        rows = (
+            db.query(ChapterStudyPlan)
+            .filter(
+                ChapterStudyPlan.document_id == document_id,
+                ChapterStudyPlan.status.in_(REUSABLE_STATUSES),
+            )
+            .order_by(ChapterStudyPlan.updated_at.desc(), ChapterStudyPlan.created_at.desc())
+            .all()
+        )
+        if not rows:
+            return None
+        target = self._canonical_chapter_id(db, document_id, chapter_id)
+        for plan in rows:
+            if self._canonical_chapter_id(db, document_id, plan.chapter_id) != target:
+                continue
+            progress = db.get(ChapterStudyPlanProgress, plan.id)
+            if progress is not None and (progress.status or "") == "completed":
+                continue
+            return plan
+        return None
+
+    def _canonical_chapter_id(self, db: Session, document_id: str, chapter_id: str) -> str:
+        """章节 id 归一到目录里的 id（对不上就原样返回）。"""
+        raw = str(chapter_id or "").strip()
+        if not raw:
+            return ""
+        path = self._load_path(db, document_id)
+        if path:
+            resolved = resolve_chapter_id(path, raw)
+            if resolved:
+                return resolved
+        return raw
+
+    def _load_path(self, db: Session, document_id: str) -> dict | None:
+        """该文档的学习路径（目录），没有就 None。"""
+        rec = (
+            db.query(DocumentLearningPath)
+            .filter(DocumentLearningPath.document_id == document_id)
+            .first()
+        )
+        if rec is None or not rec.path_json:
+            return None
+        try:
+            parsed = json.loads(rec.path_json)
+        except (TypeError, ValueError):
+            return None
+        return parsed if isinstance(parsed, dict) else None
 
     async def generate_plan(self, plan_id: str) -> None:
         """后台编排：写 plan_json + 初始化进度。"""
@@ -779,6 +869,9 @@ class StudyPlanService:
             # 记一下这份编排是谁做的：agent-selection = 模型选题（正常路径），
             # 另外两种是兜底，排查「一关几百题」时先看这里
             plan.model = mode
+            # 学习页右侧挂的 Tina 会话：生成成功后就建好，前端直接按 id 挂载
+            if not plan.chat_session_id:
+                plan.chat_session_id = self._ensure_chat_session(db, plan)
             if db.get(ChapterStudyPlanProgress, plan.id) is None:
                 db.add(
                     ChapterStudyPlanProgress(
@@ -794,17 +887,60 @@ class StudyPlanService:
         finally:
             db.close()
 
+    def _ensure_chat_session(self, db: Session, plan: ChapterStudyPlan) -> Optional[str]:
+        """给计划建一条 Tina 会话（学习页右侧挂它），失败不影响计划生成。
+
+        会话走 chat_service.create_session，不另造表；标题「关卡学习 · {章节名}」。
+        """
+        title = f"关卡学习 · {plan.chapter_title or plan.chapter_id}"[:200]
+        try:
+            from .chat import chat_service
+
+            session = chat_service.create_session(db, title=title, kind="chat")
+            return session.id
+        except Exception as exc:  # 会话建不出来不该让整份计划失败
+            logger.warning("关卡学习：创建 Tina 会话失败 plan=%s: %s", plan.id, exc)
+            return None
+
+    def _needs_generation(self, plan_id: str) -> bool:
+        """这份计划还要不要（重新）跑编排：只有 pending/generating 才需要。"""
+        db = SessionLocal()
+        try:
+            plan = db.get(ChapterStudyPlan, plan_id)
+            return plan is not None and plan.status in ("pending", "generating")
+        finally:
+            db.close()
+
     def schedule_generation(self, plan_id: str):
-        """接口里调用：在事件循环内挂后台 task 立即返回，前端轮询 status。"""
+        """接口里调用：在事件循环内挂后台 task 立即返回，前端轮询 status。
+
+        同一份计划同时只会有一个编排任务（重复点「学习这一章」不会重复编排）；
+        已经 ready / failed 的计划不再重新生成。
+        """
+        if plan_id in _running:
+            logger.info("关卡学习：计划正在生成，跳过重复调度 plan=%s", plan_id)
+            return None
+        if not self._needs_generation(plan_id):
+            return None
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
-            asyncio.run(self.generate_plan(plan_id))
+            _running.add(plan_id)
+            try:
+                asyncio.run(self.generate_plan(plan_id))
+            finally:
+                _running.discard(plan_id)
             return None
+        _running.add(plan_id)
         task = loop.create_task(self.generate_plan(plan_id))
         # 保存强引用，否则可能在跑完前被 GC
         _tasks.add(task)
-        task.add_done_callback(_tasks.discard)
+
+        def _release(t: asyncio.Task) -> None:
+            _running.discard(plan_id)
+            _tasks.discard(t)
+
+        task.add_done_callback(_release)
         return task
 
     # ---- 读取 ----
@@ -908,6 +1044,8 @@ class StudyPlanService:
             "error": plan.error,
             "created_at": _iso(plan.created_at),
             "updated_at": _iso(plan.updated_at),
+            # 学习页右侧直接挂这个 Tina 会话（生成成功时建好）
+            "chat_session_id": plan.chat_session_id,
             "levels": levels,
             "progress": None,
             "level": None,
@@ -933,15 +1071,64 @@ class StudyPlanService:
     def get_plan(self, db: Session, plan_id: str) -> dict:
         return self.plan_out(db, self._get_plan(db, plan_id))
 
-    def list_plans(self, db: Session, document_id: str) -> dict:
-        """该文档的全部学习路径（续做入口）。"""
+    def list_plans(self, db: Session, document_id: Optional[str] = None) -> dict:
+        """学习路径列表（「学习」首页 + 文档内续做入口）。
+
+        - 传 document_id：只列该文档（沿用旧的 created_at desc 顺序）；
+        - 不传：列全部计划，按 updated_at desc（最近动过的排前面）。
+
+        每项除 plan_out 的字段外补 ``document_title``；``progress`` 一定有值
+        （还没生成好的计划给 ``{current_level, level_total, status, remaining}`` 全 0），
+        前端列表页不用判空。
+        """
+        query = db.query(ChapterStudyPlan)
+        doc_id = str(document_id or "").strip()
+        if doc_id:
+            rows = (
+                query.filter(ChapterStudyPlan.document_id == doc_id)
+                .order_by(ChapterStudyPlan.created_at.desc())
+                .all()
+            )
+        else:
+            rows = query.order_by(ChapterStudyPlan.updated_at.desc()).all()
+        if not rows:
+            return {"plans": []}
+
+        titles = self._document_titles(db, {plan.document_id for plan in rows})
+        plans: list[dict] = []
+        for plan in rows:
+            item = self.plan_out(db, plan)
+            item["document_title"] = titles.get(plan.document_id)
+            if not item.get("progress"):
+                # 还没 ready 的计划：给列表页一份最小进度，字段名与 ready 时一致
+                progress = db.get(ChapterStudyPlanProgress, plan.id)
+                item["progress"] = self._summary_progress(plan, progress)
+            plans.append(item)
+        return {"plans": plans}
+
+    def _summary_progress(
+        self, plan: ChapterStudyPlan, progress: ChapterStudyPlanProgress | None
+    ) -> dict:
+        """列表页用的进度摘要（只有首页要看的四个字段）。"""
+        state = self._state(plan, progress)
+        return {
+            "current_level": state["current_level"],
+            "level_total": state["level_total"],
+            "status": state["status"],
+            "remaining": len(state["queue"]),
+        }
+
+    def _document_titles(self, db: Session, document_ids: set[str]) -> dict[str, str]:
+        """document_id → 标题。documents 表的标题列是 ``display_name``（没有 name 列）。"""
+        ids = [i for i in document_ids if i]
+        if not ids:
+            return {}
         rows = (
-            db.query(ChapterStudyPlan)
-            .filter(ChapterStudyPlan.document_id == document_id)
-            .order_by(ChapterStudyPlan.created_at.desc())
+            db.query(Document.id, Document.display_name)
+            .filter(Document.id.in_(ids))
             .all()
         )
-        return {"plans": [self.plan_out(db, plan) for plan in rows]}
+        return {r[0]: (r[1] or "") for r in rows}
 
     # ---- 做题 ----
 
@@ -1121,12 +1308,78 @@ class StudyPlanService:
 
         self._save(db, progress, state)
 
+        # 「我不会」和「我卡住了」在数据层是同一件事：自动记一条 reason=unknown
+        if status == "unknown":
+            self._save_stuck(db, plan, question_id=question_id, reason="unknown")
+
         out = self.plan_out(db, plan)
         out["answer"] = result
         out["level_cleared"] = level_cleared
         out["plan_completed"] = state["status"] == "completed"
         out["next_question_id"] = (out.get("progress") or {}).get("next_question_id")
         return out
+
+    # ---- 卡住记录（「我卡住了」/「我不会」）----
+
+    def _save_stuck(
+        self,
+        db: Session,
+        plan: ChapterStudyPlan,
+        *,
+        question_id: Optional[str],
+        reason: Optional[str],
+    ) -> StudyPlanStuck:
+        """写一条卡住记录（只追加）。"""
+        row = StudyPlanStuck(
+            plan_id=plan.id,
+            question_id=str(question_id or "").strip() or None,
+            reason=normalize_stuck_reason(reason),
+        )
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+        return row
+
+    def record_stuck(
+        self,
+        db: Session,
+        plan_id: str,
+        *,
+        question_id: Optional[str] = None,
+        reason: Optional[str] = None,
+    ) -> dict:
+        """「我卡住了」：记下这道题卡在哪（概念没懂 / 不会做 / 看错算错 / 没思路）。
+
+        返回 ``{ok, reason, attempts}``：attempts 是这道题在本关累计答错次数，
+        前端据此决定要不要把难度降一档（0 说明还没答过）。
+        """
+        plan = self._get_plan(db, plan_id)
+        row = self._save_stuck(db, plan, question_id=question_id, reason=reason)
+        progress = db.get(ChapterStudyPlanProgress, plan.id)
+        attempts = 0
+        if progress is not None and row.question_id:
+            attempts = int(_loads_dict(progress.attempts_json).get(row.question_id) or 0)
+        return {"ok": True, "reason": row.reason, "attempts": attempts}
+
+    def list_stuck(self, db: Session, plan_id: str, *, limit: int = 200) -> list[dict]:
+        """某份计划的卡住记录（新的在前）。"""
+        rows = (
+            db.query(StudyPlanStuck)
+            .filter(StudyPlanStuck.plan_id == plan_id)
+            .order_by(StudyPlanStuck.created_at.desc())
+            .limit(max(1, int(limit)))
+            .all()
+        )
+        return [
+            {
+                "id": r.id,
+                "plan_id": r.plan_id,
+                "question_id": r.question_id,
+                "reason": r.reason,
+                "created_at": _iso(r.created_at),
+            }
+            for r in rows
+        ]
 
     # ---- 答疑（「我有疑惑」）----
 
@@ -1228,26 +1481,85 @@ class StudyPlanService:
         if not answer:
             raise AppError("这次没答上来，换个说法再问一次？")
 
-        doubts = _loads_doubts(progress.doubts_json)
-        bucket = doubts.setdefault(str(idx), {})
         key = str(doubt.get("id")) if doubt is not None else "free"
-        entry = {
-            "question": text,
-            "answer": answer,
-            "at": _iso(datetime.now(timezone.utc)) or "",
-        }
-        # 同一概念最多留 5 轮，避免 JSON 越滚越大
-        bucket[key] = [*(bucket.get(key) or []), entry][-5:]
-        progress.doubts_json = json.dumps(doubts, ensure_ascii=False)
-        db.commit()
+        entry = self._append_doubt(db, progress, idx, key, text, answer)
 
         out = self.plan_out(db, plan)
         out["doubt"] = {"level_index": idx, "doubt_id": key, **entry}
         return out
 
+    # ---- 答疑记录写入（「我有疑惑」与 Tina 回写共用同一条路）----
+
+    MAX_DOUBT_ROUNDS = 5
+
+    def _append_doubt(
+        self,
+        db: Session,
+        progress: ChapterStudyPlanProgress,
+        level_index: int,
+        doubt_key: str,
+        question: str,
+        answer: str,
+    ) -> dict:
+        """把一轮答疑写进 ``progress.doubts_json``，返回这一轮记录。
+
+        结构：{关卡下标: {疑惑点 id（或 "free"）: [{question, answer, at}]}}，
+        同一概念最多留 ``MAX_DOUBT_ROUNDS`` 轮，避免 JSON 越滚越大。
+        「我有疑惑」和 Tina 回写都走这里，别复制第二份实现。
+        """
+        doubts = _loads_doubts(progress.doubts_json)
+        bucket = doubts.setdefault(str(int(level_index)), {})
+        key = str(doubt_key or "free")
+        entry = {
+            "question": str(question or ""),
+            "answer": str(answer or ""),
+            "at": _iso(datetime.now(timezone.utc)) or "",
+        }
+        bucket[key] = [*(bucket.get(key) or []), entry][-self.MAX_DOUBT_ROUNDS:]
+        progress.doubts_json = json.dumps(doubts, ensure_ascii=False)
+        db.commit()
+        return entry
+
+    def record_doubt(
+        self,
+        db: Session,
+        plan_id: str,
+        *,
+        level_index: Optional[int] = None,
+        doubt_id: Optional[str] = None,
+        question: str,
+        answer: str = "",
+    ) -> dict:
+        """Tina 那边答完，把这一轮答疑回写进计划进度（同一份 doubts_json）。
+
+        返回写入后的整条记录：``{level_index, doubt_id, question, answer, at}``。
+        """
+        plan, progress, state = self._require_ready(db, plan_id)
+        levels = self._levels(plan)
+        idx = state["current_level"] if level_index is None else int(level_index)
+        if idx < 0 or idx >= len(levels):
+            raise AppError("没有这一关")
+        text = str(question or "").strip()
+        if not text:
+            raise AppError("答疑记录缺少问题")
+        if len(text) > 500:
+            text = text[:500]
+        reply = str(answer or "").strip()
+        if len(reply) > 4000:
+            reply = reply[:4000]
+
+        # 疑惑点 id 原样当 key：对得上计划里的插入点就是那个概念；对不上（Tina 自己
+        # 起的概念名）也照样「一个概念一格」，5 轮上限照样生效
+        key = str(doubt_id or "").strip() or "free"
+
+        entry = self._append_doubt(db, progress, idx, key, text, reply)
+        return {"level_index": idx, "doubt_id": key, **entry}
+
 
 # 后台任务的强引用，避免被 GC
 _tasks: set[asyncio.Task] = set()
+# 正在编排中的计划 id：防止同一份计划被并发调度两次
+_running: set[str] = set()
 
 # 模块级单例：调用方仍用 study_plan_service.xxx()
 study_plan_service = StudyPlanService()

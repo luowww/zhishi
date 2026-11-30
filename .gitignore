@@ -142,3 +142,6 @@ scratch/
 
 # 鏁版嵁搴撳浠斤紙閮ㄧ讲鍓嶈嚜鍔ㄧ敓鎴愶紝浣撶Н澶т笖鍚敤鎴锋暟鎹紝涓嶅叆搴擄級
 data/*.db.bak-*
+
+# 打包用的干净后端目录（临时产物，由 packaging 脚本生成）
+desktop/app/backend-clean/

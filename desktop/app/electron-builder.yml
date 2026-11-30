@@ -38,9 +38,22 @@ extraResources:
 win:
   icon: build/icon.ico
   target:
+    # dir = 免安装版（release/win-unpacked，开发调试用）
+    # nsis = 安装包（release/Zhishi Setup x.y.z.exe，发给别人用）
     - target: dir
       arch:
         - x64
+    - target: nsis
+      arch:
+        - x64
+
+# 把「干净的后端」打进去（backend-clean = zhishi-backend.exe + _internal，
+# 不含 storage/ data/ tina.env —— 那是用户数据和密钥，绝不能进安装包）。
+# 装完后它在 <安装目录>/resources/../zhishi-backend/，main.js 的 launchBackend
+# 会按 exe 同级找 zhishi-backend/zhishi-backend.exe。
+extraFiles:
+  - from: backend-clean
+    to: zhishi-backend
 
 # 只保留中英文语言包：默认 55 个 locales 共 42.5 MB，砍掉省 ~40 MB
 electronLanguages:

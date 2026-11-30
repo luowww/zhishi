@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { Server, Wifi, WifiOff, UserRound, Sparkles, ListTodo, FileScan, HardDrive, Puzzle, ChevronRight } from "lucide-react"
+import { Server, Wifi, WifiOff, UserRound, Sparkles, ListTodo, ListChecks, FileScan, HardDrive } from "lucide-react"
 import { toast } from "sonner"
 import { AppShell } from "@/components/layout/AppShell"
 import { PageHeader } from "@/components/blocks/PageHeader"
@@ -23,6 +23,8 @@ export function SettingsPage() {
   const [role, setRole] = useState("")
   const [goalText, setGoalText] = useState("")
   const [tinaStyle, setTinaStyle] = useState<"default" | "tsundere">("default")
+  /** 学习强度档位：影响「学这一章」排关卡时每关放几道题 */
+  const [studyTier, setStudyTier] = useState<"gentle" | "normal" | "strict">("normal")
   const [taskMaxCount, setTaskMaxCount] = useState("")
   const [taskMaxMinutes, setTaskMaxMinutes] = useState("")
   const [savingTasks, setSavingTasks] = useState(false)
@@ -86,6 +88,9 @@ export function SettingsPage() {
         setRole(p.role || "")
         setGoalText(p.goal?.text || "")
         setTinaStyle(p.tina_style === "tsundere" ? "tsundere" : "default")
+        setStudyTier(
+          p.study_tier === "gentle" || p.study_tier === "strict" ? p.study_tier : "normal",
+        )
         setTaskMaxCount(p.task_max_daily_count && p.task_max_daily_count > 0 ? String(p.task_max_daily_count) : "")
         setTaskMaxMinutes(
           p.task_max_study_minutes && p.task_max_study_minutes > 0 ? String(p.task_max_study_minutes) : "",
@@ -163,6 +168,20 @@ export function SettingsPage() {
     }, 2500)
     return () => window.clearInterval(timer)
   }, [mineruInstalling])
+  /** 学习强度：点一下就直接存（不用再点保存） */
+  const pickStudyTier = async (tier: "gentle" | "normal" | "strict") => {
+    if (tier === studyTier) return
+    const prev = studyTier
+    setStudyTier(tier)
+    try {
+      await profileApi.put({ study_tier: tier })
+      toast.success("已保存学习强度，下次「学这一章」按新档位排")
+    } catch (err: unknown) {
+      setStudyTier(prev)
+      toast.error(err instanceof Error ? err.message : "保存失败")
+    }
+  }
+
   const saveProfile = async () => {
     const name = nickname.trim()
     if (!name) {
@@ -246,24 +265,6 @@ export function SettingsPage() {
       <PageHeader title="设置" subtitle="个人信息和连接" />
 
       <div className="space-y-5">
-        {/* 插件入口：按领域扩展 Tina 的能力 */}
-        <button
-          type="button"
-          onClick={() => navigate("/settings/plugins")}
-          className="w-full flex items-center gap-3 rounded-lg border border-line bg-paper px-4 py-3 text-left transition-colors hover:border-sea/40 hover:bg-paper-2/50"
-        >
-          <div className="w-8 h-8 rounded-md bg-sea-subtle text-sea flex items-center justify-center shrink-0">
-            <Puzzle className="w-4 h-4" strokeWidth={2} />
-          </div>
-          <div className="flex-1 min-w-0">
-            <div className="text-body font-medium text-ink">插件</div>
-            <div className="text-caption text-ink-tertiary">
-              按领域扩展能力：发音、词典、判题器、复习算法
-            </div>
-          </div>
-          <ChevronRight className="w-4 h-4 text-ink-disabled shrink-0" strokeWidth={2} />
-        </button>
-
         <Card className="overflow-hidden">
           <div className="flex items-center gap-3 px-5 py-3.5 border-b border-line-light bg-paper-2/50">
             <div className="w-8 h-8 rounded-md bg-sea-subtle text-sea flex items-center justify-center">
@@ -355,6 +356,54 @@ export function SettingsPage() {
               >
                 保存风格
               </Button>
+            </div>
+          </div>
+        </Card>
+
+        <Card className="overflow-hidden">
+          <div className="flex items-center gap-3 px-5 py-3.5 border-b border-line-light bg-paper-2/50">
+            <div className="w-8 h-8 rounded-md bg-sea-subtle text-sea flex items-center justify-center">
+              <ListChecks className="w-4 h-4" strokeWidth={2} />
+            </div>
+            <h3 className="text-card-title font-semibold text-ink">学习强度</h3>
+          </div>
+          <div className="p-5 space-y-3">
+            <p className="text-small text-ink-soft">
+              决定点「学这一章」时怎么排关卡：<span className="text-ink">每关放几道题</span>。
+              温柔档只挑最直接的题，先把概念走通；严格档要覆盖易错点和变式，做透才算过。
+              改完对之后新排的关卡生效（已经排好的不变）。
+            </p>
+            <div className="grid gap-2 sm:grid-cols-3">
+              {(
+                [
+                  { value: "gentle" as const, label: "温柔", desc: "每关 2~3 道，少而准" },
+                  { value: "normal" as const, label: "标准", desc: "每关 3~6 道，讲练平衡" },
+                  { value: "strict" as const, label: "严格", desc: "每关 5~8 道，覆盖易错" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void pickStudyTier(opt.value)}
+                  className={cn(
+                    "rounded-[4px] border px-3.5 py-2.5 text-left transition-colors",
+                    studyTier === opt.value
+                      ? "border-sea bg-sea-subtle"
+                      : "border-line-light bg-paper hover:border-sea/40",
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "block text-small font-medium",
+                      studyTier === opt.value ? "text-sea" : "text-ink-primary",
+                    )}
+                  >
+                    {opt.label}
+                  </span>
+                  <span className="mt-0.5 block text-caption text-ink-tertiary">{opt.desc}</span>
+                </button>
+              ))}
             </div>
           </div>
         </Card>

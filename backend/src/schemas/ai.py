@@ -28,6 +28,17 @@ class QuizContextIn(BaseModel):
     question_id: Optional[str] = None
 
 
+class StudyContextIn(BaseModel):
+    """学习关卡：前端告诉后端「现在在学哪份关卡计划 / 第几关 / 哪道题」。
+
+    三个字段都传 None 表示离开关卡页，清掉上下文。
+    """
+
+    plan_id: Optional[str] = None
+    level_index: Optional[int] = None
+    question_id: Optional[str] = None
+
+
 class ChatSessionMeta(BaseModel):
     id: str
     title: str = "对话"

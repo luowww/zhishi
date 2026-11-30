@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { ChevronDown, Lightbulb, Loader2, MessageCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
 import { cn } from "@/lib/utils"
 import type { StudyPlanDoubtEntry, StudyPlanLevel } from "@/types"
 
@@ -87,8 +88,12 @@ export function StudyPlanLevelCard({
                     <span className="w-5 shrink-0 pt-0.5 text-right text-small tabular-nums text-ink-tertiary">
                       {i + 1}.
                     </span>
+                    {/* 要点里常有 $x_0$ 这类行内公式 / **关键词**：走 markdown 行内渲染，
+                        否则会原样显示 LaTeX 源码 */}
                     <span className="min-w-0 flex-1 text-body leading-7 text-ink-primary">
-                      {point}
+                      <MarkdownWithMath inline className="md-emphasis">
+                        {point}
+                      </MarkdownWithMath>
                     </span>
                     <ChevronDown
                       className={cn(
@@ -99,14 +104,21 @@ export function StudyPlanLevelCard({
                     />
                   </button>
 
-                  {/* 就地展开：详细说明（不自动去问 Tina） */}
+                  {/* 就地展开：这一条自己的详细说明（富文本 + 公式，关键词标橙） */}
                   {isOpen && (
-                    <div className="animate-row-in mb-1 ml-8 mr-1 rounded-[4px] border border-line-light bg-paper px-4 py-3">
-                      <p className="whitespace-pre-wrap break-words text-small leading-7 text-ink-soft">
-                        {detail ||
-                          kp.tip ||
-                          "这一点的详细说明还没生成，先照着上面的要点理解；想听讲解可以让 Tina 讲。"}
-                      </p>
+                    <div
+                      data-testid="point-detail"
+                      className="animate-row-in mb-1 ml-8 mr-1 rounded-[4px] border border-line-light bg-paper px-4 py-3"
+                    >
+                      {detail ? (
+                        <MarkdownWithMath className="md-emphasis text-small leading-7 text-ink-soft">
+                          {detail}
+                        </MarkdownWithMath>
+                      ) : (
+                        <p className="text-small leading-7 text-ink-tertiary">
+                          这一条还没有详细说明 —— 可以让 Tina 讲给你听。
+                        </p>
+                      )}
                       <button
                         type="button"
                         disabled={Boolean(asking)}
@@ -137,7 +149,11 @@ export function StudyPlanLevelCard({
       {kp.tip && (
         <p className="mt-6 flex gap-2 text-caption leading-6 text-ink-tertiary">
           <Lightbulb className="mt-1 h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={2} />
-          <span className="min-w-0 break-words">{kp.tip}</span>
+          <span className="min-w-0 break-words">
+            <MarkdownWithMath inline className="md-emphasis">
+              {kp.tip}
+            </MarkdownWithMath>
+          </span>
         </p>
       )}
 
@@ -146,9 +162,9 @@ export function StudyPlanLevelCard({
           {asked.map((entry, i) => (
             <div key={`${i}-${entry.question}`} className="space-y-1.5">
               <p className="text-caption text-ink-tertiary">你问：{entry.question}</p>
-              <p className="whitespace-pre-wrap break-words text-small leading-7 text-ink-primary">
+              <MarkdownWithMath className="md-emphasis text-small leading-7 text-ink-primary">
                 {entry.answer}
-              </p>
+              </MarkdownWithMath>
             </div>
           ))}
         </section>

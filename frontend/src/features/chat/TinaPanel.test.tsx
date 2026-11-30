@@ -221,6 +221,73 @@ describe("TinaPanel", () => {
     expect(screen.getByText("这一题没思路")).toBeInTheDocument()
   })
 
+  it("hideHistoryFromNow：会话后加载（学习页先收起、chat_session_id 后到）也不把编排卡片露出来", async () => {
+    // 学习页右侧挂的是计划专属会话，里面只有一张「学习关卡已排好」的编排卡片。
+    // 进页面时 chat_session_id 还没回来（受控 sessionId=null），收起先打在这个空会话上；
+    // 会话后加载时标记必须跟着换，否则那条卡片会连着「开始学这一章」一起露出来。
+    vi.mocked(chatApi.getHistory).mockResolvedValue({
+      messages: [{ id: "plan-card-1", role: "assistant", content: "第 1 讲 行列式" }],
+    } as never)
+
+    const panelRef: { current: TinaPanelHandle | null } = { current: null }
+    const view = render(
+      <MemoryRouter>
+        <TinaCrisisProvider>
+          <TinaPanel sessionId={null} ref={panelRef} />
+        </TinaCrisisProvider>
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(screen.getByText(/我是 Tina/)).toBeInTheDocument())
+
+    panelRef.current?.hideHistoryFromNow()
+
+    view.rerender(
+      <MemoryRouter>
+        <TinaCrisisProvider>
+          <TinaPanel sessionId="plan-session" ref={panelRef} />
+        </TinaCrisisProvider>
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(chatApi.getHistory).toHaveBeenCalledWith("plan-session"))
+    await waitFor(() => expect(screen.queryByText("第 1 讲 行列式")).not.toBeInTheDocument())
+    // 收起之后一条不剩时给一句提示，别让右栏看起来像坏了
+    expect(screen.getByText(/这一题的对话从这里开始/)).toBeInTheDocument()
+  })
+
+  it("关卡页：这份计划自己的「编排已排好」卡片不显示（按钮只会跳到当前页）", async () => {
+    vi.mocked(chatApi.getHistory).mockResolvedValue({
+      messages: [
+        {
+          id: "plan-card-1",
+          role: "assistant",
+          content: "第 4 讲 一元函数微分学的计算",
+          payload: { type: "study_plan", plan_id: "plan-a", level_count: 6 },
+        },
+      ],
+    } as never)
+
+    const view = render(
+      <MemoryRouter>
+        <TinaCrisisProvider>
+          <TinaPanel sessionId="plan-session" sceneContext={{ kind: "study", studyPlanId: "plan-a" }} />
+        </TinaCrisisProvider>
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(chatApi.getHistory).toHaveBeenCalledWith("plan-session"))
+    await waitFor(() => expect(screen.queryByText("学习关卡已排好")).not.toBeInTheDocument())
+    expect(screen.queryByText("开始学这一章")).not.toBeInTheDocument()
+
+    // 换成别的计划的关卡页：这张卡是「上一份计划」的通知，照常显示
+    view.rerender(
+      <MemoryRouter>
+        <TinaCrisisProvider>
+          <TinaPanel sessionId="plan-session" sceneContext={{ kind: "study", studyPlanId: "plan-b" }} />
+        </TinaCrisisProvider>
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(screen.getByText("学习关卡已排好")).toBeInTheDocument())
+  })
+
   it("受控会话：外部换 sessionId 就切过去", async () => {
     vi.mocked(chatApi.getHistory).mockImplementation(async (id: string) => {
       return { messages: [{ id: `h-${id}`, role: "assistant", content: `来自 ${id} 的消息` }] } as never

@@ -110,7 +110,9 @@ export function AppRoutes() {
       <Route path="/plans" element={<Navigate to="/" replace />} />
       <Route path="/profile" element={<RequireServer><ProfilePage /></RequireServer>} />
       <Route path="/settings" element={<RequireServer><SettingsPage /></RequireServer>} />
-      <Route path="/settings/plugins" element={<RequireServer><PluginsPage /></RequireServer>} />
+      {/* 插件是独立一级页面；老路径 /settings/plugins 兜底重定向（别让书签 404） */}
+      <Route path="/plugins" element={<RequireServer><PluginsPage /></RequireServer>} />
+      <Route path="/settings/plugins" element={<Navigate to="/plugins" replace />} />
       {/* ─── 学习：学习首页 / 章节关卡 / 刷题记录 ─── */}
       <Route path="/study" element={<RequireServer><StudyHomePage /></RequireServer>} />
       <Route path="/study/workspace/:docId" element={<RequireServer><StudyWorkspacePage /></RequireServer>} />

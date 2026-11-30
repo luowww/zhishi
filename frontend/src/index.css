@@ -312,14 +312,13 @@
   animation: cover-open 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* 目录整体从封面右缘展开（横向拉开） */
-@keyframes unfold-right {
-  from { opacity: 0; transform: scaleX(0.88) translateX(-16px); }
-  to   { opacity: 1; transform: scaleX(1) translateX(0); }
+/* 目录从封面右缘「平移」出来：只位移、不缩放（缩放会把条目横向拉伸） */
+@keyframes toc-pan-in {
+  from { opacity: 0; transform: translateX(-24px); }
+  to   { opacity: 1; transform: translateX(0); }
 }
-.animate-unfold-right {
-  transform-origin: left center;
-  animation: unfold-right 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+.animate-toc-pan-in {
+  animation: toc-pan-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* 目录条目逐条滑出（配合 animationDelay 做错落） */
@@ -340,34 +339,81 @@
   animation: slide-in-right 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* 编排中：一道绿光从卡片左侧扫到右侧（渐变 → 无色） */
-@keyframes card-sweep {
-  0%   { transform: translateX(-120%); opacity: 0; }
-  15%  { opacity: 1; }
-  85%  { opacity: 1; }
-  100% { transform: translateX(120%); opacity: 0; }
-}
-.animate-card-sweep {
-  animation: card-sweep 1.7s ease-in-out infinite;
-}
-
-/* 封面移出屏幕（点「学这一章」后） */
+/* 封面移出屏幕（点「学这一章」后）：比封面栏收起更快，免得封面被压扁 */
 @keyframes cover-out {
   from { opacity: 1; transform: translateX(0) rotateY(-7deg); }
-  to   { opacity: 0; transform: translateX(-110%) rotateY(-14deg); }
+  to   { opacity: 0; transform: translateX(-104%) rotateY(-14deg); }
 }
 .animate-cover-out {
   transform-origin: left center;
-  animation: cover-out 460ms cubic-bezier(0.4, 0, 1, 1) both;
+  animation: cover-out 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* ─── 编排卡片：从右缘「撑开」到封面栏原来的宽度 ───
+   卡片撑开与封面栏收起用同一条曲线、同一时长，一收一放正好抵消：
+   目录的宽度全程不变，看上去就是整块往左平移，而不是被拉伸。 */
+@keyframes orch-card-in {
+  from { width: 0; }
+  to   { width: var(--orch-card-w, 320px); }
+}
+@keyframes orch-card-out {
+  from { width: var(--orch-card-w, 320px); }
+  to   { width: 0; }
+}
+.orch-card-in {
+  animation: orch-card-in 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.orch-card-out {
+  animation: orch-card-out 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* 卡片内容从目录那一侧轻轻推出来（内容按最终宽度排版，撑开时只被裁切、不重排） */
+@keyframes orch-body-in {
+  from { opacity: 0; transform: translateX(-10px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+.orch-body-in {
+  animation: orch-body-in 360ms 90ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* 编排中：顶沿一道细光从左滑到右（不确定进度，不假装百分比） */
+@keyframes bar-runner {
+  0%   { transform: translateX(-120%); }
+  100% { transform: translateX(320%); }
+}
+.animate-bar-runner {
+  animation: bar-runner 1.5s cubic-bezier(0.5, 0, 0.5, 1) infinite;
+}
+
+/* 骨架屏：一道浅光慢慢扫过，比整块 pulse 更像「正在写入」 */
+@keyframes skeleton-glow {
+  from { background-position: 170% 0; }
+  to   { background-position: -70% 0; }
+}
+.skeleton-glow {
+  background-color: var(--paper-2);
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(20, 33, 43, 0.07) 50%,
+    transparent 100%
+  );
+  background-size: 200% 100%;
+  background-repeat: no-repeat;
+  animation: skeleton-glow 1.5s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-cover-open,
-  .animate-unfold-right,
+  .animate-toc-pan-in,
   .animate-row-in,
   .animate-slide-in-right,
-  .animate-card-sweep,
-  .animate-cover-out {
+  .animate-cover-out,
+  .orch-card-in,
+  .orch-card-out,
+  .orch-body-in,
+  .animate-bar-runner,
+  .skeleton-glow {
     animation: none;
   }
 }
@@ -459,6 +505,22 @@
     opacity: 0.7;
     transform: translate(-50%, -6px);
   }
+}
+
+/* 编排出来的「详细说明」：关键词标橙（配合 **粗体**），公式交给 KaTeX */
+.md-emphasis strong,
+.md-emphasis b {
+  color: var(--ember);
+  font-weight: 600;
+}
+.md-emphasis p {
+  margin: 0.25em 0;
+}
+.md-emphasis code {
+  background: var(--surface-soft);
+  border-radius: 4px;
+  padding: 0 4px;
+  font-size: 0.92em;
 }
 
 /* 骨架屏脉动 */

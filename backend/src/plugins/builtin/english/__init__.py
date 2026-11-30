@@ -51,7 +51,25 @@ _STOPWORDS = frozenset(
 _MAX_WORDS = 4
 
 
+def _no_latex(text: str) -> str:
+    """去掉 LaTeX 公式与命令，只留自然语言。
+
+    `\\boldsymbol`、`\\begin{vmatrix}`、`a_{11}` 这些在 ASCII 统计里全是字母：
+    不剥掉的话，一道中文数学题会被判成「英文题」（挂上发音按钮），
+    `boldsymbol` 还会被当成生词抽出来挂 chip。
+    """
+    text = text or ""
+    text = re.sub(r"\$\$[\s\S]*?\$\$", " ", text)
+    text = re.sub(r"\$[^$\n]*\$", " ", text)
+    text = re.sub(r"\\\([\s\S]*?\\\)", " ", text)
+    text = re.sub(r"\\\[[\s\S]*?\\\]", " ", text)
+    # 没被 $ 包住的残留命令（题干预览里常见）
+    text = re.sub(r"\\[a-zA-Z]+", " ", text)
+    return text
+
+
 def _english_ratio(text: str) -> float:
+    text = _no_latex(text)
     letters = sum(1 for ch in text if ch.isascii() and ch.isalpha())
     cjk = len(_CJK_RE.findall(text))
     total = letters + cjk
@@ -60,8 +78,7 @@ def _english_ratio(text: str) -> float:
 
 def _plain_text(text: str) -> str:
     """朗读用的纯文本：去掉公式、markdown 标记、连续空白。"""
-    text = re.sub(r"\$\$[\s\S]*?\$\$", " ", text or "")
-    text = re.sub(r"\$[^$\n]+\$", " ", text)
+    text = _no_latex(text)
     text = re.sub(r"[`*_>#\[\]()|]", " ", text)
     text = re.sub(r"\s+", " ", text)
     return text.strip()
@@ -69,7 +86,7 @@ def _plain_text(text: str) -> str:
 
 def _keywords(text: str, limit: int = _MAX_WORDS) -> list[str]:
     seen: list[str] = []
-    for raw in _WORD_RE.findall(text or ""):
+    for raw in _WORD_RE.findall(_no_latex(text)):
         word = raw.strip("'-").lower()
         if len(word) < 4 or word in _STOPWORDS or word in seen:
             continue

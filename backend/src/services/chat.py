@@ -36,6 +36,16 @@ _MAX_HISTORY_IMAGE_TURNS = 2
 ONBOARDING_UI_TYPES = frozenset({"rail", "profile", "goal_card", "docs_card", "done"})
 ONBOARDING_BLOCK_TYPES = frozenset({"goal_card", "docs_card", "done"})
 
+# 「我卡住了」的原因（与 services/study_plan.py 的 STUCK_REASONS 对齐），写进 prompt 时用中文
+STUCK_REASON_LABEL = {
+    "concept": "概念没懂",
+    "apply": "懂概念但不会做",
+    "careless": "看错 / 算错",
+    "no_idea": "完全没思路",
+    "unknown": "「我不会」",
+    "free": "自由说明",
+}
+
 
 def _append_text_block(blocks: list[dict], text: str) -> None:
     if not text:
@@ -305,18 +315,14 @@ def _with_plugins(base):
     插件工具名是 ``<plugin_id>_<fn>``（内置）或 ``mcp_<server>_<tool>``（MCP），
     和内置的 ``chat_*`` / ``onboard_*`` 不会重名；tina 的 ``Tools.__iadd__``
     会再做一次冲突检查。插件没配或加载失败时原样返回，绝不影响正常对话。
-    """
-    try:
-        from ..plugins.registry import plugin_registry
 
-        plugin_tools = plugin_registry.tools()
-    except Exception:
-        logger.warning("加载插件工具失败", exc_info=True)
-        return base
-    if not plugin_tools:
-        return base
-    base_list = list(base) if isinstance(base, list) else [base]
-    return [*base_list, *plugin_tools]
+    **对话 Agent 永远注入**（``force=True``），不受 ``config.plugins_agent_tools``
+    影响——那个开关只管出题/讲题/任务/编排/陪读/教练这 6 个 Agent
+    （见 ``plugins/agent_tools.py``）。
+    """
+    from ..plugins.agent_tools import with_plugin_tools
+
+    return with_plugin_tools(base, force=True)
 
 
 def _plugin_mcp_client():
@@ -567,6 +573,161 @@ class ChatService:
                         pass
                 lines.extend(self._quiz_answer_lines(db, qs.id, gq))
         return "\n".join(lines)
+
+    # ---- 学习关卡（/study/chapter/:planId：左侧关卡、右侧 Tina） ----
+
+    def set_study_context(
+        self,
+        db: Session,
+        session_id: str,
+        plan_id: Optional[str],
+        level_index: Optional[int] = None,
+        question_id: Optional[str] = None,
+    ) -> None:
+        """记录当前在学哪份关卡计划 / 第几关 / 哪道题；全传 None 表示离开关卡页。"""
+        session = db.get(ChatSession, session_id)
+        if session is None:
+            return
+        session.active_study_plan_id = (plan_id or "").strip() or None
+        session.active_study_level_index = level_index if plan_id else None
+        session.active_study_question_id = (question_id or "").strip() or None
+        if not session.active_study_plan_id:
+            # 离开关卡页：连「已交代过」也一起清掉
+            session.active_study_announced_key = None
+        db.commit()
+
+    @staticmethod
+    def _study_context_key(session) -> str:
+        """「哪一题」的身份：同一题的追问共用一把 key。"""
+        return ":".join(
+            [
+                getattr(session, "active_study_plan_id", None) or "",
+                str(getattr(session, "active_study_level_index", None) or 0),
+                getattr(session, "active_study_question_id", None) or "-",
+            ]
+        )
+
+    def _study_context_text(self, db: Session, session_id: str | None) -> str:
+        """拼「他正在第几关、看哪道题、卡在哪」这段前缀，不在关卡页返回空串。
+
+        学习页只有点「问一句 / 我卡住了」时才把上下文写进消息里；
+        用户自己在输入框手打的问题本来什么都不带，靠这段补上（见 _with_study_context）。
+        """
+        if not session_id:
+            return ""
+        session = db.get(ChatSession, session_id)
+        plan_id = getattr(session, "active_study_plan_id", None) if session else None
+        if not plan_id:
+            return ""
+
+        from ..models import (
+            ChapterStudyPlan,
+            ChapterStudyPlanProgress,
+            GlobalQuestion,
+            StudyPlanStuck,
+        )
+
+        plan = db.get(ChapterStudyPlan, plan_id)
+        if plan is None:
+            return ""
+        try:
+            plan_json = json.loads(plan.plan_json or "{}")
+        except Exception:
+            plan_json = {}
+        levels = plan_json.get("levels") or []
+        progress = db.get(ChapterStudyPlanProgress, plan.id)
+
+        level_index = getattr(session, "active_study_level_index", None)
+        if level_index is None and progress is not None:
+            level_index = progress.current_level or 0
+        level_index = max(0, int(level_index or 0))
+        level = levels[level_index] if level_index < len(levels) else None
+
+        chapter = plan.chapter_title or (level or {}).get("title") or "这一章"
+        total = len(levels) or "?"
+        head = f"【学习关卡】《{chapter}》第 {level_index + 1}/{total} 关"
+        kp = (level or {}).get("knowledge_point") or {}
+        if kp.get("title"):
+            head += f" · 知识点：{kp['title']}"
+        lines = [head]
+
+        points = [str(p).strip() for p in (kp.get("points") or []) if str(p).strip()]
+        if points:
+            lines.append("本关要点：" + "；".join(points[:3]))
+
+        question_id = getattr(session, "active_study_question_id", None)
+        if question_id:
+            gq = db.get(GlobalQuestion, question_id)
+            if gq is not None:
+                stem = (gq.stem or "").strip()
+                if len(stem) > 600:
+                    stem = stem[:600] + "…"
+                lines.append(f"当前题目（{gq.question_type}）：{stem}")
+                if gq.options:
+                    try:
+                        opts = json.loads(gq.options)
+                        if isinstance(opts, list) and opts:
+                            lines.append(
+                                "选项：" + "；".join(
+                                    f"{o.get('key')}. {o.get('text')}" for o in opts
+                                )
+                            )
+                    except Exception:
+                        pass
+            lines.extend(self._study_answer_lines(progress, question_id))
+
+        stuck = (
+            db.query(StudyPlanStuck)
+            .filter(StudyPlanStuck.plan_id == plan.id)
+            .order_by(StudyPlanStuck.created_at.desc())
+            .limit(3)
+            .all()
+        )
+        if stuck:
+            labels = [STUCK_REASON_LABEL.get(s.reason or "", "卡住了") for s in stuck]
+            lines.append("他最近卡住的点：" + "、".join(dict.fromkeys(labels)))
+        return "\n".join(lines)
+
+    def _with_study_context(self, db: Session, session_id: str, content: str) -> str:
+        """把上面那段附在用户消息前面 —— **换题/换关才交代一次**，同一题的追问不再重复。
+
+        和关卡页自己拼的【学习关卡】前缀同一套写法；消息里已经带了前缀（按钮发的）
+        就原样放行，也不记「已交代」（那条只带关卡和知识点，没带当前题目）。
+        """
+        body = (content or "").strip()
+        if body.startswith("【学习关卡】"):
+            return body
+        session = db.get(ChatSession, session_id)
+        if session is None:
+            return content
+        prefix = self._study_context_text(db, session_id)
+        if not prefix:
+            return content
+        key = self._study_context_key(session)
+        if (getattr(session, "active_study_announced_key", None) or "") == key:
+            return content  # 这一题已经交代过，后面追问只说自己的问题
+        session.active_study_announced_key = key
+        db.commit()
+        return f"{prefix}\n\n{body}" if body else prefix
+
+    def _study_answer_lines(self, progress, question_id: str) -> list[str]:
+        """这道题在本关的作答状态（答对 / 错了几次 / 还没提交）。"""
+        if progress is None:
+            return []
+        try:
+            cleared = json.loads(progress.cleared_json or "[]")
+        except Exception:
+            cleared = []
+        if question_id in (cleared or []):
+            return ["这道题他已经答对了"]
+        try:
+            attempts = json.loads(progress.attempts_json or "{}")
+        except Exception:
+            attempts = {}
+        times = int(attempts.get(question_id) or 0)
+        if times <= 0:
+            return ["这道题他还没提交答案"]
+        return [f"这道题他已经答错 {times} 次，还没通过"]
 
     def _quiz_answer_attachments(self, db: Session, session) -> list[str]:
         """刷题模式下当前题拍照作答的图片 id（最多 2 张）。"""
@@ -829,6 +990,9 @@ class ChatService:
         if not kickoff:
             if not user_content:
                 user_content = " "
+            # 学习关卡：把「第几关 / 哪道题 / 卡在哪」附在这条用户消息前面
+            # （不写进系统提示词：系统提示词保持稳定，上下文只跟着这一轮走）
+            user_content = self._with_study_context(db, session_id, user_content)
             self._save_message(
                 db, session_id, "user", user_content, None, None, attachments=saved_attachments
             )
@@ -877,6 +1041,9 @@ class ChatService:
                 system_prompt = render_prompt(
                     "chat/tina_crisis.md.j2",
                     remaining_pages=remaining_pages or [],
+                    # 危机人设同样挂着插件工具（下面 create_agent 里 _with_plugins），
+                    # 提示词里不提一句模型就不会用 → 必须把变量传进来
+                    plugin_tools=vars_["plugin_tools"],
                 )
             else:
                 system_prompt = render_prompt("chat/zhishi_agent.md.j2", **vars_)
@@ -903,7 +1070,11 @@ class ChatService:
         session = db.get(ChatSession, session_id)
         kind = (getattr(session, "kind", None) or "chat") if session else "chat"
         if session and kind != "onboarding" and (not session.title or session.title == "对话"):
-            session.title = (user_content.strip()[:40] or "对话")
+            # 标题取用户自己说的那句（去掉前面可能附上的【学习关卡】块）
+            title_src = user_content.strip()
+            if title_src.startswith("【学习关卡】") and "\n\n" in title_src:
+                title_src = title_src.split("\n\n", 1)[1].strip()
+            session.title = (title_src[:40] or "对话")
             db.commit()
 
         media = (

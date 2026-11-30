@@ -20,6 +20,7 @@ from ..core.database import SessionLocal
 from ..core.llm import create_agent
 from ..core.prompts import render_prompt
 from ..models import Document, DocumentLearningPath
+from ..plugins.agent_tools import plugin_agent_kwargs
 from ..services.question import question_service
 from ..services.question_gen_jobs import question_gen_jobs
 from ..tools.learning_path_tools import ensure_chapter_ids
@@ -128,7 +129,12 @@ async def _run_page_agent(
         total_cap=page_cap,
         agent_free=agent_free,
     )
-    agent = create_agent(tools=tools.tools, system_prompt=prompt, max_tool_loop=12)
+    agent = create_agent(
+        system_prompt=prompt,
+        max_tool_loop=12,
+        # 插件工具默认不注入（config.plugins_agent_tools=False）；关闭时等价于 tools=tools.tools
+        **plugin_agent_kwargs(tools.tools),
+    )
 
     if agent_free:
         quota = (

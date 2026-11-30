@@ -16,6 +16,7 @@ import { formatAccuracy, splitTagLabels } from "@/lib/utils"
 import { TutorPanel } from "@/features/tutor/TutorPanel"
 import { TrainingTutorPanel } from "@/features/learning/TrainingTutorPanel"
 import { QuizQuestionInput } from "@/features/quiz/QuizQuestionInput"
+import { EntityExtensionsView } from "@/components/blocks/EntityExtensions"
 import { QuizAnswerFeedback, getSubmitButtonLabel } from "@/features/quiz/QuizAnswerFeedback"
 import {
   QUESTION_TYPE_LABEL,
@@ -360,6 +361,9 @@ export function TargetedTrainingSessionPage() {
                   onBlankAnswersChange={setBlankAnswers}
                   onCustomAnswersChange={setCustomAnswers}
                 />
+
+                {/* 插件扩展（发音按钮 / 词条 chip / 图文卡 / 图表 / 外链）：没有扩展时自己返回 null */}
+                <EntityExtensionsView extensions={currentQuestion.extensions} className="mt-3" />
 
                 {!lastResult ? (
                   <div className="flex flex-wrap gap-3">

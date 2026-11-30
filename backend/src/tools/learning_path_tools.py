@@ -127,6 +127,21 @@ def norm_chapters(chapters) -> list[dict]:
     return result
 
 
+def title_key(title: str) -> str:
+    """章节标题的归一化 key，用来跨版本认同一章。
+
+    模型两次提取时标题常只差标点或空格（"第0讲 零基础课：线性代数入门" vs
+    "第0讲 零基础课 线性代数入门"）。以前这里精确比字符串，一旦对不上就生成新
+    chapter_id，老题全挂在旧 id 上变成孤儿 —— 表现为「这一章还没有题目」。
+    """
+    text = re.sub(r"[\s\u3000]+", "", str(title or ""))
+    return re.sub(r"[：:·・,，、;；.。\-—_()（）\[\]【】]+", "", text)
+
+
+# 旧名保留：模块内还有引用
+_title_key = title_key
+
+
 def ensure_chapter_ids(path: dict | None, previous: dict | None = None) -> bool:
     """给目录章节补上稳定 id，并尽量继承上一版的 learned。返回是否改过 path。"""
     if not isinstance(path, dict):
@@ -143,30 +158,38 @@ def ensure_chapter_ids(path: dict | None, previous: dict | None = None) -> bool:
         cid = str(ch.get("id") or "").strip()
         title = str(ch.get("title") or "").strip()
         if cid and title:
-            prev_by_title[title] = cid
+            prev_by_title[_title_key(title)] = cid
         learned = bool(ch.get("learned"))
         if cid:
             prev_learned_by_id[cid] = learned
         if title:
-            prev_learned_by_title[title] = learned
+            prev_learned_by_title[_title_key(title)] = learned
     changed = False
     for ch in chapters:
         if not isinstance(ch, dict):
             continue
         cid = str(ch.get("id") or "").strip()
         title = str(ch.get("title") or "").strip()
-        if cid:
+        prev_id = prev_by_title.get(_title_key(title)) if title else None
+        if prev_id:
+            # 旧目录里有同一章：id 以旧为准。模型这次编的新 id 会让这一章的老题、
+            # 老计划、老作答全部对不上，所以哪怕它给了 id 也换回旧的。
+            if cid != prev_id:
+                ch["id"] = prev_id
+                changed = True
+            cid = prev_id
+        elif cid:
             if ch.get("id") != cid:
                 ch["id"] = cid
                 changed = True
         else:
-            ch["id"] = prev_by_title.get(title) or uuid.uuid4().hex[:8]
+            ch["id"] = uuid.uuid4().hex[:8]
             cid = ch["id"]
             changed = True
         if "learned" not in ch:
             inherited = prev_learned_by_id.get(cid)
             if inherited is None and title:
-                inherited = prev_learned_by_title.get(title)
+                inherited = prev_learned_by_title.get(_title_key(title))
             if inherited is not None:
                 ch["learned"] = inherited
                 changed = True

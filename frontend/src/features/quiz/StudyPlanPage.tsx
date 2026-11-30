@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { useNavigate, useParams } from "react-router-dom"
 import {
+  ChevronDown,
   ChevronRight,
   HelpCircle,
   LifeBuoy,
+  Lightbulb,
   Loader2,
   MessageCircle,
   PartyPopper,
+  RefreshCw,
   XCircle,
 } from "lucide-react"
 import { AppShell } from "@/components/layout/AppShell"
@@ -14,21 +17,38 @@ import { SplitPane } from "@/components/layout/SplitPane"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { EmptyState } from "@/components/ui/empty-state"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { cn } from "@/lib/utils"
-import { studyPlanApi } from "@/lib/api"
+import { studyPlanApi, chatApi } from "@/lib/api"
 import { TinaPanel, type TinaPanelHandle } from "@/features/chat/TinaPanel"
+import { planSourceNotice } from "@/features/study/studyPlanDisplay"
 import { useUI } from "@/context/UIContext"
 import type {
   ChapterStudyPlan,
   QuizAnswerResult,
   QuizSessionQuestion,
-  StudyPlanLevel,
 } from "@/types"
 import { QuizQuestionInput } from "./QuizQuestionInput"
 import { QuizAnswerFeedback, getSubmitButtonLabel } from "./QuizAnswerFeedback"
 import { StudyPlanLevelCard } from "./StudyPlanLevelCard"
-import { StudyPlanProgress } from "./StudyPlanProgress"
-import { buildUserAnswerPayload, canSubmitAnswer } from "./quizQuestionUtils"
+import { buildUserAnswerPayload, canSubmitAnswer, isAiGradedQuestion } from "./quizQuestionUtils"
+import {
+  AttachImageButton,
+  AttachmentThumbnails,
+  CaptureImageButton,
+} from "@/components/blocks/ImageAttachments"
+import { useImageAttachments } from "@/hooks/useImageAttachments"
+import { EntityExtensionsView } from "@/components/blocks/EntityExtensions"
+import { MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
 
 /**
  * 「我卡住了」的原因选项：取值和 backend `STUCK_REASONS` 对齐
@@ -87,6 +107,14 @@ export function StudyPlanPage() {
   const [submitting, setSubmitting] = useState(false)
   const [remembering, setRemembering] = useState(false)
   const [resetting, setResetting] = useState(false)
+  /** 正在重新编排（兜底计划点「重新排一次」） */
+  const [replanning, setReplanning] = useState(false)
+  /** 「重新学习这一章」的确认框 */
+  const [relearnOpen, setRelearnOpen] = useState(false)
+  /** 做题时展开「本关要点」（关卡开头那份信息） */
+  const [pointsOpen, setPointsOpen] = useState(false)
+  /** 拍照/选图作答（主观题、填空题）：图片 id 随答案一起提交 */
+  const attachments = useImageAttachments()
   /** 正在问的疑惑点（疑惑点 id 或 "free"），null 表示没在问 */
   const [asking, setAsking] = useState<string | null>(null)
   /** 「我卡住了」的原因面板是否展开 */
@@ -116,14 +144,17 @@ export function StudyPlanPage() {
   /** Tina 首屏历史恢复完的次数：每次挂载 +1，用它触发「换题收起历史」 */
   const [tinaEpoch, setTinaEpoch] = useState(0)
   const questionStartRef = useRef<number>(Date.now())
+  /** 换题时一起清掉附件（拍的照片不该跟着跑到下一题） */
+  const clearAttachments = attachments.clear
 
   const resetInputs = useCallback(() => {
     setSelectedOption(null)
     setTextAnswer("")
     setBlankAnswers([])
     setCustomAnswers({})
+    clearAttachments()
     questionStartRef.current = Date.now()
-  }, [])
+  }, [clearAttachments])
 
   const load = useCallback(async () => {
     if (!planId) return
@@ -164,6 +195,28 @@ export function StudyPlanPage() {
     const sid = plan?.chat_session_id
     if (sid) setChatSessionId((prev) => prev ?? sid)
   }, [plan?.chat_session_id])
+
+  /**
+   * 把「在学哪份计划 / 第几关 / 哪道题」告诉后端。
+   *
+   * TinaPanel 里也有一份同样的同步，但面板在窄屏是懒挂载的（点「问 Tina」才挂），
+   * 靠它写容易漏——漏了的话用户手打「这个题是什么意思」，Tina 就只看到一句话、
+   * 不知道在问哪道题。这里按页面自己的状态再写一遍，换题/换关都会跟上。
+   */
+  const questionId = question?.question_id ?? null
+  const currentLevel = plan?.progress?.current_level ?? null
+  useEffect(() => {
+    if (!chatSessionId || !plan?.id) return
+    void chatApi
+      .setStudyContext(chatSessionId, {
+        planId: plan.id,
+        levelIndex: currentLevel,
+        questionId,
+      })
+      .catch(() => {
+        /* 同步失败不打扰用户 */
+      })
+  }, [chatSessionId, plan?.id, currentLevel, questionId])
 
   // 面板挂上之后，把排队的那条消息发出去（窄屏要先掀开覆盖层，挂载晚一拍）
   useEffect(() => {
@@ -239,7 +292,14 @@ export function StudyPlanPage() {
   const handleSubmit = async () => {
     if (!plan || !question || submitting) return
     const qtype = question.question_type || "single_choice"
-    if (!canSubmitAnswer(qtype, selectedOption, textAnswer, blankAnswers, customAnswers)) return
+    const attachIds = attachments.ids
+    // 只拍图不打字也算提交（主观题常见：手写解答拍照）
+    if (
+      !canSubmitAnswer(qtype, selectedOption, textAnswer, blankAnswers, customAnswers) &&
+      attachIds.length === 0
+    ) {
+      return
+    }
     const payload = buildUserAnswerPayload(
       qtype,
       selectedOption,
@@ -253,6 +313,7 @@ export function StudyPlanPage() {
       const res = await studyPlanApi.answer(plan.id, {
         question_id: question.question_id,
         user_answer: payload,
+        attachments: attachIds,
         time_spent_seconds: Math.max(
           0,
           Math.round((Date.now() - questionStartRef.current) / 1000),
@@ -337,23 +398,47 @@ export function StudyPlanPage() {
     sendToTina(askMessage(question, payload.doubtId))
   }
 
-  /** 点开某一关的「问 Tina 这个知识点」：带关卡上下文发给右侧面板 */
-  const handleAskLevel = useCallback(
-    (index: number, level: StudyPlanLevel) => {
-      const kp = level.knowledge_point
-      const levelTotal = plan?.levels?.length ?? 0
-      sendToTina(
+  /**
+   * 发消息时把「第几关 + 当前题目」拼进去（气泡里仍显示原话）。
+   *
+   * 为什么不靠后端的 study-context：那是异步写会话状态的，换题时机稍不对就漏，
+   * 漏了用户问「这个题具体怎么做」，Tina 只能回「我看不到你屏幕上是哪一道」。
+   * 这里每题第一次问带全题干 + 选项，同一题追问只带一行标题，别把历史撑长。
+   */
+  const decoratedQuestionRef = useRef<string | null>(null)
+  const decorateUserMessage = useCallback(
+    (text: string) => {
+      if (text.startsWith("【学习关卡】")) return text
+      if (!plan || !question) return text
+      const kp = plan.level?.knowledge_point
+      const level = (plan.progress?.current_level ?? 0) + 1
+      const total = plan.levels?.length ?? 0
+      const head = [
+        `【学习关卡】第 ${level}${total ? ` / ${total}` : ""} 关`,
+        kp?.title ? `知识点：${kp.title}` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ")
+
+      if (decoratedQuestionRef.current === question.question_id) {
+        return `${head}\n\n${text}`
+      }
+      decoratedQuestionRef.current = question.question_id
+      const stem = (question.stem || "").slice(0, 600)
+      const options = (question.options || [])
+        .map((o) => `${o.key}. ${o.text}`)
+        .join("；")
+      return (
         [
-          `【学习关卡】第 ${index + 1} / ${levelTotal} 关`,
-          kp?.title ? `知识点：${kp.title}` : "",
-          kp?.points?.length ? `要点：${kp.points.slice(0, 5).join("；")}` : "",
-          "我的问题：这个知识点能再讲一遍吗？最好给一个做题时怎么用的例子。",
+          head,
+          `当前题目（${question.question_type}）：${stem}`,
+          options ? `选项：${options}` : "",
         ]
           .filter(Boolean)
-          .join("\n"),
+          .join("\n") + `\n\n${text}`
       )
     },
-    [plan, sendToTina],
+    [plan, question],
   )
 
   /** Tina 说完这一轮：把这一问的答疑回写进计划进度（与「我有疑惑」同一份 doubts_json） */
@@ -397,10 +482,55 @@ export function StudyPlanPage() {
     }
   }
 
+  /**
+   * 「重新学习这一章」：确认框在 render 里的 AlertDialog（不用原生 confirm），
+   * 用户点了确认才走这里 —— force_new 编排一份新的。
+   *
+   * 和降级提示条里的「重新排一次」走同一个 API，区别只是这里一定会问一句 ——
+   * 用户是主动想重来，得知道当前进度会没了。
+   */
+  const handleRelearn = async () => {
+    if (!plan || replanning) return
+    setRelearnOpen(false)
+    await handleReplan()
+  }
+
+  /**
+   * 兜底编排（规则版 / 只写了关键点）时「重新排一次」：`force_new` 跳过同章复用，
+   * 一定新建一份，再跳到那份计划的关卡页。
+   *
+   * 同一条路由换 planId 不会重挂载组件，所以这里要把「属于上一份计划」的状态清干净
+   * （题目、会话），否则新计划排好之后会拿旧题继续渲染。
+   */
+  const handleReplan = async () => {
+    if (!plan || replanning) return
+    setReplanning(true)
+    setError(null)
+    try {
+      const next = await studyPlanApi.create(plan.document_id, plan.chapter_id, true)
+      setPlan(next)
+      setQuestion(null)
+      setLastResult(null)
+      setLevelCleared(false)
+      setChatSessionId(next.chat_session_id ?? null)
+      resetInputs()
+      navigate(`/study/chapter/${encodeURIComponent(next.id)}`, {
+        replace: true,
+        state: { from: "study" },
+      })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "重新编排失败")
+    } finally {
+      setReplanning(false)
+    }
+  }
+
   const progress = plan?.progress ?? null
   const levels = plan?.levels ?? []
   const level = plan?.level ?? null
   const completed = !!plan?.completed
+  /** 兜底编排（规则版 / 只写了关键点）要说出来，不然用户以为这就是模型排的 */
+  const sourceNotice = planSourceNotice(plan?.model)
   const awaitingKnowledge = !completed && !!progress?.awaiting_knowledge
   const qtype = question?.question_type || "single_choice"
   /** 这道题已经答错（含标「我不会」）几次；错满 3 次才给「我卡住了」 */
@@ -442,10 +572,21 @@ export function StudyPlanPage() {
         <Card className="p-6">
           <div className="flex flex-col items-center gap-3 py-10 text-ink-tertiary">
             <Loader2 className="w-6 h-6 animate-spin" />
-            <p className="text-small">正在把这一章切成关卡（知识点 → 题目）…</p>
-            <p className="text-caption text-ink-tertiary">
-              题目不够时会顺手补几道，通常十几秒；可以先去别的页面，回来还在
-            </p>
+            {plan?.phase === "questions" ? (
+              <>
+                <p className="text-small">这一章题目不够，正在生成题目…</p>
+                <p className="text-caption text-ink-tertiary">
+                  出题 Agent 正按原文页码出题，出完会自动接着排关卡；可以先去别的页面，回来还在
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-small">正在把这一章切成关卡（知识点 → 题目）…</p>
+                <p className="text-caption text-ink-tertiary">
+                  题目不够时会现场让出题 Agent 补几道，通常十几秒；可以先去别的页面，回来还在
+                </p>
+              </>
+            )}
           </div>
         </Card>
       ) : completed ? (
@@ -464,13 +605,54 @@ export function StudyPlanPage() {
         </Card>
       ) : (
         <>
-          {/* 开场（知识点）时把胶囊进度条收起来：这一屏只留「第 N 关 → 点 → 开始吧」 */}
-          {!awaitingKnowledge && (
-            <StudyPlanProgress
-              levels={levels}
-              progress={progress}
-              onAskLevel={handleAskLevel}
-            />
+          {/* 常驻入口：这一章学得不对/想从头再来时，重新编排一份（force_new） */}
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <span className="text-caption text-ink-tertiary">
+              第 {(progress?.current_level ?? 0) + 1} 关
+              {levels.length ? ` / 共 ${levels.length} 关` : ""}
+            </span>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={replanning}
+              onClick={() => setRelearnOpen(true)}
+              className="text-ink-tertiary hover:text-primary"
+            >
+              {replanning ? (
+                <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" strokeWidth={2} />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5 mr-1" strokeWidth={2} />
+              )}
+              {replanning ? "重新编排中…" : "重新学习这一章"}
+            </Button>
+          </div>
+
+          {/* 编排来源：规则版/只写关键点是兜底，要点和题目都可能没按知识点对齐 —— 明说，
+              并给一条出路（force_new 重排一份，旧计划留在列表里不删） */}
+          {sourceNotice && (
+            <div
+              data-testid="plan-source-notice"
+              className="mb-4 rounded-[4px] border border-line-light bg-paper-2 px-3.5 py-3"
+            >
+              <p className="text-small font-medium text-ink-primary">{sourceNotice.title}</p>
+              <p className="mt-1 text-caption leading-6 text-ink-tertiary">
+                {sourceNotice.detail}
+              </p>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="mt-2.5"
+                disabled={replanning}
+                onClick={() => void handleReplan()}
+              >
+                {replanning ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={2} />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5" strokeWidth={2} />
+                )}
+                重新排一次
+              </Button>
+            </div>
           )}
 
           {error && (
@@ -508,6 +690,70 @@ export function StudyPlanPage() {
                 </span>
               </div>
 
+              {/* 做题时也能翻回这一关开头的要点：默认收起，点一下展开 */}
+              {level?.knowledge_point ? (
+                <div className="mb-4 rounded-[4px] border border-line-light bg-paper-2/40">
+                  <button
+                    type="button"
+                    aria-expanded={pointsOpen}
+                    onClick={() => setPointsOpen((open) => !open)}
+                    className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left transition-colors hover:bg-paper-2"
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5 text-caption text-ink-soft">
+                      <Lightbulb className="h-3.5 w-3.5 shrink-0 text-primary" strokeWidth={2} />
+                      <span className="truncate">
+                        第 {(progress?.current_level ?? 0) + 1} 关 · 你需要掌握的点
+                      </span>
+                    </span>
+                    <ChevronDown
+                      className={cn(
+                        "h-3.5 w-3.5 shrink-0 text-ink-tertiary transition-transform duration-200",
+                        pointsOpen && "rotate-180",
+                      )}
+                      strokeWidth={2}
+                    />
+                  </button>
+                  {pointsOpen ? (
+                    <div className="animate-row-in px-3 pb-3">
+                      {(level.knowledge_point.points || []).length > 0 ? (
+                        <ol className="space-y-1">
+                          {(level.knowledge_point.points || []).map((point, i) => (
+                            <li
+                              key={`${i}-${point}`}
+                              className="flex gap-2 text-small leading-6 text-ink-soft"
+                            >
+                              <span className="w-4 shrink-0 text-right tabular-nums text-ink-tertiary">
+                                {i + 1}.
+                              </span>
+                              <span className="min-w-0 break-words">
+                                <MarkdownWithMath inline className="md-emphasis">
+                                  {point}
+                                </MarkdownWithMath>
+                              </span>
+                            </li>
+                          ))}
+                        </ol>
+                      ) : (
+                        <p className="text-caption text-ink-tertiary">这一关没有额外要点。</p>
+                      )}
+                      {level.knowledge_point.tip ? (
+                        <p className="mt-2 flex gap-1.5 text-caption leading-6 text-ink-tertiary">
+                          <Lightbulb
+                            className="mt-1 h-3.5 w-3.5 shrink-0 text-primary"
+                            strokeWidth={2}
+                          />
+                          <span className="min-w-0 break-words">
+                            <MarkdownWithMath inline className="md-emphasis">
+                              {level.knowledge_point.tip}
+                            </MarkdownWithMath>
+                          </span>
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
               <QuizQuestionInput
                 question={question}
                 selectedOption={selectedOption}
@@ -522,6 +768,9 @@ export function StudyPlanPage() {
                 onCustomAnswersChange={setCustomAnswers}
                 documentId={plan.document_id}
               />
+
+              {/* 插件扩展（英语插件的发音按钮 / 生词 chip）：没有扩展时自己返回 null */}
+              <EntityExtensionsView extensions={question.extensions} className="mt-3" />
 
               {lastResult ? (
                 <div className="space-y-4">
@@ -539,7 +788,34 @@ export function StudyPlanPage() {
                 </div>
               ) : (
                 <div className="space-y-3">
+                  {/* 拍/选图只在「图片真能被读懂」的题型出现：选择题走字符串匹配，传了图也判不了 */}
+                  {isAiGradedQuestion(qtype) && attachments.items.length > 0 ? (
+                    <AttachmentThumbnails
+                      items={attachments.items}
+                      onRemove={attachments.remove}
+                    />
+                  ) : null}
+                  {isAiGradedQuestion(qtype) &&
+                  attachments.items.length === 0 &&
+                  !textAnswer.trim() ? (
+                    <p className="text-caption text-ink-tertiary">
+                      主观题 / 填空题可以直接拍下解答过程，不用打字 —— 拍完点「提交答案」即自动判分。
+                    </p>
+                  ) : null}
                   <div className="flex flex-wrap items-center gap-3">
+                    {isAiGradedQuestion(qtype) && (
+                      <>
+                        <CaptureImageButton
+                          onFiles={attachments.addFiles}
+                          disabled={submitting || attachments.uploading}
+                          className="border border-line"
+                        />
+                        <AttachImageButton
+                          onFiles={attachments.addFiles}
+                          disabled={submitting || attachments.uploading}
+                        />
+                      </>
+                    )}
                     <Button
                       variant="primary"
                       size="md"
@@ -625,8 +901,17 @@ export function StudyPlanPage() {
       ref={panelRef}
       sessionId={chatSessionId}
       onSessionChange={setChatSessionId}
-      sceneContext={{ kind: "study", note: plan ? `study-plan:${plan.id}` : undefined }}
+      sceneContext={{
+        kind: "study",
+        // 后端据此在 prompt 里补一段「他在第几关、看哪道题、卡在哪」，
+        // 用户在右侧自己手打的问题也能带上上下文
+        studyPlanId: plan?.id ?? null,
+        studyLevelIndex: progress?.current_level ?? null,
+        studyQuestionId: question?.question_id ?? null,
+        note: plan ? `study-plan:${plan.id}` : undefined,
+      }}
       onAssistantDone={(text) => void handleTinaDone(text)}
+      decorateUserMessage={decorateUserMessage}
       onReady={() => setTinaEpoch((n) => n + 1)}
       showHistory={false}
       maxContentWidth={620}
@@ -689,6 +974,36 @@ export function StudyPlanPage() {
           )}
         </>
       )}
+
+      {/* 「重新学习这一章」确认：用项目里的 AlertDialog，不用浏览器原生 confirm */}
+      <AlertDialog
+        open={relearnOpen}
+        onOpenChange={(open) => {
+          if (!replanning) setRelearnOpen(open)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>重新学习这一章？</AlertDialogTitle>
+            <AlertDialogDescription>
+              会丢弃「{plan?.chapter_title || "这一章"}」现在的进度，重新编排一份新计划。
+              旧的那份还留在学习首页列表里，可以随时回去。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={replanning}>取消</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => {
+                e.preventDefault()
+                void handleRelearn()
+              }}
+              disabled={replanning}
+            >
+              {replanning ? "重新编排中…" : "重新编排"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </AppShell>
   )
 }

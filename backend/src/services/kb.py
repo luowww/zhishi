@@ -80,6 +80,39 @@ def _resolve_pdf_parse(
     return False, "", "", inspection
 
 
+def _emit_document_parsed(doc: Document, *, text_len: int | None = None) -> None:
+    """解析完成 → 投递 ``document.parsed``（异步，不占解析线程）。
+
+    payload 里都是**普通值**，不放 ORM 对象：钩子在线程池里跑，跨线程用
+    Session 上的对象会踩到「属性过期要重新查库」的坑。
+
+    ``page_count`` 优先用调用方已经算好的（``doc.pdf_page_count`` 在几条路径上
+    是提交后才补的），兜底再数一次分页文件。
+    """
+    try:
+        page_count = doc.pdf_page_count
+        if page_count is None:
+            page_count = len(storage.list_pages(doc.id))
+        if text_len is None:
+            text_len = len(storage.read_parsed(doc.id) or "")
+        from ..plugins.hooks import emit_async
+
+        emit_async(
+            "document.parsed",
+            {
+                "document_id": doc.id,
+                "page_count": int(page_count or 0),
+                "text_len": int(text_len),
+                "is_scanned": bool(doc.is_scanned_pdf),
+            },
+        )
+    except Exception:
+        # 钩子本身不能影响解析结果（emit_async 已吞异常，这里兜的是取盘 IO）
+        logger.warning(
+            "投递 document.parsed 失败 doc=%s", getattr(doc, "id", "?"), exc_info=True
+        )
+
+
 def _background_parse(doc_id: str, filename: str, content: bytes, collection_id: Optional[str], force_scanned: bool) -> None:
     """后台线程执行文档解析（MinerU 可能耗时数分钟）。
 
@@ -167,6 +200,8 @@ def _background_parse(doc_id: str, filename: str, content: bytes, collection_id:
         doc.updated_at = datetime.now(timezone.utc)
         db.commit()
         parsed_text = storage.read_parsed(doc_id) or ""
+        # 插件钩子：document.parsed（已 commit，插件另开连接能看到 completed）
+        _emit_document_parsed(doc, text_len=len(parsed_text))
         if parsed_text.strip():
             try:
                 chroma_store.index_document(doc_id, parsed_text)
@@ -482,6 +517,8 @@ class KnowledgeBaseService:
             md_final = md_final.replace(f"images/images/{new_name}", f"images/{new_name}")
         db.commit()
         storage.save_parsed(doc.id, md_final)
+        # 插件钩子：document.parsed（同步解析路径：小 PDF / md.zip 在请求内就完成）
+        _emit_document_parsed(doc, text_len=len(md_final))
 
         # 分段 + 向量化
         try:
@@ -713,10 +750,17 @@ class KnowledgeBaseService:
                 doc.parse_reason = reason
                 return result
             if pages:
+                # 图片也进图床、并把引用插回页正文：出题 Agent 靠 md 里的
+                # `![](images/x.jpg)` 才能把图抄进题干（prompt 里已经写好了这条规则）
+                images_by_page = parser.extract_pdf_images(content)
+                if images_by_page:
+                    pages = self._persist_pdf_images(db, doc, pages, images_by_page)
                 storage.save_pages(doc.id, pages)
                 result["pages"] = [{"page": i + 1, "markdown": t} for i, t in enumerate(pages)]
             else:
                 storage.save_parsed(doc.id, text)
+                # 插件钩子：document.parsed（文本型 PDF 没有分页文件，用整篇长度）
+                _emit_document_parsed(doc, text_len=len(text))
             return result
 
         # 4) docx / 文本类
@@ -773,6 +817,48 @@ class KnowledgeBaseService:
             name_map[Path(name).name] = new_name
         db.commit()
         return name_map
+
+    def _persist_pdf_images(
+        self,
+        db: Session,
+        doc: Document,
+        pages: list[str],
+        images_by_page: dict[int, list[dict]],
+    ) -> list[str]:
+        """文本型 PDF 的图片：存进图床 + 登记 + 把引用插回该页正文末尾。
+
+        为什么不插到正文中间：文本层只给整页文字，拿不到"这张图在第几行"的
+        可靠对应（`get_image_rects` 给的是页面坐标，和提取出来的文字行对不上）。
+        插在页尾并保持出现顺序，出题 Agent 至少知道「这一页有这几张图」，
+        能把引用抄进题干；前端按 md 顺序渲染，图就在这一页的末尾。
+        """
+        out = list(pages)
+        for page_no, items in images_by_page.items():
+            idx = page_no - 1
+            if not (0 <= idx < len(out)):
+                continue
+            refs: list[str] = []
+            for i, item in enumerate(items, 1):
+                data = item.get("data") or b""
+                if not data:
+                    continue
+                ext = str(item.get("ext") or "png").lstrip(".")
+                name = image_file_name(doc.display_name, page_no, i, ext)
+                storage.save_image(doc.id, name, data)
+                db.add(
+                    DocumentImage(
+                        document_id=doc.id,
+                        page_num=page_no,
+                        image_index=i,
+                        file_name=name,
+                        relative_path=f"images/{name}",
+                    )
+                )
+                refs.append(f"![](images/{name})")
+            if refs:
+                db.commit()
+                out[idx] = out[idx].rstrip() + "\n\n" + "\n".join(refs)
+        return out
 
     def _apply_image_refs(self, md_text: str, name_map: dict[str, str]) -> str:
         """只改 markdown 引用，不再写盘。"""

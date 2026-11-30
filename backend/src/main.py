@@ -11,6 +11,7 @@ import logging
 import os
 import sys
 import time
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 # 确保 backend/ 在 sys.path（python -m src.main 时 cwd=backend）
@@ -249,6 +250,40 @@ def _mount_frontend() -> None:
 _mount_frontend()
 
 
+def _setup_file_logging() -> None:
+    """应用日志落盘（幂等）。
+
+    **必须在模块级调用**：`uvicorn --reload` 时子进程只 import 这个模块、不执行
+    `main()`。只在 `main()` 里挂 FileHandler 的话，reload 模式下应用日志一行都
+    不会落盘 —— 排查「关卡学习为什么降级」时就吃过这个亏。
+    """
+    log_path = (
+        runtime_dir() / "zhishi-backend.log"
+        if is_frozen()
+        else _BACKEND_DIR.parent / "logs" / "backend.log"
+    )
+    try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        app_logger = logging.getLogger("src")
+        if any(getattr(h, "_zhishi_file", False) for h in app_logger.handlers):
+            return
+        fh = RotatingFileHandler(
+            log_path, maxBytes=8 * 1024 * 1024, backupCount=3, encoding="utf-8"
+        )
+        fh._zhishi_file = True  # 标记：reload 时同一进程会再跑一遍，别挂第二个
+        fh.setFormatter(
+            logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
+        )
+        app_logger.addHandler(fh)
+        if app_logger.level in (logging.NOTSET, logging.WARNING):
+            app_logger.setLevel(logging.INFO)
+    except OSError:
+        pass
+
+
+_setup_file_logging()
+
+
 def main() -> None:
     import logging
     import uvicorn
@@ -268,23 +303,11 @@ def main() -> None:
     except ValueError:
         port = 17777
 
+    # 应用日志落盘在模块级已经挂好（见 _setup_file_logging），这里只切工作目录
     try:
         os.chdir(runtime_dir())
     except OSError:
         pass
-
-    if desktop:
-        # 同步打到文件，便于无控制台窗口时排查
-        log_path = runtime_dir() / "zhishi-backend.log"
-        try:
-            root = logging.getLogger()
-            if not any(isinstance(h, logging.FileHandler) for h in root.handlers):
-                fh = logging.FileHandler(log_path, encoding="utf-8")
-                fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
-                root.addHandler(fh)
-                root.setLevel(logging.INFO)
-        except OSError:
-            pass
 
     print()
     print("=============== 知拾 访问地址 ===============")

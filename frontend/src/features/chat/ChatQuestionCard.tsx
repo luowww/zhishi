@@ -15,7 +15,7 @@ import {
   isCustomQuestion,
   isFillBlankQuestion,
 } from "@/features/quiz/quizQuestionUtils"
-import type { QuizAnswerResult, QuizSessionQuestion } from "@/types"
+import type { EntityExtensions, QuizAnswerResult, QuizSessionQuestion } from "@/types"
 
 export type ChatQuestionPayload = {
   question_id: string
@@ -28,6 +28,8 @@ export type ChatQuestionPayload = {
   document_id?: string | null
   document_name?: string | null
   tags?: string[]
+  /** 插件扩展槽（英文题的发音按钮 / 生词），由后端插件钩子填 */
+  extensions?: EntityExtensions | null
 }
 
 export type ChatQuestionWidget = {
@@ -58,6 +60,8 @@ function toSessionQuestion(q: ChatQuestionPayload): QuizSessionQuestion {
     source_type: q.source_type,
     html_content: q.html_content,
     answer_params: q.answer_params,
+    // 插件扩展必须带上，否则 <EntityExtensionsView> 永远是 undefined
+    extensions: q.extensions,
   }
 }
 

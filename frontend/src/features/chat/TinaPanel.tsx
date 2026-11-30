@@ -108,6 +108,28 @@ const HISTORY_SIDEBAR_KEY = "zhishi_chat_history_sidebar"
 const LAST_SESSION_KEY = "zhishi_chat_last_session"
 const CANVAS_SIDE_KEY = "zhishi.chat.canvasSide"
 
+/**
+ * 关卡页专用会话（标题形如「关卡学习 · 第1讲 函数极限与连续」）。
+ *
+ * 这种会话是进关卡时后端自动建的，里面通常只有一条「关卡已排好」卡片；
+ * Tina 首页首屏要是默认恢复它，整页就只剩一张卡，像坏了。所以挑会话时跳过它，
+ * 但历史列表里照常保留（想回去还能点）。
+ */
+function isLevelSession(s: { title?: string }) {
+  return (s.title || "").startsWith("关卡学习")
+}
+
+/**
+ * 这条消息是不是「这份计划自己的」编排卡片（payload.type === "study_plan"）。
+ *
+ * 关卡页右栏挂的就是这份计划的会话，历史里必然有这张卡；但它的按钮是
+ * `navigate('/study/chapter/' + plan_id)`，在当前页点等于跳到自己，没有任何信息量。
+ */
+function isOwnPlanCard(message: ChatMessage, planId: string): boolean {
+  const payload = message.payload as { type?: string; plan_id?: string } | undefined
+  return payload?.type === "study_plan" && String(payload.plan_id || "") === planId
+}
+
 function readHistorySidebarOpen(): boolean {
   try {
     return localStorage.getItem(HISTORY_SIDEBAR_KEY) === "open"
@@ -145,7 +167,7 @@ function persistLastSessionId(id: string | null) {
 
 /**
  * 当前场景上下文：把「用户正在干什么」塞给对话。
- * 现在内部只用到刷题（调 /quiz-context），后续场景加字段即可。
+ * 内部用它调 /quiz-context、/study-context，让用户自己手打的问题也带上下文。
  */
 export interface TinaSceneContext {
   /** 场景标识：quiz / study / note … */
@@ -154,6 +176,12 @@ export interface TinaSceneContext {
   quizSessionId?: string | null
   /** 刷题场景：当前第几题 */
   questionId?: string | null
+  /** 学习关卡场景：在学哪份关卡计划 */
+  studyPlanId?: string | null
+  /** 学习关卡场景：第几关（0 基） */
+  studyLevelIndex?: number | null
+  /** 学习关卡场景：当前在看哪道题 */
+  studyQuestionId?: string | null
   /** 其它场景的补充说明（后端暂未支持，先透传保留） */
   note?: string
 }
@@ -196,6 +224,14 @@ export interface TinaPanelProps {
   onInitialPromptSent?: () => void
   /** 当前场景上下文：内部调 quiz-context 告知后端 */
   sceneContext?: TinaSceneContext | null
+  /**
+   * 发送前加工用户消息（只影响发给后端的内容，气泡里仍显示原文）。
+   *
+   * 学习页用它把「第几关 / 当前题目」直接拼进消息 —— 后端那套
+   * `study-context` 是异步写会话状态的，换题时机稍不对就漏，
+   * 漏了用户问「这个题怎么做」Tina 根本不知道在问哪道题。
+   */
+  decorateUserMessage?: (text: string) => string
   /** 隐藏某条消息之前的记录（传消息 id，刷题模式只看最近几轮用） */
   hideHistoryBefore?: string | null
   /** 把刷题画布状态抛给外部 */
@@ -233,6 +269,7 @@ export function TinaPanel({
   initialPrompt,
   onInitialPromptSent,
   sceneContext,
+  decorateUserMessage,
   hideHistoryBefore,
   onQuizMode,
   onReady,
@@ -263,6 +300,8 @@ export function TinaPanel({
   onOpenLibraryRef.current = onOpenLibrary
   const onAssistantDoneRef = useRef(onAssistantDone)
   onAssistantDoneRef.current = onAssistantDone
+  const decorateRef = useRef(decorateUserMessage)
+  decorateRef.current = decorateUserMessage
 
   const [internalSessionId, setInternalSessionId] = useState<string | null>(null)
   const activeSessionId = controlled ? sessionIdProp ?? null : internalSessionId
@@ -413,14 +452,23 @@ export function TinaPanel({
       try {
         const res = await chatApi.getHistory(id)
         const msgs = mapHistoryItems(normalizeChatHistory(res))
+        let painted: ChatMessage[]
         if (msgs.length === 0) {
           setCrisisMode(active || Boolean(res.crisis))
-          setMessages([welcomeMessage])
+          painted = [welcomeMessage]
         } else {
           const crisis = active || Boolean(res.crisis)
           setCrisisMode(crisis)
-          setMessages(paintCrisis(msgs, crisis))
+          painted = paintCrisis(msgs, crisis)
         }
+        setMessages(painted)
+        // 「收起此刻之前的消息」这个意图要跨会话保持：学习页的 chat_session_id 是异步回来的，
+        // 收起常常先打在空会话上（标记指向欢迎语），等历史加载进来那条已经不在了，
+        // 过滤会整段放弃（visibleMessages 里 idx<0 的兜底）——编排卡片就又露出来。
+        // 所以会话换了就把标记换成这个会话的最后一条。
+        setHideThroughId((prev) =>
+          prev ? painted[painted.length - 1]?.id ?? null : prev,
+        )
       } catch {
         setMessages([welcomeMessage])
       } finally {
@@ -448,10 +496,13 @@ export function TinaPanel({
       } else {
         const urlSession = initialSessionId?.trim()
         const last = readLastSessionId()
+        // 首屏恢复顺序：URL 指定 > 上次那一个 > 最近一条；
+        // 「关卡学习」会话跳过 —— 里面只有一张编排卡片，恢复它整页像空的
         const pick =
           (urlSession && items.find((s) => s.id === urlSession)) ||
           (urlSession ? ({ id: urlSession, title: "" } as TinaSessionItem) : null) ||
-          (last && items.find((s) => s.id === last)) ||
+          (last && items.find((s) => s.id === last && !isLevelSession(s))) ||
+          items.find((s) => !isLevelSession(s)) ||
           items[0] ||
           null
         if (pick) {
@@ -519,10 +570,15 @@ export function TinaPanel({
 
   // ─── 发送消息 ──────────────────────────────────────
 
-  /** 真正跑一轮流式对话（守卫在 sendText 里，这里只管干活） */
+  /** 真正跑一轮流式对话（守卫在 sendText 里，这里只管干活）
+   *
+   * `outgoing` 是真正发给后端的正文（可以比气泡里显示的多一段上下文）；
+   * 不传就用 `trimmed` 本身。
+   */
   const runSend = useCallback(
-    async (trimmed: string, attachIds: string[]) => {
+    async (trimmed: string, attachIds: string[], outgoing?: string) => {
       stickToBottomRef.current = true
+      const payloadText = outgoing ?? trimmed
 
       const now = new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
       const userMsg: ChatMessage = {
@@ -558,7 +614,7 @@ export function TinaPanel({
         const alive = () => glitchRun.current === runId
         try {
           const persist = chatApi.sendStream({
-            content: trimmed,
+            content: payloadText,
             session_id: sessionIdRef.current ?? undefined,
             collection_id: collectionId || undefined,
             crisis: true,
@@ -635,7 +691,7 @@ export function TinaPanel({
         })
         try {
           await chatApi.sendStream({
-            content: trimmed,
+            content: payloadText,
             session_id: sessionIdRef.current ?? undefined,
             collection_id: collectionId || undefined,
             crisis: crisisRef.current,
@@ -814,7 +870,9 @@ export function TinaPanel({
       if (escaping) return false
       const trimmed = text.trim()
       if ((!trimmed && attachmentIds.length === 0) || streamingRef.current) return false
-      void runSend(trimmed, attachmentIds)
+      // 只改「发给后端」的内容：气泡里还是用户原话，不然每条都顶着一大段上下文
+      const outgoing = decorateRef.current ? decorateRef.current(trimmed) : trimmed
+      void runSend(trimmed, attachmentIds, outgoing)
       return true
     },
     [escaping, runSend],
@@ -875,6 +933,34 @@ export function TinaPanel({
         /* 同步失败不打扰用户 */
       })
   }, [sceneContext, activeSessionId])
+
+  // 学习关卡：把「在学哪份计划 / 第几关 / 哪道题」告诉后端，
+  // 这样用户自己在输入框手打的问题也带着上下文（不再只靠「问一句」拼的那段文字）
+  const studyPlanId = sceneContext?.studyPlanId ?? null
+  const studyLevelIndex = sceneContext?.studyLevelIndex ?? null
+  const studyQuestionId = sceneContext?.studyQuestionId ?? null
+  useEffect(() => {
+    if (!activeSessionId) return
+    if (!studyPlanId && studyQuestionId === null && studyLevelIndex === null) return
+    void chatApi
+      .setStudyContext(activeSessionId, {
+        planId: studyPlanId,
+        levelIndex: studyLevelIndex,
+        questionId: studyQuestionId,
+      })
+      .catch(() => {
+        /* 同步失败不打扰用户 */
+      })
+  }, [activeSessionId, studyPlanId, studyLevelIndex, studyQuestionId])
+
+  // 离开关卡页时把上下文清掉（否则下次从历史里打开这条会话还会说「正在第 2 关」）
+  useEffect(() => {
+    if (!activeSessionId || !studyPlanId) return
+    const sid = activeSessionId
+    return () => {
+      void chatApi.setStudyContext(sid, { planId: null }).catch(() => {})
+    }
+  }, [activeSessionId, studyPlanId])
 
   // 刷题画布状态抛给外部
   const quizModeState = useMemo<TinaQuizModeState>(
@@ -1029,20 +1115,18 @@ export function TinaPanel({
       // 学习页换题时调 hideHistoryFromNow()：把「那一刻之前的消息」整段收起
       const idx = rest.findIndex((m) => m.id === hideThroughId)
       // 那条消息不在了（切了会话 / 被删）就不过滤，免得整屏空白
-      if (idx < 0) return messages
-      cut = idx
+      if (idx >= 0) cut = idx
     } else if (hideHistoryBefore) {
       const idx = rest.findIndex((m) => m.id === hideHistoryBefore)
-      if (idx <= 0) return messages
-      cut = idx - 1
-    } else {
-      return messages
+      if (idx > 0) cut = idx - 1
     }
-    if (cut < 0) return messages
     // 收起之后可能一条不剩（这个会话里只有一条编排卡片）：保持空列表，
     // 由下面渲染一句提示，而不是把历史又全放出来
-    return [...head, ...rest.slice(cut + 1)]
-  }, [messages, hideHistoryBefore, hideThroughId])
+    const shown = cut >= 0 ? [...head, ...rest.slice(cut + 1)] : messages
+    // 关卡页里「本章关卡已排好」这张卡片没有信息量：按钮只会跳到当前页。
+    // 收起历史的时序不保证一定生效（会话是异步加载的），所以这里再兜一层。
+    return studyPlanId ? shown.filter((m) => !isOwnPlanCard(m, studyPlanId)) : shown
+  }, [messages, hideHistoryBefore, hideThroughId, studyPlanId])
 
   return (
     <div className={cn("flex h-full", className)}>

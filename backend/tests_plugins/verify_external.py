@@ -442,13 +442,10 @@ def main() -> None:
     # ---------------- 14. 迁移期安全护栏 ----------------
     resp = install_zip(client, make_zip("x", manifest_override={"id": "english"}))
     check(
-        "14. 外部插件与内置插件同 id 时，装得上但不加载（给中文原因）",
-        resp.status_code == 200
-        and resp.json()["plugin"]["enabled"] is False
-        and "与内置插件同 id" in resp.json()["install"]["message"],
-        resp.json()["install"]["message"],
+        "14. 外部插件与内置插件同 id 时直接拒绝（不污染内置数据目录）",
+        resp.status_code == 400 and "内置插件" in resp.json().get("detail", ""),
+        resp.json(),
     )
-    shutil.rmtree(STORAGE_DIR / "plugins" / "english", ignore_errors=True)
     client.post("/api/v1/system/plugins/reload")
 
     legacy = STORAGE_DIR / "plugins" / "legacy" / "papers"

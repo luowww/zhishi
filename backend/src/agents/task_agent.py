@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from ..core.llm import create_agent, visible_assistant_delta
 from ..core.prompts import render_prompt
 from ..core.database import SessionLocal
+from ..plugins.agent_tools import plugin_agent_kwargs
 from ..services.task import collect_task_candidates, task_agent_context
 from ..tools.task_tools import TaskAssignTools
 
@@ -34,7 +35,12 @@ async def run_task_agent(*, is_refill: bool = False) -> int:
         candidates=candidates,
         **ctx,
     )
-    agent = create_agent(tools=tools.get_tools(), system_prompt=prompt, max_tool_loop=16)
+    agent = create_agent(
+        system_prompt=prompt,
+        max_tool_loop=16,
+        # 插件工具默认不注入（config.plugins_agent_tools=False）
+        **plugin_agent_kwargs(tools.get_tools()),
+    )
     if is_refill:
         user = (
             "用户已经做完今天目前所有任务。根据已完成任务和学情决定要不要再派一轮。"

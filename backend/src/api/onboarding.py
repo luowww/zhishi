@@ -27,6 +27,7 @@ def put_profile(body: ProfileUpdate, db: Session = Depends(get_db)):
         role=data["role"] if "role" in data else None,
         onboarding_status=data.get("onboarding_status"),
         tina_style=data.get("tina_style"),
+        study_tier=data.get("study_tier"),
         task_max_daily_count=data.get("task_max_daily_count"),
         task_max_study_minutes=data.get("task_max_study_minutes"),
         set_task_max_daily_count="task_max_daily_count" in data,

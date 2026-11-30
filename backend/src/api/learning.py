@@ -168,7 +168,13 @@ async def training_tutor(agent_session_id: str, body: l_schemas.TrainingTutorSen
     """针对训练的辅导（简化为直接 LLM 回复）。"""
     from ..core.llm import create_agent
     from ..core.prompts import load_prompt
-    agent = create_agent(system_prompt=load_prompt("training/training_coach.md.j2"))
+    from ..plugins.agent_tools import plugin_agent_kwargs
+
+    agent = create_agent(
+        system_prompt=load_prompt("training/training_coach.md.j2"),
+        # 教练本来不带工具；插件工具默认不注入（config.plugins_agent_tools）
+        **plugin_agent_kwargs(),
+    )
     content = ""
     async for chunk in agent.apredict(body.content):
         c = chunk.get("content", "")

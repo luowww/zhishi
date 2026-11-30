@@ -100,7 +100,7 @@ function wrapBareLatex(text: string): string {
     placeholders.push(m)
     return `\u0000${placeholders.length - 1}\u0000`
   }
-  let s = text.replace(/\$\$[\s\S]*?\$\$/g, stash).replace(/\$[^$\n]+\$/g, stash)
+  const s = text.replace(/\$\$[\s\S]*?\$\$/g, stash).replace(/\$[^$\n]+\$/g, stash)
 
   let out = ""
   let i = 0

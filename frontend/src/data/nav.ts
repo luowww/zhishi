@@ -6,6 +6,7 @@ import {
   Library,
   GraduationCap,
   BarChart3,
+  Puzzle,
   Settings,
   ListChecks,
   Languages,
@@ -43,7 +44,11 @@ export const navGroups: NavGroup[] = [
   },
   {
     title: "个人",
-    items: [{ label: "设置", to: "/settings", icon: Settings }],
+    items: [
+      // 插件是独立的一级入口：装/卸/开关都在这里，不再藏在设置里
+      { label: "插件", to: "/plugins", icon: Puzzle },
+      { label: "设置", to: "/settings", icon: Settings },
+    ],
   },
 ]
 

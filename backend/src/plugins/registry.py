@@ -246,6 +246,15 @@ class PluginRegistry:
                 continue
 
             api = PluginAPI(plugin_id)
+            # 把「用户填的配置 + 清单默认值」注入，插件在 register() 里读 api.config
+            try:
+                api.set_config(
+                    external.resolved_config(
+                        pkg.manifest, external.read_config(plugin_id)
+                    )
+                )
+            except Exception:  # 配置坏了也不该让插件加载失败
+                logger.warning("插件 %s 配置读取失败，按默认值", plugin_id, exc_info=True)
             try:
                 register(api)
             except Exception as exc:
@@ -458,6 +467,11 @@ class PluginRegistry:
                     "official": True,  # 随主程序编译发布，等同于官方
                     "version": str(meta.get("version") or ""),
                     "path": None,
+                    # 内置插件也补齐这几个展示字段，前端一个渲染逻辑就够
+                    "author": str(meta.get("author") or "知拾官方"),
+                    "homepage": meta.get("homepage"),
+                    "features": list(meta.get("features") or []),
+                    "permissions": list(meta.get("permissions") or []),
                 }
             )
 

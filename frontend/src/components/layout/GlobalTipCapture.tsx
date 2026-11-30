@@ -274,7 +274,10 @@ export function GlobalTipCapture() {
       }
       const text = sel.toString().replace(/\u00a0/g, " ").replace(/\r\n/g, "\n").trim()
       const range = sel.getRangeAt(0)
-      const html = rangeToEditorHtml(range)
+      // PDF 文本层里每个字都是绝对定位的 span，cloneContents 出来是一堆带样式的空壳；
+      // 那里只用纯文本（selection.toString 已经按阅读顺序拼好了）
+      const inPdfTextLayer = Boolean(el?.closest("[data-pdf-text-layer]"))
+      const html = inPdfTextLayer ? plainToHtml(text) : rangeToEditorHtml(range)
       if (text.length < MIN_LEN && !html.includes("<img")) {
         hide()
         return

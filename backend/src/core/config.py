@@ -230,6 +230,31 @@ class Config:
             return bool(raw)
         return str(raw).strip().lower() in {"1", "true", "yes", "on"}
 
+    @property
+    def plugins_agent_tools(self) -> bool:
+        """除对话 Agent 之外，是否也给其它 Agent 注入插件工具（默认 **False**）。
+
+        涉及：出题 / 讲题 / 每日任务 / 目录编排 / 陪读 / 专项训练教练。
+        默认关着是有原因的：这些 Agent 对提示词极其敏感（「不提交」「降级成规则版」
+        这类问题刚修过），多塞几个工具就会干扰它的决策；而且它们的提示词里
+        **没有**插件段落（``plugin_tools``），模型手上有工具却不知道该用。
+
+        打开后行为：插件工具跟在原有工具后面（``plugins/agent_tools.py``），
+        工具名不冲突（``<plugin_id>_<fn>`` / ``mcp_<server>_<tool>``），
+        模型不用也不会影响原有流程。想用得顺，还得给对应提示词加插件段落。
+
+        ``config.yml``::
+
+            plugins:
+              agent_tools: true
+        """
+        raw = self.plugins.get("agent_tools", False)
+        if isinstance(raw, bool):
+            return raw
+        if isinstance(raw, (int, float)):
+            return bool(raw)
+        return str(raw).strip().lower() in {"1", "true", "yes", "on"}
+
     def mineru_settings_public(self) -> dict:
         """给前端的配置视图（含 token，本机单用户）。"""
         return {

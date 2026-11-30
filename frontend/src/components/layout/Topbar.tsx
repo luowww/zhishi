@@ -23,6 +23,7 @@ const titleMap: Record<string, string> = {
   "/path": "学习路径",
   "/profile": "设置",
   "/settings": "设置",
+  "/plugins": "插件",
 }
 
 function resolveTitle(pathname: string): string {

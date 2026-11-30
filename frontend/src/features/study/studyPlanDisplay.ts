@@ -70,3 +70,45 @@ export function planMetaLine(plan: StudyPlanListItem): string {
     .filter(Boolean)
     .join(" · ")
 }
+
+/** 编排来源，对应后端 `chapter_study_plans.model` */
+export type StudyPlanSource = "agent-selection" | "llm-keypoints" | "rule-based"
+
+export type PlanSourceNotice = {
+  /** 一句话：这份安排是怎么排出来的 */
+  title: string
+  /** 说清后果，别让用户以为「要点重复关卡名」是产品本来的样子 */
+  detail: string
+}
+
+/**
+ * 兜底编排的提示；正常路径（模型检索选题）返回 null，界面上不显示任何东西。
+ *
+ * 后端有三级降级（`generate_plan`）：模型检索选题 → 模型只写关键点 → 规则版分桶。
+ * 规则版的要点是 `build_levels` 拿**题目标签**拼的，第一条恒等于关卡名、也没有逐条
+ * 详细说明；这几种以前在页面上长得一模一样，用户只会觉得「AI 排得很敷衍」。
+ * 所以这里把来源翻成人话，让降级自己露出来。
+ */
+export function planSourceNotice(model?: string | null): PlanSourceNotice | null {
+  const source = (model || "").trim()
+  if (!source || source === "agent-selection") return null
+  if (source === "rule-based") {
+    return {
+      title: "这份关卡是规则兜底排的",
+      detail:
+        "模型这次没排成：要点是从题目标签拼出来的（所以会跟关卡名重复），没有逐条详细说明，题目也没按知识点挑。",
+    }
+  }
+  if (source === "llm-keypoints") {
+    return {
+      title: "这份关卡的题目是按标签规则分的",
+      detail:
+        "关键点由模型补写，但每关的题目是按题目标签硬分的，可能一关题目偏多、和要点对不齐。",
+    }
+  }
+  // 出现没见过的取值时宁可说出来，也别装作一切正常
+  return {
+    title: "这份关卡不是模型挑题排的",
+    detail: `编排来源：${source}。要点和题目可能没按知识点对齐。`,
+  }
+}

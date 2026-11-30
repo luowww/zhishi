@@ -157,6 +157,92 @@ def set_plugin_enabled(plugin_id: str, body: PluginToggle) -> dict:
     return plugin_registry.status()
 
 
+@router.get("/plugins/{plugin_id}/config")
+def get_plugin_config(plugin_id: str) -> dict:
+    """读一个外部插件的设置：返回声明（settings）+ 当前值（secret 打码）。
+
+    内置插件没有 ``plugin.json``，返回空声明 —— 前端据此不显示设置区。
+    """
+    from ..plugins import external
+
+    pkg = external.plugin_dir(plugin_id)
+    manifest, err = external.read_manifest(pkg)
+    if manifest is None:
+        return {"plugin_id": plugin_id, "settings": [], "values": {}, "error": err}
+
+    values = external.resolved_config(manifest, external.read_config(plugin_id))
+    declared = {str(item.get("key")) for item in manifest.get("settings") or []}
+    masked: dict = {}
+    for item in manifest.get("settings") or []:
+        key = str(item.get("key") or "")
+        value = values.get(key)
+        if item.get("secret") and value:
+            masked[key] = "••••••"
+        else:
+            masked[key] = value
+    return {
+        "plugin_id": plugin_id,
+        "settings": manifest.get("settings") or [],
+        "values": masked,
+        "declared_keys": sorted(declared),
+    }
+
+
+@router.put("/plugins/{plugin_id}/config")
+def put_plugin_config(plugin_id: str, body: dict) -> dict:
+    """保存插件设置（写 ``storage/plugins/<id>/config.json`` + reload 让它生效）。
+
+    只接受清单里声明过的 key，并按声明的 type 做一次转换 ——
+    避免前端传字符串把 number 写成 "3"，插件读出来类型不对。
+    """
+    from ..plugins import external
+    from ..plugins.registry import plugin_registry
+
+    pkg = external.plugin_dir(plugin_id)
+    manifest, err = external.read_manifest(pkg)
+    if manifest is None:
+        raise AppError(f"插件不可用：{err}")
+
+    raw = body.get("values") if isinstance(body, dict) else None
+    if not isinstance(raw, dict):
+        raise AppError("请求体需要 {\"values\": {...}}")
+
+    declared = {
+        str(item.get("key") or ""): item for item in manifest.get("settings") or []
+    }
+    clean: dict = {}
+    for key, value in raw.items():
+        item = declared.get(str(key))
+        if item is None:
+            continue  # 没声明过的键直接忽略（别让前端塞垃圾进来）
+        kind = str(item.get("type") or "string")
+        try:
+            if kind == "number":
+                clean[key] = float(value) if value not in (None, "") else None
+            elif kind == "boolean":
+                clean[key] = (
+                    value
+                    if isinstance(value, bool)
+                    else str(value).strip().lower() in {"1", "true", "yes", "on"}
+                )
+            elif kind == "select":
+                allowed = [str(o) for o in item.get("options") or []]
+                text = str(value or "")
+                clean[key] = text if text in allowed else item.get("default")
+            else:
+                clean[key] = "" if value is None else str(value)
+        except (TypeError, ValueError):
+            raise AppError(f"设置项 {key} 的值不合法：{value!r}") from None
+
+    external.write_config(plugin_id, clean)
+    plugin_registry.reload()
+    return {
+        "ok": True,
+        "plugin_id": plugin_id,
+        "values": external.resolved_config(manifest, clean),
+    }
+
+
 @router.patch("/plugins/{plugin_id}")
 def patch_plugin_enabled(plugin_id: str, body: PluginToggle) -> dict:
     """启用/停用一个插件（内置或外部）。写回 config.yml 并 reload。

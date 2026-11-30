@@ -78,6 +78,20 @@ async def upload(
         group_id=group_id or None,
     )
     ocr_status = "processing" if (doc.indexing_status == "processing" and doc.is_scanned_pdf) else None
+    # 插件钩子：document.uploaded（入库成功后）。用 emit_async —— 上传是热路径，
+    # 插件在钩子里写错题本/术语表/上报都可能慢，不能让用户等它。
+    from ..plugins.hooks import emit_async
+
+    emit_async(
+        "document.uploaded",
+        {
+            "document_id": doc.id,
+            "file_name": doc.display_name,
+            "file_type": doc.file_type,
+            "size": len(content),
+            "collection_id": doc.collection_id,
+        },
+    )
     from ..services.task import evaluate
     completed = evaluate(db)
     return kb_schemas.UploadResult(

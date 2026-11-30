@@ -181,6 +181,14 @@ module.exports = {
           from: { height: "var(--radix-accordion-content-height)" },
           to: { height: "0" },
         },
+        "collapsible-down": {
+          from: { height: "0" },
+          to: { height: "var(--radix-collapsible-content-height)" },
+        },
+        "collapsible-up": {
+          from: { height: "var(--radix-collapsible-content-height)" },
+          to: { height: "0" },
+        },
         "pulse-paper": {
           "0%, 100%": { backgroundColor: "var(--paper-2)" },
           "50%": { backgroundColor: "var(--paper-deep)" },
@@ -192,6 +200,8 @@ module.exports = {
         "msg-in": "msg-in 240ms ease-out both",
         "accordion-down": "accordion-down 0.2s ease-out",
         "accordion-up": "accordion-up 0.2s ease-out",
+        "collapsible-down": "collapsible-down 240ms cubic-bezier(0.22, 1, 0.36, 1)",
+        "collapsible-up": "collapsible-up 200ms cubic-bezier(0.4, 0, 1, 1)",
         "pulse-paper": "pulse-paper 1.5s ease-in-out infinite",
       },
     },

@@ -310,6 +310,19 @@ def set_quiz_context(
     return {"ok": True}
 
 
+@router.post("/sessions/{session_id}/study-context")
+def set_study_context(
+    session_id: str,
+    body: ai_schemas.StudyContextIn,
+    db: Session = Depends(get_db),
+):
+    """学习关卡：记录当前在学哪份计划 / 第几关 / 哪道题（题目信息会带进对话）。"""
+    chat_service.set_study_context(
+        db, session_id, body.plan_id, body.level_index, body.question_id
+    )
+    return {"ok": True}
+
+
 @router.get("/history")
 def history(session_id: str, db: Session = Depends(get_db)):
     messages = chat_service.get_history(db, session_id)

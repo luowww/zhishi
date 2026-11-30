@@ -236,18 +236,6 @@ export function QuizDocDetailPage() {
     }
   }
 
-  const handleGeneratePath = async () => {
-    if (!docId || generatingPath) return
-    setGeneratingPath(true)
-    try {
-      const res = await kbApi.generateLearningPath(docId)
-      setLearningPath(res)
-    } catch (err: unknown) {
-      setGeneratingPath(false)
-      toast.error(err instanceof Error ? err.message : "提取目录失败")
-    }
-  }
-
   useEffect(() => {
     if (!docId) return
     let cancelled = false
@@ -796,15 +784,8 @@ export function QuizDocDetailPage() {
               <BookOpen className="w-4 h-4" />
               学习工作台
             </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => void handleGeneratePath()}
-              disabled={generatingPath || loadingPath}
-            >
-              {generatingPath ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
-              {generatingPath ? "提取中" : "重新提取"}
-            </Button>
+            {/* 原来这里还有「重新提取」：重跑目录 Agent 会换掉章节 id，
+                老题目/老计划/老作答就对不上了，所以只保留「没有目录时自动提取」 */}
           </SectionHeader>
 
           {loadingPath && !learningPath ? (
@@ -975,7 +956,7 @@ export function QuizDocDetailPage() {
                 description={
                   generatingPath || learningPath?.status === "pending"
                     ? "Agent 正在梳理章节，完成后会显示在这里。"
-                    : "可以点「重新提取」，或先确认文档已解析完成。"
+                    : "打开这一页会自动提取一次；一直出不来就先确认文档已解析完成。"
                 }
                 size="sm"
               />

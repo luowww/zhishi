@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest"
 
-import { formatUpdatedAt, planLevelText, planMetaLine, planStage, planTitle } from "./studyPlanDisplay"
+import {
+  formatUpdatedAt,
+  planLevelText,
+  planMetaLine,
+  planSourceNotice,
+  planStage,
+  planTitle,
+} from "./studyPlanDisplay"
 import type { StudyPlanListItem } from "./types"
 
 function plan(overrides: Partial<StudyPlanListItem> = {}): StudyPlanListItem {
@@ -81,5 +88,30 @@ describe("formatUpdatedAt", () => {
     expect(formatUpdatedAt(new Date(now - 30_000).toISOString())).toBe("刚刚")
     expect(formatUpdatedAt(new Date(now - 5 * 60_000).toISOString())).toBe("5 分钟前")
     expect(formatUpdatedAt(new Date(now - 3 * 3_600_000).toISOString())).toBe("3 小时前")
+  })
+})
+
+describe("planSourceNotice", () => {
+  it("模型正常挑题的编排不打扰用户", () => {
+    expect(planSourceNotice("agent-selection")).toBeNull()
+    expect(planSourceNotice(null)).toBeNull()
+    expect(planSourceNotice("  ")).toBeNull()
+  })
+
+  it("规则版兜底要说清后果（要点是拼的、没有详细说明）", () => {
+    const notice = planSourceNotice("rule-based")
+    expect(notice?.title).toBe("这份关卡是规则兜底排的")
+    expect(notice?.detail).toContain("题目标签")
+    expect(notice?.detail).toContain("没有逐条详细说明")
+  })
+
+  it("只写了关键点也算降级：题目不是按知识点挑的", () => {
+    const notice = planSourceNotice("llm-keypoints")
+    expect(notice?.title).toContain("标签规则")
+    expect(notice?.detail).toContain("题目")
+  })
+
+  it("没见过的来源值原样说出来，别装作正常", () => {
+    expect(planSourceNotice("hybrid-v2")?.detail).toContain("hybrid-v2")
   })
 })

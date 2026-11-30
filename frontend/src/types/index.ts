@@ -280,6 +280,55 @@ export interface EntityPaper {
   }
 }
 
+/** 图文卡底部的一个按钮（点击新开标签页） */
+export interface EntityCardAction {
+  label: string
+  url: string
+}
+
+/**
+ * 插件扩展槽里的图文卡：标题 + Markdown 正文 + 配图 + 底部按钮。
+ *
+ * 物理/化学/历史这类「一张图 + 一段解释 + 几个跳转」的展示需求都能塞进这个键，
+ * 插件不用再为每种形态各要一个键。
+ */
+export interface EntityCard {
+  title?: string
+  /** Markdown 正文（支持 $公式$，走 MarkdownWithMath） */
+  body?: string
+  /** 图床相对路径（前端拼 getApiBase() 后加载） */
+  image?: string
+  actions?: EntityCardAction[]
+}
+
+/** 图表里的一个数据点 */
+export interface EntityChartPoint {
+  x: number
+  y: number
+}
+
+/** 图表里的一条序列（一条折线 / 一组柱子 / 一堆散点） */
+export interface EntityChartSeries {
+  name: string
+  points: EntityChartPoint[]
+}
+
+/** 插件扩展槽里的图表：折线 / 柱状 / 散点 */
+export interface EntityChart {
+  kind: "line" | "bar" | "scatter"
+  series: EntityChartSeries[]
+  xLabel?: string
+  yLabel?: string
+}
+
+/** 插件扩展槽里的外链胶囊 */
+export interface EntityLink {
+  label: string
+  url: string
+  /** 决定图标：视频 / 文档 / 练习 */
+  kind?: "video" | "doc" | "exercise"
+}
+
 /**
  * 单个插件的扩展数据。
  *
@@ -291,6 +340,12 @@ export interface EntityExtensionData {
   words?: EntityWord[]
   dict?: EntityDict
   paper?: EntityPaper
+  /** 图文卡（标题 + Markdown 正文 + 配图 + 按钮） */
+  card?: EntityCard
+  /** 折线 / 柱状 / 散点图 */
+  chart?: EntityChart
+  /** 外链胶囊（视频 / 文档 / 练习） */
+  links?: EntityLink[]
   [key: string]: unknown
 }
 
@@ -1030,6 +1085,8 @@ export interface ChapterStudyPlan {
   chapter_id: string
   chapter_title?: string | null
   status: "pending" | "generating" | "ready" | "failed" | string
+  /** 生成中的子阶段：questions（正在出题）/ orchestrating（正在编排） */
+  phase?: "questions" | "orchestrating" | string | null
   model?: string | null
   error?: string | null
   created_at?: string | null

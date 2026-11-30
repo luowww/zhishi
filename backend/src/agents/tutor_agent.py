@@ -14,6 +14,7 @@ from typing import Optional
 from ..core.llm import create_agent, format_agent_error, predict_stream, visible_assistant_delta
 from ..core.prompts import load_prompt, render_prompt
 from ..models import DocumentSegment, GlobalQuestion, QuestionProvenance, TutorSession
+from ..plugins.agent_tools import plugin_agent_kwargs
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +55,12 @@ def build_tutor_agent(
         segment_title=segment.title if segment and getattr(segment, "title", None) else "相关原文",
         segment_text=segment_context,
     )
-    return create_agent(system_prompt=prompt, multimodal=True)
+    # 讲题 Agent 本来不带工具；开关打开时才挂插件工具（默认关闭，行为不变）
+    return create_agent(
+        system_prompt=prompt,
+        multimodal=True,
+        **plugin_agent_kwargs(),
+    )
 
 
 async def send_message(

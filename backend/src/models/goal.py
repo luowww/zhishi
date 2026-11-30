@@ -47,6 +47,8 @@ class UserProfile(Base):
     task_refill_round_on: Mapped[date | None] = mapped_column(Date)
     # Tina 说话风格：default | tsundere（/tina 切换傲娇）
     tina_style: Mapped[str] = mapped_column(String(20), default="default")
+    # 学习强度档位：gentle（温柔：少题）/ normal（标准）/ strict（严格：多题、多易错）
+    study_tier: Mapped[str] = mapped_column(String(20), default="normal")
     # Tina 长期记忆 JSON 数组 [{id, content, category, created_at}, ...]
     tina_memory_json: Mapped[str | None] = mapped_column(Text)
     # 任务 Agent 用户上限：None/0 = 不限制（交给 Agent 自判）

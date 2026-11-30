@@ -66,6 +66,7 @@ import {
 } from "./quizQuestionUtils"
 import { TutorPanel, type TutorPanelHandle } from "@/features/tutor/TutorPanel"
 import { MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
+import { EntityExtensionsView } from "@/components/blocks/EntityExtensions"
 
 type Phase = "setup" | "quiz" | "done"
 
@@ -1115,6 +1116,9 @@ export function QuizPage() {
                 onBlankAnswersChange={setBlankAnswers}
                 onCustomAnswersChange={setCustomAnswers}
               />
+
+              {/* 插件扩展槽：英文题的发音按钮 / 生词 chip（无扩展时组件自己返回 null） */}
+              <EntityExtensionsView extensions={currentQuestion.extensions} className="mt-3" />
 
               {lastResult && (
                 <div className="mt-6">

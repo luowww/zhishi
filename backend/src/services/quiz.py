@@ -613,12 +613,50 @@ class QuizService:
         db.refresh(session)
         return session
 
+    def _emit_quiz_completed(self, db: Session, session: QuizSession) -> None:
+        """会话刚标记 completed → 投递 ``quiz.completed``。
+
+        只在**状态真的从别的值翻成 completed** 之后调一次，别重复通知：
+        前端可能先 submit 到最后一题（这里翻 completed），再点「交卷」走
+        ``complete_session``（那时已经不是 active，不会二次 emit）。
+
+        emit_async：交卷/答完最后一题都在用户等待路径上，插件（错题本、学习报告、
+        外部上报）不该拖慢它。统计走单独 count，不碰 session 的懒加载关系。
+        """
+        try:
+            from ..plugins.hooks import emit_async
+
+            rows = (
+                db.query(QuizAnswer.status)
+                .filter(QuizAnswer.session_id == session.id)
+                .all()
+            )
+            statuses = [str(r[0] or "") for r in rows]
+            total = (
+                db.query(QuizSessionQuestion)
+                .filter(QuizSessionQuestion.session_id == session.id)
+                .count()
+            )
+            emit_async(
+                "quiz.completed",
+                {
+                    "session_id": session.id,
+                    "total": int(total),
+                    "correct": statuses.count("correct"),
+                    "wrong": statuses.count("wrong"),
+                    "unknown": statuses.count("unknown"),
+                },
+            )
+        except Exception:
+            logger.warning("投递 quiz.completed 失败 session=%s", session.id, exc_info=True)
+
     def complete_session(self, db: Session, session: QuizSession) -> QuizSession:
         if session.status != "completed":
             session.status = "completed"
             session.finished_at = datetime.now(timezone.utc)
             db.commit()
             db.refresh(session)
+            self._emit_quiz_completed(db, session)
         return session
 
     def list_unfinished_sessions(self, db: Session, *, limit: int = 20) -> list[dict]:
@@ -1120,12 +1158,18 @@ class QuizService:
             session.progress_index = max(0, min(int(sq.order_index or 0) + 1, total - 1))
 
         session_status = session.status
+        just_completed = False
         if total > 0 and answered >= total and session.status == "active":
             session.status = "completed"
             session.finished_at = datetime.now(timezone.utc)
             session_status = "completed"
+            just_completed = True
 
         db.commit()
+
+        if just_completed:
+            # 答完最后一题即收卷：同样通知插件（和 complete_session 走同一个 helper）
+            self._emit_quiz_completed(db, session)
 
         return {
             "question_id": question_id,
@@ -1185,10 +1229,14 @@ class QuizService:
             .count()
         )
         answered = db.query(QuizAnswer).filter(QuizAnswer.session_id == session.id).count()
+        just_completed = False
         if total > 0 and answered >= total and session.status != "completed":
             session.status = "completed"
             session.finished_at = datetime.now(timezone.utc)
+            just_completed = True
         db.commit()
+        if just_completed:
+            self._emit_quiz_completed(db, session)
         return {"graded": graded, "total": total}
 
     async def grade_standalone(

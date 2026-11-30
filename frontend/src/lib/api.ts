@@ -86,10 +86,12 @@ export function getWsUrl(path: string): string {
   return `${proto}//${window.location.host}${normalized}`
 }
 
-/** 生产构建且通过 http(s) 打开：视为后端已托管前端，API 走同源 */
+/** 同源托管：dev / preview 由 vite proxy 保证同源（见 vite.config.ts 的 server.proxy、
+ *  preview.proxy），生产构建由后端托管前端，同样是同源 —— 两种情况都走相对路径。
+ *  注意：这里不再按 import.meta.env.DEV 排除开发模式，否则 dev 下会被判定「没配服务器」
+ *  而跳到连接服务器页。 */
 export function isSameOriginHosted(): boolean {
   if (typeof window === "undefined") return false
-  if (import.meta.env.DEV) return false
   return window.location.protocol === "http:" || window.location.protocol === "https:"
 }
 
@@ -386,6 +388,22 @@ export const chatApi = {
       "POST",
       `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/quiz-context`,
       { quiz_session_id: quizSessionId, question_id: questionId },
+    )
+  },
+
+  /** 学习关卡：把「在学哪份计划 / 第几关 / 哪道题」告诉后端，题目信息会带进对话 */
+  setStudyContext(
+    sessionId: string,
+    ctx: { planId: string | null; levelIndex?: number | null; questionId?: string | null },
+  ) {
+    return request<{ ok: boolean }>(
+      "POST",
+      `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/study-context`,
+      {
+        plan_id: ctx.planId,
+        level_index: ctx.levelIndex ?? null,
+        question_id: ctx.questionId ?? null,
+      },
     )
   },
 }
@@ -1086,6 +1104,8 @@ export type UserProfile = {
   goal?: { id: string; text: string; status?: string } | null
   onboarding_session_id?: string | null
   tina_style?: "default" | "tsundere" | string
+  /** 学习强度档位：gentle（温柔：少题）/ normal（标准）/ strict（严格：多题、多易错） */
+  study_tier?: "gentle" | "normal" | "strict" | string
   /** 每日最多布置几条任务；空/未设 = 不限制 */
   task_max_daily_count?: number | null
   /** 今日学习满多少分钟后不再布置；空/未设 = 不限制 */
@@ -1101,6 +1121,7 @@ export const profileApi = {
     role?: string
     onboarding_status?: string
     tina_style?: string
+    study_tier?: string
     task_max_daily_count?: number | null
     task_max_study_minutes?: number | null
   }) {
@@ -1145,7 +1166,7 @@ export const systemApi = {
   releaseMineru() {
     return request<{ released: boolean }>("POST", "/api/v1/system/mineru/release")
   },
-  // ─── 插件（内置领域插件 + MCP）───
+  // ─── 插件（内置领域插件 + 外部插件 + MCP）───
   getPlugins() {
     return request<PluginsStatus>("GET", "/api/v1/system/plugins")
   },
@@ -1155,20 +1176,113 @@ export const systemApi = {
   reloadPlugins() {
     return request<PluginsStatus>("POST", "/api/v1/system/plugins/reload")
   },
+  /** 安装/升级外部插件：上传 zip 包（后端校验清单、原子替换、装完自动 reload） */
+  installPlugin(file: File) {
+    const form = new FormData()
+    form.append("file", file)
+    return request<PluginInstallResult>(
+      "POST",
+      "/api/v1/system/plugins/install",
+      form,
+      true,
+    )
+  },
+  /** 卸载外部插件：删代码，保留插件自己的 data/ 目录 */
+  uninstallPlugin(pluginId: string) {
+    return request<{ ok: boolean; plugin_id: string; message?: string }>(
+      "DELETE",
+      `/api/v1/system/plugins/${encodeURIComponent(pluginId)}`,
+    )
+  },
+  /** 读插件设置：声明（settings）+ 当前值（secret 已打码） */
+  getPluginConfig(pluginId: string) {
+    return request<PluginConfigResult>(
+      "GET",
+      `/api/v1/system/plugins/${encodeURIComponent(pluginId)}/config`,
+    )
+  },
+  /** 保存插件设置（后端按声明校验类型，写盘后自动 reload） */
+  putPluginConfig(pluginId: string, values: Record<string, unknown>) {
+    return request<{ ok: boolean; plugin_id: string; values: Record<string, unknown> }>(
+      "PUT",
+      `/api/v1/system/plugins/${encodeURIComponent(pluginId)}/config`,
+      { values },
+    )
+  },
 }
 
-/** 插件状态：内置插件的接口/工具/开关，MCP server 的连接情况 */
-export type PluginsStatus = {
-  builtin: Array<{
+/** 插件设置项声明（plugin.json 的 settings） */
+export type PluginSettingField = {
+  key: string
+  type: "string" | "number" | "boolean" | "select" | string
+  label?: string
+  description?: string
+  default?: unknown
+  options?: string[]
+  /** 密码框 + 列表里打码（不加密存储） */
+  secret?: boolean
+}
+
+export type PluginConfigResult = {
+  plugin_id: string
+  settings: PluginSettingField[]
+  values: Record<string, unknown>
+  error?: string | null
+}
+
+/** 一个插件（内置或外部）的展示信息 */
+export type PluginItem = {
+  plugin_id: string
+  name?: string
+  description?: string
+  version?: string
+  /** 开发者：清单里的 author，内置插件默认「知拾官方」 */
+  author?: string
+  homepage?: string | null
+  /** 这个插件能干什么（清单里的 features，逐条展示） */
+  features?: string[]
+  /** 申请了哪些权限（目前只做展示，不做限制） */
+  permissions?: string[]
+  official?: boolean
+  source?: "builtin" | "external" | string
+  enabled?: boolean
+  routes: string[]
+  tools: string[]
+  prompt: boolean
+  /** 外部插件才有 */
+  path?: string | null
+  trust?: string
+  data_dir?: string
+  api_version?: string
+  entry?: string
+  /** 设置项声明（plugin.json 的 settings），有才显示设置区 */
+  settings?: PluginSettingField[]
+}
+
+/** 安装结果：成功与否、装到哪、是否升级、失败原因 */
+export type PluginInstallResult = {
+  ok: boolean
+  install: {
     plugin_id: string
-    routes: string[]
-    tools: string[]
-    prompt: boolean
-    /** 后端补的展示用元数据（清单里的 name/description） */
-    name?: string
-    description?: string
-    enabled?: boolean
-  }>
+    name: string
+    version: string
+    message: string
+    upgraded?: boolean
+    backup?: string | null
+    installed_to?: string
+    trust?: string
+    sha256?: string
+  }
+  plugin: PluginItem | null
+  errors: Array<{ plugin_id?: string; server_id?: string; error: string }>
+  plugins_dir: string
+}
+
+/** 插件状态：内置插件、外部插件、MCP server 的连接情况 */
+export type PluginsStatus = {
+  builtin: PluginItem[]
+  /** 外部插件（storage/plugins/<id>/），没装过就是空数组 */
+  external?: PluginItem[]
   mcp: {
     configured: boolean
     connected: boolean
@@ -1176,6 +1290,10 @@ export type PluginsStatus = {
   }
   hooks: Record<string, string[]>
   errors: Array<{ plugin_id?: string; server_id?: string; error: string }>
+  /** 外部插件安装目录（设置页提示用） */
+  plugins_dir?: string
+  api_version?: string
+  allow_unsigned?: boolean
 }
 
 export type OnboardingUiItem = {
@@ -1545,11 +1663,16 @@ export const notesApi = {
 // ─── 关卡式学习刷题 ────────────────────────────────────
 
 export const studyPlanApi = {
-  /** 为一章生成学习路径（后台编排，返回时 status 通常是 generating，靠轮询拿结果） */
-  create(documentId: string, chapterId: string) {
+  /** 为一章生成学习路径（后台编排，返回时 status 通常是 generating，靠轮询拿结果）
+   *
+   * `forceNew=true` 跳过「同章未通关就复用」的幂等（`create_or_get_plan`），一定新建一份：
+   * 关卡页发现这份是兜底排的（规则版/只写关键点）时，用「重新排一次」走这条路。
+   */
+  create(documentId: string, chapterId: string, forceNew = false) {
     return request<import("@/types").ChapterStudyPlan>("POST", "/api/v1/study-plans", {
       document_id: documentId,
       chapter_id: chapterId,
+      force_new: forceNew,
     })
   },
 

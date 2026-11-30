@@ -43,6 +43,7 @@ import logging
 import random
 import re
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Optional
 
 from sqlalchemy.orm import Session
@@ -63,7 +64,7 @@ from ..models import (
     QuizSessionQuestion,
 )
 from ..models.study_plan import StudyPlanStuck
-from ..tools.learning_path_tools import clean_key_points, resolve_chapter_id
+from ..tools.learning_path_tools import clean_key_points, resolve_chapter_id, title_key
 from ..utils import absolutize_image_refs, document_image_base, parse_tags
 from .quiz import quiz_service
 
@@ -71,12 +72,50 @@ logger = logging.getLogger(__name__)
 
 # 一章最多切几关（关卡太多用户做不完，也没必要）
 MAX_LEVELS = 6
-# 一关最多几道题：**只做兜底校验**，正常由 Agent 自己按知识点挑 3~6 道
+# 一关最多几道题：**只做兜底校验**，正常由 Agent 自己按知识点挑
 MAX_QUESTIONS_PER_LEVEL = 6
 # 该章题目少于这个数时，试着让出题 Agent 补几道
 MIN_CHAPTER_QUESTIONS = 3
 # 补题时最多看几页，避免一次把整本书重新出题
 MAX_GEN_PAGES = 6
+# 给编排 Agent 的章节原文上限（按字符数兜底，防超大章把请求撑爆）。
+#
+# 实测这本书 8 章的上下文只有 1.4K~6K 字符（一章 1~19 页），离这个上限很远 ——
+# 所以「上下文太大」通常不是编排降级的原因，别拿它当借口去砍。
+# 另外 tina 日志里那句「当前模型支持的最大输入长度为：8000」是它的默认提示值
+# （`MAX_INPUT` 没配时的 fallback），**不会截断请求**，不能拿来反推能塞多少字。
+MAX_CHAPTER_CONTEXT_CHARS = 200_000
+# read_chapter_page 单页最多返回多少字
+PAGE_TEXT_LIMIT = 6000
+
+# 编排 Agent 跑完一轮却没成功提交时，补一句提醒再让它跑一轮。
+# 实测模型很容易「只翻题、不提交」（日志里 submit_study_plan 一次都没被调用过），
+# 直接降级成规则版太可惜 —— 它其实已经看过候选池了。
+# 两种情况话术不同：压根没调工具 / 调了但内容被拒（把拒绝原因回给它）。
+_REMIND_SUBMIT_NOT_CALLED = (
+    "你这一轮结束了，但**没有调用 submit_study_plan**，所以这一章还没有排出来。\n"
+    "现在直接调用它提交编排结果，不要再翻题、也不要解释。\n"
+    "格式：levels 数组，每关含 title / points / details / tip / doubts / question_ids；\n"
+    "question_ids 只能来自你已经看过的候选池，每关题数按档位要求。"
+)
+
+_REMIND_SUBMIT_REJECTED = (
+    "你刚才调用 submit_study_plan 没通过校验：{error}\n"
+    "按上面这条提示修正后，**重新调用 submit_study_plan 提交一次**，不要再翻题。"
+)
+
+# 学习强度档位 → 编排规则（关卡数 / 每关题数）。
+# 温柔档「尽可能少题」：3~4 关、每关 2~3 道，只挑最直接的题；
+# 严格档要多做：5~8 道，还要覆盖易错点和变式。
+STUDY_TIER_RULES: dict[str, dict] = {
+    "gentle": {"levels": (3, 4), "per_level": (2, 3)},
+    "normal": {"levels": (3, 6), "per_level": (3, 6)},
+    "strict": {"levels": (4, 6), "per_level": (5, 8)},
+}
+
+
+def study_tier_rules(tier: str | None) -> dict:
+    return STUDY_TIER_RULES.get((tier or "").strip(), STUDY_TIER_RULES["normal"])
 
 # 这些状态的计划可以复用（用户连点「学习这一章」不该生成两份）
 REUSABLE_STATUSES = ("pending", "generating", "ready", "failed")
@@ -231,18 +270,34 @@ def parse_level_points(text: str) -> list[dict]:
             points = [points]
         if not isinstance(points, list):
             points = []
+        raw_details = item.get("details")
+        if isinstance(raw_details, str):
+            raw_details = [raw_details]
+        if not isinstance(raw_details, list):
+            raw_details = []
+        # 挑要点时会丢一些（太长 / 重复），details 要按同样的下标跟着走，
+        # 否则展开第 N 条看到的是第 N+1 条的说明
         clean: list[str] = []
-        for raw_point in points:
+        clean_details: list[str] = []
+        for index, raw_point in enumerate(points):
             text_point = str(raw_point or "").strip()
-            if text_point and len(text_point) <= 40 and text_point not in clean:
-                clean.append(text_point)
+            if not text_point or len(text_point) > 40 or text_point in clean:
+                continue
+            clean.append(text_point)
+            clean_details.append(str(raw_details[index] or "") if index < len(raw_details) else "")
+            if len(clean) >= 6:
+                break
         if not title or not clean:
             continue
-        out.append({
+        entry = {
             "title": title,
-            "points": clean[:6],
+            "points": clean,
             "tip": str(item.get("tip") or "").strip(),
-        })
+        }
+        details = normalize_point_details(clean_details, len(clean))
+        if details:
+            entry["details"] = details
+        out.append(entry)
     return out
 
 
@@ -300,6 +355,26 @@ def normalize_doubts(raw_doubts, *, limit: int = 4) -> list[dict]:
     return out
 
 
+def normalize_point_details(raw, count: int) -> list[str]:
+    """把「每条要点配的详细说明」对齐到 points（缺的补空串，全空就不存）。
+
+    前端展开某一条要点时显示 details[同一下标]，所以必须和 points 一一对应；
+    否则会出现「每一条展开都是同一句话」。
+    """
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, list):
+        raw = []
+    out = [_plain_point_detail(x) for x in raw[:count]]
+    out += [""] * (count - len(out))
+    return out if any(out) else []
+
+
+def _plain_point_detail(value) -> str:
+    text = str(value or "").strip()
+    return text[:400]
+
+
 def normalize_agent_levels(
     raw_levels: list[dict],
     candidate_ids: set[str],
@@ -333,21 +408,43 @@ def normalize_agent_levels(
                 break
         if not ids:
             continue
-        points = [
+        raw_points = [
             str(p).strip() for p in (raw.get("points") or []) if str(p or "").strip()
         ]
+        raw_details = raw.get("details")
+        if isinstance(raw_details, str):
+            raw_details = [raw_details]
+        if not isinstance(raw_details, list):
+            raw_details = []
+        # 去掉与标题重复的那条并去重；details 跟着同样的下标走，
+        # 否则（模型常把标题也写进 points）展开第 N 条会显示第 N+1 条的说明
+        points: list[str] = []
+        point_details: list[str] = []
+        for index, point in enumerate(raw_points):
+            if point == title or point in points:
+                continue
+            points.append(point)
+            point_details.append(
+                str(raw_details[index] or "") if index < len(raw_details) else ""
+            )
+            if len(points) >= 6:
+                break
+        details = normalize_point_details(point_details, len(points))
         tip = str(raw.get("tip") or "").strip() or (
             f"看完要点点「我记住了」，开始第 {len(out) + 1} 关的 {len(ids)} 道题。"
         )
+        knowledge_point = {
+            "title": title[:40],
+            "points": points,
+            "tip": tip[:60],
+            # 疑惑插入点：前端在关卡页渲染成可点概念，点了就向 Agent 提问
+            "doubts": normalize_doubts(raw.get("doubts")),
+        }
+        if details:
+            knowledge_point["details"] = details
         out.append({
             "index": len(out),
-            "knowledge_point": {
-                "title": title[:40],
-                "points": [title] + [p for p in points if p != title],
-                "tip": tip[:60],
-                # 疑惑插入点：前端在关卡页渲染成可点概念，点了就向 Agent 提问
-                "doubts": normalize_doubts(raw.get("doubts")),
-            },
+            "knowledge_point": knowledge_point,
             "question_ids": ids,
         })
         if len(out) >= max_levels:
@@ -355,18 +452,80 @@ def normalize_agent_levels(
     return out
 
 
+def _titles_alike(a: str, b: str) -> bool:
+    """两个知识点标题算不算同一关。
+
+    模型常写「矩阵的运算」，而目录给的是「矩阵运算」——归一化去掉标点也去不掉
+    「的」，精确匹配照样失败，于是整关退回规则版（要点重复关卡名、没有详细说明）。
+    这里退一步按字面相似度认一下。
+    """
+    ka, kb = title_key(a), title_key(b)
+    if not ka or not kb:
+        return False
+    if ka in kb or kb in ka:
+        return True
+    short, long = (ka, kb) if len(ka) <= len(kb) else (kb, ka)
+    common = sum(1 for ch in set(short) if ch in long)
+    return common / max(1, len(set(short))) >= 0.6
+
+
 def merge_level_points(levels: list[dict], parsed: list[dict]) -> list[dict]:
-    """把模型写的关键点合进关卡（按知识点名匹配，没匹配上的关卡保持原样）。"""
-    by_title = {item["title"]: item for item in parsed}
+    """把模型写的关键点合进关卡。
+
+    匹配顺序：归一化标题 → 字面相似度 → 位置（关数一致时）。
+
+    以前只按标题**精确**匹配：模型只要把标题改个标点或加个「的」就整关合不上，
+    于是要点还是规则版拿题目标签拼的那几条（第一条恒等于关卡名）、`details`
+    一条没有，而 `model` 却记成 llm-keypoints —— 界面上看着像"AI 排得很敷衍"，
+    其实是一次静默降级。
+    """
     merged: list[dict] = []
-    for level in levels:
+    used: set[int] = set()
+    same_count = len(parsed) == len(levels)
+
+    for index, level in enumerate(levels):
         kp = dict(level.get("knowledge_point") or {})
         title = str(kp.get("title") or "").strip()
-        hit = by_title.get(title)
-        if hit:
-            kp["points"] = [title] + [p for p in hit["points"] if p != title]
-            if hit.get("tip"):
-                kp["tip"] = hit["tip"]
+
+        hit_idx: Optional[int] = None
+        key = title_key(title)
+        for i, item in enumerate(parsed):
+            if i not in used and title_key(item["title"]) == key:
+                hit_idx = i
+                break
+        if hit_idx is None:
+            for i, item in enumerate(parsed):
+                if i not in used and _titles_alike(title, item["title"]):
+                    hit_idx = i
+                    break
+        if hit_idx is None and same_count and index not in used:
+            hit_idx = index
+
+        if hit_idx is None:
+            merged.append({**level, "knowledge_point": kp})
+            continue
+
+        used.add(hit_idx)
+        hit = parsed[hit_idx]
+        raw_points = [str(p) for p in hit.get("points") or []]
+        keep = [i for i, p in enumerate(raw_points) if p.strip() and p != title]
+        points = [raw_points[i] for i in keep]
+        details = list(hit.get("details") or [])
+        # details 是跟「模型的 points」一一对应的：剔掉与标题重复的那条后
+        # 必须按同样的下标过滤，否则展开第 N 条会显示第 N+1 条的说明
+        if details:
+            details = [details[i] if i < len(details) else "" for i in keep]
+        if points:
+            kp["points"] = points
+        if hit.get("tip"):
+            kp["tip"] = hit["tip"]
+        if any(details):
+            kp["details"] = details
+        # 标题以模型为准：它写的比目录标签更贴近这一关的实际内容
+        # （「矩阵运算」→「矩阵的运算」，用户看到的关卡名也对得上要点）
+        new_title = str(hit.get("title") or "").strip()
+        if new_title:
+            kp["title"] = new_title[:40]
         merged.append({**level, "knowledge_point": kp})
     return merged
 
@@ -499,10 +658,84 @@ class StudyPlanService:
                 r[4].timestamp() if r[4] else 0,
             )
         )
+        if picked:
+            return [(r[0], parse_tags(r[1])) for r in picked]
+        # 按 chapter_id 一条都没有：多半是目录重新提取过（chapter_id 换了），老题成了孤儿。
+        # 这时按本章页码范围捞一次，否则会误判「这一章还没有题目」。
+        return self._orphan_questions_by_pages(db, document_id, chapter_id)
+
+    def _orphan_questions_by_pages(
+        self, db: Session, document_id: str, chapter_id: str
+    ) -> list[tuple[str, list[str]]]:
+        """章节题量的兜底：把「孤儿题」按页码归回本章。
+
+        目录重新提取后 chapter_id 会变，老题仍挂在不存在的 id 上 —— 按 id 查是 0 道，
+        但它们的页码还在这一章里。用本章页码范围把它们捞回来，章节题量和出题判断才准。
+
+        只捞两种题：chapter_id 不在当前目录里（孤儿）、以及没挂章节的。
+        正常挂在其它现存章节上的题一律跳过，免得同一道题同时算进两章。
+        """
+        path = self._load_path(db, document_id)
+        chapters = [c for c in (path or {}).get("chapters") or [] if isinstance(c, dict)]
+        known = {str(c.get("id") or "") for c in chapters if str(c.get("id") or "")}
+        title = ""
+        for c in chapters:
+            if str(c.get("id") or "") == str(chapter_id):
+                title = str(c.get("title") or "")
+                break
+        # _chapter_pages 只用到这三个字段，用个轻量对象省得造一条假计划
+        stub = SimpleNamespace(
+            document_id=document_id, chapter_id=chapter_id, chapter_title=title
+        )
+        pages = self._chapter_pages(db, stub)
+        if not pages:
+            return []
+
+        rows = (
+            db.query(
+                GlobalQuestion.id,
+                GlobalQuestion.tags,
+                QuestionProvenance.page_number,
+                QuestionProvenance.chapter_id,
+                GlobalQuestion.sub_index,
+            )
+            .join(QuestionProvenance, QuestionProvenance.question_id == GlobalQuestion.id)
+            .filter(
+                QuestionProvenance.document_id == document_id,
+                QuestionProvenance.page_number.in_(pages),
+            )
+            .all()
+        )
+        seen: set[str] = set()
+        picked: list[tuple] = []
+        for qid, tags, page, prov_chapter, sub in rows:
+            if qid in seen:
+                continue
+            if prov_chapter and str(prov_chapter) in known:
+                continue  # 正常挂在现存章节上，不抢
+            seen.add(qid)
+            picked.append((qid, tags, page, sub))
+        if not picked:
+            return []
+        logger.info(
+            "关卡学习：章节 %s 按页码 %s~%s 捞回 %d 道孤儿题（目录重新提取过）",
+            chapter_id,
+            pages[0],
+            pages[-1],
+            len(picked),
+        )
+        picked.sort(
+            key=lambda r: (
+                r[2] if r[2] is not None else 10**9,
+                r[3] if r[3] is not None else 10**9,
+            )
+        )
         return [(r[0], parse_tags(r[1])) for r in picked]
 
-    def _chapter_pages(self, db: Session, plan: ChapterStudyPlan) -> list[int]:
-        """该章覆盖的页码：先用已有题目的溯源页，再退化到按章标题搜分页文本。"""
+    def _chapter_pages(
+        self, db: Session, plan: ChapterStudyPlan, limit: int = MAX_GEN_PAGES
+    ) -> list[int]:
+        """该章覆盖的页码：题目溯源页 > 按章标题搜分页文本 > 用相邻章节的页码夹出来。"""
         rows = (
             db.query(QuestionProvenance.page_number)
             .filter(
@@ -514,52 +747,150 @@ class StudyPlanService:
         )
         pages = sorted({int(r[0]) for r in rows if r[0] is not None})
         if pages:
-            return pages[:MAX_GEN_PAGES]
+            return pages[:limit]
 
         title = (plan.chapter_title or "").strip()
-        if not title:
-            return []
-        try:
-            from ..core.storage import storage
+        found: list[int] = []
+        if title:
+            try:
+                from ..core.storage import storage
 
-            found: list[int] = []
-            needle = title[:12]
-            for num, page_path in storage.list_pages(plan.document_id):
-                try:
-                    text = page_path.read_text(encoding="utf-8")
-                except OSError:
-                    continue
-                if needle and needle in text:
-                    found.append(int(num))
-                if len(found) >= MAX_GEN_PAGES:
-                    break
-            return found
-        except Exception as exc:  # 分页文件缺失不该让整个计划失败
-            logger.info("关卡学习：定位章节页码失败 doc=%s: %s", plan.document_id, exc)
-            return []
+                needle = title[:12]
+                for num, page_path in storage.list_pages(plan.document_id):
+                    try:
+                        text = page_path.read_text(encoding="utf-8")
+                    except OSError:
+                        continue
+                    if needle and needle in text:
+                        found.append(int(num))
+                    if len(found) >= limit:
+                        break
+            except Exception as exc:  # 分页文件缺失不该让整个计划失败
+                logger.info("关卡学习：定位章节页码失败 doc=%s: %s", plan.document_id, exc)
+        if found:
+            return found[:limit]
 
-    async def _chapter_context(self, db: Session, plan: ChapterStudyPlan) -> str:
-        """章节原文片段（给模型写关键点用）。"""
-        pages = self._chapter_pages(db, plan)[:3]
+        # 本章一道题都没有、标题也没在正文里出现：用前后两章的页码把它夹出来
+        return self._infer_pages_from_neighbors(db, plan, limit)
+
+    def _infer_pages_from_neighbors(
+        self, db: Session, plan: ChapterStudyPlan, limit: int
+    ) -> list[int]:
+        """本章没有题目溯源时，用「上一章最后一页 ~ 下一章第一页」推断本章页码范围。
+
+        没题就没有页码，而没页码就出不了题 —— 这是「这一章还没有题目」的死结。
+        用相邻章节的页码夹一下，至少能给出一段合理的原文去出题。
+        """
+        path = self._load_path(db, plan.document_id)
+        chapters = [c for c in (path or {}).get("chapters") or [] if isinstance(c, dict)]
+        if not chapters:
+            return []
+        ids = [
+            self._canonical_chapter_id(db, plan.document_id, str(c.get("id") or ""))
+            for c in chapters
+        ]
+        target = self._canonical_chapter_id(db, plan.document_id, plan.chapter_id)
+        if target not in ids:
+            return []
+        pos = ids.index(target)
+
+        rows = (
+            db.query(QuestionProvenance.chapter_id, QuestionProvenance.page_number)
+            .filter(
+                QuestionProvenance.document_id == plan.document_id,
+                QuestionProvenance.page_number.isnot(None),
+            )
+            .all()
+        )
+        by_chapter: dict[str, list[int]] = {}
+        for cid, page in rows:
+            if page is None:
+                continue
+            key = self._canonical_chapter_id(db, plan.document_id, str(cid or ""))
+            by_chapter.setdefault(key, []).append(int(page))
+
+        before = [p for cid in ids[:pos] for p in by_chapter.get(cid, [])]
+        after = [p for cid in ids[pos + 1 :] for p in by_chapter.get(cid, [])]
+        start = max(before) + 1 if before else None
+        end = min(after) - 1 if after else None
+        if start is None and end is None:
+            return []
+        if start is None:
+            start = max(1, int(end) - 7)
+        if end is None or end < start:
+            end = start + 7
+        logger.info(
+            "关卡学习：本章没有题目溯源，按相邻章节推断页码 %s~%s（doc=%s）",
+            start,
+            end,
+            plan.document_id,
+        )
+        return list(range(int(start), int(end) + 1))[:limit]
+
+    def _chapter_page_map(self, db: Session, plan: ChapterStudyPlan) -> dict[int, str]:
+        """本章每一页的原文 {页码: 文本} —— 整章都给模型，按页码索引方便它回查。
+
+        页码来自题目的溯源（本章题目落在哪些页）；一页都没有就退化成按标题搜。
+        """
+        pages = self._chapter_pages(db, plan, limit=10_000)
         if not pages:
-            return ""
+            return {}
         try:
             from ..core.storage import storage
 
             wanted = set(pages)
-            chunks: list[str] = []
+            out: dict[int, str] = {}
             for num, page_path in storage.list_pages(plan.document_id):
-                if int(num) not in wanted:
+                page_no = int(num)
+                if page_no not in wanted:
                     continue
                 try:
-                    text = page_path.read_text(encoding="utf-8")
+                    text = page_path.read_text(encoding="utf-8").strip()
                 except OSError:
                     continue
-                chunks.append(text.strip()[:1200])
-            return "\n\n".join(c for c in chunks if c)[:3000]
+                if text:
+                    out[page_no] = text
+            return dict(sorted(out.items()))
         except Exception as exc:
             logger.info("关卡学习：读取章节原文失败 doc=%s: %s", plan.document_id, exc)
+            return {}
+
+    def _book_page_map(self, document_id: str) -> dict[int, str]:
+        """整本书每一页的原文 {页码: 文本} —— 模型要跨章翻书时才用到（惰性读盘）。"""
+        try:
+            from ..core.storage import storage
+
+            out: dict[int, str] = {}
+            for num, page_path in storage.list_pages(document_id):
+                try:
+                    text = page_path.read_text(encoding="utf-8").strip()
+                except OSError:
+                    continue
+                if text:
+                    out[int(num)] = text
+            return dict(sorted(out.items()))
+        except Exception as exc:
+            logger.info("关卡学习：读取全书原文失败 doc=%s: %s", document_id, exc)
+            return {}
+
+    async def _chapter_context(self, db: Session, plan: ChapterStudyPlan) -> str:
+        """章节原文（整章，带【第 N 页】标记），给模型写关键点 / 检索用。
+
+        模型上下文足够大，不再只给前 3 页；只按字符数兜底，防止超大章把请求撑爆。
+        """
+        page_map = self._chapter_page_map(db, plan)
+        if not page_map:
             return ""
+        chunks: list[str] = []
+        used = 0
+        for page_no, text in page_map.items():
+            block = f"【第 {page_no} 页】\n{text}"
+            if used + len(block) > MAX_CHAPTER_CONTEXT_CHARS:
+                chunks.append(f"【第 {page_no} 页】（超出单次上下文上限，请用 read_chapter_page 按页读）")
+                break
+            chunks.append(block)
+            used += len(block)
+        return "\n\n".join(chunks)
 
     def _candidates(self, db: Session, plan: ChapterStudyPlan) -> list[dict]:
         """本章候选题目的完整信息，给 Agent 的检索工具用（保持题库顺序）。"""
@@ -622,40 +953,126 @@ class StudyPlanService:
         if not self.enable_llm or not self.enable_agent_selection:
             return []
         candidates = self._candidates(db, plan)
-        if not candidates:
-            return []
+        # 候选为空**也要跑**：让 Agent 先用 generate_chapter_questions 现场出题，
+        # 出完再编排（否则「这一章还没题目」就只能干等用户去别处出题）。
         try:
             from ..core.llm import create_agent, predict_stream
             from ..core.prompts import render_prompt
+            from .profile import get_study_tier
             from ..tools.study_plan_tools import build_study_plan_tools
 
+            tier = get_study_tier(db)
+            rules = study_tier_rules(tier)
+            level_min, level_max = rules["levels"]
+            per_min, per_max = rules["per_level"]
+
+            page_map = self._chapter_page_map(db, plan)
             chapter_text = await self._chapter_context(db, plan)
+
+            def _reload_candidates() -> list[dict]:
+                # 出题 Agent 用另一个 Session 写库，这里先丢掉身份映射再读，免得拿到旧数据
+                db.expire_all()
+                return self._candidates(db, plan)
+
             tools, holder = build_study_plan_tools(
                 plan.document_id,
                 plan.chapter_id,
                 candidates,
+                pages=page_map,
+                book_page_loader=lambda: self._book_page_map(plan.document_id),
+                generate_questions=lambda pages, per_page: self._generate_questions_for_agent(
+                    db, plan, pages, per_page
+                ),
+                reload_candidates=_reload_candidates,
                 chapter_title=title,
-                chapter_text=chapter_text,
                 key_points=key_points,
+                per_level_min=per_min,
+                per_level_max=per_max,
             )
             agent = create_agent(
                 tools=tools,
-                system_prompt=render_prompt("study_plan/select_questions.md.j2"),
+                system_prompt=render_prompt(
+                    "study_plan/select_questions.md.j2",
+                    tier=tier,
+                    level_min=level_min,
+                    level_max=level_max,
+                    per_min=per_min,
+                    per_max=per_max,
+                ),
             )
             instruction = (
                 f"章节：{title or plan.chapter_title or plan.chapter_id}\n"
                 f"知识点标签（来自本书目录的学习路径）："
                 f"{'、'.join(key_points) if key_points else '（目录没给，请按题目 tag 自己归纳）'}\n"
-                f"候选题目总数：{len(candidates)}\n\n"
-                f"章节原文片段（要查细节用 search_chapter_text）：\n"
-                f"{chapter_text[:1200] if chapter_text else '（没有原文片段，只依据题目本身判断）'}"
+                f"候选题目总数：{len(candidates)}"
+                + (
+                    "（**候选池是空的**：先用 generate_chapter_questions 按章节页码出几道题，"
+                    "出完再检索、再编排；出题失败才放弃）\n"
+                    if not candidates
+                    else "\n"
+                )
+                + f"章节原文共 {len(page_map)} 页（下方已给全文；要单独回看某页用 read_chapter_page，"
+                f"跨章找前置知识用 search_book / read_book_page）\n\n"
+                f"章节原文：\n{chapter_text or '（没有原文，只依据题目本身判断）'}"
             )
+            # 每一轮推理结束都记一笔：模型到底调没调工具、提交没提交。
+            # （`on_turn_end` 不带参数，只能从闭包里的 holder 看状态）
+            def _on_turn_end() -> None:
+                logger.info(
+                    "关卡学习：一轮推理结束 plan=%s 已提交=%s 已攒关卡=%d",
+                    plan.id,
+                    bool(holder.get("submitted")),
+                    len(holder.get("levels") or []),
+                )
+
+            try:
+                agent.add_on_turn_end_handler(_on_turn_end)
+            except Exception:  # 老版本 tina 没这个钩子也不该让编排挂掉
+                logger.debug("tina 不支持 on_turn_end 钩子，跳过", exc_info=True)
+
             # 托管流式：工具循环由 tina 自己跑，这里只等它跑完
+            db.commit()  # 让 set_phase 的另一个 Session 能拿到写锁
+            self.set_phase(plan.id, "orchestrating")
             async for _chunk in predict_stream(agent, instruction):
                 pass
+            db.commit()
+            self.set_phase(plan.id, None)
 
+            # 模型经常只翻题、不提交：直接降级太可惜，先提醒它一次再跑一轮。
+            # 提醒走同一个 agent（历史是累积的），所以它能接着刚才看过的内容提交。
+            if not holder.get("submitted"):
+                if holder.get("attempted"):
+                    remind = _REMIND_SUBMIT_REJECTED.format(
+                        error=(holder.get("last_error") or "（工具没有返回原因）")
+                    )
+                    logger.info(
+                        "关卡学习：Agent 提交没通过校验（%s），提醒一次 plan=%s",
+                        holder.get("last_error") or "无原因",
+                        plan.id,
+                    )
+                else:
+                    remind = _REMIND_SUBMIT_NOT_CALLED
+                    logger.info(
+                        "关卡学习：Agent 一轮结束没调用 submit_study_plan，提醒一次 plan=%s",
+                        plan.id,
+                    )
+                self.set_phase(plan.id, "orchestrating")
+                async for _chunk in predict_stream(agent, remind):
+                    pass
+                db.commit()
+                self.set_phase(plan.id, None)
+                if not holder.get("submitted"):
+                    logger.info(
+                        "关卡学习：提醒后仍未提交，退回规则版 plan=%s", plan.id
+                    )
+
+            # Agent 可能现场调出题 Agent 出过题：重新读一遍候选池再校验
+            candidates = _reload_candidates() or candidates
             levels = normalize_agent_levels(
-                holder.get("levels") or [], {q["id"] for q in candidates}
+                holder.get("levels") or [],
+                {q["id"] for q in candidates},
+                max_levels=level_max,
+                per_level_cap=per_max,
             )
             if not levels:
                 logger.info("关卡学习：Agent 没提交可用编排，退回规则版 plan=%s", plan.id)
@@ -702,27 +1119,58 @@ class StudyPlanService:
             if not parsed:
                 logger.info("关卡学习：模型没有给出可用关键点，保留规则版")
                 return levels, False
-            return merge_level_points(levels, parsed), True
+            merged = merge_level_points(levels, parsed)
+            # 只认「真的合上了」：一关都没拿到 details 就还是规则版内容，
+            # 这时记成 llm-keypoints 会让人以为降级是模型写的（界面上要点重复关卡名、
+            # 展开没有说明，就是这个状态）。
+            hit = sum(
+                1
+                for lv in merged
+                if any((lv.get("knowledge_point") or {}).get("details") or [])
+            )
+            if hit == 0:
+                logger.info(
+                    "关卡学习：关键点一关都没合上（标题/条数都对不上），保留规则版"
+                )
+                return levels, False
+            if hit < len(levels):
+                logger.info(
+                    "关卡学习：关键点只合上 %d/%d 关，其余保留规则版", hit, len(levels)
+                )
+            return merged, True
         except Exception as exc:
             logger.warning("关卡学习：生成关键点失败，保留规则版: %s", exc)
             return levels, False
 
-    async def _try_generate_questions(self, db: Session, plan: ChapterStudyPlan) -> None:
-        """该章题目太少时，复用出题 Agent 给这一章补几道。失败不影响主流程。"""
+    async def _try_generate_questions(
+        self, db: Session, plan: ChapterStudyPlan
+    ) -> Optional[str]:
+        """该章题目太少时，复用出题 Agent 给这一章补几道。
+
+        失败不影响主流程，但**要把原因返回给调用方**：前端只显示「这一章还没有题目」
+        时用户根本不知道是没页码、还是出题挂了。
+        """
         pages = self._chapter_pages(db, plan)
         if not pages:
             logger.info(
                 "关卡学习：章节 %s 没有可用页码，跳过补题", plan.chapter_id
             )
-            return
+            return "这一章找不到对应页码（原文没分页，或目录里的页码对不上）"
         # 出题 Agent 自己开 Session，先把当前事务提交掉，别占着 SQLite 写锁
         db.commit()
+        self.set_phase(plan.id, "questions")
         try:
             from ..agents.question_gen_agent import generate_for_document
 
-            await generate_for_document(
+            result = await generate_for_document(
                 plan.document_id, page_numbers=pages, questions_per_page=2
             )
+            made = int(result.get("questions_created") or 0) + int(
+                result.get("questions_reused") or 0
+            )
+            if made <= 0:
+                return f"给第 {pages[0]}~{pages[-1]} 页出题没有产出题目"
+            return None
         except Exception as exc:
             logger.warning(
                 "关卡学习：补题失败 doc=%s chapter=%s: %s",
@@ -730,16 +1178,79 @@ class StudyPlanService:
                 plan.chapter_id,
                 exc,
             )
+            return f"补题失败：{exc}"[:200]
+        finally:
+            self.set_phase(plan.id, None)
 
-    async def _build_levels(self, db: Session, plan: ChapterStudyPlan) -> list[dict]:
+    def set_phase(self, plan_id: str, phase: str | None) -> None:
+        """更新「生成中的子阶段」——**必须另开短事务并提交**，
+        前端是另一个连接轮询读的，不提交就看不到。"""
+        db = SessionLocal()
+        try:
+            plan = db.get(ChapterStudyPlan, plan_id)
+            if plan is None:
+                return
+            plan.phase = phase
+            db.commit()
+        except Exception:
+            logger.info("关卡学习：更新阶段失败 plan=%s phase=%s", plan_id, phase)
+            db.rollback()
+        finally:
+            db.close()
+
+    async def _generate_questions_for_agent(
+        self,
+        db: Session,
+        plan: ChapterStudyPlan,
+        pages: list[int] | None = None,
+        per_page: int = 2,
+    ) -> dict:
+        """编排 Agent 调用的「现场出题」：按页码让出题 Agent 出题，再把新题加进候选池。"""
+        db.commit()  # 让出题 Agent 拿到干净的写锁
+        target_pages = [int(p) for p in (pages or []) if str(p).strip()] or self._chapter_pages(db, plan)
+        if not target_pages:
+            return {"created": 0, "error": "这一章没有可用的页码，没法出题"}
+
+        self.set_phase(plan.id, "questions")
+        try:
+            from ..agents.question_gen_agent import generate_for_document
+
+            result = await generate_for_document(
+                plan.document_id, page_numbers=target_pages, questions_per_page=per_page
+            )
+            return {
+                "created": int(result.get("questions_created") or 0),
+                "reused": int(result.get("questions_reused") or 0),
+                "pages": target_pages,
+            }
+        except Exception as exc:
+            logger.warning(
+                "关卡学习：Agent 现场出题失败 doc=%s chapter=%s: %s",
+                plan.document_id,
+                plan.chapter_id,
+                exc,
+            )
+            return {"created": 0, "error": str(exc)[:200]}
+        finally:
+            self.set_phase(plan.id, None)
+
+    async def _build_levels(
+        self, db: Session, plan: ChapterStudyPlan
+    ) -> tuple[list[dict], Optional[str]]:
+        """规则版编排；返回 (关卡列表, 补题失败原因)。
+
+        失败原因要带出去：补题失败（没页码 / 出题没产出 / 出题报错）以前只记 logger，
+        而 app 日志不落盘，前端就只剩一句笼统的「这一章还没有题目」。
+        """
         title, key_points = self._load_chapter(db, plan.document_id, plan.chapter_id)
         if not plan.chapter_title and title:
             plan.chapter_title = title
         questions = self.collect_chapter_questions(db, plan.document_id, plan.chapter_id)
+        reason: Optional[str] = None
         if len(questions) < MIN_CHAPTER_QUESTIONS:
-            await self._try_generate_questions(db, plan)
+            reason = await self._try_generate_questions(db, plan)
             questions = self.collect_chapter_questions(db, plan.document_id, plan.chapter_id)
-        return build_levels(title or (plan.chapter_title or ""), key_points, questions)
+        return build_levels(title or (plan.chapter_title or ""), key_points, questions), reason
 
     def create_plan(
         self,
@@ -881,7 +1392,7 @@ class StudyPlanService:
                 return
             try:
                 # 规则版先跑一遍：它顺带负责「题目太少就补题」，同时作为兜底
-                fallback = await self._build_levels(db, plan)
+                fallback, build_error = await self._build_levels(db, plan)
                 title, key_points = self._load_chapter(
                     db, plan.document_id, plan.chapter_id
                 )
@@ -894,18 +1405,29 @@ class StudyPlanService:
             except Exception as exc:  # 生成失败要留下原因，前端好提示
                 logger.warning("关卡学习：编排失败 plan=%s: %s", plan_id, exc)
                 plan.status = "failed"
+                plan.phase = None
                 plan.error = f"编排失败：{exc}"[:500]
                 db.commit()
                 return
 
             if not levels:
                 plan.status = "failed"
-                plan.error = "这一章还没有题目，先在文档页给这一章出题后再来"
+                plan.phase = None
+                # 把补题失败的真实原因带给前端：没页码 / 出题没产出 / 出题报错，处理方式完全不同
+                plan.error = (
+                    f"这一章还没排出来：{build_error}"
+                    if build_error
+                    else (
+                        "这一章还没排出来：编排和现场出题都没成功"
+                        "（检查这一章有没有分页原文 / 模型是否可用），稍后重试即可"
+                    )
+                )[:500]
                 db.commit()
                 return
 
             plan.plan_json = json.dumps({"levels": levels}, ensure_ascii=False)
             plan.status = "ready"
+            plan.phase = None
             plan.error = None
             # 记一下这份编排是谁做的：agent-selection = 模型选题（正常路径），
             # 另外两种是兜底，排查「一关几百题」时先看这里
@@ -1255,6 +1777,7 @@ class StudyPlanService:
             "chapter_id": plan.chapter_id,
             "chapter_title": plan.chapter_title,
             "status": plan.status,
+            "phase": plan.phase,
             "model": plan.model,
             "error": plan.error,
             "created_at": _iso(plan.created_at),

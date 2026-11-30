@@ -101,6 +101,52 @@ def plugin_data_dir(plugin_id: str, *, create: bool = True) -> Path:
     return d
 
 
+CONFIG_NAME = "config.json"
+
+
+def config_path(plugin_id: str) -> Path:
+    """设置页填的配置存这里（和 ``data/`` 并列，安装/升级都不动）。"""
+    return plugin_dir(plugin_id) / CONFIG_NAME
+
+
+def read_config(plugin_id: str) -> dict:
+    """读用户配置（没有 / 坏了都返回空 dict，绝不抛）。"""
+    path = config_path(plugin_id)
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        logger.warning("插件 %s 的 config.json 读不出来，按空配置处理", plugin_id)
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def write_config(plugin_id: str, values: dict) -> dict:
+    """写用户配置（先写临时文件再替换，避免写一半崩掉留下坏 JSON）。"""
+    path = config_path(plugin_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(
+        json.dumps(values, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    os.replace(tmp, path)
+    return values
+
+
+def resolved_config(manifest: dict, values: dict | None = None) -> dict:
+    """把「用户填的值」和「清单里的默认值」合并成插件实际能读到的配置。"""
+    out: dict = {}
+    for item in manifest.get("settings") or []:
+        if not isinstance(item, dict):
+            continue
+        out[str(item.get("key") or "")] = item.get("default")
+    for key, value in (values or {}).items():
+        if key in out:
+            out[key] = value
+    return out
+
+
 def _module_base(plugin_id: str) -> str:
     """插件模块名前缀：id 里的 ``-`` 换成 ``_``（模块名不能带连字符）。"""
     return MODULE_PREFIX + re.sub(r"[^0-9A-Za-z_]", "_", plugin_id)
@@ -178,6 +224,14 @@ def validate_manifest(raw: Any) -> tuple[Optional[dict], Optional[str]]:
     if permissions is not None and not isinstance(permissions, list):
         return None, "permissions 必须是字符串数组（这一轮只做展示，不做限制）"
 
+    features = raw.get("features")
+    if features is not None and not isinstance(features, list):
+        return None, "features 必须是字符串数组（写「这个插件能干什么」，设置页展示用）"
+
+    settings, settings_err = _normalize_settings(raw.get("settings"))
+    if settings_err:
+        return None, settings_err
+
     manifest = {
         "id": plugin_id,
         "name": str(raw["name"]).strip(),
@@ -185,6 +239,12 @@ def validate_manifest(raw: Any) -> tuple[Optional[dict], Optional[str]]:
         "api_version": api_version,
         "entry": entry.as_posix(),
         "description": str(raw.get("description") or "").strip(),
+        # 开发者 / 主页 / 功能清单：都只做展示，不参与加载逻辑
+        "author": str(raw.get("author") or "").strip(),
+        "homepage": str(raw.get("homepage") or "").strip() or None,
+        "features": [str(f).strip() for f in (features or []) if str(f).strip()],
+        # 设置项声明：设置页按它渲染表单，值存 storage/plugins/<id>/config.json
+        "settings": settings,
         "official": bool(raw.get("official") or False),
         "min_app_version": min_app or None,
         "permissions": [str(p) for p in (permissions or [])],
@@ -192,6 +252,52 @@ def validate_manifest(raw: Any) -> tuple[Optional[dict], Optional[str]]:
         "signature": str(raw.get("signature") or "").strip() or None,
     }
     return manifest, None
+
+
+def _normalize_settings(raw: Any) -> tuple[list[dict], Optional[str]]:
+    """校验并规范化 ``plugin.json`` 的 ``settings``（设置页据此渲染表单）。
+
+    每项形如 ``{key, type, label, default?, options?, secret?}``，
+    ``type`` 只允许 string / number / boolean / select —— 够用且前端好渲染。
+    """
+    if raw is None:
+        return [], None
+    if not isinstance(raw, list):
+        return [], "settings 必须是数组"
+    allowed = {"string", "number", "boolean", "select"}
+    out: list[dict] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            return [], "settings 的每一项必须是对象"
+        key = str(item.get("key") or "").strip()
+        if not key or not _ID_RE.match(key):
+            return [], f"settings 里的 key 不合法：{key or '(空)'}"
+        if key in seen:
+            return [], f"settings 里的 key 重复：{key}"
+        seen.add(key)
+        kind = str(item.get("type") or "string").strip().lower()
+        if kind not in allowed:
+            return [], f"settings[{key}].type 不支持：{kind}（只能是 {'/'.join(sorted(allowed))}）"
+        options: list[str] = []
+        if kind == "select":
+            raw_options = item.get("options")
+            if not isinstance(raw_options, list) or not raw_options:
+                return [], f"settings[{key}] 是 select，必须给 options 数组"
+            options = [str(o) for o in raw_options if str(o).strip()]
+        out.append(
+            {
+                "key": key,
+                "type": kind,
+                "label": str(item.get("label") or key).strip(),
+                "description": str(item.get("description") or "").strip(),
+                "default": item.get("default"),
+                "options": options,
+                # secret 只是「前端显示成密码框 + 列表里打码」，不加密存储
+                "secret": bool(item.get("secret") or False),
+            }
+        )
+    return out, None
 
 
 def read_manifest(path: Path) -> tuple[Optional[dict], Optional[str]]:
@@ -238,6 +344,13 @@ class ExternalPlugin:
             "entry": self.manifest.get("entry") or "",
             "official": self.official,
             "path": str(self.path),
+            # 设置页展示用：谁写的、能干什么、要什么权限、主页在哪
+            "author": self.manifest.get("author") or "",
+            "homepage": self.manifest.get("homepage"),
+            "features": self.manifest.get("features") or [],
+            "permissions": self.manifest.get("permissions") or [],
+            # 设置项声明（设置页按它渲染表单）
+            "settings": self.manifest.get("settings") or [],
         }
 
 
@@ -684,6 +797,16 @@ def install_package(
             raise AppError(f"插件清单不合法：{err}")
         assert manifest is not None
         plugin_id = str(manifest["id"])
+
+        # 内置插件的目录（storage/plugins/english/）是它自己的数据区（卷子、音频）。
+        # 外部包用同名 id 装进去会污染这些数据；而且扫描时会被当数据区跳过 ——
+        # 装了不加载、status 里也看不到，用户只会以为「装成功了但没反应」。
+        # 所以这里直接拒绝，别让它落地。
+        if plugin_id in _builtin_ids():
+            raise AppError(
+                f"插件 id「{plugin_id}」与内置插件重名，不能作为外部插件安装；"
+                "请换一个 id 重新打包（内置插件想停用，到设置 → 插件里关掉即可）"
+            )
 
         entry_path = staged_root / _entry_relative(str(manifest["entry"]))
         if not entry_path.is_file():

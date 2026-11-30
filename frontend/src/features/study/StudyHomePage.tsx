@@ -1,16 +1,37 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { ArrowRight, ChevronRight, History, Loader2, Play } from "lucide-react"
+import { ArrowRight, ChevronDown, ChevronRight, ChevronUp, History, Loader2, Play } from "lucide-react"
 import { AppShell } from "@/components/layout/AppShell"
 import { PageHeader } from "@/components/blocks/PageHeader"
 import { SectionHeader } from "@/components/blocks/SectionHeader"
 import { Button } from "@/components/ui/button"
+import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible"
 import { EmptyState } from "@/components/ui/empty-state"
 import { useKbDocuments } from "@/hooks/useKbDocuments"
 import { studyPlanApi } from "@/lib/api"
 import { QuizBookCard } from "@/features/quiz/QuizBookCard"
 import { planMetaLine, planStage, planTitle, STAGE_LABEL } from "./studyPlanDisplay"
 import type { StudyPlanListItem } from "./types"
+
+/** 「继续上次」是否收起（默认收起；用户明确展开过才记成 "0"） */
+const ONGOING_FOLD_KEY = "zhishi.study.ongoing.folded"
+
+function readOngoingFolded() {
+  try {
+    // 只有用户亲手展开过（存了 "0"）才展开，没存过一律当收起
+    return localStorage.getItem(ONGOING_FOLD_KEY) !== "0"
+  } catch {
+    return true
+  }
+}
+
+function writeOngoingFolded(folded: boolean) {
+  try {
+    localStorage.setItem(ONGOING_FOLD_KEY, folded ? "1" : "0")
+  } catch {
+    /* ignore */
+  }
+}
 
 /**
  * 学习首页：**摆放和资料页一样**——先把书（资料）铺出来。
@@ -32,6 +53,14 @@ export function StudyHomePage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
+  /** 「继续上次」收起（默认展开，偏好写 localStorage） */
+  const [ongoingFolded, setOngoingFolded] = useState(readOngoingFolded)
+
+  const toggleOngoing = useCallback(() => {
+    const next = !ongoingFolded
+    setOngoingFolded(next)
+    writeOngoingFolded(next)
+  }, [ongoingFolded])
 
   const fetchPlans = useCallback(async () => {
     setLoading(true)
@@ -112,33 +141,56 @@ export function StudyHomePage() {
             <SectionHeader
               title="继续上次"
               subtitle={`${ongoing.length} 章正在学`}
-              className="mb-3"
-            />
-            <ul className="space-y-2">
-              {ongoing.map((plan) => (
-                <li key={plan.id}>
-                  <button
-                    type="button"
-                    onClick={() => openPlan(plan)}
-                    className="flex w-full items-center gap-3 rounded-[4px] border border-line-light bg-paper px-4 py-3 text-left transition-colors hover:border-primary/45"
-                  >
-                    <Play className="h-4 w-4 shrink-0 text-primary" strokeWidth={2} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-small font-medium text-ink-primary">
-                        {planTitle(plan)}
-                      </span>
-                      <span className="mt-0.5 block truncate text-caption text-ink-tertiary">
-                        {planMetaLine(plan)}
-                      </span>
-                    </span>
-                    <span className="shrink-0 text-caption text-ink-tertiary">
-                      {STAGE_LABEL[planStage(plan)]}
-                    </span>
-                    <ChevronRight className="h-4 w-4 shrink-0 text-ink-tertiary" strokeWidth={2} />
-                  </button>
-                </li>
-              ))}
-            </ul>
+              className={ongoingFolded ? "mb-0" : "mb-3"}
+            >
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={toggleOngoing}
+                aria-expanded={!ongoingFolded}
+                aria-controls="study-ongoing-list"
+                title={ongoingFolded ? "展开正在学的章节" : "收起正在学的章节"}
+              >
+                {ongoingFolded ? (
+                  <ChevronDown className="w-4 h-4" strokeWidth={2} />
+                ) : (
+                  <ChevronUp className="w-4 h-4" strokeWidth={2} />
+                )}
+                {ongoingFolded ? "展开" : "收起"}
+              </Button>
+            </SectionHeader>
+            <Collapsible open={!ongoingFolded} onOpenChange={() => toggleOngoing()}>
+              <CollapsibleContent
+                id="study-ongoing-list"
+                className="overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down"
+              >
+                <ul className="space-y-2 pb-1">
+                  {ongoing.map((plan) => (
+                    <li key={plan.id}>
+                      <button
+                        type="button"
+                        onClick={() => openPlan(plan)}
+                        className="flex w-full items-center gap-3 rounded-[4px] border border-line-light bg-paper px-4 py-3 text-left transition-colors hover:border-primary/45"
+                      >
+                        <Play className="h-4 w-4 shrink-0 text-primary" strokeWidth={2} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-small font-medium text-ink-primary">
+                            {planTitle(plan)}
+                          </span>
+                          <span className="mt-0.5 block truncate text-caption text-ink-tertiary">
+                            {planMetaLine(plan)}
+                          </span>
+                        </span>
+                        <span className="shrink-0 text-caption text-ink-tertiary">
+                          {STAGE_LABEL[planStage(plan)]}
+                        </span>
+                        <ChevronRight className="h-4 w-4 shrink-0 text-ink-tertiary" strokeWidth={2} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </CollapsibleContent>
+            </Collapsible>
           </section>
         ) : null}
 

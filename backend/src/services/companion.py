@@ -14,6 +14,7 @@ from ..core.errors import NotFoundError
 from ..core.llm import create_agent, format_agent_error, visible_assistant_delta
 from ..core.prompts import render_prompt
 from ..models import CompanionMessage, CompanionSession, Document
+from ..plugins.agent_tools import plugin_agent_kwargs
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +81,11 @@ class CompanionService:
             page_content=(page_content or "")[:2000],
             history=history_str,
         )
-        agent = create_agent(system_prompt=prompt)
+        agent = create_agent(
+            system_prompt=prompt,
+            # 伴读本来不带工具；插件工具默认不注入（config.plugins_agent_tools）
+            **plugin_agent_kwargs(),
+        )
 
         for m in history[:-1]:
             agent.add_message(role=m["role"], content=m["content"])

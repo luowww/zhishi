@@ -20,6 +20,7 @@ from ..core.config import config
 from ..core.database import SessionLocal
 from ..core.llm import create_agent
 from ..models import DocumentLearningPath
+from ..plugins.agent_tools import plugin_agent_kwargs
 from ..tools.learning_path_tools import (
     build_learning_path_tools,
     ensure_chapter_ids,
@@ -72,7 +73,11 @@ async def generate_learning_path(document_id: str) -> dict:
         front_pages += p.read_text(encoding="utf-8") + "\n\n"
 
     tools = build_learning_path_tools(document_id)
-    agent = create_agent(tools=tools, system_prompt=PROMPT)
+    agent = create_agent(
+        system_prompt=PROMPT,
+        # 目录编排 Agent 最怕被多余工具干扰，插件工具默认不注入
+        **plugin_agent_kwargs(tools),
+    )
 
     instruction = (
         f"文档ID: {document_id}\n以下是文档开头内容（前几页）：\n\n"

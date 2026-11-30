@@ -82,7 +82,7 @@ function replaceFrac(src: string): string {
   for (let guard = 0; guard < 32; guard++) {
     const i = s.search(/\\frac/)
     if (i < 0) break
-    let p = i + 5
+    const p = i + 5
     const a = takeGroup(s, p)
     if (!a) break
     const b = takeGroup(s, a.end)

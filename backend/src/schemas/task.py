@@ -75,6 +75,7 @@ class ProfileOut(BaseModel):
     goal: Optional[GoalOut] = None
     onboarding_session_id: Optional[str] = None
     tina_style: str = "default"
+    study_tier: str = "normal"
     task_max_daily_count: Optional[int] = None
     task_max_study_minutes: Optional[int] = None
 
@@ -84,6 +85,7 @@ class ProfileUpdate(BaseModel):
     role: Optional[str] = None
     onboarding_status: Optional[str] = None
     tina_style: Optional[str] = None
+    study_tier: Optional[str] = None
     task_max_daily_count: Optional[int] = None
     task_max_study_minutes: Optional[int] = None
 

@@ -218,6 +218,65 @@ def inspect_pdf(content: bytes) -> PdfInspection:
     return PdfInspection(combined, pages, is_scanned, needs, reason)
 
 
+def extract_pdf_images(content: bytes, *, min_size: int = 32) -> dict[int, list[dict]]:
+    """提取 PDF 内嵌图片：``{页码(1 基): [{data, ext, width, height, y}]}``。
+
+    文本型 PDF 以前只 `get_text("text")`，图片全丢 —— 几何图、函数图像、受力图
+    都拿不到，出题 Agent 也就没法把它们抄进题干。这里用 PyMuPDF 自带的
+    `get_images` + `extract_image` 抽出来（**不需要任何新依赖**）。
+
+    - 跳过 ``min_size`` 以下的小图：MinerU 会把公式符号切成一堆碎图，
+      文本型 PDF 里也常混着图标/装饰线，收进来只会把图床撑爆；
+    - 按页面 y 坐标排序，方便调用方按出现顺序插回正文。
+    """
+    import fitz
+
+    doc = fitz.open(stream=content, filetype="pdf")
+    out: dict[int, list[dict]] = {}
+    try:
+        for pno in range(doc.page_count):
+            page = doc[pno]
+            items: list[dict] = []
+            try:
+                infos = page.get_images(full=True) or []
+            except Exception:  # pragma: no cover - 坏页不该让整篇解析失败
+                continue
+            for info in infos:
+                xref = info[0] if info else None
+                if not xref:
+                    continue
+                try:
+                    img = doc.extract_image(xref)
+                except Exception:  # pragma: no cover
+                    continue
+                width = int(img.get("width") or 0)
+                height = int(img.get("height") or 0)
+                if width < min_size or height < min_size:
+                    continue
+                y = 0.0
+                try:
+                    rects = page.get_image_rects(xref)
+                    if rects:
+                        y = float(rects[0].y0)
+                except Exception:  # pragma: no cover
+                    pass
+                items.append(
+                    {
+                        "data": img.get("image") or b"",
+                        "ext": str(img.get("ext") or "png"),
+                        "width": width,
+                        "height": height,
+                        "y": y,
+                    }
+                )
+            if items:
+                items.sort(key=lambda it: it["y"])
+                out[pno + 1] = items
+    finally:
+        doc.close()
+    return out
+
+
 def parse_zip_markdown(content: bytes) -> tuple[str, dict[str, bytes]]:
     """解压 md.zip：返回 (合并 markdown, 附带图片 {文件名: bytes})。
 

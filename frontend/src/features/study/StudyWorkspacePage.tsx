@@ -19,8 +19,19 @@ import { ChapterMindMap } from "@/components/blocks/ChapterMindMap"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { EmptyState } from "@/components/ui/empty-state"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { cn } from "@/lib/utils"
 import { getThumbnailUrl, kbApi, quizApi, studyPlanApi } from "@/lib/api"
+import { planStage } from "./studyPlanDisplay"
 import type {
   DocumentContentMeta,
   LearningPathChapter,
@@ -29,6 +40,32 @@ import type {
 } from "@/types"
 import type { StudyPlanListItem } from "./types"
 import { OrchestrateCard, type OrchestrateState } from "./OrchestrateCard"
+
+/**
+ * 目录加载骨架：先把条目「写」出来几行，比一个转圈更能说明在等什么。
+ * 微光扫过的动画见 index.css 的 .skeleton-glow
+ */
+function TocSkeleton({ rows = 5 }: { rows?: number }) {
+  return (
+    <div aria-hidden className="space-y-2">
+      {Array.from({ length: rows }).map((_, i) => (
+        <div
+          key={i}
+          className="flex items-center gap-3 rounded-[4px] border border-line-light bg-paper px-3.5 py-3"
+        >
+          <span
+            className="skeleton-glow h-2.5 w-4 shrink-0 rounded-full"
+            style={{ animationDelay: `${i * 120}ms` }}
+          />
+          <span
+            className="skeleton-glow h-2.5 rounded-full"
+            style={{ width: `${74 - (i % 3) * 12}%`, animationDelay: `${i * 120}ms` }}
+          />
+        </div>
+      ))}
+    </div>
+  )
+}
 
 /**
  * 学习工作台：**封面在左，点开后目录从封面右侧延伸出来**。
@@ -62,10 +99,21 @@ export function StudyWorkspacePage() {
   const [busy, setBusy] = useState<{ chapterId: string; kind: "study" | "quiz" } | null>(null)
   /** 点「学这一章」后最右侧那张编排卡片 */
   const [orch, setOrch] = useState<OrchestrateState | null>(null)
+  /** 卡片正在收起（先缩回 0 宽，再卸载） */
+  const [orchClosing, setOrchClosing] = useState(false)
   const [orchRetryChapter, setOrchRetryChapter] = useState<LearningPathChapter | null>(null)
+  /** 待确认「重新学习」的章节（AlertDialog） */
+  const [relearnTarget, setRelearnTarget] = useState<LearningPathChapter | null>(null)
   const [error, setError] = useState<string | null>(null)
   const pathPollRef = useRef<number | null>(null)
   const autoOpenedRef = useRef(false)
+  /** 左侧封面栏元素：量它的宽度给编排卡片用 */
+  const coverPaneRef = useRef<HTMLDivElement | null>(null)
+  /** 封面栏宽度 px：卡片撑开到同样宽，目录就不会被拉伸 */
+  const [coverPaneWidth, setCoverPaneWidth] = useState(0)
+  /** 卡片开着时冻结这个宽度（收起/展开过程中量到的是中间值，会把卡片带塌） */
+  const coverFrozenRef = useRef(false)
+  const orchCloseTimerRef = useRef<number | null>(null)
 
   // ─── 书名等元信息（只取 meta，不拉正文） ─────────────
   useEffect(() => {
@@ -193,17 +241,67 @@ export function StudyWorkspacePage() {
     setUnfoldKey((k) => k + 1)
   }, [chapters.length])
 
-  /** 学这一章：有关卡就继续，没有就生成一份再进 */
+  // ─── 封面栏宽度（编排卡片要按它撑开） ────────────────
+  useEffect(() => {
+    const el = coverPaneRef.current
+    if (!el) return
+    const measure = () => {
+      if (coverFrozenRef.current) return
+      const w = Math.round(el.getBoundingClientRect().width || 0)
+      // 卡片收起/展开途中会量到中间值，只有稳定宽度才写回
+      if (w > 0) setCoverPaneWidth((prev) => (Math.abs(prev - w) > 1 ? w : prev))
+    }
+    measure()
+    if (typeof ResizeObserver === "undefined") return
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  // 卸载时别留下定时器
+  useEffect(() => {
+    return () => {
+      if (orchCloseTimerRef.current) window.clearTimeout(orchCloseTimerRef.current)
+    }
+  }, [])
+
+  /** 收起编排卡片：先让它缩回 0 宽（封面栏同时展开），再卸载 */
+  const closeOrch = useCallback(() => {
+    if (orchCloseTimerRef.current) window.clearTimeout(orchCloseTimerRef.current)
+    setOrchClosing(true)
+    orchCloseTimerRef.current = window.setTimeout(() => {
+      orchCloseTimerRef.current = null
+      setOrch(null)
+      setOrchClosing(false)
+      coverFrozenRef.current = false
+    }, 500)
+  }, [])
+
+  /** 学这一章：有关卡就继续，没有（或上次没排成）就发起编排 */
   const handleStudyChapter = async (chapter: LearningPathChapter) => {
     if (!chapter.id || busy) return
     const existing = planByChapter.get(chapter.title)
-    if (existing && !existing.completed) {
+    const stage = existing ? planStage(existing) : null
+    // 只有「正在做」的计划才直接进关卡页。
+    // failed 必须重新发起编排（后端 create_or_get_plan 会复用同一份并重跑），
+    // 否则「重新编排」按钮会把人跳到那张失败页上，点了等于没点。
+    // completed 也不跳：那是「再学一遍」，走下面的新建分支。
+    if (existing && stage !== "failed" && stage !== "completed") {
       navigate(`/study/chapter/${encodeURIComponent(existing.id)}`, { state: { from: "study" } })
       return
     }
     setBusy({ chapterId: chapter.id, kind: "study" })
     setError(null)
     setOrchRetryChapter(chapter)
+    // 记下封面栏此刻的宽度：卡片就按这个宽度撑开（收起时量到的是中间值，所以先冻结）
+    if (orchCloseTimerRef.current) {
+      window.clearTimeout(orchCloseTimerRef.current)
+      orchCloseTimerRef.current = null
+    }
+    const paneWidth = Math.round(coverPaneRef.current?.getBoundingClientRect().width || 0)
+    if (paneWidth > 0) setCoverPaneWidth(paneWidth)
+    coverFrozenRef.current = true
+    setOrchClosing(false)
     try {
       const plan = await studyPlanApi.create(docId, chapter.id)
       // 不立刻跳走：右侧先出编排卡片，排完再让用户点「点击进入学习」
@@ -242,6 +340,11 @@ export function StudyWorkspacePage() {
               minQuestions: counts.length ? Math.min(...counts) : 0,
               maxQuestions: counts.length ? Math.max(...counts) : 0,
               totalQuestions: counts.reduce((sum, n) => sum + n, 0),
+              // 卡片上列出每关：进去之前就知道这一章被切成了什么
+              levels: (plan.levels || []).map((lv, i) => ({
+                title: lv.knowledge_point?.title || `第 ${i + 1} 关`,
+                questions: counts[i] ?? 0,
+              })),
             })
             void loadPlans()
           } else if (plan.status === "failed") {
@@ -251,6 +354,17 @@ export function StudyWorkspacePage() {
               chapterTitle: orch.chapterTitle,
               error: plan.error || "这一章没能排成关卡",
             })
+          } else {
+            // 生成中的子阶段：题目不够时出题 Agent 会先出题，卡片上要说清楚
+            const hint =
+              plan.phase === "questions"
+                ? "这一章题目不够，正在生成题目…"
+                : plan.phase === "orchestrating"
+                  ? "正在把知识点和题目排成关卡…"
+                  : undefined
+            setOrch((prev) =>
+              prev && prev.phase === "generating" && prev.hint !== hint ? { ...prev, hint } : prev,
+            )
           }
         })
         .catch(() => {})
@@ -260,6 +374,26 @@ export function StudyWorkspacePage() {
       window.clearInterval(timer)
     }
   }, [orch, loadPlans])
+
+  /**
+   * 重新学习这一章：force_new 编排一份新的（旧计划留在列表里不删），排完直接进关卡页。
+   *
+   * 和工作台里「学这一章」的区别：那个遇到已有计划会复用/继续，这个一定重排。
+   */
+  const handleRelearnChapter = async (chapter: LearningPathChapter) => {
+    if (!chapter.id || busy || !docId) return
+    setRelearnTarget(null)
+    setBusy({ chapterId: chapter.id, kind: "study" })
+    setError(null)
+    try {
+      const plan = await studyPlanApi.create(docId, chapter.id, true)
+      navigate(`/study/chapter/${encodeURIComponent(plan.id)}`, { state: { from: "study" } })
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "重新编排失败")
+    } finally {
+      setBusy(null)
+    }
+  }
 
   /** 刷这一章的题目：直接拿这一章已有题目开一场练习 */
   const handleQuizChapter = async (chapter: LearningPathChapter) => {
@@ -305,13 +439,14 @@ export function StudyWorkspacePage() {
         rightMinWidth={420}
         separatorLabel="调整封面和目录的宽度"
         leftClassName={cn(
-          "hidden overflow-hidden transition-all duration-500 ease-out md:block",
-          // 点「学这一章」后封面栏整体收掉，目录顺势铺开，最右侧再出编排卡片
-          orch && "!basis-0 !min-w-0 !max-w-0 opacity-0",
+          "hidden overflow-hidden transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] md:block",
+          // 点「学这一章」后封面栏收掉：目录宽度不变，整块往左平移过去，
+          // 右边空出来的地方由编排卡片按同样宽度撑开（曲线/时长一致，一收一放正好抵消）
+          orch && !orchClosing && "!basis-0 !min-w-0 opacity-0",
         )}
         rightClassName="overflow-hidden"
         left={
-          <div className="flex h-full flex-col">
+          <div ref={coverPaneRef} className="flex h-full flex-col">
             <div className="shrink-0 border-b border-line-light px-4 py-3">
               <PageHeader title="学习">
                 <Button variant="ghost" size="sm" onClick={() => navigate("/study")}>
@@ -331,7 +466,8 @@ export function StudyWorkspacePage() {
                 aria-expanded={opened}
                 title={opened ? "收起目录" : "打开目录"}
                 className={cn(
-                  "group relative w-full max-w-[150px] max-h-[26vh] sm:max-w-[240px] sm:max-h-[46vh] transition-transform duration-300",
+                  // 宽度写死（不用 w-full）：封面栏收起时封面不会被横向压扁
+                  "group relative w-[150px] shrink-0 max-h-[26vh] sm:w-[240px] sm:max-h-[46vh] transition-transform duration-300",
                   "focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                   orch && "animate-cover-out pointer-events-none",
                   !orch && (opened ? "animate-cover-open" : "hover:-translate-y-0.5"),
@@ -405,20 +541,8 @@ export function StudyWorkspacePage() {
                     {mapView ? "看目录" : "看导图"}
                   </Button>
                 )}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => void handleRegenerate()}
-                  disabled={generatingPath || loadingPath}
-                  className="hidden md:inline-flex"
-                >
-                  {generatingPath ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <RefreshCw className="w-4 h-4" />
-                  )}
-                  {generatingPath ? "提取中" : "重新提取"}
-                </Button>
+                {/* 这里原来有「重新提取」：它会重跑目录 Agent、把章节 id 全换掉，
+                    老题目/老计划/老作答就全对不上了。目录只在没有的时候自动提取一次。 */}
               </SectionHeader>
 
               {error && (
@@ -430,15 +554,21 @@ export function StudyWorkspacePage() {
 
             <div className="min-h-0 flex-1 overflow-y-auto scroll-thin px-4 pb-6 md:px-5">
               {loadingPath && !path ? (
-                <Card className="flex items-center justify-center gap-2 p-6 text-ink-tertiary">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span className="text-small">加载目录…</span>
-                </Card>
+                <div className="pt-1">
+                  <p className="mb-3 flex items-center gap-1.5 text-caption text-ink-tertiary">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    正在读取目录…
+                  </p>
+                  <TocSkeleton rows={4} />
+                </div>
               ) : generatingPath ? (
-                <Card className="p-6 text-center text-small text-ink-tertiary">
-                  <Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin" />
-                  正在提取目录，通常十几秒
-                </Card>
+                <div className="pt-1">
+                  <p className="mb-3 flex items-center gap-1.5 text-caption text-ink-tertiary">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    正在提取目录，通常十几秒
+                  </p>
+                  <TocSkeleton rows={5} />
+                </div>
               ) : chapters.length === 0 ? (
                 <Card className="p-6">
                   <EmptyState
@@ -456,16 +586,18 @@ export function StudyWorkspacePage() {
                   </p>
                 </div>
               ) : mapView ? (
-                <div className="animate-unfold-right">
+                <div className="animate-toc-pan-in">
                   <Card className="overflow-hidden">
                     <ChapterMindMap chapters={chapters} title={path?.title} />
                   </Card>
                 </div>
               ) : (
                 // 目录：只列章节条目，点一条就地展开两个动作
-                <ul key={unfoldKey} className="animate-unfold-right space-y-1.5">
+                <ul key={unfoldKey} className="animate-toc-pan-in space-y-1.5">
                   {chapters.map((ch, index) => {
                     const plan = planByChapter.get(ch.title)
+                    // failed 的计划不算「在学」：它连关卡都没排出来，标着会让人以为能做
+                    const planPhase = plan ? planStage(plan) : null
                     const isOpen = activeChapter === index
                     const busyStudy =
                       busy?.chapterId === ch.id && busy?.kind === "study"
@@ -493,9 +625,14 @@ export function StudyWorkspacePage() {
                           <span className="min-w-0 flex-1 truncate text-small font-medium text-ink-primary">
                             {ch.title}
                           </span>
-                          {plan && !plan.completed && (
+                          {planPhase === "active" && (
                             <span className="shrink-0 rounded-full bg-primary-soft px-2 py-0.5 text-caption text-primary">
                               在学
+                            </span>
+                          )}
+                          {planPhase === "generating" && (
+                            <span className="shrink-0 rounded-full bg-paper-2 px-2 py-0.5 text-caption text-ink-tertiary">
+                              编排中
                             </span>
                           )}
                           <ArrowRight
@@ -536,6 +673,19 @@ export function StudyWorkspacePage() {
                               )}
                               刷这一章的题目
                             </Button>
+                            {/* 已经有计划才需要「重新学习」：没计划时点上面那个就是新编排 */}
+                            {plan ? (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                disabled={Boolean(busy) || !ch.id}
+                                onClick={() => setRelearnTarget(ch)}
+                                className="text-ink-tertiary hover:text-primary"
+                              >
+                                <RefreshCw className="w-4 h-4" strokeWidth={2} />
+                                重新学习
+                              </Button>
+                            ) : null}
                           </div>
                         )}
                       </li>
@@ -548,6 +698,8 @@ export function StudyWorkspacePage() {
             {orch && (
               <OrchestrateCard
                 state={orch}
+                width={coverPaneWidth}
+                closing={orchClosing}
                 onEnter={(planId) =>
                   navigate(`/study/chapter/${encodeURIComponent(planId)}`, {
                     state: { from: "study" },
@@ -556,12 +708,41 @@ export function StudyWorkspacePage() {
                 onRetry={() => {
                   if (orchRetryChapter) void handleStudyChapter(orchRetryChapter)
                 }}
-                onClose={() => setOrch(null)}
+                onClose={closeOrch}
               />
             )}
           </div>
         }
       />
+
+      {/* 重新学习确认：用项目里的 AlertDialog，不用浏览器原生 confirm */}
+      <AlertDialog
+        open={relearnTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !busy) setRelearnTarget(null)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>重新学习「{relearnTarget?.title || "这一章"}」？</AlertDialogTitle>
+            <AlertDialogDescription>
+              会丢弃这一章现在的进度，重新编排一份新计划。旧的那份还留在学习首页列表里，可以随时回去。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={Boolean(busy)}>取消</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(e) => {
+                e.preventDefault()
+                if (relearnTarget) void handleRelearnChapter(relearnTarget)
+              }}
+              disabled={Boolean(busy)}
+            >
+              重新编排
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </AppShell>
   )
 }

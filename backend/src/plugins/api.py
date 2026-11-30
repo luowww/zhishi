@@ -36,6 +36,25 @@ class PluginAPI:
         self.tools = Tools(name=plugin_id)
         self.prompt_parts: list[str] = []
         self._tool_count = 0
+        # 用户在设置页填的配置（manifest 的 settings 声明 + storage/plugins/<id>/config.json）
+        self._config: dict = {}
+
+    # ---- 配置 ----
+
+    def set_config(self, values: dict | None) -> None:
+        """由 registry 在加载时注入；插件作者不用调。"""
+        self._config = dict(values or {})
+
+    @property
+    def config(self) -> dict:
+        """用户在设置页填的配置（只读）。
+
+        键和默认值来自 ``plugin.json`` 的 ``settings``；用户没填过的键返回默认值。
+        插件作者在 ``register()`` 里直接读 ``api.config["max_words"]`` 即可。
+
+        改配置不需要重启：设置页保存后会 ``reload()``，插件重新加载时拿到新值。
+        """
+        return dict(self._config)
 
     # ---- 数据目录 ----
 

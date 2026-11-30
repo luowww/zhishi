@@ -141,6 +141,22 @@ async def submit_answer(
         attachments=body.attachments,
         defer_grade=bool(body.defer_grade),
     )
+    # 插件钩子：answer.graded（判题结束）。emit_async：判题在答题热路径上，
+    # 插件写错题本/更新术语表再慢也不该让用户等这一下。
+    # status == "pending" 表示「统一结算」模式还没判，等 grade-all 再通知。
+    if result.get("status") != "pending":
+        from ..plugins.hooks import emit_async
+
+        emit_async(
+            "answer.graded",
+            {
+                "question_id": result.get("question_id"),
+                "status": result.get("status"),
+                "user_answer": body.user_answer,
+                "correct_answer": result.get("correct_answer"),
+                "session_id": session.id,
+            },
+        )
     from ..services.task import evaluate
     done = evaluate(db)
     if done:

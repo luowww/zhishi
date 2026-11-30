@@ -40,6 +40,8 @@ class ChapterStudyPlan(Base):
     plan_json: Mapped[str | None] = mapped_column(Text)
     # pending / generating / ready / failed
     status: Mapped[str] = mapped_column(String(20), default="pending")
+    # 生成中的子阶段（前端据此显示「正在生成题目」这类提示）：questions / orchestrating
+    phase: Mapped[str | None] = mapped_column(String(20))
     model: Mapped[str | None] = mapped_column(String(100))
     error: Mapped[str | None] = mapped_column(Text)
     # 这份计划专属的 Tina 会话（学习页右侧挂它；生成成功后自动建）

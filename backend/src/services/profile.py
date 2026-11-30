@@ -39,6 +39,7 @@ def profile_out(db: Session, row: Optional[UserProfile] = None) -> dict[str, Any
         "goal": goal_out(goal) if goal else None,
         "onboarding_session_id": row.onboarding_session_id,
         "tina_style": style,
+        "study_tier": get_study_tier(db),
         "task_max_daily_count": row.task_max_daily_count if (row.task_max_daily_count or 0) > 0 else None,
         "task_max_study_minutes": row.task_max_study_minutes if (row.task_max_study_minutes or 0) > 0 else None,
     }
@@ -48,6 +49,16 @@ def get_tina_style(db: Session) -> str:
     row = get_or_create_profile(db)
     style = (row.tina_style or "default").strip() or "default"
     return style if style in ("default", "tsundere") else "default"
+
+
+# 学习强度档位：温柔（少题）/ 标准 / 严格（多题、多易错）
+STUDY_TIERS = ("gentle", "normal", "strict")
+
+
+def get_study_tier(db: Session) -> str:
+    row = get_or_create_profile(db)
+    tier = (getattr(row, "study_tier", None) or "normal").strip() or "normal"
+    return tier if tier in STUDY_TIERS else "normal"
 
 
 def toggle_tina_style(db: Session) -> str:
@@ -70,6 +81,7 @@ def update_profile(
     onboarding_status: Optional[str] = None,
     onboarding_session_id: Optional[str] = None,
     tina_style: Optional[str] = None,
+    study_tier: Optional[str] = None,
     task_max_daily_count: Optional[int] = None,
     task_max_study_minutes: Optional[int] = None,
     set_task_max_daily_count: bool = False,
@@ -89,6 +101,9 @@ def update_profile(
     if tina_style is not None:
         style = tina_style.strip() or "default"
         row.tina_style = style if style in ("default", "tsundere") else "default"
+    if study_tier is not None:
+        tier = study_tier.strip() or "normal"
+        row.study_tier = tier if tier in STUDY_TIERS else "normal"
     if set_task_max_daily_count:
         try:
             n = int(task_max_daily_count or 0)

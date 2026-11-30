@@ -2,6 +2,7 @@ import { MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
 import { renderHighlightedContent } from "@/components/blocks/DocumentPreviewModal"
 import { getApiBase } from "@/lib/api"
 import { cn } from "@/lib/utils"
+import { PdfReader } from "@/components/blocks/PdfReader"
 
 function imageBaseFor(docId: string): string {
   const base = getApiBase().replace(/\/$/, "")
@@ -25,9 +26,13 @@ export function DocumentContentViewer({
   charEnd = null,
   className,
 }: DocumentContentViewerProps) {
-  const useMarkdown = previewMode === "markdown" || previewMode === "pdf"
-  // 所有文档（含扫描件）统一按 markdown 预览
-  if (useMarkdown) {
+  // 原件优先：pdf 走 pdf.js 渲染（看得清版式、文字可选中、能划词做 tip）；
+  // 扫描件 / 没原文件时后端会给 markdown，那时才退回解析稿。
+  if (previewMode === "pdf") {
+    return <PdfReader docId={docId} className={cn("h-full", className)} />
+  }
+
+  if (previewMode === "markdown") {
     return (
       <MarkdownWithMath
         className={cn("text-body leading-relaxed", className)}

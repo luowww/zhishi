@@ -113,6 +113,124 @@ def _emit_document_parsed(doc: Document, *, text_len: int | None = None) -> None
         )
 
 
+def migrate_question_chapters(
+    db: Session, document_id: str, old_path: dict | None, new_path: dict
+) -> dict:
+    """目录重新提取后，把题目的 chapter_id 迁到新目录（返回统计）。
+
+    为什么必须迁：`chapter_id` 是所有下游数据的锚点 —— 题目溯源、学习关卡、
+    章节练习全按它查。重新提取会生成新 id，不迁的话老题全变孤儿：
+    章节题量显示 0、学习关卡报「这一章还没有题目」，而题目其实好好躺在库里。
+
+    映射优先级：
+    1. **标题匹配**（归一化后相同）—— 最准，多数情况只是重新提取、章节没变
+    2. **页码归属** —— 题目 `page_number` 落在新章节 `[start_page, end_page]` 里
+       （依赖目录带页码，见 `sanitize_chapter_pages`）
+    3. 都不中 → 保持不动（留在旧 id 上，由章节题量的页码兜底捞回）
+    """
+    from ..tools.learning_path_tools import title_key
+
+    new_chapters = [
+        c for c in (new_path or {}).get("chapters") or [] if isinstance(c, dict)
+    ]
+    if not new_chapters:
+        return {"updated": 0, "by_title": 0, "by_page": 0, "kept": 0}
+
+    new_ids = {str(c.get("id") or "").strip() for c in new_chapters}
+
+    # ① 旧标题 → 旧 id
+    old_by_key: dict[str, str] = {}
+    for c in (old_path or {}).get("chapters") or []:
+        if not isinstance(c, dict):
+            continue
+        oid = str(c.get("id") or "").strip()
+        otitle = str(c.get("title") or "").strip()
+        if oid and otitle:
+            old_by_key[title_key(otitle)] = oid
+
+    # 旧 id → 新 id（同名章节）
+    by_title: dict[str, str] = {}
+    for c in new_chapters:
+        nid = str(c.get("id") or "").strip()
+        ntitle = str(c.get("title") or "").strip()
+        if not nid or not ntitle:
+            continue
+        oid = old_by_key.get(title_key(ntitle))
+        if oid and oid != nid:
+            by_title[oid] = nid
+
+    # ② 页码 → 新章节 id
+    ranges: list[tuple[int, int, str]] = []
+    for c in new_chapters:
+        nid = str(c.get("id") or "").strip()
+        start = _page_of(c.get("start_page"))
+        end = _page_of(c.get("end_page"))
+        if nid and start is not None and end is not None and start <= end:
+            ranges.append((start, end, nid))
+
+    def page_chapter(page) -> str | None:
+        page = _page_of(page)
+        if page is None:
+            return None
+        for start, end, nid in ranges:
+            if start <= page <= end:
+                return nid
+        return None
+
+    rows = (
+        db.query(QuestionProvenance)
+        .filter(QuestionProvenance.document_id == document_id)
+        .all()
+    )
+    updated = by_title_n = by_page_n = kept = 0
+    for row in rows:
+        current = str(row.chapter_id or "").strip()
+        if current in new_ids:
+            kept += 1
+            continue
+        target, reason = None, ""
+        if current in by_title:
+            target, reason = by_title[current], "title"
+        else:
+            target, reason = page_chapter(row.page_number), "page"
+        if not target or target == current:
+            kept += 1
+            continue
+        row.chapter_id = target
+        updated += 1
+        if reason == "title":
+            by_title_n += 1
+        else:
+            by_page_n += 1
+    if updated:
+        db.commit()
+        logger.info(
+            "题目章节迁移 doc=%s：%d 道（标题 %d / 页码 %d），未动 %d 道",
+            document_id,
+            updated,
+            by_title_n,
+            by_page_n,
+            kept,
+        )
+    return {
+        "updated": updated,
+        "by_title": by_title_n,
+        "by_page": by_page_n,
+        "kept": kept,
+    }
+
+
+def _page_of(value) -> int | None:
+    """页码转正整数（脏值一律 None）。"""
+    if isinstance(value, bool):
+        return None
+    try:
+        page = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return page if page > 0 else None
+
+
 def _background_parse(doc_id: str, filename: str, content: bytes, collection_id: Optional[str], force_scanned: bool) -> None:
     """后台线程执行文档解析（MinerU 可能耗时数分钟）。
 

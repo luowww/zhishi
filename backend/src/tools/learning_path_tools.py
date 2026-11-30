@@ -123,8 +123,65 @@ def norm_chapters(chapters) -> list[dict]:
         row = {"title": title, "order": order, "key_points": kp}
         if cid:
             row["id"] = cid
+        # 页码：模型给的（已由 sanitize_chapter_pages 校验过），没有就不写
+        for key in ("start_page", "end_page"):
+            page = _as_page(item.get(key))
+            if page is not None:
+                row[key] = page
         result.append(row)
     return result
+
+
+def _as_page(value) -> int | None:
+    """把模型给的页码转成正整数；转不了就 None（宁可没有，也不瞎填）。"""
+    if isinstance(value, bool):
+        return None
+    try:
+        page = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return page if page > 0 else None
+
+
+def sanitize_chapter_pages(path: dict, total_pages: int) -> list[str]:
+    """校验目录里的章节页码，不合规的**直接丢掉**（返回被丢掉的章节名）。
+
+    「页码不许猜」不能只写在 prompt 里——模型照样会编。这里用硬规则兜底：
+    越界 / 不递增 / 重叠 / 单章跨度离谱，一律把该章的 start_page/end_page 删掉，
+    让它退回「按题目溯源 + 相邻章节夹」的推断路径。
+
+    没页码的章节不参与校验（老目录 / 模型留空的都算正常）。
+    """
+    chapters = [c for c in (path or {}).get("chapters") or [] if isinstance(c, dict)]
+    if not chapters:
+        return []
+    dropped: list[str] = []
+    limit = max(1, int(total_pages or 0))
+    max_span = max(1, limit // 2)
+    prev_end = 0
+    for ch in chapters:
+        start = _as_page(ch.get("start_page"))
+        end = _as_page(ch.get("end_page"))
+        if start is None and end is None:
+            continue
+        bad = False
+        if start is None or end is None:
+            bad = True
+        elif start < 1 or end < 1 or start > limit or end > limit:
+            bad = True  # ① 越界
+        elif start > end:
+            bad = True
+        elif start <= prev_end:
+            bad = True  # ②③ 不递增 / 和上一章重叠
+        elif end - start + 1 > max_span:
+            bad = True  # ④ 跨度离谱（一章吃掉半本书）
+        if bad:
+            ch.pop("start_page", None)
+            ch.pop("end_page", None)
+            dropped.append(str(ch.get("title") or ""))
+            continue
+        prev_end = end
+    return dropped
 
 
 def title_key(title: str) -> str:
@@ -235,13 +292,67 @@ def get_generated_path(document_id: str) -> dict | None:
 def build_learning_path_tools(document_id: str):
     """构建学习路径 Agent 的工具集（工具隔离）。
 
-    检索工具复用 ChromaStore 的（已注册 search_knowledge_base / search_document_content），
-    此处只补充领域专属的结构化提交工具。
+    除了 ChromaStore 的语义检索，另外给一个**字面匹配 + 带页码**的
+    ``search_document_pages``：目录里的章节名是页眉/标题的字面重复，
+    向量检索反而容易命中同主题的其它页，而按字面扫分页文件既准又快。
     """
     from ..services.rag import chroma_store
 
     tools = Tools(name="learning_path")
     tools += chroma_store.get_tools()
+
+    @tools.register(
+        description="按关键词在全书分页正文里搜，返回命中的页码和该页片段（找章节起始页用这个）"
+    )
+    def search_document_pages(query: str, limit: int = 5) -> str:
+        """在全书每一页的正文里做字面匹配，返回命中的页码。
+
+        Args:
+            query: 要搜的词，通常是章节标题，例如「第1讲 行列式」「矩阵的秩」
+            limit: 最多返回几页（默认 5，最大 10）
+        """
+        from ..core.storage import storage
+
+        q = (query or "").strip()
+        if not q:
+            return "query 不能为空。"
+        try:
+            cap = max(1, min(int(limit or 5), 10))
+        except (TypeError, ValueError):
+            cap = 5
+
+        # 去掉章号后的关键词也要能命中（页眉常写成「第 1 讲 行列式」，中间带空格）
+        tokens = [t for t in re.split(r"[\s　]+", q) if len(t) >= 2]
+        needles = {q, title_key(q), q.replace(" ", "")}
+        needles.discard("")
+
+        hits: list[str] = []
+        try:
+            pages = list(storage.list_pages(document_id))
+        except Exception as exc:  # 读盘失败不该让 Agent 崩
+            return f"读取分页失败：{exc}"
+        for num, page_path in pages:
+            try:
+                text = page_path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            flat = text.replace(" ", "").replace("　", "")
+            matched = any(n and (n in text or n in flat) for n in needles)
+            if not matched and tokens:
+                matched = all(t in text or t in flat for t in tokens)
+            if not matched:
+                continue
+            snippet = " ".join(text.split())[:300]
+            hits.append(f"## 第 {num} 页\n{snippet}")
+            if len(hits) >= cap:
+                break
+
+        if not hits:
+            return (
+                f"全书没找到「{q}」。换个更短的关键词再试（比如只搜「行列式」）；"
+                "实在找不到就把 start_page / end_page 留空，不要猜。"
+            )
+        return "\n\n".join(hits)
 
     @tools.register(description="提交文档的学习路径（结构化输出，仅调用一次）")
     async def submit_learning_path(title, chapters) -> str:
@@ -253,6 +364,8 @@ def build_learning_path_tools(document_id: str):
                 order: 序号（从 1 开始）
                 key_points: 该章 3~6 个核心知识标签（短标签，每项 2~10 个字的
                     名词/名词短语；不要句子、不要页码、不要题型、不要照抄章标题）
+                start_page: 该章在正文里的起始页码（用 search_document_pages 查到的）
+                end_page: 该章结束页码（一般是下一章 start_page - 1；最后一章到全书末页）
         """
         path = {"title": norm_title(title), "chapters": norm_chapters(chapters)}
         ensure_chapter_ids(path)

@@ -199,6 +199,9 @@ class LearningPathChapter(BaseModel):
     order: int = 0
     key_points: list[str] = []
     learned: bool = False
+    # 章节页码范围（目录 Agent 用 search_document_pages 查出来的；查不到就是 None）
+    start_page: Optional[int] = None
+    end_page: Optional[int] = None
 
 
 class LearningPathResult(BaseModel):

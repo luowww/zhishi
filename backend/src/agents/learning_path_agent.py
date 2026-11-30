@@ -25,6 +25,7 @@ from ..tools.learning_path_tools import (
     build_learning_path_tools,
     ensure_chapter_ids,
     get_generated_path,
+    sanitize_chapter_pages,
 )
 
 logger = logging.getLogger(__name__)
@@ -33,7 +34,7 @@ PROMPT = """你是知识整理专家。给定一本书/文档的前几页内容�
 
 请分析文档的开头部分（通常是目录/前言），梳理出：
 1. 文档标题
-2. 章节结构（chapters）：每章的标题、顺序，以及本章的核心知识标签 key_points
+2. 章节结构（chapters）：每章的标题、顺序、核心知识标签 key_points，以及**页码范围**
 
 key_points 的硬性要求（它会被当作知识点 tag 使用，必须是短标签，不是句子）：
 - 每项 2~10 个字，名词或名词短语，例如「唯物论」「剩余价值理论」「社会基本矛盾」
@@ -42,6 +43,15 @@ key_points 的硬性要求（它会被当作知识点 tag 使用，必须是短�
 - 章标题括号里的并列概念要拆成多个独立标签
 - 示例：章标题「世界的物质性及发展规律（唯物论、辩证法、物质与意识、时空观）」
   → key_points: ["世界的物质性", "发展规律", "唯物论", "辩证法", "物质与意识", "时空观"]
+
+页码范围 start_page / end_page 怎么给（**必须查，不许猜**）：
+- 对每一章，先调用 `search_document_pages("章节标题")` 在全书正文里定位它出现在哪几页；
+  这个工具按字面匹配，返回「第 N 页 + 该页片段」，比向量检索准。
+- `start_page` 取命中的**第一页**；如果命中的页明显是目录页（一页里列了好几章），
+  跳过它，取正文里第一次出现的那一页。
+- `end_page` = 下一章 `start_page` - 1；最后一章取全书末页（工具会告诉你总页数）。
+- **查不到就把 start_page / end_page 都留空**（或者整条不写），绝对不要凭感觉填一个数字。
+  页码填错比不填更糟：下游会按它切章节、挂题目。
 
 最终调用 submit_learning_path 工具提交结构化结果。
 如果你找不到目录，就根据开头内容合理推断章节划分。
@@ -127,9 +137,39 @@ async def generate_learning_path(document_id: str) -> dict:
                         except json.JSONDecodeError:
                             previous = None
                     ensure_chapter_ids(path, previous)
+
+                    # 页码校验：模型编的页码一律按规则丢掉（越界 / 不递增 / 重叠 / 跨度离谱）
+                    from ..core.storage import storage as _storage
+
+                    total_pages = len(list(_storage.list_pages(document_id)))
+                    dropped = sanitize_chapter_pages(path, total_pages)
+                    if dropped:
+                        logger.info(
+                            "学习路径：丢掉 %d 章的非法页码 doc=%s：%s",
+                            len(dropped),
+                            document_id,
+                            "、".join(dropped[:5]),
+                        )
+
                     rec.path_json = json.dumps(path, ensure_ascii=False)
                     rec.model = "deepseek-v4-flash"
                     db.commit()
+
+                    # 题目 chapter_id 迁移到新目录（不迁的话老题全变孤儿）
+                    try:
+                        from ..services.kb import migrate_question_chapters
+
+                        stats = migrate_question_chapters(db, document_id, previous, path)
+                        if stats["updated"]:
+                            logger.info(
+                                "学习路径：题目章节已迁移 doc=%s %s", document_id, stats
+                            )
+                    except Exception:
+                        logger.warning(
+                            "学习路径：题目章节迁移失败 doc=%s（不影响目录本身）",
+                            document_id,
+                            exc_info=True,
+                        )
             finally:
                 db.close()
             return {"status": "generated", "path": path}

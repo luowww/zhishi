@@ -57,6 +57,12 @@ def _prepare_env() -> Path:
     os.environ["ZHISHI_ANDROID"] = "1"
     os.environ["ZHISHI_ANDROID_DATA"] = str(data_dir)
     os.environ["ZHISHI_CONFIG"] = str(config_yml)
+
+    # tina 的 logger 初始化时会 `os.makedirs("logs")` —— 相对路径！
+    # Android 的当前工作目录是只读的 APK 安装目录，会抛
+    # OSError: [Errno 30] Read-only file system: 'logs'。
+    # 切到 app 私有目录，顺带让所有相对路径写入都落在这里。
+    os.chdir(data_dir)
     return data_dir
 
 

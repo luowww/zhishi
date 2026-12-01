@@ -43,6 +43,31 @@ jobs:
             echo "未找到 sdkmanager，跳过（runner 预装 SDK 通常已接受许可）"
           fi
 
+      # 前端 dist：后端会用 StaticFiles 挂载它，WebView 加载 127.0.0.1 就是完整页面。
+      # VITE_API_BASE 留空 → 走相对路径 → 同源请求，登录和写操作都正常。
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: 安装前端依赖
+        working-directory: frontend
+        run: npm ci
+
+      - name: 构建前端（同源，不注入后端地址）
+        working-directory: frontend
+        env:
+          VITE_API_BASE: ""
+        run: npm run build
+
+      - name: 把 dist 放进 Python 包（Chaquopy 会一起打进 APK 并提取到文件系统）
+        run: |
+          mkdir -p android-probe/app/src/main/python/web
+          cp -r frontend/dist/* android-probe/app/src/main/python/web/
+          echo "前端产物：" && du -sh android-probe/app/src/main/python/web
+          ls android-probe/app/src/main/python/web | head -10
+
       # 构建日志同时落盘，失败时用来抓关键错误（GitHub 页面会把长日志截断）
       - name: 编译 debug APK（Chaquopy 会在这里 pip 装依赖）
         id: build

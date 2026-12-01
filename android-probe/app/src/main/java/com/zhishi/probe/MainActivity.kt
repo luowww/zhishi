@@ -1,69 +1,118 @@
 package com.zhishi.probe
 
+import android.annotation.SuppressLint
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
-import android.widget.ScrollView
-import android.widget.TextView
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
+import java.net.HttpURLConnection
+import java.net.URL
 
 /**
- * Chaquopy 探测：把「我们的后端依赖能不能装、能不能 import」的结论打到界面上。
+ * 知拾 Android 壳：Chaquopy 起 Python 后端 → WebView 加载本地前端。
  *
- * 不追求能跑完整的 FastAPI 服务，只验证：
- * 1. Chaquopy 能把 CPython 3.12 装进 APK
- * 2. pip 声明的那批包能下载、能 import
- * 3. 顺便试一下 SQLite FTS5（替代 chromadb 的关键）
- * 4. Python 能不能调 Kotlin（以后 ONNX 嵌入要用）
+ * 流程：
+ * 1. Python.start() + import server
+ * 2. server.start_in_thread() 在后台线程起 uvicorn（127.0.0.1:17777）
+ * 3. 轮询 /health 直到通
+ * 4. WebView 加载 http://127.0.0.1:17777 —— 页面就是后端托管的 dist，
+ *    同源，所以登录 / 写操作 / 上传全部照常（和现在的远程壳一个原理）
  */
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var webView: WebView
+    private val main = Handler(Looper.getMainLooper())
+    private var attempts = 0
+
+    @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val text = TextView(this).apply {
-            textSize = 12f
-            setPadding(24, 24, 24, 24)
+        webView = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.allowFileAccess = false
+            // 本地回环是 http，需要放行明文（manifest 里也开了 usesCleartextTraffic）
+            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            webViewClient = WebViewClient()
         }
-        setContentView(ScrollView(this).apply { addView(text) })
+        setContentView(webView)
 
-        if (!Python.isStarted()) {
-            Python.start(AndroidPlatform(this))
-        }
+        webView.loadData(
+            "<html><body style='font-family:sans-serif;padding:24px'>" +
+                "<h3>知拾正在启动…</h3><p id='s'>准备 Python 运行时</p></body></html>",
+            "text/html",
+            "utf-8",
+        )
 
-        val sb = StringBuilder()
-        sb.appendLine("=== Chaquopy 探测 ===")
-        sb.appendLine("Python: ${Python.getPlatform()}")
-        sb.appendLine()
-
-        try {
-            val py = Python.getInstance()
-            val probe = py.getModule("probe")
-
-            // 1) 逐个 import，记录成功/失败
-            sb.appendLine("--- 依赖 import ---")
-            sb.appendLine(probe.callAttr("check_imports").toString())
-
-            // 2) SQLite FTS5（中文分词 + 全文检索）
-            sb.appendLine()
-            sb.appendLine("--- SQLite FTS5 ---")
-            sb.appendLine(probe.callAttr("check_fts5").toString())
-
-            // 3) Python 调 Kotlin（以后 ONNX 嵌入走这条路）
-            sb.appendLine()
-            sb.appendLine("--- Python → Kotlin 桥 ---")
-            sb.appendLine(probe.callAttr("check_kotlin_bridge").toString())
-
-        } catch (e: Throwable) {
-            sb.appendLine("探测失败: ${e.javaClass.simpleName}: ${e.message}")
-            Log.e("zhishi-probe", "probe failed", e)
-        }
-
-        text.text = sb.toString()
-        Log.i("zhishi-probe", sb.toString())
+        // Python 启动要几百毫秒，别放主线程
+        Thread {
+            try {
+                if (!Python.isStarted()) {
+                    Python.start(AndroidPlatform(this))
+                }
+                val py = Python.getInstance()
+                val server = py.getModule("server")
+                val info = server.callAttr("start_in_thread").toString()
+                Log.i(TAG, "Python 服务已启动: $info")
+                main.post { setStatus("等待后端就绪…") }
+                waitForHealth()
+            } catch (e: Throwable) {
+                Log.e(TAG, "启动失败", e)
+                main.post { setStatus("启动失败: ${e.javaClass.simpleName}: ${e.message}") }
+            }
+        }.start()
     }
 
-    /** Python 会调这个，验证「Python → Kotlin」方向通不通 */
-    fun kotlinEcho(message: String): String = "Kotlin 收到: $message"
+    /** 轮询 /health，通了就加载页面（最多等 30 秒） */
+    private fun waitForHealth() {
+        attempts++
+        if (attempts > 60) {
+            main.post {
+                setStatus("后端 30 秒没起来，检查 logcat 里的 zhishi-android")
+                Toast.makeText(this, "后端启动超时", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+        val ok = try {
+            val conn = URL("http://127.0.0.1:17777/health").openConnection() as HttpURLConnection
+            conn.connectTimeout = 500
+            conn.readTimeout = 500
+            val code = conn.responseCode
+            conn.disconnect()
+            code == 200
+        } catch (e: Exception) {
+            false
+        }
+        if (ok) {
+            main.post {
+                Log.i(TAG, "后端就绪，加载前端")
+                webView.loadUrl("http://127.0.0.1:17777")
+            }
+        } else {
+            main.post { setStatus("等待后端就绪…（第 $attempts 次探测）") }
+            main.postDelayed({ waitForHealth() }, 500)
+        }
+    }
+
+    private fun setStatus(text: String) {
+        val html = "<html><body style='font-family:sans-serif;padding:24px'>" +
+            "<h3>知拾正在启动…</h3><p>$text</p></body></html>"
+        webView.loadData(html, "text/html", "utf-8")
+    }
+
+    override fun onDestroy() {
+        main.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val TAG = "zhishi-android"
+    }
 }

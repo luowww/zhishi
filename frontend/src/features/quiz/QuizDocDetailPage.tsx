@@ -132,6 +132,8 @@ export function QuizDocDetailPage() {
   const [reparseForce, setReparseForce] = useState(false)
   const [reparsing, setReparsing] = useState(false)
   const [reparseError, setReparseError] = useState<string | null>(null)
+  /** 重新提取目录（重跑目录 Agent，和「重新解析 PDF」是两件事） */
+  const [reparseTocOpen, setReparseTocOpen] = useState(false)
 
   const docFromList = useMemo(() => documents.find((d) => d.id === docId), [documents, docId])
   const [fallbackDoc, setFallbackDoc] = useState<KnowledgeDoc | null>(null)
@@ -233,6 +235,20 @@ export function QuizDocDetailPage() {
     if (pathPollRef.current) {
       clearInterval(pathPollRef.current)
       pathPollRef.current = null
+    }
+  }
+
+  /** 重新提取目录：先确认，再重跑目录 Agent（章节 id 会换，题目/计划会尽量迁移） */
+  const handleReparseToc = async () => {
+    if (!docId) return
+    setReparseTocOpen(false)
+    setGeneratingPath(true)
+    try {
+      const started = await kbApi.generateLearningPath(docId)
+      setLearningPath(started)
+    } catch (err: unknown) {
+      setGeneratingPath(false)
+      toast.error(err instanceof Error ? err.message : "重新提取目录失败")
     }
   }
 
@@ -784,8 +800,25 @@ export function QuizDocDetailPage() {
               <BookOpen className="w-4 h-4" />
               学习工作台
             </Button>
-            {/* 原来这里还有「重新提取」：重跑目录 Agent 会换掉章节 id，
-                老题目/老计划/老作答就对不上了，所以只保留「没有目录时自动提取」 */}
+            {/* 重新提取：会重跑目录 Agent、换掉章节 id。题目和学习计划会按
+                「标题归一化」迁过去（migrate_question_chapters / migrate_study_plans），
+                但迁不动的会留在旧 id 上 —— 所以先弹确认，别让人误点。 */}
+            {(learningPath?.chapters?.length ?? 0) > 0 && (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={generatingPath || learningPath?.status === "pending"}
+                onClick={() => setReparseTocOpen(true)}
+                title="重新梳理章节（题目和进度会尽量保留）"
+              >
+                {generatingPath || learningPath?.status === "pending" ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-4 h-4" />
+                )}
+                重新提取
+              </Button>
+            )}
           </SectionHeader>
 
           {loadingPath && !learningPath ? (
@@ -1187,6 +1220,38 @@ export function QuizDocDetailPage() {
               className="bg-danger text-white hover:bg-danger/90"
             >
               {deleting ? "删除中..." : "删除"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={reparseTocOpen}
+        onOpenChange={(open) => {
+          if (!open) setReparseTocOpen(false)
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>重新提取目录？</AlertDialogTitle>
+            <AlertDialogDescription>
+              会重跑目录 Agent，重新梳理「{doc?.name}」的章节结构（通常十几秒到一分钟）。
+              <br />
+              <br />
+              章节 id 会重新生成，但**题目和学习计划会按章节标题自动迁过去**；
+              标题改动太大的章节可能迁不动，那一章会显示成「没有计划」，可以重新学。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-ink text-paper hover:bg-sea"
+              onClick={(e) => {
+                e.preventDefault()
+                void handleReparseToc()
+              }}
+            >
+              重新提取
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

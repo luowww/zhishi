@@ -190,6 +190,24 @@ async def generate_learning_path(document_id: str) -> dict:
                             document_id,
                             exc_info=True,
                         )
+
+                    # 学习计划也迁（否则工作台会显示「这一章没有计划」，进度像丢了）
+                    try:
+                        from ..services.kb import migrate_study_plans
+
+                        plan_stats = migrate_study_plans(db, document_id, previous, path)
+                        if plan_stats["updated"]:
+                            logger.info(
+                                "学习路径：学习计划章节已迁移 doc=%s %s",
+                                document_id,
+                                plan_stats,
+                            )
+                    except Exception:
+                        logger.warning(
+                            "学习路径：学习计划迁移失败 doc=%s（不影响目录本身）",
+                            document_id,
+                            exc_info=True,
+                        )
             finally:
                 db.close()
             return {"status": "generated", "path": path}

@@ -1,4 +1,4 @@
-"""知识库服务：上传入库、解析分发、图片落图床、分段、查询。
+﻿"""知识库服务：上传入库、解析分发、图片落图床、分段、查询。
 
 KnowledgeBaseService 持有知识库领域逻辑；模块级保留 ensure_default_collections
 （启动种子）与 _resolve_collection / _now_iso helper。
@@ -218,6 +218,81 @@ def migrate_question_chapters(
         "by_page": by_page_n,
         "kept": kept,
     }
+
+
+def migrate_study_plans(
+    db: Session, document_id: str, old_path: dict | None, new_path: dict
+) -> dict:
+    """目录重新提取后，把**学习计划**的 chapter_id 迁到新目录。
+
+    和题目迁移是同一件事的两半：题目迁了、计划没迁的话，工作台会显示
+    「这一章没有计划」，用户之前学了一半的进度看起来就像凭空丢了。
+
+    映射只用**标题**（归一化后相同）—— 计划是「一章一份」的，按页码猜风险太大：
+    猜错会把 A 章的进度挂到 B 章上，比不迁更糟。迁不动的保持原样（工作台里
+    显示成「没有计划」，用户可以重新学，至少不会串到别的章）。
+    """
+    from ..tools.learning_path_tools import title_key
+
+    new_chapters = [
+        c for c in (new_path or {}).get("chapters") or [] if isinstance(c, dict)
+    ]
+    if not new_chapters:
+        return {"updated": 0, "kept": 0}
+
+    new_ids = {str(c.get("id") or "").strip() for c in new_chapters}
+
+    # 旧标题 → 新 id
+    new_by_key: dict[str, str] = {}
+    for c in new_chapters:
+        nid = str(c.get("id") or "").strip()
+        ntitle = str(c.get("title") or "").strip()
+        if nid and ntitle:
+            new_by_key[title_key(ntitle)] = nid
+
+    # 旧 id → 旧标题（用来查新 id）
+    old_title_by_id: dict[str, str] = {}
+    for c in (old_path or {}).get("chapters") or []:
+        if not isinstance(c, dict):
+            continue
+        oid = str(c.get("id") or "").strip()
+        otitle = str(c.get("title") or "").strip()
+        if oid and otitle:
+            old_title_by_id[oid] = otitle
+
+    from ..models import ChapterStudyPlan
+
+    rows = (
+        db.query(ChapterStudyPlan)
+        .filter(ChapterStudyPlan.document_id == document_id)
+        .all()
+    )
+    updated = kept = 0
+    for plan in rows:
+        current = str(plan.chapter_id or "").strip()
+        if current in new_ids:
+            kept += 1
+            continue
+        title = old_title_by_id.get(current) or str(plan.chapter_title or "").strip()
+        target = new_by_key.get(title_key(title)) if title else None
+        if not target or target == current:
+            kept += 1
+            continue
+        plan.chapter_id = target
+        # 章节名以新目录为准（标题可能被重新措辞过）
+        for c in new_chapters:
+            if str(c.get("id") or "").strip() == target:
+                new_title = str(c.get("title") or "").strip()
+                if new_title:
+                    plan.chapter_title = new_title[:200]
+                break
+        updated += 1
+    if updated:
+        db.commit()
+        logger.info(
+            "学习计划章节迁移 doc=%s：%d 份，未动 %d 份", document_id, updated, kept
+        )
+    return {"updated": updated, "kept": kept}
 
 
 def _page_of(value) -> int | None:

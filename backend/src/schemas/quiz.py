@@ -81,6 +81,8 @@ class QuizSessionCreate(BaseModel):
     type_counts: Optional[dict[str, int]] = None
     resume: bool = True  # 同一批题有未完成会话则续刷
     task_id: Optional[str] = None  # 今日刷题任务 id，续刷后回写 href
+    # 进阶挑战：给哪份关卡计划开的（做完且全对 → 回写 advanced_completed）
+    advanced_plan_id: Optional[str] = None
     # 作答方式：instant=每答一题立刻判题；deferred=先答完，最后统一结算
     mode: Optional[str] = "instant"
 

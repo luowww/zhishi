@@ -61,6 +61,8 @@ type QuizStartDialogProps = {
   starting?: boolean
   /** 创建会话：父组件只需要提供范围（文档 / 资料组）和标题 */
   scope: { documentId?: string; groupId?: string; title?: string }
+  /** 预选章节（从「刷这一章的题目」进来时用）：打开时只勾这一章，用户仍可改 */
+  initialChapterId?: string
   onStart: (body: Record<string, unknown>) => void
 }
 
@@ -141,6 +143,7 @@ export function QuizStartDialog({
   onResume,
   starting,
   scope,
+  initialChapterId,
   onStart,
 }: QuizStartDialogProps) {
   const [sel, setSel] = useState<QuizStartSelection>(() => emptyQuizStartSelection())
@@ -153,7 +156,11 @@ export function QuizStartDialog({
   if (open !== lastOpen) {
     setLastOpen(open)
     if (open) {
-      setSel(emptyQuizStartSelection())
+      // 从「刷这一章的题目」进来时预选那一章，用户仍可改
+      const base = emptyQuizStartSelection()
+      setSel(
+        initialChapterId ? { ...base, chapterIds: [initialChapterId] } : base,
+      )
       setTagsOpen(false)
       setTagQuery("")
     }

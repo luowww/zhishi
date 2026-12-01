@@ -48,6 +48,7 @@ def list_questions(
     collection_id: Optional[str] = None,
     group_id: Optional[str] = None,
     keyword: Optional[str] = None,
+    chapter_id: Optional[str] = None,
     db: Session = Depends(get_db),
 ):
     data = question_service.list_questions(
@@ -56,6 +57,7 @@ def list_questions(
         collection_id=collection_id,
         keyword=keyword,
         group_id=group_id,
+        chapter_id=chapter_id,
     )
     return _apply_question_extensions(data)
 

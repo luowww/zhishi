@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 知拾 Web 端 — API 客户端
  * 去登录模式：后端地址由用户在设置页输入服务器 IP，保存在 localStorage
  */
@@ -742,12 +742,20 @@ export function documentImageBase(docId: string): string {
 // ─── Questions ─────────────────────────────────────────
 
 export const questionsApi = {
-  list(params: { document_id?: string; collection_id?: string; group_id?: string; keyword?: string }) {
+  list(params: {
+    document_id?: string
+    collection_id?: string
+    group_id?: string
+    keyword?: string
+    /** 只取这一章的题（刷题筛选浮窗用） */
+    chapter_id?: string
+  }) {
     const qs = new URLSearchParams()
     if (params.document_id) qs.set("document_id", params.document_id)
     if (params.collection_id) qs.set("collection_id", params.collection_id)
     if (params.group_id) qs.set("group_id", params.group_id)
     if (params.keyword) qs.set("keyword", params.keyword)
+    if (params.chapter_id) qs.set("chapter_id", params.chapter_id)
     const q = qs.toString()
     return request<any>("GET", `/api/v1/questions${q ? `?${q}` : ""}`)
   },
@@ -898,7 +906,8 @@ export const quizApi = {
     /** 试卷模式：按题型配额随机组卷（material=材料题） */
     type_counts?: Record<string, number>
     resume?: boolean
-    task_id?: string
+    advanced_plan_id?: string
+  task_id?: string
   }) {
     return request<any>("POST", "/api/v1/quiz/sessions", data)
   },
@@ -1209,7 +1218,63 @@ export const systemApi = {
       { values },
     )
   },
+  /** 列出所有提示词模板（分类 + 标题 + 说明） */
+  listPrompts() {
+    return request<{ prompts: PromptItem[]; count: number }>("GET", "/api/v1/system/prompts")
+  },
+  /** 读一个提示词模板原文（原样返回，Jinja 变量不渲染） */
+  getPrompt(category: string, name: string) {
+    return request<PromptDetail>(
+      "GET",
+      `/api/v1/system/prompts/${encodeURIComponent(category)}/${encodeURIComponent(name)}`,
+    )
+  },
 }
+
+/** 章节学习记录（「查看学习」页） */
+export type StudyPlanHistoryQuestion = {
+  question_id: string
+  stem: string
+  question_type: string
+  difficulty?: number | null
+  attempts: number
+  spent_seconds: number
+  status: string
+  last_answered_at?: string | null
+}
+
+export type StudyPlanHistoryLevel = {
+  index: number
+  title: string
+  points: string[]
+  questions: StudyPlanHistoryQuestion[]
+}
+
+export type StudyPlanHistory = {
+  plan_id: string
+  chapter_title: string | null
+  document_id: string
+  completed: boolean
+  levels: StudyPlanHistoryLevel[]
+  summary: {
+    level_count: number
+    question_count: number
+    answer_count: number
+    total_seconds: number
+  }
+}
+
+/** 提示词清单项 */
+export type PromptItem = {
+  category: string
+  name: string
+  file: string
+  title: string
+  description: string
+  size: number
+}
+
+export type PromptDetail = PromptItem & { content: string }
 
 /** 插件设置项声明（plugin.json 的 settings） */
 export type PluginSettingField = {
@@ -1668,11 +1733,12 @@ export const studyPlanApi = {
    * `forceNew=true` 跳过「同章未通关就复用」的幂等（`create_or_get_plan`），一定新建一份：
    * 关卡页发现这份是兜底排的（规则版/只写关键点）时，用「重新排一次」走这条路。
    */
-  create(documentId: string, chapterId: string, forceNew = false) {
+  create(documentId: string, chapterId: string, forceNew = false, kind: "basic" | "advanced" = "basic") {
     return request<import("@/types").ChapterStudyPlan>("POST", "/api/v1/study-plans", {
       document_id: documentId,
       chapter_id: chapterId,
       force_new: forceNew,
+      kind,
     })
   },
 
@@ -1723,6 +1789,13 @@ export const studyPlanApi = {
   },
 
   /** 重来本关：队列恢复成关卡原始顺序 */
+  /** 这一章的学习记录：每关知识点 + 每道题的作答明细（耗时 / 次数 / 结果） */
+  history(planId: string) {
+    return request<StudyPlanHistory>(
+      "GET",
+      `/api/v1/study-plans/${encodeURIComponent(planId)}/history`,
+    )
+  },
   reset(planId: string) {
     return request<import("@/types").ChapterStudyPlan>(
       "POST",

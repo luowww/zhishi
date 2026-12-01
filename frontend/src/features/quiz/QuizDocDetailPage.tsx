@@ -760,8 +760,8 @@ export function QuizDocDetailPage() {
             title="书本目录"
             subtitle={
               learningPath?.title
-                ? `「${learningPath.title}」· 已读 ${chapterLearnStats.read} / 未读 ${chapterLearnStats.unread}（指看书了解过，不是刷完题）`
-                : `已读 ${chapterLearnStats.read} / 未读 ${chapterLearnStats.unread}（指看书了解过，不是刷完题）`
+                ? `「${learningPath.title}」· 学习过 ${chapterLearnStats.read} / 未学 ${chapterLearnStats.unread}（打完这一章的关卡就算学习过）`
+                : `学习过 ${chapterLearnStats.read} / 未学 ${chapterLearnStats.unread}（打完这一章的关卡就算学习过）`
             }
             onTitleClick={
               (learningPath?.chapters?.length ?? 0) > 0
@@ -808,8 +808,8 @@ export function QuizDocDetailPage() {
                 {(
                   [
                     { key: "all", label: `全部 ${chapterLearnStats.total}` },
-                    { key: "unread", label: `未读 ${chapterLearnStats.unread}` },
-                    { key: "read", label: `已读 ${chapterLearnStats.read}` },
+                    { key: "unread", label: `未学 ${chapterLearnStats.unread}` },
+                    { key: "read", label: `学习过 ${chapterLearnStats.read}` },
                   ] as const
                 ).map((opt) => (
                   <button
@@ -832,7 +832,7 @@ export function QuizDocDetailPage() {
               <div className="max-h-[420px] overflow-y-auto divide-y divide-line-soft">
                 {visibleChapters.length === 0 ? (
                   <p className="px-4 py-8 text-center text-small text-ink-soft">
-                    {chapterLearnFilter === "unread" ? "没有未读章节" : "没有已读章节"}
+                    {chapterLearnFilter === "unread" ? "没有未学章节" : "没有学习过的章节"}
                   </p>
                 ) : null}
                 {visibleChapters.map((ch) => {
@@ -862,16 +862,16 @@ export function QuizDocDetailPage() {
                             {ch.learned ? (
                               <span
                                 className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-success-soft text-success border border-success/20"
-                                title="已看书了解过（不是刷完题）"
+                                title="这一章的关卡已经打完"
                               >
-                                已读
+                                学习过
                               </span>
                             ) : (
                               <span
                                 className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium bg-paper-2 text-ink-soft border border-line"
-                                title="知拾视为还没看书了解过"
+                                title="还没打过这一章的关卡"
                               >
-                                未读
+                                未学
                               </span>
                             )}
                             <span className="text-caption text-ink-tertiary shrink-0">

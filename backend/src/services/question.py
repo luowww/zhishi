@@ -396,8 +396,9 @@ class QuestionService:
         collection_id: Optional[str] = None,
         keyword: Optional[str] = None,
         group_id: Optional[str] = None,
+        chapter_id: Optional[str] = None,
     ) -> dict:
-        """列出题目（带文档级统计）。"""
+        """列出题目（带文档级统计）。``chapter_id`` 给了就只取那一章的题。"""
         q = db.query(GlobalQuestion).join(
             QuestionProvenance,
             QuestionProvenance.question_id == GlobalQuestion.id,
@@ -432,6 +433,9 @@ class QuestionService:
             )
         if keyword:
             q = q.filter(GlobalQuestion.stem.like(f"%{keyword}%"))
+        if chapter_id:
+            # 只取这一章的题：靠题目溯源里的 chapter_id 过滤
+            q = q.filter(QuestionProvenance.chapter_id == chapter_id)
 
         # 去重（组内同题可能多 provenance）
         questions = q.order_by(GlobalQuestion.created_at.desc()).all()

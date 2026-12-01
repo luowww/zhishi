@@ -9,7 +9,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..core.database import Base
@@ -40,6 +40,8 @@ class ChapterStudyPlan(Base):
     plan_json: Mapped[str | None] = mapped_column(Text)
     # pending / generating / ready / failed
     status: Mapped[str] = mapped_column(String(20), default="pending")
+    # basic = 正常学这一章；advanced = 进阶挑战（只拿中等/困难题重新编排）
+    kind: Mapped[str] = mapped_column(String(20), default="basic")
     # 生成中的子阶段（前端据此显示「正在生成题目」这类提示）：questions / orchestrating
     phase: Mapped[str | None] = mapped_column(String(20))
     model: Mapped[str | None] = mapped_column(String(100))
@@ -71,6 +73,8 @@ class ChapterStudyPlanProgress(Base):
     doubts_json: Mapped[str | None] = mapped_column(Text)
     # active / completed
     status: Mapped[str] = mapped_column(String(20), default="active")
+    # 进阶挑战（本章中等+困难题）是否也过了：过了 UI 上「已学完」胶囊尾巴点一笔橙黄
+    advanced_completed: Mapped[bool] = mapped_column(Boolean, default=False)
     session_id: Mapped[str | None] = mapped_column(String(36))
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now)
 

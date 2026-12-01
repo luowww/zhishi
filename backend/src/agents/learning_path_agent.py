@@ -142,6 +142,26 @@ async def generate_learning_path(document_id: str) -> dict:
                     from ..core.storage import storage as _storage
 
                     total_pages = len(list(_storage.list_pages(document_id)))
+
+                    # 模型基本不填页码（实测 50 份目录 0 章有值），先用标题匹配补上，
+                    # 再走 sanitize 校验 —— 代码算的也可能命中索引页，规则一样要过。
+                    try:
+                        from ..tools.learning_path_tools import fill_chapter_pages
+
+                        filled = fill_chapter_pages(document_id, path)
+                        if filled:
+                            logger.info(
+                                "学习路径：按标题匹配补了 %d 章页码 doc=%s",
+                                filled,
+                                document_id,
+                            )
+                    except Exception:
+                        logger.warning(
+                            "学习路径：补算章节页码失败 doc=%s（不影响目录本身）",
+                            document_id,
+                            exc_info=True,
+                        )
+
                     dropped = sanitize_chapter_pages(path, total_pages)
                     if dropped:
                         logger.info(

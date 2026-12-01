@@ -3,6 +3,10 @@ import { createRoot } from 'react-dom/client'
 import { registerSW } from 'virtual:pwa-register'
 import './index.css'
 import App from './App.tsx'
+import { initEmphasisColor } from './lib/emphasis'
+
+// 关键词强调色：启动时把用户上次选的颜色写进 CSS 变量（默认墨绿）
+initEmphasisColor()
 
 /** 有新版本时立刻启用并刷新，避免平板/电脑各卡一份旧缓存。 */
 const updateSW = registerSW({

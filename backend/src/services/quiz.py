@@ -450,6 +450,7 @@ class QuizService:
         resume: bool = True,
         task_id: Optional[str] = None,
         mode: str = "instant",
+        advanced_plan_id: Optional[str] = None,
     ) -> QuizSession:
         del distribute  # 目前只有 balanced 一种算法；自定义配额走 type_counts
         ids = self._resolve_question_ids(
@@ -492,6 +493,7 @@ class QuizService:
             title=title,
             status="active",
             mode=(mode or "instant") if (mode or "instant") in ("instant", "deferred") else "instant",
+            advanced_plan_id=(advanced_plan_id or "").strip() or None,
         )
         db.add(session)
         db.flush()
@@ -657,7 +659,50 @@ class QuizService:
             db.commit()
             db.refresh(session)
             self._emit_quiz_completed(db, session)
+            # 进阶挑战做完 → 给对应章节的关卡打上「进阶也过了」标记
+            self._mark_advanced_completed(db, session)
         return session
+
+    def _mark_advanced_completed(self, db: Session, session: QuizSession) -> None:
+        """这场会话如果是「进阶挑战」，做完就回写对应计划的 advanced_completed。
+
+        判定标准：会话带 ``advanced_plan_id``，且**这场会话的题全部答对**
+        （错了就不算过 —— 进阶挑战的意义是把中等/困难题也做对）。
+        失败只记 warning：这是锦上添花的标记，不能影响交卷。
+        """
+        plan_id = (getattr(session, "advanced_plan_id", None) or "").strip()
+        if not plan_id:
+            return
+        try:
+            from ..models import ChapterStudyPlanProgress
+
+            rows = (
+                db.query(QuizAnswer.status)
+                .filter(QuizAnswer.session_id == session.id)
+                .all()
+            )
+            statuses = [str(r[0] or "") for r in rows]
+            total = (
+                db.query(QuizSessionQuestion)
+                .filter(QuizSessionQuestion.session_id == session.id)
+                .count()
+            )
+            if total == 0 or len(statuses) < total:
+                return  # 没做完
+            if any(s != "correct" for s in statuses):
+                return  # 还有错的，不算过
+            progress = db.get(ChapterStudyPlanProgress, plan_id)
+            if progress is None or getattr(progress, "advanced_completed", False):
+                return
+            progress.advanced_completed = True
+            db.commit()
+            logger.info("进阶挑战完成：plan=%s 标记 advanced_completed", plan_id)
+        except Exception:
+            logger.warning(
+                "进阶挑战回写 advanced_completed 失败 plan=%s（不影响交卷）",
+                plan_id,
+                exc_info=True,
+            )
 
     def list_unfinished_sessions(self, db: Session, *, limit: int = 20) -> list[dict]:
         """未答完的刷题会话，供续刷页展示。"""

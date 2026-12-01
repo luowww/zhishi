@@ -184,6 +184,88 @@ def sanitize_chapter_pages(path: dict, total_pages: int) -> list[str]:
     return dropped
 
 
+def fill_chapter_pages(document_id: str, path: dict) -> int:
+    """模型没给页码的章，用章节标题在分页文本里字面匹配算出来。
+
+    为什么不让模型查：prompt 里让它用 ``search_document_pages`` 定位页码，
+    但"查不到就留空"是安全选项 —— 实测 50 份目录 **0 章有页码**，它每次都选留空。
+    而这件事本身是确定的（章节标题会出现在正文该章的页眉/首段），交给代码更靠谱。
+
+    返回补了多少章。算不出来的章保持原样（宁可没有，也不瞎填）。
+
+    算法：
+    1. 整页文本和章节标题都过 ``title_key`` 归一化（去空格标点），再互相包含匹配
+    2. **先识别目录页**：一页里命中 ≥3 个不同章节标题的，那是目录/索引页，不当正文起点
+    3. 每章 ``start_page`` = 正文里第一次出现的页码
+    4. ``end_page`` = 下一个能定位到的章的 ``start_page`` - 1；最后一章到全书末页
+    5. 已经带了 start_page + end_page 的章不覆盖（模型给了就用模型的）
+    """
+    chapters = [c for c in (path or {}).get("chapters") or [] if isinstance(c, dict)]
+    if not chapters:
+        return 0
+    try:
+        from ..core.storage import storage
+
+        pages: list[tuple[int, str]] = []
+        for num, page_path in storage.list_pages(document_id):
+            try:
+                pages.append((int(num), page_path.read_text(encoding="utf-8")))
+            except OSError:
+                continue
+    except Exception:  # 读盘失败就不补，别让抽取流程挂掉
+        return 0
+    if not pages:
+        return 0
+    pages.sort(key=lambda item: item[0])
+    total = pages[-1][0]
+
+    keys = [title_key(ch.get("title") or "") for ch in chapters]
+
+    # ① 先算每页命中了哪几章 —— 用来识别目录页
+    hits_by_page: dict[int, set[int]] = {}
+    for page_no, text in pages:
+        flat = title_key(text)
+        for idx, key in enumerate(keys):
+            needle = key[:12]
+            if needle and needle in flat:
+                hits_by_page.setdefault(page_no, set()).add(idx)
+    toc_pages = {no for no, idxs in hits_by_page.items() if len(idxs) >= 3}
+
+    # ② 每章取正文里第一次出现的页
+    starts: dict[int, int] = {}
+    for idx, key in enumerate(keys):
+        needle = key[:12]
+        if not needle:
+            continue
+        for page_no, text in pages:
+            if page_no in toc_pages:
+                continue
+            if needle in title_key(text):
+                starts[idx] = page_no
+                break
+
+    # ③ 回填（不覆盖模型给的）
+    filled = 0
+    for idx, ch in enumerate(chapters):
+        if _as_page(ch.get("start_page")) and _as_page(ch.get("end_page")):
+            continue
+        start = starts.get(idx)
+        if start is None:
+            continue
+        end = total
+        for j in range(idx + 1, len(chapters)):
+            nxt = starts.get(j) or _as_page(chapters[j].get("start_page"))
+            if nxt and nxt > start:
+                end = nxt - 1
+                break
+        if end < start:
+            continue
+        ch["start_page"] = start
+        ch["end_page"] = end
+        filled += 1
+    return filled
+
+
 def title_key(title: str) -> str:
     """章节标题的归一化 key，用来跨版本认同一章。
 

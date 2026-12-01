@@ -386,6 +386,9 @@ def style_toggle_ack(new_style: str) -> str:
     return STYLE_ON_ACK if new_style == "tsundere" else STYLE_OFF_ACK
 
 
+_STUDY_SESSION_TITLE_PREFIX = "关卡学习"
+
+
 class ChatService:
     """对话领域服务。"""
 
@@ -409,10 +412,16 @@ class ChatService:
         result = []
         for s in sessions:
             count = db.query(ChatMessage).filter(ChatMessage.session_id == s.id).count()
+            kind = getattr(s, "kind", None) or "chat"
+            title = s.title or ""
+            # 老的学习会话建的时候 kind 还是 "chat"（当时没有分类），
+            # 但标题固定是「关卡学习·xxx」，按标题认回来，不然全挤在「对话」组里
+            if kind == "chat" and title.startswith(_STUDY_SESSION_TITLE_PREFIX):
+                kind = "study"
             result.append({
                 "id": s.id,
-                "title": s.title,
-                "kind": getattr(s, "kind", None) or "chat",
+                "title": title,
+                "kind": kind,
                 "crisis": bool(getattr(s, "crisis", False)),
                 "created_at": s.created_at.isoformat() if s.created_at else None,
                 "updated_at": s.updated_at.isoformat() if s.updated_at else None,
@@ -526,6 +535,22 @@ class ChatService:
             return
         session.active_quiz_session_id = (quiz_session_id or "").strip() or None
         session.active_quiz_question_id = (question_id or "").strip() or None
+        # 换题 / 换会话 → 上一题「已交代过」的标记作废，下一轮重新贴题干
+        session.active_quiz_announced_key = None
+        # 作答数一起记下：判完题再问，作答数变了 → key 变 → 重新交代
+        try:
+            session.active_quiz_answered = (
+                db.query(QuizAnswer)
+                .filter(
+                    QuizAnswer.session_id == session.active_quiz_session_id,
+                    QuizAnswer.question_id == session.active_quiz_question_id,
+                )
+                .count()
+                if session.active_quiz_session_id and session.active_quiz_question_id
+                else 0
+            )
+        except Exception:  # 计数失败不该让「切题」这个动作失败
+            session.active_quiz_answered = 0
         db.commit()
 
     def _quiz_context_text(self, db: Session, session_id: str | None) -> str:
@@ -687,6 +712,51 @@ class ChatService:
             labels = [STUCK_REASON_LABEL.get(s.reason or "", "卡住了") for s in stuck]
             lines.append("他最近卡住的点：" + "、".join(dict.fromkeys(labels)))
         return "\n".join(lines)
+
+    @staticmethod
+    def _quiz_context_key(session) -> str:
+        """「哪一题 + 答没答」的身份：同一题没变化时共用一把 key。
+
+        题目 id 变了、或者这题刚判过（作答数变了），都算变化 —— 那时候才需要
+        重新把题目内容带给模型；只是接着追问「为什么选 B」，不用再贴一遍题干。
+        """
+        return ":".join(
+            [
+                getattr(session, "active_quiz_session_id", None) or "",
+                getattr(session, "active_quiz_question_id", None) or "-",
+                str(getattr(session, "active_quiz_answered", None) or 0),
+            ]
+        )
+
+    def _with_quiz_context(self, db: Session, session_id: str, content: str) -> str:
+        """把「你正在刷哪题」附在用户消息前面 —— **不进系统提示词**。
+
+        两个约束：
+        1. 系统提示词是 prompt 缓存的前缀：里面只要有一个字符变，整段缓存就废。
+           刷题上下文随用户进出面板而变，所以和关卡上下文一样跟着这一轮走。
+        2. **同一题没变化就不重复带**：接着追问「为什么选 B」时，题干上一轮已经在
+           历史里了，再贴一遍纯属浪费 token。题目换了 / 刚判过（作答数变了）才重新交代。
+        """
+        body = (content or "").strip()
+        if body.startswith("【刷题模式】"):
+            return body
+        ctx = self._quiz_context_text(db, session_id)
+        if not ctx:
+            return content
+        session = db.get(ChatSession, session_id)
+        if session is None:
+            return content
+        key = self._quiz_context_key(session)
+        if (getattr(session, "active_quiz_announced_key", None) or "") == key:
+            return content  # 同一题、状态没变：只说自己的问题
+        session.active_quiz_announced_key = key
+        db.commit()
+        block = (
+            "【刷题模式】\n"
+            f"{ctx}\n"
+            "- 他正在右侧面板做这道题：直接围绕它讲，不用再调 search_questions 找题"
+        )
+        return f"{block}\n\n{body}" if body else block
 
     def _with_study_context(self, db: Session, session_id: str, content: str) -> str:
         """把上面那段附在用户消息前面 —— **换题/换关才交代一次**，同一题的追问不再重复。
@@ -894,10 +964,11 @@ class ChatService:
             "books": library_brief(db),
             "today_pending": pending,
             "user_memories": memories,
-            "quiz_context": self._quiz_context_text(db, session_id),
+            # 注意：**刷题上下文和当前时间都不放这里**。
+            # 系统提示词是 prompt 缓存的前缀，放会变的东西 = 每次全价重算。
+            # 刷题上下文由 _with_quiz_context 拼进用户消息；时间由 stamp_user_message 打戳。
             "include_chat_tools": True,
             "plugin_tools": self._plugin_tools_section(),
-            "now": format_user_ts(),
             "tina_style": style,
         }
 
@@ -993,6 +1064,8 @@ class ChatService:
             # 学习关卡：把「第几关 / 哪道题 / 卡在哪」附在这条用户消息前面
             # （不写进系统提示词：系统提示词保持稳定，上下文只跟着这一轮走）
             user_content = self._with_study_context(db, session_id, user_content)
+            # 刷题模式同理：题目上下文跟着这一轮走，别污染系统提示词
+            user_content = self._with_quiz_context(db, session_id, user_content)
             self._save_message(
                 db, session_id, "user", user_content, None, None, attachments=saved_attachments
             )

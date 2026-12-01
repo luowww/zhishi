@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
+﻿import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { useNavigate, useParams } from "react-router-dom"
 import {
   ChevronDown,
@@ -28,13 +28,14 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { cn } from "@/lib/utils"
-import { studyPlanApi, chatApi } from "@/lib/api"
+import { quizApi, studyPlanApi, chatApi } from "@/lib/api"
 import { TinaPanel, type TinaPanelHandle } from "@/features/chat/TinaPanel"
 import { planSourceNotice } from "@/features/study/studyPlanDisplay"
 import { useUI } from "@/context/UIContext"
 import type {
   ChapterStudyPlan,
   QuizAnswerResult,
+  QuizSession,
   QuizSessionQuestion,
 } from "@/types"
 import { QuizQuestionInput } from "./QuizQuestionInput"
@@ -63,6 +64,10 @@ const STUCK_REASON_OPTIONS = [
 
 /** 同一道题错到第 3 次，才把「我卡住了」露出来 */
 const STUCK_AFTER_WRONG = 3
+
+/** 「进阶挑战」抽中等 + 困难题（difficulty：1 简单 / 2 中等 / 3 困难）。
+ *  题库里中等题本来就占多数，所以实际是「中等为主、困难点缀」。 */
+const CHALLENGE_DIFFICULTIES = [2, 3]
 
 /**
  * 宽屏才把 Tina 挂到右侧；窄屏改用覆盖层 + 悬浮按钮，
@@ -495,6 +500,45 @@ export function StudyPlanPage() {
     await handleReplan()
   }
 
+  /** 正在开「进阶挑战」（本章困难题）那一轮 */
+  const [challenging, setChallenging] = useState(false)
+  /** 进阶挑战的提示：困难题不够 / 开不起来时说的话（null = 显示默认说明） */
+  const [challengeNotice, setChallengeNotice] = useState<string | null>(null)
+
+  /**
+   * 「进阶挑战」：用**本章的困难题**再开一轮刷题（不是下一章）。
+   *
+   * 难度筛选走后端（`QuizSessionCreate.difficulties`，未标注难度的老题不入选），
+   * 所以这里不用前端过滤题集；困难题不够时后端会直接拒（不会留下空会话），
+   * 把那句话翻成用户能懂的一句提示。
+   */
+  const startChallenge = async () => {
+    if (!plan || challenging) return
+    setChallenging(true)
+    setChallengeNotice(null)
+    try {
+      const session = (await quizApi.createSession({
+        document_id: plan.document_id,
+        chapter_id: plan.chapter_id,
+        difficulties: CHALLENGE_DIFFICULTIES,
+        title: `进阶挑战 · ${plan.chapter_title || "本章"}`,
+        // 带上计划 id：全答对后后端回写 advanced_completed，胶囊尾巴才会亮橙黄
+        advanced_plan_id: plan.id,
+      })) as QuizSession
+      if (!session?.id) throw new Error("这一轮没开起来")
+      navigate(`/quiz/session?session_id=${encodeURIComponent(session.id)}`)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : ""
+      setChallengeNotice(
+        message.includes("没有可刷的题目")
+          ? "本章困难题还不够，先多出几道难题再来挑战"
+          : message || "这一轮没开起来，稍后再试",
+      )
+    } finally {
+      setChallenging(false)
+    }
+  }
+
   /**
    * 兜底编排（规则版 / 只写了关键点）时「重新排一次」：`force_new` 跳过同章复用，
    * 一定新建一份，再跳到那份计划的关卡页。
@@ -569,24 +613,44 @@ export function StudyPlanPage() {
           />
         </Card>
       ) : generating ? (
-        <Card className="p-6">
-          <div className="flex flex-col items-center gap-3 py-10 text-ink-tertiary">
-            <Loader2 className="w-6 h-6 animate-spin" />
-            {plan?.phase === "questions" ? (
-              <>
-                <p className="text-small">这一章题目不够，正在生成题目…</p>
-                <p className="text-caption text-ink-tertiary">
-                  出题 Agent 正按原文页码出题，出完会自动接着排关卡；可以先去别的页面，回来还在
-                </p>
-              </>
-            ) : (
-              <>
-                <p className="text-small">正在把这一章切成关卡（知识点 → 题目）…</p>
-                <p className="text-caption text-ink-tertiary">
-                  题目不够时会现场让出题 Agent 补几道，通常十几秒；可以先去别的页面，回来还在
-                </p>
-              </>
-            )}
+        // 编排中的视觉和「学习工作台」的 OrchestrateCard 保持一致：
+        // 顶沿一道细光 + 关卡骨架屏，而不是干巴巴一个转圈。
+        <Card className="relative overflow-hidden p-6">
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-x-0 top-0 z-10 h-[2px] overflow-hidden bg-line-light"
+          >
+            <span className="animate-bar-runner block h-full w-2/5 bg-gradient-to-r from-transparent via-sea to-transparent" />
+          </span>
+
+          <div className="flex items-center gap-1.5 text-caption tracking-[0.12em] text-ink-tertiary">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2} />
+            正在为你编排内容
+          </div>
+
+          <p className="mt-3 text-body font-medium leading-6 text-ink-primary">
+            {plan?.chapter_title || "这一章"}
+          </p>
+          <p className="mt-1.5 text-caption leading-6 text-ink-tertiary">
+            {plan?.phase === "questions"
+              ? "出题 Agent 正按原文页码出题，出完会自动接着排关卡；可以先去别的页面，回来还在"
+              : "把知识点和题目排成关卡，通常十几秒；可以先去别的页面，回来还在"}
+          </p>
+
+          {/* 关卡骨架：一道光慢慢扫过，像在纸上逐行写下来 */}
+          <div className="mt-4 space-y-2">
+            {[92, 78, 86, 70, 60].map((w, i) => (
+              <div key={i} className="flex items-center gap-2.5">
+                <span
+                  className="skeleton-glow h-6 w-6 shrink-0 rounded-[4px]"
+                  style={{ animationDelay: `${i * 140}ms` }}
+                />
+                <span
+                  className="skeleton-glow h-2.5 rounded-full"
+                  style={{ width: `${w}%`, animationDelay: `${i * 140}ms` }}
+                />
+              </div>
+            ))}
           </div>
         </Card>
       ) : completed ? (
@@ -597,11 +661,31 @@ export function StudyPlanPage() {
             description={`${levels.length} 关的知识点和题目都答对了，错过的题也都补齐了。`}
             size="sm"
             primaryAction={{
-              label: "回目录挑下一章",
-              onClick: () => navigate(`/quiz/doc/${encodeURIComponent(plan.document_id)}`),
+              label: challenging ? "正在组卷…" : "进阶挑战 · 本章困难题",
+              onClick: () => void startChallenge(),
             }}
-            secondaryAction={{ label: "再练一遍", onClick: () => void handleReset() }}
+            secondaryAction={{ label: "回目录挑下一章", onClick: () => navigate(`/quiz/doc/${encodeURIComponent(plan.document_id)}`) }}
           />
+          {/* 进阶挑战：只抽本章困难题；困难题不够时后端会拒，这里把原因说清楚 */}
+          <div className="mx-auto mt-1 flex max-w-md flex-col items-center gap-1 text-center">
+            <p className="text-caption leading-6 text-ink-tertiary">
+              {challengeNotice || "进阶挑战抽这一章的中等和困难题（以中等为主），把学过的再过一遍。"}
+            </p>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={resetting || challenging}
+              onClick={() => void handleReset()}
+              className="text-ink-tertiary hover:text-primary"
+            >
+              {resetting ? (
+                <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" strokeWidth={2} />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5 mr-1" strokeWidth={2} />
+              )}
+              再练一遍这一章
+            </Button>
+          </div>
         </Card>
       ) : (
         <>

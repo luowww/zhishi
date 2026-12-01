@@ -36,6 +36,7 @@ def create_session(body: quiz_schemas.QuizSessionCreate, db: Session = Depends(g
         resume=body.resume if body.resume is not None else True,
         task_id=body.task_id,
         mode=body.mode or "instant",
+        advanced_plan_id=body.advanced_plan_id,
     )
     return quiz_service._session_out(db, session)
 

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 学习首页用到的类型：`GET /api/v1/study-plans`（不带 document_id）返回的列表项。
  *
  * 这是「续做摘要」而不是完整的 ChapterStudyPlan：progress 只给首页要显示的
@@ -13,7 +13,9 @@ export interface StudyPlanListItem {
   /** pending / generating / ready / failed */
   status: "pending" | "generating" | "ready" | "failed" | string
   model?: string | null
-  completed: boolean
+  completed?: boolean
+    /** 进阶挑战（中等+困难题）也过了 */
+    advanced_completed?: boolean
   progress?: {
     /** 0 基下标 */
     current_level?: number | null

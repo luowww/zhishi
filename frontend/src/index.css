@@ -507,11 +507,19 @@
   }
 }
 
-/* 编排出来的「详细说明」：关键词标橙（配合 **粗体**），公式交给 KaTeX */
+/* 编排出来的「详细说明」：关键词用 **粗体** 标出，颜色可在设置里改（默认绿）。
+   公式交给 KaTeX。 */
 .md-emphasis strong,
 .md-emphasis b {
-  color: var(--ember);
+  color: var(--emphasis-color, #2f7d5f);
   font-weight: 600;
+}
+
+/* 聊天正文里的 **粗体** 也用同一个强调色（只染色，不动排版）。
+   危机模式不加这个类，保持它自己的红。 */
+.md-strong-color strong,
+.md-strong-color b {
+  color: var(--emphasis-color, #2f7d5f);
 }
 .md-emphasis p {
   margin: 0.25em 0;

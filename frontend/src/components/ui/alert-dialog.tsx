@@ -122,7 +122,10 @@ function AlertDialogAction({
 }: React.ComponentProps<typeof AlertDialogPrimitive.Action>) {
   return (
     <AlertDialogPrimitive.Action
-      className={cn(buttonVariants(), className)}
+      // 必须显式补一个 text-* 颜色：buttonVariants 里的 `text-white` 会被 size 的
+      // `text-body`（其实是字号）在 tailwind-merge 里当成同类覆盖掉，
+      // 结果文字颜色继承成深色 —— 深底深字，按钮看起来是空的。
+      className={cn(buttonVariants(), "text-paper", className)}
       {...props}
     />
   )

@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react"
+﻿import { useCallback, useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { Server, Wifi, WifiOff, UserRound, Sparkles, ListTodo, ListChecks, FileScan, HardDrive } from "lucide-react"
+import { ChevronRight, FileScan, HardDrive, ListChecks, ListTodo, MessageSquareText, Palette, Server, Sparkles, UserRound, Wifi, WifiOff } from "lucide-react"
 import { toast } from "sonner"
 import { AppShell } from "@/components/layout/AppShell"
 import { PageHeader } from "@/components/blocks/PageHeader"
@@ -11,9 +11,13 @@ import { Input } from "@/components/ui/input"
 import { useAuth } from "@/context/AuthContext"
 import { getStoredApiBase, profileApi, systemApi, tasksApi, uploadsApi, type MineruSettings } from "@/lib/api"
 import { cn } from "@/lib/utils"
+import { EMPHASIS_PRESETS, applyEmphasisColor, getEmphasisColor } from "@/lib/emphasis"
 
 export function SettingsPage() {
   const navigate = useNavigate()
+
+  /** 关键词强调色（纯前端偏好，存 localStorage） */
+  const [emphasisColor, setEmphasisColor] = useState(() => getEmphasisColor())
   const { server, setNickname } = useAuth()
   const apiBase = getStoredApiBase()
 
@@ -682,6 +686,98 @@ export function SettingsPage() {
                 </div>
               </>
             )}
+          </div>
+        </Card>
+
+        <Card className="overflow-hidden">
+          <div className="flex items-center gap-3 px-5 py-3.5 border-b border-line-light bg-paper-2/50">
+            <div className="w-8 h-8 rounded-md bg-sea-subtle text-sea flex items-center justify-center">
+              <Palette className="w-4 h-4" strokeWidth={2} />
+            </div>
+            <h3 className="text-card-title font-semibold text-ink">阅读</h3>
+          </div>
+          <div className="divide-y divide-line-light">
+            <div className="px-5 py-3.5">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-small font-medium text-ink">关键词颜色</p>
+                  <p className="mt-0.5 text-caption text-ink-tertiary">
+                    Tina 和关卡要点里用 <code className="rounded bg-paper-2 px-1">**粗体**</code>{" "}
+                    标出的关键词，用这个颜色显示
+                  </p>
+                </div>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {EMPHASIS_PRESETS.map((p) => (
+                  <button
+                    key={p.value}
+                    type="button"
+                    onClick={() => {
+                      applyEmphasisColor(p.value)
+                      setEmphasisColor(p.value)
+                    }}
+                    className={cn(
+                      "flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-caption transition-colors",
+                      emphasisColor === p.value
+                        ? "border-ink/30 bg-paper-2 font-medium text-ink"
+                        : "border-line text-ink-soft hover:border-ink/20",
+                    )}
+                  >
+                    <span
+                      className="h-3 w-3 rounded-full"
+                      style={{ backgroundColor: p.value }}
+                    />
+                    {p.label}
+                  </button>
+                ))}
+                <label
+                  className={cn(
+                    "flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-caption transition-colors cursor-pointer",
+                    !EMPHASIS_PRESETS.some((p) => p.value === emphasisColor)
+                      ? "border-ink/30 bg-paper-2 font-medium text-ink"
+                      : "border-line text-ink-soft hover:border-ink/20",
+                  )}
+                >
+                  <span
+                    className="h-3 w-3 rounded-full border border-line"
+                    style={{ backgroundColor: emphasisColor }}
+                  />
+                  自定义
+                  <input
+                    type="color"
+                    value={emphasisColor}
+                    onChange={(e) => {
+                      applyEmphasisColor(e.target.value)
+                      setEmphasisColor(e.target.value)
+                    }}
+                    className="h-0 w-0 opacity-0"
+                  />
+                </label>
+              </div>
+              <p className="mt-2 text-caption text-ink-disabled">
+                示例：这一关的关键是{" "}
+                <strong style={{ color: emphasisColor }}>单调有界</strong>{" "}
+                两个条件缺一不可
+              </p>
+            </div>
+          </div>
+        </Card>
+
+        <Card className="overflow-hidden">
+          <div className="flex items-center gap-3 px-5 py-3.5 border-b border-line-light bg-paper-2/50">
+            <div className="w-8 h-8 rounded-md bg-sea-subtle text-sea flex items-center justify-center">
+              <MessageSquareText className="w-4 h-4" strokeWidth={2} />
+            </div>
+            <h3 className="text-card-title font-semibold text-ink">提示词</h3>
+          </div>
+          <div className="divide-y divide-line-light">
+            <Row
+              icon={MessageSquareText}
+              title="查看提示词"
+              desc="Tina 的人设、出题与编排规则、判题标准——都是可见的"
+              control={<ChevronRight className="w-4 h-4 text-ink-disabled" strokeWidth={2} />}
+              onClick={() => navigate("/settings/prompts")}
+            />
           </div>
         </Card>
 

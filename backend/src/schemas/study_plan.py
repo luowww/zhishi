@@ -1,8 +1,8 @@
-"""关卡式学习刷题 schemas（对齐前端 StudyPlan*）。"""
+﻿"""关卡式学习刷题 schemas（对齐前端 StudyPlan*）。"""
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel
 
@@ -10,13 +10,15 @@ from pydantic import BaseModel
 class StudyPlanCreate(BaseModel):
     """为一章生成学习路径。
 
-    - 幂等：同 (document_id, chapter_id) 的最近一份计划还能做就直接返回它；
-    - force_new=True：跳过复用，一定新建（「这一章我要重学一遍」）。
+    - 幂等：同 (document_id, chapter_id, kind) 的最近一份计划还能做就直接返回它；
+    - force_new=True：跳过复用，一定新建（「这一章我要重学一遍」）；
+    - kind="advanced"：进阶挑战 —— 同一个编排流程，但候选池只取中等/困难题。
     """
 
     document_id: str
     chapter_id: str
     force_new: bool = False
+    kind: Literal["basic", "advanced"] = "basic"
 
 
 class StudyPlanAnswerSubmit(BaseModel):

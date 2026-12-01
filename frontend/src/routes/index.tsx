@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+﻿import { useEffect, useState } from "react"
 import { Routes, Route, Navigate, useParams } from "react-router-dom"
 import { useAuth } from "@/context/AuthContext"
 import { isServerConfigured } from "@/lib/api"
@@ -14,6 +14,7 @@ import { LearningAnalyticsPage } from "@/features/learning/LearningAnalyticsPage
 import { TargetedTrainingPage } from "@/features/learning/TargetedTrainingPage"
 import { ProfilePage } from "@/features/profile/ProfilePage"
 import { SettingsPage } from "@/features/settings/SettingsPage"
+import { PromptsPage } from "@/features/settings/PromptsPage"
 import { PluginsPage } from "@/features/settings/PluginsPage"
 import { ServerSetupPage } from "@/features/setup/ServerSetupPage"
 import { LoginPage } from "@/features/auth/LoginPage"
@@ -25,6 +26,7 @@ import { QuizQuestionListPage } from "@/features/quiz/QuizQuestionListPage"
 import { QuizGroupDetailPage } from "@/features/quiz/QuizGroupDetailPage"
 import { QuizPracticePage } from "@/features/quiz/QuizPracticePage"
 import { StudyPlanPage } from "@/features/quiz/StudyPlanPage"
+import { StudyHistoryPage } from "@/features/study/StudyHistoryPage"
 import { StudyHomePage } from "@/features/study/StudyHomePage"
 import { StudyWorkspacePage } from "@/features/study/StudyWorkspacePage"
 import { QuizPage } from "@/features/quiz/QuizPage"
@@ -110,6 +112,7 @@ export function AppRoutes() {
       <Route path="/plans" element={<Navigate to="/" replace />} />
       <Route path="/profile" element={<RequireServer><ProfilePage /></RequireServer>} />
       <Route path="/settings" element={<RequireServer><SettingsPage /></RequireServer>} />
+      <Route path="/settings/prompts/:category?/:name?" element={<RequireServer><PromptsPage /></RequireServer>} />
       {/* 插件是独立一级页面；老路径 /settings/plugins 兜底重定向（别让书签 404） */}
       <Route path="/plugins" element={<RequireServer><PluginsPage /></RequireServer>} />
       <Route path="/settings/plugins" element={<Navigate to="/plugins" replace />} />
@@ -117,6 +120,7 @@ export function AppRoutes() {
       <Route path="/study" element={<RequireServer><StudyHomePage /></RequireServer>} />
       <Route path="/study/workspace/:docId" element={<RequireServer><StudyWorkspacePage /></RequireServer>} />
       <Route path="/study/chapter/:planId" element={<RequireServer><StudyPlanPage /></RequireServer>} />
+      <Route path="/study/history/:planId" element={<RequireServer><StudyHistoryPage /></RequireServer>} />
       <Route path="/study/practice" element={<RequireServer><QuizPracticePage /></RequireServer>} />
       <Route path="/quiz" element={<RequireServer><QuizBookListPage /></RequireServer>} />
       {/* 旧路径兜底：刷题、章节关卡都搬到了 /study 下，老链接不能 404 */}

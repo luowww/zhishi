@@ -31,6 +31,8 @@ SNIPPET_CHARS = 800
 MAX_SNIPPETS = 3
 # read_chapter_page 单页最多返回多少字
 PAGE_TEXT_LIMIT = 6000
+# get_question_detail 一次最多取几道：再多一轮就问完，比一道一道问快得多
+MAX_DETAIL_BATCH = 50
 
 _WS_RE = re.compile(r"\s+")
 _TOKEN_SPLIT = re.compile(r"[\s,，、;；|/]+")
@@ -38,6 +40,40 @@ _TOKEN_SPLIT = re.compile(r"[\s,，、;；|/]+")
 
 def _plain(text: str) -> str:
     return _WS_RE.sub(" ", (text or "")).strip()
+
+
+def _split_ids(raw) -> list[str]:
+    """把模型传的 id 列表拆成干净的字符串数组。
+
+    模型可能传 ``"a,b"`` / ``"a b c"`` / JSON 数组字符串 / 真数组 —— 都兜住。
+    去重但**保持传入顺序**（模型按它挑题的顺序看，顺序有意义）。
+    """
+    if raw is None:
+        return []
+    items: list = []
+    if isinstance(raw, (list, tuple)):
+        items = list(raw)
+    else:
+        text = str(raw).strip()
+        if not text:
+            return []
+        if text.startswith("["):
+            try:
+                parsed = json.loads(text)
+                items = parsed if isinstance(parsed, list) else [text]
+            except ValueError:
+                items = _TOKEN_SPLIT.split(text)
+        else:
+            items = _TOKEN_SPLIT.split(text)
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        qid = _plain(str(item or "")).strip("\"'")
+        if not qid or qid in seen:
+            continue
+        seen.add(qid)
+        out.append(qid)
+    return out
 
 
 def _preview(stem: str, limit: int = STEM_PREVIEW) -> str:
@@ -170,32 +206,78 @@ def build_study_plan_tools(
             [f"命中 {len(hits)} 道（关键词：{q}）：", *[_line(i + 1, q2) for i, q2 in enumerate(hits)]]
         )
 
-    @tools.register(description="按 id 取一道题的完整题干、选项、知识点 tag 与答案要点")
-    def get_question_detail(question_id: str) -> str:
-        """按 id 取一道题的完整内容（判断它是否真的考这个知识点时用）。
+    @tools.register(
+        description="按 id 取题目完整内容（题干/选项/tag/答案要点）；一次最多 50 道，超过用 offset 翻页"
+    )
+    def get_question_detail(
+        question_ids: str = "", offset: int = 0, limit: int = MAX_DETAIL_BATCH
+    ) -> str:
+        """按 id 取题目完整内容（判断它是否真的考这个知识点时用）。
+
+        **一次可以传多道**：把要看的 id 一起给它，比一道一道问快得多
+        （每多问一轮就多一次模型往返）。一次最多 50 道，超过用 offset 翻页。
 
         Args:
-            question_id: 题目 id，来自 list/search 的结果
+            question_ids: 题目 id，多个用逗号 / 空格 / 换行分隔，也可以直接传 JSON 数组字符串。
+                来自 list_chapter_questions / search_chapter_questions 的结果。
+            offset: 从第几道开始返回（传的 id 超过 50 道时用它翻页，默认 0）
+            limit: 本次最多返回几道（默认 50，最大 50）
         """
-        q = by_id.get(_plain(question_id))
-        if q is None:
-            return f"没有 id={question_id} 的题目。id 必须来自 list_chapter_questions / search_chapter_questions 的结果。"
-        parts = [
-            f"id={q['id']} | tags={_tags_text(q.get('tags'), 8)} | 题型={q.get('question_type') or 'unknown'}",
-            f"题干：{_plain(str(q.get('stem') or ''))[:1200]}",
-        ]
-        opts = _options_text(q.get("options"))
-        if opts:
-            parts.append("选项：\n" + opts)
-        answer = _plain(str(q.get("answer") or ""))
-        if answer:
-            parts.append(f"参考答案：{answer[:300]}")
-        explanation = _plain(str(q.get("explanation") or ""))
-        if explanation:
-            parts.append(f"解析：{explanation[:400]}")
-        if q.get("difficulty"):
-            parts.append(f"难度：{q['difficulty']}")
-        return "\n".join(parts)
+        raw_ids = _split_ids(question_ids)
+        if not raw_ids:
+            return (
+                "question_ids 不能为空。把要看的题目 id 一起传进来，"
+                "多个用逗号分隔，例如 `id1,id2,id3`。"
+            )
+        try:
+            start = max(0, int(offset or 0))
+        except (TypeError, ValueError):
+            start = 0
+        try:
+            cap = max(1, min(int(limit or MAX_DETAIL_BATCH), MAX_DETAIL_BATCH))
+        except (TypeError, ValueError):
+            cap = MAX_DETAIL_BATCH
+
+        chunk = raw_ids[start : start + cap]
+        if not chunk:
+            return f"offset={start} 已经超出你传的 {len(raw_ids)} 个 id 了。"
+
+        blocks: list[str] = []
+        missing: list[str] = []
+        for qid in chunk:
+            q = by_id.get(qid)
+            if q is None:
+                missing.append(qid)
+                continue
+            parts = [
+                f"id={q['id']} | tags={_tags_text(q.get('tags'), 8)} | 题型={q.get('question_type') or 'unknown'}",
+                f"题干：{_plain(str(q.get('stem') or ''))[:1200]}",
+            ]
+            opts = _options_text(q.get("options"))
+            if opts:
+                parts.append("选项：\n" + opts)
+            answer = _plain(str(q.get("answer") or ""))
+            if answer:
+                parts.append(f"参考答案：{answer[:300]}")
+            explanation = _plain(str(q.get("explanation") or ""))
+            if explanation:
+                parts.append(f"解析：{explanation[:400]}")
+            if q.get("difficulty"):
+                parts.append(f"难度：{q['difficulty']}")
+            blocks.append("\n".join(parts))
+
+        head = f"取回 {len(blocks)} / {len(raw_ids)} 道（offset={start}）"
+        rest = len(raw_ids) - start - len(chunk)
+        if rest > 0:
+            head += f"，还有 {rest} 道：用 offset={start + len(chunk)} 继续"
+        out = [head]
+        if missing:
+            out.append(
+                f"这些 id 不在候选池里，已跳过：{', '.join(missing[:8])}"
+                "（id 必须来自 list_chapter_questions / search_chapter_questions）"
+            )
+        out.extend(blocks)
+        return "\n\n".join(out)
 
     @tools.register(description="列出本章原文有哪些页（页码 + 该页开头几个字）")
     def list_chapter_pages() -> str:

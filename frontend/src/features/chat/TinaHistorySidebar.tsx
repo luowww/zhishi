@@ -1,5 +1,6 @@
-import type React from "react"
-import { ChevronRight, PanelLeftClose, PanelLeftOpen, Plus, Trash2 } from "lucide-react"
+﻿import type React from "react"
+import { useMemo } from "react"
+import { ChevronRight, GraduationCap, MessageSquareText, PanelLeftClose, PanelLeftOpen, Plus, Trash2 } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 /** 历史会话列表项（与后端 /chat/sessions 返回字段对齐） */
@@ -47,43 +48,80 @@ export function TinaHistoryList({
   onDelete,
   className,
 }: TinaHistoryListProps) {
+  // 分两组：普通对话 / 学习关卡。学习会话是「关卡学习·章节名」，
+  // 数量会越来越多，和日常对话混在一起很难找。
+  const { study, normal } = useMemo(() => {
+    const s: TinaSessionItem[] = []
+    const n: TinaSessionItem[] = []
+    for (const item of sessions) {
+      if (item.kind === "study") s.push(item)
+      else n.push(item)
+    }
+    return { study: s, normal: n }
+  }, [sessions])
+
+  const renderItem = (s: TinaSessionItem) => (
+    <div
+      key={s.id}
+      role="button"
+      tabIndex={0}
+      onClick={() => onSelect(s)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") onSelect(s)
+      }}
+      className={cn(
+        "w-full text-left px-3 py-2.5 rounded-[4px] flex items-center gap-2 group transition-colors mb-0.5 cursor-pointer",
+        s.id === sessionId ? "bg-sea-subtle text-sea" : "hover:bg-paper-2 text-ink-soft",
+      )}
+    >
+      <span className="flex-1 truncate text-small">
+        {s.kind === "onboarding" ? "引导 · " : ""}
+        {s.title || "新对话"}
+      </span>
+      <div className="flex items-center gap-1 shrink-0">
+        <span className="text-caption text-ink-tertiary">
+          {formatDate(s.updated_at || s.created_at)}
+        </span>
+        <button
+          onClick={(e) => onDelete(s, e)}
+          className="w-8 h-8 rounded flex items-center justify-center opacity-100 can-hover:opacity-0 can-hover:group-hover:opacity-100 hover:bg-danger-soft hover:text-danger transition-all"
+          title="删除会话"
+        >
+          <Trash2 className="w-3 h-3" strokeWidth={2} />
+        </button>
+      </div>
+    </div>
+  )
+
+  const renderGroup = (label: string, items: TinaSessionItem[], icon: React.ReactNode) =>
+    items.length > 0 ? (
+      <div className="mb-2">
+        <p className="flex items-center gap-1 px-3 pb-1 pt-1.5 text-caption font-medium text-ink-disabled">
+          {icon}
+          {label}
+          <span className="ml-auto tabular-nums">{items.length}</span>
+        </p>
+        {items.map(renderItem)}
+      </div>
+    ) : null
+
   return (
     <div className={cn("flex-1 overflow-y-auto scroll-thin px-2 py-2", className)}>
       {sessions.length === 0 ? (
         <div className="text-caption text-ink-tertiary text-center py-8">暂无历史会话</div>
       ) : (
-        sessions.map((s) => (
-          <div
-            key={s.id}
-            role="button"
-            tabIndex={0}
-            onClick={() => onSelect(s)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") onSelect(s)
-            }}
-            className={cn(
-              "w-full text-left px-3 py-2.5 rounded-[4px] flex items-center gap-2 group transition-colors mb-0.5 cursor-pointer",
-              s.id === sessionId ? "bg-sea-subtle text-sea" : "hover:bg-paper-2 text-ink-soft",
-            )}
-          >
-            <span className="flex-1 truncate text-small">
-              {s.kind === "onboarding" ? "引导 · " : ""}
-              {s.title || "新对话"}
-            </span>
-            <div className="flex items-center gap-1 shrink-0">
-              <span className="text-caption text-ink-tertiary">
-                {formatDate(s.updated_at || s.created_at)}
-              </span>
-              <button
-                onClick={(e) => onDelete(s, e)}
-                className="w-8 h-8 rounded flex items-center justify-center opacity-100 can-hover:opacity-0 can-hover:group-hover:opacity-100 hover:bg-danger-soft hover:text-danger transition-all"
-                title="删除会话"
-              >
-                <Trash2 className="w-3 h-3" strokeWidth={2} />
-              </button>
-            </div>
-          </div>
-        ))
+        <>
+          {renderGroup(
+            "对话",
+            normal,
+            <MessageSquareText className="h-3 w-3" strokeWidth={2} />,
+          )}
+          {renderGroup(
+            "学习关卡",
+            study,
+            <GraduationCap className="h-3 w-3" strokeWidth={2} />,
+          )}
+        </>
       )}
     </div>
   )

@@ -1,4 +1,4 @@
-"""关卡式学习刷题：把一章的知识点与题目编排成「知识点 → 题目」的关卡。
+﻿"""关卡式学习刷题：把一章的知识点与题目编排成「知识点 → 题目」的关卡。
 
 编排走两条路，**优先让 Agent 选题**：
 
@@ -78,13 +78,6 @@ MAX_QUESTIONS_PER_LEVEL = 6
 MIN_CHAPTER_QUESTIONS = 3
 # 补题时最多看几页，避免一次把整本书重新出题
 MAX_GEN_PAGES = 6
-# 给编排 Agent 的章节原文上限（按字符数兜底，防超大章把请求撑爆）。
-#
-# 实测这本书 8 章的上下文只有 1.4K~6K 字符（一章 1~19 页），离这个上限很远 ——
-# 所以「上下文太大」通常不是编排降级的原因，别拿它当借口去砍。
-# 另外 tina 日志里那句「当前模型支持的最大输入长度为：8000」是它的默认提示值
-# （`MAX_INPUT` 没配时的 fallback），**不会截断请求**，不能拿来反推能塞多少字。
-MAX_CHAPTER_CONTEXT_CHARS = 200_000
 # read_chapter_page 单页最多返回多少字
 PAGE_TEXT_LIMIT = 6000
 
@@ -732,10 +725,84 @@ class StudyPlanService:
         )
         return [(r[0], parse_tags(r[1])) for r in picked]
 
+    def _pages_from_path(
+        self, db: Session, plan: ChapterStudyPlan, limit: int
+    ) -> list[int]:
+        """目录里这一章的 start_page / end_page → 页码列表。
+
+        目录页码是抽取目录时 Agent 用 search_document_pages 查出来、
+        再由 sanitize_chapter_pages 校验过的，可信度最高。以前这一级压根没实现，
+        导致「抽了页码却没人用」，出题只能靠模型自己猜这页属于哪章。
+
+        取不到（没目录 / 这章没页码 / 页码非法）就返回空，让调用方退回兜底。
+        """
+        path = self._load_path(db, plan.document_id)
+        if not path:
+            return []
+        chapters = path.get("chapters")
+        if not isinstance(chapters, list):
+            return []
+
+        def _as_page(value: object) -> int | None:
+            try:
+                num = int(value)  # type: ignore[arg-type]
+            except (TypeError, ValueError):
+                return None
+            return num if num > 0 else None
+
+        # 老计划里的 chapter_id 可能和目录里的 id 对不上，先归一化再比
+        target = self._canonical_chapter_id(db, plan.document_id, plan.chapter_id)
+        chapter: dict | None = None
+        for ch in chapters:
+            if not isinstance(ch, dict):
+                continue
+            cid = str(ch.get("id") or "").strip()
+            if cid and target and cid == target:
+                chapter = ch
+                break
+        if chapter is None:
+            return []
+
+        start = _as_page(chapter.get("start_page"))
+        end = _as_page(chapter.get("end_page"))
+        if start is None or end is None or end < start:
+            return []
+
+        try:
+            from ..core.storage import storage
+
+            total = len(storage.list_pages(plan.document_id))
+        except Exception as exc:  # 拿不到总页数就不夹上界
+            logger.info("关卡学习：读取分页总数失败 doc=%s: %s", plan.document_id, exc)
+            total = 0
+        if total > 0:
+            start = min(start, total)
+            end = min(end, total)
+
+        logger.info(
+            "关卡学习：章节 %s 用目录页码 %s~%s（doc=%s）",
+            plan.chapter_id,
+            start,
+            end,
+            plan.document_id,
+        )
+        return list(range(start, end + 1))[:limit]
+
     def _chapter_pages(
         self, db: Session, plan: ChapterStudyPlan, limit: int = MAX_GEN_PAGES
     ) -> list[int]:
-        """该章覆盖的页码：题目溯源页 > 按章标题搜分页文本 > 用相邻章节的页码夹出来。"""
+        """该章覆盖的页码。
+
+        优先级（可信度从高到低）：
+        0. 目录里的 start_page / end_page（Agent 查过 + sanitize 校验过）
+        1. 题目溯源页（QuestionProvenance.page_number）
+        2. 按章标题搜分页文本
+        3. 用相邻章节的页码夹出来
+        """
+        from_path = self._pages_from_path(db, plan, limit=limit)
+        if from_path:
+            return from_path
+
         rows = (
             db.query(QuestionProvenance.page_number)
             .filter(
@@ -876,21 +943,14 @@ class StudyPlanService:
     async def _chapter_context(self, db: Session, plan: ChapterStudyPlan) -> str:
         """章节原文（整章，带【第 N 页】标记），给模型写关键点 / 检索用。
 
-        模型上下文足够大，不再只给前 3 页；只按字符数兜底，防止超大章把请求撑爆。
+        整章全给，**不做字符截断**：模型窗口 1M token，而一章是按目录切出来的，
+        最多几十页、几万字符，离窗口差着两个数量级。真遇到超大章，模型自己会用
+        read_chapter_page 按页读。
         """
         page_map = self._chapter_page_map(db, plan)
         if not page_map:
             return ""
-        chunks: list[str] = []
-        used = 0
-        for page_no, text in page_map.items():
-            block = f"【第 {page_no} 页】\n{text}"
-            if used + len(block) > MAX_CHAPTER_CONTEXT_CHARS:
-                chunks.append(f"【第 {page_no} 页】（超出单次上下文上限，请用 read_chapter_page 按页读）")
-                break
-            chunks.append(block)
-            used += len(block)
-        return "\n\n".join(chunks)
+        return "\n\n".join(f"【第 {no} 页】\n{text}" for no, text in page_map.items())
 
     def _candidates(self, db: Session, plan: ChapterStudyPlan) -> list[dict]:
         """本章候选题目的完整信息，给 Agent 的检索工具用（保持题库顺序）。"""
@@ -936,6 +996,18 @@ class StudyPlanService:
                 })
         rank = {qid: i for i, qid in enumerate(order)}
         out.sort(key=lambda q: rank.get(q["id"], 10 ** 9))
+
+        # 进阶挑战：候选池只留中等 / 困难题（1 简单 / 2 中等 / 3 困难）。
+        # 未标注难度的老题也排除 —— 没法判断它够不够难，放进进阶会拉低强度。
+        if (getattr(plan, "kind", None) or "basic") == "advanced":
+            kept = [q for q in out if q.get("difficulty") in (2, 3)]
+            logger.info(
+                "关卡学习：进阶挑战候选池 %d → %d 道（只留中等/困难）plan=%s",
+                len(out),
+                len(kept),
+                plan.id,
+            )
+            return kept
         return out
 
     async def _agent_levels(
@@ -998,6 +1070,8 @@ class StudyPlanService:
                     level_max=level_max,
                     per_min=per_min,
                     per_max=per_max,
+                    # 进阶挑战：候选池只有中等/困难题，切关策略也不同
+                    advanced=(getattr(plan, "kind", None) or "basic") == "advanced",
                 ),
             )
             instruction = (
@@ -1011,9 +1085,15 @@ class StudyPlanService:
                     if not candidates
                     else "\n"
                 )
-                + f"章节原文共 {len(page_map)} 页（下方已给全文；要单独回看某页用 read_chapter_page，"
-                f"跨章找前置知识用 search_book / read_book_page）\n\n"
-                f"章节原文：\n{chapter_text or '（没有原文，只依据题目本身判断）'}"
+                + (
+                    # 页码说清楚：Agent 出题 / 回看时要按页操作，别让它自己数
+                    f"本章页码范围：第 {min(page_map)}~{max(page_map)} 页，"
+                    f"共 {len(page_map)} 页（下方原文每页都带【第 N 页】标记；"
+                    "要单独回看某页用 read_chapter_page，跨章找前置知识用 search_book / read_book_page）\n\n"
+                    if page_map
+                    else "章节原文：没有可用的分页原文，只依据题目本身判断\n\n"
+                )
+                + f"章节原文：\n{chapter_text or '（没有原文，只依据题目本身判断）'}"
             )
             # 每一轮推理结束都记一笔：模型到底调没调工具、提交没提交。
             # （`on_turn_end` 不带参数，只能从闭包里的 holder 看状态）
@@ -1273,11 +1353,16 @@ class StudyPlanService:
         document_id: str,
         chapter_id: str,
         force_new: bool = False,
+        kind: str = "basic",
     ) -> tuple[ChapterStudyPlan, bool]:
-        """建计划；**幂等**——同 (文档, 章节) 的最近一份计划还能做就直接用它。
+        """建计划；**幂等**——同 (文档, 章节, 类型) 的最近一份计划还能做就直接用它。
 
-        ``force_new=True``（「这一章我要重学一遍」）跳过复用，一定新建。
-        返回 (计划, 是否新建)。用户连点两次「学习这一章」也只会有一份计划。
+        ``kind``：
+        - ``basic``：正常「学这一章」
+        - ``advanced``：进阶挑战 —— 同一个 Agent 流程，但候选池只取中等/困难题
+
+        两种计划**互不复用**：进阶挑战要在已学完的基础上另开一份，不能盖掉基础计划。
+        ``force_new=True``（「重新学习」）跳过复用，一定新建。
         """
         document = db.get(Document, document_id)
         if document is None:
@@ -1285,13 +1370,17 @@ class StudyPlanService:
         cid = str(chapter_id or "").strip()
         if not cid:
             raise AppError("缺少章节 id")
+        plan_kind = "advanced" if str(kind or "").strip() == "advanced" else "basic"
         if not force_new:
-            existing = self.find_reusable_plan(db, document_id=document_id, chapter_id=cid)
+            existing = self.find_reusable_plan(
+                db, document_id=document_id, chapter_id=cid, kind=plan_kind
+            )
             if existing is not None:
                 logger.info(
-                    "关卡学习：复用已有计划 plan=%s status=%s doc=%s chapter=%s",
+                    "关卡学习：复用已有计划 plan=%s status=%s kind=%s doc=%s chapter=%s",
                     existing.id,
                     existing.status,
+                    plan_kind,
                     document_id,
                     cid,
                 )
@@ -1310,6 +1399,7 @@ class StudyPlanService:
             chapter_id=cid,
             chapter_title=title or None,
             status="generating",
+            kind=plan_kind,
         )
         db.add(plan)
         db.commit()
@@ -1317,7 +1407,12 @@ class StudyPlanService:
         return plan, True
 
     def find_reusable_plan(
-        self, db: Session, *, document_id: str, chapter_id: str
+        self,
+        db: Session,
+        *,
+        document_id: str,
+        chapter_id: str,
+        kind: str = "basic",
     ) -> Optional[ChapterStudyPlan]:
         """同章**最近一份**计划能不能接着做。
 
@@ -1343,8 +1438,14 @@ class StudyPlanService:
         if not rows:
             return None
         target = self._canonical_chapter_id(db, document_id, chapter_id)
+        plan_kind = "advanced" if str(kind or "").strip() == "advanced" else "basic"
         latest = next(
-            (p for p in rows if self._canonical_chapter_id(db, document_id, p.chapter_id) == target),
+            (
+                p
+                for p in rows
+                if self._canonical_chapter_id(db, document_id, p.chapter_id) == target
+                and (getattr(p, "kind", None) or "basic") == plan_kind
+            ),
             None,
         )
         if latest is None:
@@ -1484,7 +1585,8 @@ class StudyPlanService:
             from .chat import chat_service
 
             session = chat_service.create_session(
-                db, title=self._chat_session_title(db, plan), kind="chat"
+                # kind="study"：历史会话列表按它分成「对话 / 学习关卡」两组
+                db, title=self._chat_session_title(db, plan), kind="study"
             )
             return session.id
         except Exception as exc:  # 会话建不出来不该让整份计划失败
@@ -1795,6 +1897,9 @@ class StudyPlanService:
 
         completed = state["status"] == "completed"
         out["completed"] = completed
+        # 进阶挑战是否也过了：过了就在「已学完」胶囊尾巴上点一笔橙黄
+        prog = db.get(ChapterStudyPlanProgress, plan.id)
+        out["advanced_completed"] = bool(getattr(prog, "advanced_completed", False))
         out["progress"] = self._progress_out(state)
         if not completed and 0 <= state["current_level"] < len(levels):
             level = levels[state["current_level"]]
@@ -1808,6 +1913,136 @@ class StudyPlanService:
 
     def get_plan(self, db: Session, plan_id: str) -> dict:
         return self.plan_out(db, self._get_plan(db, plan_id))
+
+    def _mark_basic_advanced_completed(
+        self, db: Session, advanced_plan: ChapterStudyPlan
+    ) -> None:
+        """进阶计划通关 → 把**同章的基础计划**标成「进阶也过了」。
+
+        UI 上「已学完 · 进阶」的橙黄尾巴读的是基础计划的 ``advanced_completed``；
+        进阶挑战自己那份计划的进度是独立的，通关后要把这个结果回写到基础计划上。
+        失败只记 warning：这只是个展示标记，不能影响通关。
+        """
+        try:
+            target = self._canonical_chapter_id(
+                db, advanced_plan.document_id, advanced_plan.chapter_id
+            )
+            rows = (
+                db.query(ChapterStudyPlan)
+                .filter(
+                    ChapterStudyPlan.document_id == advanced_plan.document_id,
+                    ChapterStudyPlan.id != advanced_plan.id,
+                )
+                .all()
+            )
+            for p in rows:
+                if (getattr(p, "kind", None) or "basic") != "basic":
+                    continue
+                if self._canonical_chapter_id(db, p.document_id, p.chapter_id) != target:
+                    continue
+                prog = db.get(ChapterStudyPlanProgress, p.id)
+                if prog is None or getattr(prog, "advanced_completed", False):
+                    continue
+                prog.advanced_completed = True
+                db.commit()
+                logger.info(
+                    "进阶挑战通关：基础计划 plan=%s 标记 advanced_completed（进阶 plan=%s）",
+                    p.id,
+                    advanced_plan.id,
+                )
+        except Exception:
+            logger.warning(
+                "进阶挑战通关：回写基础计划失败（不影响通关）", exc_info=True
+            )
+
+    def plan_history(self, db: Session, plan_id: str) -> dict:
+        """一章的学习记录：按关卡分组，每关带知识点 + 每道题的作答明细。
+
+        数据来自 QuizAnswer（每答一次一行：结果 / 耗时 / 时间）+ 计划里的关卡结构。
+        学完的章节点「查看学习」看它 —— 回顾哪道题花了多久、错了几次。
+        """
+        plan = self._get_plan(db, plan_id)
+        levels = []
+        if plan.plan_json:
+            try:
+                levels = json.loads(plan.plan_json).get("levels") or []
+            except ValueError:
+                levels = []
+
+        # 这一章所有作答（按题目聚合：次数、总耗时、最后一次的结果与时间）
+        qids = [
+            str(q)
+            for lv in levels
+            for q in (lv.get("question_ids") or [])
+            if str(q).strip()
+        ]
+        answers_by_qid: dict[str, list] = {}
+        if qids:
+            rows = (
+                db.query(QuizAnswer)
+                .filter(QuizAnswer.question_id.in_(qids))
+                .order_by(QuizAnswer.answered_at.asc())
+                .all()
+            )
+            for row in rows:
+                answers_by_qid.setdefault(str(row.question_id), []).append(row)
+
+        # 题目详情（题干 + 难度）
+        gq_map = {}
+        if qids:
+            for gq in db.query(GlobalQuestion).filter(GlobalQuestion.id.in_(qids)).all():
+                gq_map[str(gq.id)] = gq
+
+        out_levels = []
+        total_seconds = 0
+        total_answers = 0
+        for idx, lv in enumerate(levels):
+            kp = lv.get("knowledge_point") or {}
+            questions = []
+            for qid in [str(q) for q in (lv.get("question_ids") or [])]:
+                gq = gq_map.get(qid)
+                attempts = answers_by_qid.get(qid, [])
+                spent = sum(int(getattr(a, "time_spent_seconds", 0) or 0) for a in attempts)
+                total_seconds += spent
+                total_answers += len(attempts)
+                last = attempts[-1] if attempts else None
+                questions.append(
+                    {
+                        "question_id": qid,
+                        "stem": (gq.stem or "")[:160] if gq else "",
+                        "question_type": (gq.question_type if gq else "") or "",
+                        "difficulty": getattr(gq, "difficulty", None) if gq else None,
+                        "attempts": len(attempts),
+                        "spent_seconds": spent,
+                        "status": (last.status if last else "") or "",
+                        "last_answered_at": _iso(last.answered_at) if last and last.answered_at else None,
+                    }
+                )
+            out_levels.append(
+                {
+                    "index": idx,
+                    "title": kp.get("title") or f"第 {idx + 1} 关",
+                    "points": kp.get("points") or [],
+                    "questions": questions,
+                }
+            )
+
+        return {
+            "plan_id": plan.id,
+            "chapter_title": plan.chapter_title,
+            "document_id": plan.document_id,
+            "completed": bool(
+                (db.get(ChapterStudyPlanProgress, plan.id) or None)
+                and (db.get(ChapterStudyPlanProgress, plan.id).status or "") == "completed"
+            ),
+            "levels": out_levels,
+            "summary": {
+                "level_count": len(out_levels),
+                "question_count": sum(len(lv["questions"]) for lv in out_levels),
+                "answer_count": total_answers,
+                "total_seconds": total_seconds,
+            },
+        }
 
     def list_plans(self, db: Session, document_id: Optional[str] = None) -> dict:
         """学习路径列表（「学习」首页 + 文档内续做入口）。
@@ -2025,6 +2260,7 @@ class StudyPlanService:
 
         queue = list(state["queue"])
         level_cleared = False
+        chapter_completed = False
         if status == "correct":
             queue.remove(question_id)
             if question_id not in state["cleared"]:
@@ -2040,12 +2276,36 @@ class StudyPlanService:
                 if state["current_level"] >= len(levels):
                     state["current_level"] = len(levels) - 1
                     state["status"] = "completed"
+                    chapter_completed = True
         else:
             # 答错（含 partial）→ 随机插回后面的位置，直到答对才出队
             state["queue"] = reschedule_after_wrong(queue, question_id)
             state["attempts"][question_id] = int(state["attempts"].get(question_id) or 0) + 1
 
         self._save(db, progress, state)
+
+        # 本章全部通关 → 目录里这章标「学习过」。
+        # 资料页的「学习过 / 未学」、Tina 派任务的判断都读这个字段；
+        # **不依赖 Tina 验收任务**：用户自己把关卡打完就算学过，不需要再走一遍验收。
+        if chapter_completed:
+            try:
+                from .task import set_chapters_learned
+
+                marked, mark_msg = set_chapters_learned(
+                    db, plan.document_id, [plan.chapter_id], learned=True
+                )
+                if marked:
+                    logger.info(
+                        "关卡学习：目录里标记 %d 章学习过（%s）", marked, mark_msg
+                    )
+            except Exception:
+                logger.warning(
+                    "关卡学习：标记目录「学习过」失败（不影响通关）", exc_info=True
+                )
+
+            # 进阶计划通关 → 把同章的基础计划标成「进阶也过了」（橙黄尾巴）
+            if (getattr(plan, "kind", None) or "basic") == "advanced":
+                self._mark_basic_advanced_completed(db, plan)
 
         # 「我不会」和「我卡住了」在数据层是同一件事：都记一条卡住记录。
         # 区别只在原因——「我卡住了」带了用户选的原因（concept/apply/…），

@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+﻿import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useParams } from "react-router-dom"
 import {
   ArrowRight,
+  CheckCircle2,
   ChevronLeft,
   FileText,
+  History,
   List,
   Loader2,
   Network,
   PlayCircle,
+  TrendingUp,
   RefreshCw,
   Sparkles,
 } from "lucide-react"
@@ -30,16 +33,18 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { cn } from "@/lib/utils"
-import { getThumbnailUrl, kbApi, quizApi, studyPlanApi } from "@/lib/api"
+import { getThumbnailUrl, kbApi, questionsApi, quizApi, studyPlanApi } from "@/lib/api"
 import { planStage } from "./studyPlanDisplay"
 import type {
   DocumentContentMeta,
   LearningPathChapter,
   LearningPathResult,
+  Question,
   QuizSession,
 } from "@/types"
 import type { StudyPlanListItem } from "./types"
 import { OrchestrateCard, type OrchestrateState } from "./OrchestrateCard"
+import { QuizStartDialog } from "@/features/quiz/QuizStartDialog"
 
 /**
  * 目录加载骨架：先把条目「写」出来几行，比一个转圈更能说明在等什么。
@@ -104,6 +109,12 @@ export function StudyWorkspacePage() {
   const [orchRetryChapter, setOrchRetryChapter] = useState<LearningPathChapter | null>(null)
   /** 待确认「重新学习」的章节（AlertDialog） */
   const [relearnTarget, setRelearnTarget] = useState<LearningPathChapter | null>(null)
+  /** 「刷这一章的题目」的筛选浮窗：先选条件再开会话（和资料页同一套筛选） */
+  const [quizDialog, setQuizDialog] = useState<{
+    chapter: LearningPathChapter
+    questions: Question[]
+  } | null>(null)
+  const [quizStarting, setQuizStarting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const pathPollRef = useRef<number | null>(null)
   const autoOpenedRef = useRef(false)
@@ -211,11 +222,32 @@ export function StudyWorkspacePage() {
   }, [loadPlans])
 
   const planByChapter = useMemo(() => {
+    // 同一章可能有多份计划（「再学一遍」会新建一份，旧的 completed 还在）。
+    // 只按 updated_at 取最新会踩坑：新建的那份卡在 generating 时，
+    // 明明已经学完的章节反而显示「编排中」。所以先按状态优先级，同档再看时间。
+    const stageRank: Record<string, number> = {
+      completed: 5, // 学完的优先展示：用户最关心「这章过了没」
+      active: 4, // 正在做
+      ready: 3, // 排好了还没开始
+      generating: 2, // 编排中
+      failed: 1, // 失败
+    }
     const map = new Map<string, StudyPlanListItem>()
     for (const plan of plans) {
       const key = plan.chapter_title || ""
       const prev = map.get(key)
-      if (!prev || (plan.updated_at || "") > (prev.updated_at || "")) map.set(key, plan)
+      if (!prev) {
+        map.set(key, plan)
+        continue
+      }
+      const rank = stageRank[planStage(plan)] ?? 0
+      const prevRank = stageRank[planStage(prev)] ?? 0
+      if (
+        rank > prevRank ||
+        (rank === prevRank && (plan.updated_at || "") > (prev.updated_at || ""))
+      ) {
+        map.set(key, plan)
+      }
     }
     return map
   }, [plans])
@@ -277,23 +309,8 @@ export function StudyWorkspacePage() {
     }, 500)
   }, [])
 
-  /** 学这一章：有关卡就继续，没有（或上次没排成）就发起编排 */
-  const handleStudyChapter = async (chapter: LearningPathChapter) => {
-    if (!chapter.id || busy) return
-    const existing = planByChapter.get(chapter.title)
-    const stage = existing ? planStage(existing) : null
-    // 只有「正在做」的计划才直接进关卡页。
-    // failed 必须重新发起编排（后端 create_or_get_plan 会复用同一份并重跑），
-    // 否则「重新编排」按钮会把人跳到那张失败页上，点了等于没点。
-    // completed 也不跳：那是「再学一遍」，走下面的新建分支。
-    if (existing && stage !== "failed" && stage !== "completed") {
-      navigate(`/study/chapter/${encodeURIComponent(existing.id)}`, { state: { from: "study" } })
-      return
-    }
-    setBusy({ chapterId: chapter.id, kind: "study" })
-    setError(null)
-    setOrchRetryChapter(chapter)
-    // 记下封面栏此刻的宽度：卡片就按这个宽度撑开（收起时量到的是中间值，所以先冻结）
+  /** 把编排卡片按封面栏宽度撑开（收起时量到的是中间值，所以先冻结） */
+  const openOrchPane = () => {
     if (orchCloseTimerRef.current) {
       window.clearTimeout(orchCloseTimerRef.current)
       orchCloseTimerRef.current = null
@@ -302,6 +319,64 @@ export function StudyWorkspacePage() {
     if (paneWidth > 0) setCoverPaneWidth(paneWidth)
     coverFrozenRef.current = true
     setOrchClosing(false)
+  }
+
+  /** 已有计划 → 直接组装成「编排完成」卡片（和刚排完时长得一样，含每关预览） */
+  const showReadyPreview = async (chapter: LearningPathChapter, planId: string) => {
+    const plan = await studyPlanApi.get(planId)
+    const counts = (plan.levels || []).map(
+      (lv) => lv.question_count ?? lv.question_ids?.length ?? 0,
+    )
+    setOrch({
+      phase: "ready",
+      planId,
+      chapterTitle: chapter.title,
+      levelCount: counts.length,
+      minQuestions: counts.length ? Math.min(...counts) : 0,
+      maxQuestions: counts.length ? Math.max(...counts) : 0,
+      totalQuestions: counts.reduce((sum, n) => sum + n, 0),
+      levels: (plan.levels || []).map((lv, i) => ({
+        title: lv.knowledge_point?.title || `第 ${i + 1} 关`,
+        questions: counts[i] ?? 0,
+      })),
+    })
+  }
+
+  /** 学这一章：先给预览卡片（几关 / 每关几题），用户点「进入学习」再进关卡页 */
+  const handleStudyChapter = async (chapter: LearningPathChapter) => {
+    if (!chapter.id || busy) return
+    const existing = planByChapter.get(chapter.title)
+    const stage = existing ? planStage(existing) : null
+
+    // 已有可继续的计划：**不再直接跳**，先出和「编排完成」一样的预览卡，
+    // 让用户进去之前就知道这一章被切成了几关、每关几题。
+    // failed 走下面的 create（后端会复用同一份重跑）；
+    // completed 也走 create（那是「再学一遍」，要新建一份）。
+    if (existing && stage !== "failed" && stage !== "completed") {
+      setBusy({ chapterId: chapter.id, kind: "study" })
+      setError(null)
+      setOrchRetryChapter(chapter)
+      openOrchPane()
+      try {
+        await showReadyPreview(chapter, existing.id)
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : "读取这一章的关卡失败，稍后再试")
+        setOrch({
+          phase: "failed",
+          planId: existing.id,
+          chapterTitle: chapter.title,
+          error: err instanceof Error ? err.message : "读取这一章的关卡失败",
+        })
+      } finally {
+        setBusy(null)
+      }
+      return
+    }
+
+    setBusy({ chapterId: chapter.id, kind: "study" })
+    setError(null)
+    setOrchRetryChapter(chapter)
+    openOrchPane()
     try {
       const plan = await studyPlanApi.create(docId, chapter.id)
       // 不立刻跳走：右侧先出编排卡片，排完再让用户点「点击进入学习」
@@ -367,7 +442,20 @@ export function StudyWorkspacePage() {
             )
           }
         })
-        .catch(() => {})
+        .catch((err: unknown) => {
+          // 以前这里是空 catch：接口一报错卡片就永远停在「编排中」，
+          // 用户只看到无限转圈、完全不知道发生了什么。至少把原因露出来。
+          if (cancelled) return
+          setOrch({
+            phase: "failed",
+            planId,
+            chapterTitle: orch.chapterTitle,
+            error:
+              err instanceof Error
+                ? `查询编排状态失败：${err.message}`
+                : "查询编排状态失败，点「重新编排」再试一次",
+          })
+        })
     }, 1500)
     return () => {
       cancelled = true
@@ -395,23 +483,80 @@ export function StudyWorkspacePage() {
     }
   }
 
-  /** 刷这一章的题目：直接拿这一章已有题目开一场练习 */
+  /**
+   * 进阶挑战：**走编排**，不是开刷题会话。
+   *
+   * 本质还是「学这一章」，只是候选池只取中等/困难题、prompt 要求切得更狠。
+   * 所以这里和 handleStudyChapter 一样：建一份 kind=advanced 的计划 →
+   * 出编排卡片 → 排完点「点击进入学习」。
+   */
+  const handleChallenge = async (chapter: LearningPathChapter) => {
+    if (!chapter.id || busy) return
+    setBusy({ chapterId: chapter.id, kind: "quiz" })
+    setError(null)
+    setOrchRetryChapter(chapter)
+    openOrchPane()
+    try {
+      const plan = await studyPlanApi.create(docId, chapter.id, false, "advanced")
+      setOrch({
+        phase: "generating",
+        planId: plan.id,
+        chapterTitle: `${chapter.title} · 进阶`,
+      })
+      void loadPlans()
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "进阶挑战没排起来，稍后再试")
+      setOrch({
+        phase: "failed",
+        planId: null,
+        chapterTitle: `${chapter.title} · 进阶`,
+        error: err instanceof Error ? err.message : "进阶挑战没排起来",
+      })
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  /**
+   * 刷这一章的题目：先弹和资料页一样的筛选浮窗（题型 / 难度 / 状态 / 数量），
+   * 而不是直接开会话 —— 用户想「只刷这章的错题」时，直接开会话满足不了。
+   */
   const handleQuizChapter = async (chapter: LearningPathChapter) => {
     if (!chapter.id || busy) return
     setBusy({ chapterId: chapter.id, kind: "quiz" })
     setError(null)
     try {
-      const res = await quizApi.createSession({
+      // 拉这一章的题给浮窗做实时计数
+      const res = await questionsApi.list({
         document_id: docId,
         chapter_id: chapter.id,
-        sort: "type",
-        title: chapter.title || "章节练习",
       })
-      const session = res as QuizSession
-      navigate(`/quiz/session?session_id=${encodeURIComponent(session.id)}`)
+      setQuizDialog({ chapter, questions: res.questions || [] })
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "这一章还没有题目，先给它出题再来")
+    } finally {
       setBusy(null)
+    }
+  }
+
+  /** 浮窗里点「开始」：按选好的筛选条件开会话 */
+  const handleQuizStart = async (body: Record<string, unknown>) => {
+    if (!quizDialog) return
+    setQuizStarting(true)
+    setError(null)
+    try {
+      const res = await quizApi.createSession({
+        document_id: docId,
+        chapter_id: quizDialog.chapter.id,
+        ...body,
+      })
+      const session = res as QuizSession
+      setQuizDialog(null)
+      navigate(`/quiz/session?session_id=${encodeURIComponent(session.id)}`)
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "这一轮没开起来，稍后再试")
+    } finally {
+      setQuizStarting(false)
     }
   }
 
@@ -616,7 +761,10 @@ export function StudyWorkspacePage() {
                             "flex w-full items-center gap-3 rounded-[4px] border px-3.5 py-2.5 text-left transition-colors",
                             isOpen
                               ? "border-primary/45 bg-primary-soft/40"
-                              : "border-line-light bg-paper hover:border-primary/30",
+                              : planPhase === "completed"
+                                ? // 学完的整条都淡绿：一眼扫下来就知道哪几章过了
+                                  "border-emerald-200/70 bg-emerald-50/60 hover:border-emerald-300/80"
+                                : "border-line-light bg-paper hover:border-primary/30",
                           )}
                         >
                           <span className="w-7 shrink-0 text-caption tabular-nums text-ink-tertiary">
@@ -635,6 +783,24 @@ export function StudyWorkspacePage() {
                               编排中
                             </span>
                           )}
+                          {planPhase === "completed" && (
+                            // 整条已经是淡绿了，这里只留一个轻标记；进阶过了尾巴点橙黄
+                            <span className="inline-flex shrink-0 items-stretch overflow-hidden rounded-full text-caption">
+                              <span className="flex items-center gap-1 px-1.5 py-0.5 font-medium text-emerald-700">
+                                <CheckCircle2 className="h-3 w-3" strokeWidth={2.5} />
+                                已学完
+                              </span>
+                              {plan?.advanced_completed ? (
+                                <span
+                                  className="flex items-center gap-0.5 rounded-full bg-gradient-to-r from-amber-100 to-amber-200 px-1.5 py-0.5 font-medium text-amber-800"
+                                  title="进阶挑战也过了"
+                                >
+                                  <Sparkles className="h-2.5 w-2.5" strokeWidth={2.5} />
+                                  进阶
+                                </span>
+                              ) : null}
+                            </span>
+                          )}
                           <ArrowRight
                             className={cn(
                               "h-3.5 w-3.5 shrink-0 text-ink-tertiary transition-transform duration-200",
@@ -644,22 +810,45 @@ export function StudyWorkspacePage() {
                           />
                         </button>
 
-                        {/* 展开：只有两个动作，不铺知识点 */}
+                        {/* 展开：动作条。学完的章节第一个动作是「查看学习」，不是「学这一章」 */}
                         {isOpen && (
                           <div className="animate-row-in mt-1.5 flex flex-wrap gap-2 rounded-[4px] border border-line-light bg-paper-2/40 px-3.5 py-2.5">
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              disabled={Boolean(busy) || !ch.id}
-                              onClick={() => void handleStudyChapter(ch)}
-                            >
-                              {busyStudy ? (
-                                <Loader2 className="w-4 h-4 animate-spin" />
-                              ) : (
-                                <Sparkles className="w-4 h-4" strokeWidth={2} />
-                              )}
-                              {plan && !plan.completed ? "继续学这一章" : "学这一章"}
-                            </Button>
+                            {plan?.completed ? (
+                              <Button
+                                variant="primary"
+                                size="sm"
+                                disabled={!ch.id}
+                                onClick={() =>
+                                  navigate(
+                                    `/study/history/${encodeURIComponent(plan.id)}`,
+                                  )
+                                }
+                              >
+                                <History className="w-4 h-4" strokeWidth={2} />
+                                查看学习
+                              </Button>
+                            ) : (
+                              <Button
+                                variant="primary"
+                                size="sm"
+                                disabled={Boolean(busy) || !ch.id}
+                                onClick={() => void handleStudyChapter(ch)}
+                              >
+                                {busyStudy ? (
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                ) : (
+                                  <Sparkles className="w-4 h-4" strokeWidth={2} />
+                                )}
+                                {/* 按阶段说人话：failed 的计划没在学，别写「继续」 */}
+                                {planPhase === "active"
+                                  ? "继续学这一章"
+                                  : planPhase === "failed"
+                                    ? "重新编排这一章"
+                                    : planPhase === "generating"
+                                      ? "查看编排进度"
+                                      : "学这一章"}
+                              </Button>
+                            )}
                             <Button
                               variant="secondary"
                               size="sm"
@@ -673,14 +862,31 @@ export function StudyWorkspacePage() {
                               )}
                               刷这一章的题目
                             </Button>
-                            {/* 已经有计划才需要「重新学习」：没计划时点上面那个就是新编排 */}
+                            {/* 学完这一章 → 直接在这里进阶，不用进关卡页最后一屏 */}
+                            {plan && plan.completed ? (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                disabled={Boolean(busy) || !ch.id}
+                                onClick={() => void handleChallenge(ch)}
+                              >
+                                {busy?.chapterId === ch.id && busy?.kind === "quiz" ? (
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                ) : (
+                                  <TrendingUp className="w-4 h-4" strokeWidth={2} />
+                                )}
+                                进阶挑战
+                              </Button>
+                            ) : null}
+                            {/* 重新学习放最右：这是「推倒重来」，和前面的日常动作分开；
+                                点了会先弹确认框问一次（别让误点把进度清了） */}
                             {plan ? (
                               <Button
                                 variant="ghost"
                                 size="sm"
                                 disabled={Boolean(busy) || !ch.id}
                                 onClick={() => setRelearnTarget(ch)}
-                                className="text-ink-tertiary hover:text-primary"
+                                className="ml-auto text-ink-tertiary hover:text-primary"
                               >
                                 <RefreshCw className="w-4 h-4" strokeWidth={2} />
                                 重新学习
@@ -715,6 +921,23 @@ export function StudyWorkspacePage() {
         }
       />
 
+      {/* 「刷这一章的题目」的筛选浮窗：和资料页同一套（题型/难度/状态/数量），
+          只是预选了当前章节 */}
+      <QuizStartDialog
+        open={quizDialog !== null}
+        onOpenChange={(next) => {
+          if (!next) setQuizDialog(null)
+        }}
+        questions={quizDialog?.questions || []}
+        chapters={quizDialog ? [quizDialog.chapter] : []}
+        initialChapterId={quizDialog?.chapter.id}
+        availableTags={[]}
+        subject={quizDialog?.chapter.title}
+        starting={quizStarting}
+        scope={{ documentId: docId, title: quizDialog?.chapter.title }}
+        onStart={(body) => void handleQuizStart(body)}
+      />
+
       {/* 重新学习确认：用项目里的 AlertDialog，不用浏览器原生 confirm */}
       <AlertDialog
         open={relearnTarget !== null}
@@ -732,11 +955,13 @@ export function StudyWorkspacePage() {
           <AlertDialogFooter>
             <AlertDialogCancel disabled={Boolean(busy)}>取消</AlertDialogCancel>
             <AlertDialogAction
+              // 显式给底色和文字色：默认 buttonVariants 的 text-white 在这个主题下
+              // 曾经出现过「深底无字」的情况，用 text-paper 兜住
+              className="bg-ink text-paper hover:bg-sea"
               onClick={(e) => {
                 e.preventDefault()
-                if (relearnTarget) void handleRelearnChapter(relearnTarget)
+                if (relearnTarget && !busy) void handleRelearnChapter(relearnTarget)
               }}
-              disabled={Boolean(busy)}
             >
               重新编排
             </AlertDialogAction>

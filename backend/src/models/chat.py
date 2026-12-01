@@ -35,6 +35,11 @@ class ChatSession(Base):
     # 刷题模式：当前在 Tina 里刷的是哪场会话 / 哪道题（把题目信息带进对话）
     active_quiz_session_id: Mapped[str | None] = mapped_column(String(36))
     active_quiz_question_id: Mapped[str | None] = mapped_column(String(36))
+    # 已经跟模型交代过的那一「题」（会话:题目:作答数）：
+    # 同一题没变化时追问不再重复贴题干，换题 / 刚判过才重新交代一次
+    active_quiz_announced_key: Mapped[str | None] = mapped_column(String(120))
+    # 这题在这轮刷题里答过几次（作答数变了 = 状态变了，要重新交代）
+    active_quiz_answered: Mapped[int | None] = mapped_column(Integer)
     # 学习关卡：当前在学哪份关卡计划 / 第几关 / 哪道题（同样把上下文带进对话）
     active_study_plan_id: Mapped[str | None] = mapped_column(String(36))
     active_study_level_index: Mapped[int | None] = mapped_column(Integer)

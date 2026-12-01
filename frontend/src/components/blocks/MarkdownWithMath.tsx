@@ -1,4 +1,4 @@
-import { memo } from "react"
+﻿import { memo } from "react"
 import ReactMarkdown from "react-markdown"
 import type { Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
@@ -10,7 +10,7 @@ import { InlineHtmlFrame } from "@/components/blocks/InlineHtmlFrame"
 
 /** 默认 prose 样式，适用于助手消息 / 正文 */
 export const markdownProseClass =
-  "prose prose-sm max-w-none prose-headings:text-ink-primary prose-p:text-ink-primary prose-p:my-1 prose-strong:text-ink-primary prose-a:text-primary prose-code:bg-surface-soft prose-code:px-1 prose-code:rounded prose-code:text-small prose-pre:bg-surface-soft prose-pre:border prose-pre:border-line-soft prose-ul:my-1 prose-ol:my-1"
+  "prose prose-sm max-w-none md-strong-color prose-headings:text-ink-primary prose-p:text-ink-primary prose-p:my-1 prose-strong:text-ink-primary prose-a:text-primary prose-code:bg-surface-soft prose-code:px-1 prose-code:rounded prose-code:text-small prose-pre:bg-surface-soft prose-pre:border prose-pre:border-line-soft prose-ul:my-1 prose-ol:my-1"
 
 /** 危机模式助手正文 */
 export const markdownProseDangerClass =

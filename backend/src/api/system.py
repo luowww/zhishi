@@ -13,6 +13,66 @@ from ..services.mineru import mineru_service
 
 router = APIRouter(prefix="/api/v1/system", tags=["system"])
 
+# ---- 提示词浏览 ----
+#
+# 用户能直接看到「Tina 到底被怎么交代的」，比黑箱可信。标题/说明写在这里而不是
+# 从文件里抠，是因为模板首行常是「你是…」的正文，抽出来当标题反而看不懂。
+
+_PROMPT_TITLES: dict[str, str] = {
+    "chat/zhishi_agent": "主对话人设（Tina）",
+    "chat/onboarding_agent": "新手引导",
+    "chat/tina_crisis": "情绪危机应对",
+    "chat/tina_tsundere": "傲娇模式",
+    "chat/task_agent": "今日任务派发",
+    "chat/zhishi_rag_context": "RAG 检索结果注入",
+    "companion/chat": "陪读对话",
+    "dashboard/suggestions_system": "首页建议（系统侧）",
+    "dashboard/suggestions_user": "首页建议（用户侧）",
+    "question_gen/generate_questions": "出题 Agent",
+    "quiz/grade_prompt": "AI 判题（用户消息）",
+    "quiz/grade_system": "AI 判题（系统提示）",
+    "report/report_input": "学习报告（输入）",
+    "report/report_system": "学习报告（系统提示）",
+    "study_plan/answer_doubt": "关卡答疑",
+    "study_plan/knowledge_points": "知识点提炼",
+    "study_plan/select_questions": "关卡编排（切关 + 挑题）",
+    "training/training_coach": "专项训练教练",
+    "tutor/socratic_prompt": "苏格拉底式讲题（用户消息）",
+    "tutor/socratic_rules": "苏格拉底式讲题（规则）",
+}
+
+_PROMPT_DESCRIPTIONS: dict[str, str] = {
+    "chat/zhishi_agent": "Tina 的完整人设、工具使用规则、回答风格。每次聊天都会带上。",
+    "chat/onboarding_agent": "首次使用时引导用户上传资料、定目标。",
+    "chat/tina_crisis": "识别到用户情绪低落 / 焦虑时切换的人设。",
+    "chat/tina_tsundere": "傲娇语气彩蛋。",
+    "chat/task_agent": "每天根据学情决定派什么任务给用户。",
+    "chat/zhishi_rag_context": "把检索到的资料片段拼进对话上下文的模板。",
+    "companion/chat": "伴读模式（边看资料边聊）的人设。",
+    "dashboard/suggestions_system": "首页「今天做点什么」建议的系统提示。",
+    "dashboard/suggestions_user": "首页建议的用户消息模板。",
+    "question_gen/generate_questions": "出题 Agent：按页读原文、出题、判难度、写解析。",
+    "quiz/grade_prompt": "主观题判题时发给模型的内容（题干 + 答案 + 用户作答）。",
+    "quiz/grade_system": "判题模型的评分标准与输出格式。",
+    "report/report_input": "生成学习报告时输入的数据模板。",
+    "report/report_system": "学习报告的人设与结构要求。",
+    "study_plan/answer_doubt": "关卡里点「我有疑惑」时的答疑提示。",
+    "study_plan/knowledge_points": "从章节原文里提炼关键点与详细说明。",
+    "study_plan/select_questions": "把一章切成几关、每关挑哪些题、写要点和疑惑点。",
+    "training/training_coach": "专项训练（针对薄弱点）的教练提示。",
+    "tutor/socratic_prompt": "讲题时发给模型的题目与上下文。",
+    "tutor/socratic_rules": "苏格拉底式引导的规则：不直接给答案、一步步问。",
+}
+
+
+def _prompts_root():
+    """提示词目录（开发时 backend/prompts，冻结后在 _MEIPASS/prompts）。"""
+    from pathlib import Path
+
+    from ..core.paths import resource_dir
+
+    return Path(resource_dir()) / "prompts"
+
 
 class MineruSettingsOut(BaseModel):
     mode: Literal["local", "cloud"]
@@ -240,6 +300,72 @@ def put_plugin_config(plugin_id: str, body: dict) -> dict:
         "ok": True,
         "plugin_id": plugin_id,
         "values": external.resolved_config(manifest, clean),
+    }
+
+
+@router.get("/prompts")
+def list_prompts() -> dict:
+    """列出所有提示词模板（分类 + 文件名 + 大小）。
+
+    提示词是产品的一部分：用户能看到 Tina 到底被怎么交代的，比黑箱可信。
+    只读 ``backend/prompts/`` 下的 ``*.md.j2`` / ``*.md``。
+    """
+    root = _prompts_root()
+    items: list[dict] = []
+    if root.is_dir():
+        for path in sorted(root.rglob("*")):
+            if not path.is_file():
+                continue
+            name = path.name
+            if not (name.endswith(".md.j2") or name.endswith(".md")):
+                continue
+            rel = path.relative_to(root)
+            parts = rel.parts
+            category = parts[0] if len(parts) > 1 else "通用"
+            stem = name[: -len(".md.j2")] if name.endswith(".md.j2") else name[: -len(".md")]
+            items.append(
+                {
+                    "category": category,
+                    "name": stem,
+                    "file": name,
+                    "title": _PROMPT_TITLES.get(f"{category}/{stem}", stem),
+                    "description": _PROMPT_DESCRIPTIONS.get(f"{category}/{stem}", ""),
+                    "size": path.stat().st_size,
+                }
+            )
+    return {"prompts": items, "count": len(items)}
+
+
+@router.get("/prompts/{category}/{name}")
+def get_prompt(category: str, name: str) -> dict:
+    """读一个提示词模板的**原文**（原样返回，不做 Jinja 渲染）。
+
+    不做渲染是故意的：``{{ tier }}`` 这些变量要让用户看见——
+    渲染后的成品反而看不出「哪里是模型要自己填的」。
+    """
+    root = _prompts_root()
+    safe_cat = category.strip().strip("/\\")
+    safe_name = name.strip().strip("/\\")
+    if not safe_cat or not safe_name or ".." in safe_cat or ".." in safe_name:
+        raise AppError("提示词路径不合法")
+    target = (root / safe_cat / safe_name)
+    found: Path | None = None
+    for cand in (target, target.with_name(safe_name + ".md.j2"), target.with_name(safe_name + ".md")):
+        if cand.is_file() and root in cand.resolve().parents:
+            found = cand
+            break
+    if found is None:
+        raise AppError(f"没有这个提示词：{safe_cat}/{safe_name}")
+    content = found.read_text(encoding="utf-8", errors="replace")
+    key = f"{safe_cat}/{safe_name}"
+    return {
+        "category": safe_cat,
+        "name": safe_name,
+        "file": found.name,
+        "title": _PROMPT_TITLES.get(key, safe_name),
+        "description": _PROMPT_DESCRIPTIONS.get(key, ""),
+        "content": content,
+        "size": len(content),
     }
 
 

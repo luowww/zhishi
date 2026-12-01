@@ -1,4 +1,4 @@
-"""关卡式学习刷题 API：生成学习路径、续做、逐题作答（答错重排）、重来本关。
+﻿"""关卡式学习刷题 API：生成学习路径、续做、逐题作答（答错重排）、重来本关。
 
 计划本身不可变，进度单独存（ChapterStudyPlanProgress），所以「下次打开继续做」
 只需要按 plan_id 取进度。
@@ -31,6 +31,7 @@ async def create_plan(body: sp_schemas.StudyPlanCreate, db: Session = Depends(ge
         document_id=body.document_id,
         chapter_id=body.chapter_id,
         force_new=body.force_new,
+        kind=body.kind,
     )
     study_plan_service.schedule_generation(plan.id)
     out = study_plan_service.plan_out(db, plan)
@@ -52,6 +53,15 @@ def list_plans(document_id: Optional[str] = None, db: Session = Depends(get_db))
 @router.get("/{plan_id}")
 def get_plan(plan_id: str, db: Session = Depends(get_db)):
     return study_plan_service.get_plan(db, plan_id)
+
+
+@router.get("/{plan_id}/history")
+def get_plan_history(plan_id: str, db: Session = Depends(get_db)):
+    """这一章的学习记录：每关的知识点 + 每道题的作答情况（耗时、次数、结果）。
+
+    学完的章节点「查看学习」看的就是它 —— 回顾自己每道题花了多久、错在哪。
+    """
+    return study_plan_service.plan_history(db, plan_id)
 
 
 @router.post("/{plan_id}/remembered")

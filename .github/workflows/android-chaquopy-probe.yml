@@ -68,6 +68,17 @@ jobs:
           echo "前端产物：" && du -sh android-probe/app/src/main/python/web
           ls android-probe/app/src/main/python/web | head -10
 
+      # 真后端源码 + 提示词模板：和 Python 代码一起打进 APK。
+      # paths.py 的 resource_dir() 在 Android 上就是 python/，所以 src/ 和 prompts/
+      # 要放在这一层（和 server.py 同级）。
+      - name: 复制后端源码和提示词到 python 包
+        run: |
+          rm -rf android-probe/app/src/main/python/src android-probe/app/src/main/python/prompts
+          cp -r backend/src android-probe/app/src/main/python/src
+          cp -r backend/prompts android-probe/app/src/main/python/prompts
+          find android-probe/app/src/main/python -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
+          echo "python 包内容：" && du -sh android-probe/app/src/main/python/*
+
       # 构建日志同时落盘，失败时用来抓关键错误（GitHub 页面会把长日志截断）
       - name: 编译 debug APK（Chaquopy 会在这里 pip 装依赖）
         id: build

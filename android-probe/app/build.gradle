@@ -36,7 +36,13 @@ android {
                 install "httpx"
                 install "python-multipart"
 
-                // ---- 需要验证的：原生扩展 / 疑似装不上的 ----
+                // ---- 真后端要的（backend/src 顶层 import）----
+                install "sqlalchemy==2.0.25"   // 硬依赖 greenlet（C 扩展），可能挂
+                install "tina-python==0.7.4"   // Agent 框架；它依赖 tina-tui/mcp/pytest
+                install "PyYAML"               // config.yml
+                install "python-dotenv"        // tina.env
+
+                // ---- 原生扩展 / 替代方案 ----
                 install "numpy"          // 有官方 Android wheel，预期 ✓
                 install "Pillow"         // 有官方 Android wheel，预期 ✓
                 install "pypdf"          // 纯 Python，但依赖 cryptography

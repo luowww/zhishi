@@ -28,7 +28,6 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private val main = Handler(Looper.getMainLooper())
-    private var attempts = 0
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -70,35 +69,44 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    /** 轮询 /health，通了就加载页面（最多等 30 秒） */
+    /**
+     * 轮询 /health，通了就加载页面。
+     *
+     * **整个过程必须在后台线程**：Android 3.0+ 禁止主线程做网络请求，
+     * 抛 NetworkOnMainThreadException。之前用 main.postDelayed 递归，
+     * 第二次起就跑在主线程上，被 catch 成「false」→ 永远等不到。
+     */
     private fun waitForHealth() {
-        attempts++
-        if (attempts > 60) {
+        Thread {
+            val maxAttempts = 60  // 60 × 500ms = 30 秒
+            for (attempt in 1..maxAttempts) {
+                val ok = try {
+                    val conn = URL("http://127.0.0.1:17777/health")
+                        .openConnection() as HttpURLConnection
+                    conn.connectTimeout = 800
+                    conn.readTimeout = 800
+                    val code = conn.responseCode
+                    conn.disconnect()
+                    code == 200
+                } catch (e: Exception) {
+                    false
+                }
+
+                if (ok) {
+                    Log.i(TAG, "后端就绪（第 $attempt 次探测），加载前端")
+                    main.post { webView.loadUrl("http://127.0.0.1:17777") }
+                    return@Thread
+                }
+
+                val n = attempt
+                main.post { setStatus("等待后端就绪…（第 $n 次探测）") }
+                Thread.sleep(500)
+            }
             main.post {
                 setStatus("后端 30 秒没起来，检查 logcat 里的 zhishi-android")
                 Toast.makeText(this, "后端启动超时", Toast.LENGTH_LONG).show()
             }
-            return
-        }
-        val ok = try {
-            val conn = URL("http://127.0.0.1:17777/health").openConnection() as HttpURLConnection
-            conn.connectTimeout = 500
-            conn.readTimeout = 500
-            val code = conn.responseCode
-            conn.disconnect()
-            code == 200
-        } catch (e: Exception) {
-            false
-        }
-        if (ok) {
-            main.post {
-                Log.i(TAG, "后端就绪，加载前端")
-                webView.loadUrl("http://127.0.0.1:17777")
-            }
-        } else {
-            main.post { setStatus("等待后端就绪…（第 $attempts 次探测）") }
-            main.postDelayed({ waitForHealth() }, 500)
-        }
+        }.start()
     }
 
     private fun setStatus(text: String) {

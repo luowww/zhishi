@@ -1,0 +1,61 @@
+plugins {
+    id 'com.android.application'
+    id 'com.chaquo.python'
+}
+
+android {
+    namespace 'com.zhishi.probe'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.zhishi.probe"
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName "0.1"
+
+        ndk {
+            // 只出 arm64：平板基本都是 arm64，构建也快
+            abiFilters "arm64-v8a"
+        }
+
+        python {
+            version "3.12"
+            // Chaquopy 构建时会在这里下载并打进 APK
+            pip {
+                // ---- 后端核心（纯 Python，应该都能装）----
+                install "fastapi==0.109.0"
+                install "uvicorn==0.27.0"
+                install "pydantic==2.5.3"
+                install "jinja2"
+                install "httpx"
+                install "python-multipart"
+
+                // ---- 需要验证的：原生扩展 / 疑似装不上的 ----
+                install "numpy"          // 有官方 Android wheel，预期 ✓
+                install "Pillow"         // 有官方 Android wheel，预期 ✓
+                install "pypdf"          // 纯 Python，但依赖 cryptography
+                install "jieba"          // 纯 Python，中文分词（替代 fastembed）
+                install "pdfminer.six"   // 纯 Python，替代 PyMuPDF
+                // install "onnxruntime"  // 预期失败，先注释掉单独验
+                // install "pymupdf"      // 预期失败
+                // install "chromadb"     // 预期失败
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation "androidx.appcompat:appcompat:1.7.0"
+}

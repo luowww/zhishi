@@ -1,0 +1,77 @@
+name: Android Chaquopy 探测
+
+# 验证「Python 后端能不能装进 APK」：
+# 1. Chaquopy 能不能把 CPython 3.12 打进 APK
+# 2. 我们的依赖（fastapi / numpy / pypdf / jieba / pdfminer）能不能装上
+# 3. SQLite FTS5 + jieba 中文检索能不能跑
+# 4. Python 能不能调 Kotlin（以后 ONNX 嵌入要用）
+#
+# 跑完看 artifact 里的 app-debug.apk，装上就能看到探测结果。
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Assemble Chaquopy probe APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      # JDK 21：Chaquopy 16 与 AGP 8.13 都要求（和现有 APK workflow 一致）
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # 不用 android-actions/setup-android@v3（它按 Node 20 构建，会挂）；
+      # ubuntu-latest 镜像已预装 SDK，这里只补许可。
+      - name: 确保 Android SDK 许可已接受（runner 已预装 SDK）
+        run: |
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          CMDLINE="$(ls -d "$SDK"/cmdline-tools/*/bin 2>/dev/null | head -1)"
+          echo "ANDROID_SDK=$SDK ; cmdline-tools=$CMDLINE"
+          if [ -n "$CMDLINE" ] && [ -x "$CMDLINE/sdkmanager" ]; then
+            yes | "$CMDLINE/sdkmanager" --licenses > /dev/null 2>&1 || true
+            "$CMDLINE/sdkmanager" --list_installed 2>/dev/null | head -20 || true
+          else
+            echo "未找到 sdkmanager，跳过（runner 预装 SDK 通常已接受许可）"
+          fi
+
+      - name: 编译 debug APK（Chaquopy 会在这里 pip 装依赖）
+        working-directory: android-probe
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: 记录 APK 体积
+        if: always()
+        run: |
+          {
+            echo "## Chaquopy 探测结果"
+            echo ""
+            echo "### APK"
+            ls -lh android-probe/app/build/outputs/apk/debug/ 2>/dev/null || echo "（没有产物）"
+            echo ""
+            echo "### Chaquopy pip 装了什么"
+            find android-probe -path "*chaquopy*" -name "*.txt" 2>/dev/null | head -10 || true
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 上传 APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chaquopy-probe-apk
+          path: android-probe/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: warn
+
+      - name: 失败时打印 pip 错误
+        if: failure()
+        run: |
+          echo "=== 构建失败，找 Chaquopy 的 pip 日志 ===" >> "$GITHUB_STEP_SUMMARY"
+          find android-probe -name "*.log" 2>/dev/null | head -20 >> "$GITHUB_STEP_SUMMARY" || true
+          find android-probe -name "pip-*.txt" 2>/dev/null | head -5 >> "$GITHUB_STEP_SUMMARY" || true

@@ -1,6 +1,7 @@
 plugins {
     id 'com.android.application'
     id 'com.chaquo.python'
+    id 'org.jetbrains.kotlin.android'
 }
 
 android {
@@ -57,6 +58,11 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // Kotlin 也要跟 Java 同版本，否则 AGP 8.x 会报 jvmTarget 不一致
+    kotlinOptions {
+        jvmTarget = "17"
     }
 }
 

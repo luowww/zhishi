@@ -4,4 +4,7 @@ plugins {
     id 'com.android.application' version '8.13.0' apply false
     // Chaquopy：把 CPython 打进 APK（MIT 许可）
     id 'com.chaquo.python' version '16.0.0' apply false
+    // Kotlin：MainActivity 是 .kt。少了这个插件 Gradle 会**静默忽略** .kt 文件，
+    // 构建照样「成功」，但装到手机上启动就崩 ClassNotFoundException。
+    id 'org.jetbrains.kotlin.android' version '2.0.21' apply false
 }

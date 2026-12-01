@@ -37,10 +37,13 @@ android {
                 install "python-multipart"
 
                 // ---- 真后端要的（backend/src 顶层 import）----
-                install "sqlalchemy==2.0.25"   // 硬依赖 greenlet（C 扩展），可能挂
-                install "tina-python==0.7.4"   // Agent 框架；它依赖 tina-tui/mcp/pytest
+                install "sqlalchemy==2.0.25"   // 硬依赖 greenlet（aarch64 会装，实测 OK）
+                install "tina-python==0.7.4"   // 只有 httpx + python-dotenv 是硬依赖
                 install "PyYAML"               // config.yml
                 install "python-dotenv"        // tina.env
+                install "requests"             // services/mineru.py 顶层 import
+                install "PyPDF2"               // PDF 兜底解析（PyCryptodome 只是 extra）
+                install "python-docx"          // parser.py 的 Word 支持（依赖 lxml，可能要拆）
 
                 // ---- 原生扩展 / 替代方案 ----
                 install "numpy"          // 有官方 Android wheel，预期 ✓

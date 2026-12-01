@@ -9,6 +9,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import java.net.HttpURLConnection
@@ -41,6 +43,19 @@ class MainActivity : AppCompatActivity() {
             settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             webViewClient = WebViewClient()
         }
+
+        // Android 15+ 强制 edge-to-edge：应用全屏绘制，内容会顶到状态栏/导航栏下面。
+        // setDecorFitsSystemWindows(true) 在 API 35+ 已失效，只能自己吃 insets。
+        // 前端的 index.html 有 viewport-fit=cover + env(safe-area-inset-*)，
+        // 所以这里把系统栏高度作为 padding 让给 WebView，两边配合才不会重叠。
+        ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            insets
+        }
+
         setContentView(webView)
 
         webView.loadData(

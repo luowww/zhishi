@@ -73,6 +73,45 @@ def health() -> dict:
     }
 
 
+# ---- 让前端能走完启动流程的最小 mock ----
+#
+# 前端启动顺序：checkServer(/health) → authApi.status() → profileApi.get()
+# 真后端接进来时这几个函数会被删掉（`from src.main import app` 自带真实实现）。
+
+
+@app.get("/api/v1/auth/status")
+def auth_status() -> dict:
+    """假装已经登录：跳过 setup / login，直接进主界面。"""
+    return {"configured": True, "authenticated": True, "username": "本地用户"}
+
+
+@app.get("/api/v1/me/profile")
+def me_profile() -> dict:
+    """用户资料：给前端一个能用的默认值。"""
+    return {
+        "nickname": "本地用户",
+        "role": None,
+        "goal": None,
+        "onboarding_status": "completed",  # 跳过新手引导
+        "tina_style": "default",
+        "study_tier": "balanced",
+        "task_max_daily_count": None,
+        "task_max_study_minutes": None,
+    }
+
+
+@app.get("/api/v1/system/mineru")
+def system_mineru() -> dict:
+    """MinerU 设置：Android 上没有，返回未安装状态。"""
+    return {
+        "available": False,
+        "installed": False,
+        "mode": "api",
+        "api_token": "",
+        "api_base": "https://mineru.net",
+    }
+
+
 @app.get("/api/v1/rag/search")
 def rag_search(
     query: str = Query(..., description="检索词"),

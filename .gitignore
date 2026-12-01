@@ -145,3 +145,10 @@ data/*.db.bak-*
 
 # 打包用的干净后端目录（临时产物，由 packaging 脚本生成）
 desktop/app/backend-clean/
+
+# 安卓实机截图（保留一张做记录，其余忽略）
+Screenshot_*.jpg
+# playwright 调试产物
+.playwright-mcp/
+# apk 方案的打包产物（README 和 scripts 要提交）
+apk生成技术方案/*.zip

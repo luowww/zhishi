@@ -190,6 +190,28 @@ class Config:
             return 600
 
     @property
+    def zhixu_base_url(self) -> str:
+        """zhixu 服务器地址（config.yml 的 ``zhixu.base_url``，默认 http://127.0.0.1:8765）。"""
+        raw = self._data.get("zhixu") or {}
+        if isinstance(raw, dict):
+            value = str(raw.get("base_url") or "").strip()
+            if value:
+                return value.rstrip("/")
+        return "http://127.0.0.1:8765"
+
+    @property
+    def zhixu_timeout(self) -> float:
+        """调 zhixu 的超时秒数（config.yml 的 ``zhixu.timeout_seconds``，默认 15）。"""
+        raw = self._data.get("zhixu") or {}
+        if isinstance(raw, dict):
+            try:
+                value = float(raw.get("timeout_seconds") or 15)
+            except (TypeError, ValueError):
+                return 15.0
+            return value if value > 0 else 15.0
+        return 15.0
+
+    @property
     def plugins(self) -> dict:
         """插件配置（config.yml 的 ``plugins`` 段）。
 

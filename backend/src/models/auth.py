@@ -1,7 +1,8 @@
-"""登录鉴权：单账号 + 服务端会话。
+"""登录鉴权：单账号 + 服务端会话 + zhixu 云端账号凭据。
 
 - AuthUser：唯一的管理员账号（用户名 + scrypt 密码哈希）
 - AuthSession：服务端会话令牌（存哈希，Cookie 只放原始 token），可撤销
+- ZhixuAccount：zhixu（云端）账号的 JWT 与服务器地址，用于同步代理
 """
 
 from __future__ import annotations
@@ -9,7 +10,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, String
+from sqlalchemy import Boolean, DateTime, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..core.database import Base
@@ -48,3 +49,24 @@ class AuthSession(Base):
     user_id: Mapped[str] = mapped_column(String(36), index=True, nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow_naive)
+
+
+class ZhixuAccount(Base):
+    """zhixu（云端）账号凭据：每个本地用户只保留一条（契约 §2.3）。
+
+    token 是 zhixu 的 JWT，**明文**存在本地 SQLite（APK 沙箱内，单机自用）；
+    v1 不做加密，要加密再上 ``cryptography``。
+    """
+
+    __tablename__ = "zhixu_accounts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    # 本地用户：现在恒为 1（单用户），见 services/zhixu_auth.py 的 LOCAL_USER_ID
+    user_id: Mapped[int] = mapped_column(Integer, nullable=False, default=1, index=True)
+    email: Mapped[str] = mapped_column(String(255), nullable=False)
+    access_token: Mapped[str] = mapped_column(Text, nullable=False)
+    base_url: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow_naive)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=_utcnow_naive, onupdate=_utcnow_naive
+    )

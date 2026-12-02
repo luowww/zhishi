@@ -152,3 +152,16 @@ Screenshot_*.jpg
 .playwright-mcp/
 # apk 方案的打包产物（README 和 scripts 要提交）
 apk生成技术方案/*.zip
+
+# 打出来的 APK（验证产物，不进仓库）
+android-probe/out/
+android-probe/**/build/
+android-probe/.gradle/
+
+# Android 打包时由 CI 复制进去（不要提交）
+android-probe/app/src/main/python/src/
+android-probe/app/src/main/python/prompts/
+android-probe/app/src/main/python/web/
+
+# Android local embedding model (90MB, copied manually before build; see android-probe/README-onnx.md)
+android-probe/app/src/main/assets/models/

@@ -1,0 +1,113 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
+
+// Chaquopy 由根 build.gradle 的 buildscript 引入（绕过 17.x 的 marker 解析问题）
+apply plugin: 'com.chaquo.python'
+
+android {
+    namespace 'com.zhishi.probe'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.zhishi.probe"
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName "0.1"
+
+        ndk {
+            // 只出 arm64：平板基本都是 arm64，构建也快
+            abiFilters "arm64-v8a"
+        }
+
+        python {
+            version "3.13"
+            // Chaquopy 构建时会在这里下载并打进 APK
+            pip {
+                // ---- 后端核心（纯 Python，应该都能装）----
+                install "fastapi==0.109.0"
+                install "uvicorn==0.27.0"
+                // pydantic v2 的核心 pydantic-core 是 Rust 写的，Android 没有预编译 wheel，
+                // Chaquopy 会尝试源码编译并报 `FileNotFoundError: maturin`。
+                // 我们代码里 v2 专有特性只用了 2 处 model_dump（v1 是 .dict()），
+                // 所以降到 v1（纯 Python）成本很低。
+                install "pydantic==1.10.17"
+                install "jinja2"
+                install "httpx"
+                install "python-multipart"
+
+                // ---- 真后端要的（backend/src 顶层 import）----
+                // sqlalchemy 2.0.25 在 Python 3.13 下会崩：
+                //   AssertionError: Class SQLCoreOperations directly inherits TypingOnly
+                //   but has additional attributes {'__static_attributes__', '__firstlineno__'}
+                // 3.13 给类加了这两个属性，老版本的 TypingOnly 校验不认识。2.0.36+ 修了。
+                install "sqlalchemy==2.0.36"
+                install "tina-python==0.7.4"   // 只有 httpx + python-dotenv 是硬依赖
+                install "PyYAML"               // config.yml
+                install "python-dotenv"        // tina.env
+                install "requests"             // services/mineru.py 顶层 import
+                install "PyPDF2"               // PDF 兜底解析（PyCryptodome 只是 extra）
+                install "python-docx"          // parser.py 的 Word 支持（依赖 lxml，可能要拆）
+
+                // ---- 原生扩展 / 替代方案 ----
+                install "numpy"          // 有官方 Android wheel，预期 ✓
+                install "Pillow"         // 有官方 Android wheel，预期 ✓
+                install "pypdf"          // 纯 Python，但依赖 cryptography
+                // jieba：3.12 下能装（19MB），但中文分词用 bigram（二字切分）就够，
+                // 还能省 19MB —— 不装。
+                // 中文分词改用 bigram（二字切分），对 FTS5 检索够用且零依赖。
+                install "pdfminer.six"   // 纯 Python，替代 PyMuPDF
+                // install "onnxruntime"  // 预期失败，先注释掉单独验
+                // install "pymupdf"      // 预期失败
+                // install "chromadb"     // 预期失败
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // Kotlin 也要跟 Java 同版本，否则 AGP 8.x 会报 jvmTarget 不一致
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
+    androidResources {
+        // .onnx 不压缩：90MB 的模型压缩收益很小（ONNX 里本来就是二进制），
+        // 不压缩还能让 assets 支持 openFd（直接 mmap 到 filesDir，解压更快）
+        noCompress += ["onnx"]
+    }
+}
+
+dependencies {
+    // kotlin-stdlib 1.8+ 已把 jdk7/jdk8 的内容合并进来，
+    // 但 appcompat 仍会拉旧的 kotlin-stdlib-jdk8，导致 Duplicate class。排掉。
+    implementation("androidx.appcompat:appcompat:1.7.0") {
+        exclude group: "org.jetbrains.kotlin", module: "kotlin-stdlib-jdk7"
+        exclude group: "org.jetbrains.kotlin", module: "kotlin-stdlib-jdk8"
+    }
+
+    // ---- 本地向量嵌入（语义检索）：见 README-onnx.md ----
+    // 官方 Android AAR，自带 arm64-v8a 的 libonnxruntime.so。
+    // 用 Kotlin 侧推理替代装不上的 fastembed（Python 的 onnxruntime 在 Android 没有 wheel）。
+    implementation "com.microsoft.onnxruntime:onnxruntime-android:1.22.0"
+    // HuggingFace tokenizer.json 的纯 Java 实现（无 JNI），省掉自己写 WordPiece。
+    // 万一它在 Android 上跑不起来，Tokenizer.kt 里有内置 WordPiece 兜底，不影响功能。
+    implementation "ai.djl.huggingface:tokenizers:0.30.0"
+
+    // ---- PDF 内嵌图片提取：见 README-pdfbox.md ----
+    // Apache PDFBox 的 Android 移植版（去掉了 java.awt，改用 android.graphics）。
+    // 桌面端用 PyMuPDF 提图，Android 装不了；pdfminer 提不到图（480 页的书 0 张）。
+    // 关键 API：PDImageXObject.getImage() 直接返回 android.graphics.Bitmap。
+    implementation "com.tom-roush:pdfbox-android:2.0.27.0"
+}

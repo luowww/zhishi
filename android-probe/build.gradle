@@ -1,0 +1,23 @@
+// 根 build.gradle：只声明插件版本，不在这里 apply
+// AGP 版本对齐 frontend/android（Capacitor 8 生成的那份，JDK 21 已验证可用）
+//
+// Chaquopy 用 buildscript + apply 的方式引入，不走 plugins {} 的 marker 解析：
+//   17.x 的 plugin marker 在 CI 上解析不到（maven central 上 marker 和 jar 都在，
+//   但 Gradle 报 could not resolve ...gradle.plugin:17.1.0）。直接依赖
+//   com.chaquo.python:gradle:17.1.0 可以绕过 marker。
+buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.chaquo.python:gradle:17.1.0'
+    }
+}
+
+plugins {
+    id 'com.android.application' version '8.13.0' apply false
+    // Kotlin：MainActivity 是 .kt。少了这个插件 Gradle 会**静默忽略** .kt 文件，
+    // 构建照样「成功」，但装到手机上启动就崩 ClassNotFoundException。
+    id 'org.jetbrains.kotlin.android' version '2.0.21' apply false
+}

@@ -132,7 +132,12 @@ def mineru_release():
 @router.put("/mineru", response_model=MineruSettingsOut)
 def put_mineru_settings(body: MineruSettingsUpdate) -> MineruSettingsOut:
     updates: dict = {}
-    data = body.model_dump(exclude_unset=True)
+    data = (
+        # pydantic v1/v2 兼容：v2 是 model_dump，v1 是 dict（语义相同）
+        body.model_dump(exclude_unset=True)
+        if hasattr(body, "model_dump")
+        else body.dict(exclude_unset=True)
+    )
     if "mode" in data and data["mode"] is not None:
         updates["mineru_mode"] = data["mode"]
     if "api_token" in data:

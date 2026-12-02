@@ -66,9 +66,24 @@ android {
         }
     }
 
+    // 固定 debug 签名：用仓库里这份 keystore（android-probe/debug.keystore），
+    // 而不是让 Gradle 在 ~/.android/ 下随机生成。
+    // 随机生成会导致每次构建签名都不同 → 覆盖安装报 INSTALL_FAILED_UPDATE_INCOMPATIBLE，
+    // 只能卸载重装（数据全丢）。
+    // 这是**调试用**密钥（storepass=android），公开无害；正式上架要换 release keystore。
+    signingConfigs {
+        debug {
+            storeFile file("../debug.keystore")
+            storePassword "android"
+            keyAlias "androiddebugkey"
+            keyPassword "android"
+        }
+    }
+
     buildTypes {
         debug {
             minifyEnabled false
+            signingConfig signingConfigs.debug
         }
     }
 

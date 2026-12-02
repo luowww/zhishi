@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 $Root = "D:\development\projects\zhishi"
 $DstRoot = Join-Path $Root "desktop\Zhishi\zhishi-backend"
 $SrcDbDir = Join-Path $Root "data"

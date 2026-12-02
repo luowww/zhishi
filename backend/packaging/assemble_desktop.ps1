@@ -1,4 +1,4 @@
-# 组装可运行的桌面目录：desktop/app/release/win-unpacked
+﻿# 组装可运行的桌面目录：desktop/app/release/win-unpacked
 #   release/win-unpacked/Zhishi.exe           (Electron 外壳)
 #   release/win-unpacked/zhishi-backend/      (Python 后端，旁路目录)
 #

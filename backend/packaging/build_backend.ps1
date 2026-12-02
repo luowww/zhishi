@@ -1,4 +1,4 @@
-# Build zhishi-backend.exe for Electron（ASCII only）
+﻿# Build zhishi-backend.exe for Electron（ASCII only）
 #
 # 产物：desktop/zhishi-backend/{zhishi-backend.exe,_internal,...}
 #

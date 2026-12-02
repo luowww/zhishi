@@ -121,6 +121,33 @@ jobs:
         with:
           path: ~/.android/debug.keystore
           key: zhishi-debug-keystore-v1
+
+      # 缓存未命中时 Gradle 会现场生成一个随机 keystore，导致覆盖安装失败
+      # （INSTALL_FAILED_UPDATE_INCOMPATIBLE）。这里显式生成一个**参数固定**的，
+      # 并上传成 artifact —— 下载后提交进仓库，本地和 CI 就永远一致了。
+      - name: 确保 debug keystore 存在（参数固定）
+        run: |
+          KS="$HOME/.android/debug.keystore"
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$KS" ]; then
+            keytool -genkeypair -v \
+              -keystore "$KS" \
+              -storepass android -keypass android \
+              -alias androiddebugkey \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            echo "已生成新的 debug keystore"
+          else
+            echo "已有 debug keystore（缓存命中）"
+          fi
+          ls -lh "$KS"
+
+      - name: 上传 debug keystore（下载后提交进仓库）
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-keystore
+          path: ~/.android/debug.keystore
+          if-no-files-found: warn
       # 构建日志同时落盘，失败时用来抓关键错误（GitHub 页面会把长日志截断）
       - name: 编译 debug APK（Chaquopy 会在这里 pip 装依赖）
         id: build

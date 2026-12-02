@@ -1,4 +1,4 @@
-﻿"""知识库服务：上传入库、解析分发、图片落图床、分段、查询。
+"""知识库服务：上传入库、解析分发、图片落图床、分段、查询。
 
 KnowledgeBaseService 持有知识库领域逻辑；模块级保留 ensure_default_collections
 （启动种子）与 _resolve_collection / _now_iso helper。
@@ -6,6 +6,7 @@ KnowledgeBaseService 持有知识库领域逻辑；模块级保留 ensure_defaul
 
 from __future__ import annotations
 
+import gc
 import json
 import logging
 import re
@@ -386,6 +387,10 @@ def _background_parse(doc_id: str, filename: str, content: bytes, collection_id:
             doc.parse_reason = pre_reason
         else:
             kb._parse_and_ingest(db, doc, content, force_scanned=force_scanned)
+        # PDF 字节用完立刻放：46.9 MB 的 content 如果一直持有到函数结束，
+        # 平板上白白占着内存（实测解析后 PSS 多 189 MB）。
+        del content
+        gc.collect()
         doc.indexing_status = "completed"
         doc.pdf_page_count = len(storage.list_pages(doc_id))
         kb.segment_document(db, doc)
@@ -1087,53 +1092,82 @@ class KnowledgeBaseService:
     # ---- 分段 ----
 
     def segment_document(self, db: Session, doc: Document) -> int:
-        """文档分段：按标题切分，写 document_segments。返回段数。"""
+        """文档分段：按标题切分，写 document_segments。返回段数。
+
+        **流式处理**：不构建 sections 列表、不一次性 add 所有 ORM 对象。
+        480 页的书如果全量建对象，内存会多占 100+ MB（平板实测 282→471 MB）；
+        这里改成攒一段写一段、每 50 段 flush + expunge，峰值只跟单段大小有关。
+        """
         text = storage.read_parsed(doc.id) or ""
         if not text.strip():
             return 0
 
         db.query(DocumentSegment).filter(DocumentSegment.document_id == doc.id).delete()
 
-        lines = text.splitlines()
-        sections: list[list[str]] = []
-        current: list[str] = []
+        written = 0
+        buffer: list[str] = []
 
-        def flush():
-            if current and any(l.strip() for l in current):
-                sections.append(list(current))
-                current.clear()
-
-        for line in lines:
-            stripped = line.strip()
-            if re.match(r"^#{1,6}\s", stripped):
-                flush()
-            current.append(line)
-        flush()
-
-        if not sections:
-            sections = [lines]
-
-        for i, section in enumerate(sections):
-            content = "\n".join(section).strip()
+        def write_section() -> None:
+            """把 buffer 里攒的这几行写成一段，然后清空 buffer。"""
+            nonlocal written
+            if not buffer or not any(line.strip() for line in buffer):
+                buffer.clear()
+                return
+            content = "\n".join(buffer).strip()
             if not content:
-                continue
+                buffer.clear()
+                return
             title = None
-            for line in section:
-                m = re.match(r"^#{1,6}\s+(.*)", line.strip())
-                if m:
-                    title = m.group(1).strip()
+            for line in buffer:
+                matched = re.match(r"^#{1,6}\s+(.*)", line.strip())
+                if matched:
+                    title = matched.group(1).strip()
                     break
-            db.add(DocumentSegment(
-                document_id=doc.id,
-                order_index=i,
-                title=title,
-                content=content,
-                char_start=0,
-                char_end=len(content),
-            ))
+            db.add(
+                DocumentSegment(
+                    document_id=doc.id,
+                    order_index=written,
+                    title=title,
+                    content=content,
+                    char_start=0,
+                    char_end=len(content),
+                )
+            )
+            written += 1
+            buffer.clear()
+            # 每 50 段落一次盘并把**已写入的分段对象**从 session 里摘掉，
+            # 避免 480 个 ORM 对象堆到 commit 时才释放。
+            # 不能 expunge_all：那会把调用方的 doc 也摘掉，后面改状态会报 detached。
+            if written % 50 == 0:
+                db.flush()
+                for obj in list(db.new):
+                    if isinstance(obj, DocumentSegment):
+                        db.expunge(obj)
+
+        for line in text.splitlines():
+            if re.match(r"^#{1,6}\s", line.strip()) and buffer:
+                write_section()
+            buffer.append(line)
+        write_section()
+
+        # 一段都没有（没有标题的纯文本）→ 整篇当一段
+        if written == 0:
+            content = text.strip()
+            if content:
+                db.add(
+                    DocumentSegment(
+                        document_id=doc.id,
+                        order_index=0,
+                        title=None,
+                        content=content,
+                        char_start=0,
+                        char_end=len(content),
+                    )
+                )
+                written = 1
 
         db.commit()
-        return len(sections)
+        return written
 
     def reindex_vectors(self, db: Session, *, document_id: Optional[str] = None) -> int:
         """用当前 embedding 重建向量索引（更换嵌入实现后调用）。返回处理的文档数。"""

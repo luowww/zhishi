@@ -1,6 +1,6 @@
-﻿import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { ChevronRight, FileScan, HardDrive, ListChecks, ListTodo, MessageSquareText, Palette, Server, Sparkles, UserRound, Wifi, WifiOff } from "lucide-react"
+import { ChevronRight, FileScan, HardDrive, KeyRound, ListChecks, ListTodo, Loader2, MessageSquareText, Palette, Server, Sparkles, UserRound, Wifi, WifiOff } from "lucide-react"
 import { toast } from "sonner"
 import { AppShell } from "@/components/layout/AppShell"
 import { PageHeader } from "@/components/blocks/PageHeader"
@@ -15,6 +15,21 @@ import { EMPHASIS_PRESETS, applyEmphasisColor, getEmphasisColor } from "@/lib/em
 
 export function SettingsPage() {
   const navigate = useNavigate()
+
+  /** LLM 配置（tina.env）：Android 上用户拿不到配置文件，只能在这里填 */
+  const [llm, setLlm] = useState<{ api_key: string; api_key_set: boolean; base_url: string; model_name: string; env_path: string }>({
+    api_key: "",
+    api_key_set: false,
+    base_url: "",
+    model_name: "",
+    env_path: "",
+  })
+  const [llmKeyInput, setLlmKeyInput] = useState("")
+  const [llmBase, setLlmBase] = useState("")
+  const [llmModel, setLlmModel] = useState("")
+  const [llmSaving, setLlmSaving] = useState(false)
+  const [llmSaved, setLlmSaved] = useState(false)
+
 
   /** 关键词强调色（纯前端偏好，存 localStorage） */
   const [emphasisColor, setEmphasisColor] = useState(() => getEmphasisColor())
@@ -44,6 +59,41 @@ export function SettingsPage() {
       setImgStats(null)
     }
   }, [])
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const data = await systemApi.getLlm()
+        setLlm(data)
+        setLlmBase(data.base_url || "https://api.deepseek.com")
+        setLlmModel(data.model_name || "deepseek-chat")
+      } catch {
+        /* 老后端没有这个接口，静默跳过 */
+      }
+    })()
+  }, [])
+
+  const saveLlm = async () => {
+    setLlmSaving(true)
+    setLlmSaved(false)
+    try {
+      const data = await systemApi.putLlm({
+        // 空串 = 不改；填了才覆盖（后端也会忽略打码值）
+        api_key: llmKeyInput.trim() || undefined,
+        base_url: llmBase.trim() || undefined,
+        model_name: llmModel.trim() || undefined,
+      })
+      setLlm(data)
+      setLlmKeyInput("")
+      setLlmSaved(true)
+      toast.success("已保存，下次对话生效")
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "保存失败")
+    } finally {
+      setLlmSaving(false)
+    }
+  }
+
 
   useEffect(() => {
     void loadImgStats()
@@ -758,6 +808,71 @@ export function SettingsPage() {
                 示例：这一关的关键是{" "}
                 <strong style={{ color: emphasisColor }}>单调有界</strong>{" "}
                 两个条件缺一不可
+              </p>
+            </div>
+          </div>
+        </Card>
+
+        <Card className="overflow-hidden">
+          <div className="flex items-center gap-3 px-5 py-3.5 border-b border-line-light bg-paper-2/50">
+            <div className="w-8 h-8 rounded-md bg-sea-subtle text-sea flex items-center justify-center">
+              <KeyRound className="w-4 h-4" strokeWidth={2} />
+            </div>
+            <h3 className="text-card-title font-semibold text-ink">模型（LLM）</h3>
+          </div>
+          <div className="divide-y divide-line-light">
+            <div className="px-5 py-3.5 space-y-3">
+              <div>
+                <label className="text-small font-medium text-ink">API Key</label>
+                <p className="mt-0.5 text-caption text-ink-tertiary">
+                  {llm.api_key_set
+                    ? `已配置（${llm.api_key}）。重新填一个可以换 key。`
+                    : "还没配置。Tina 的对话、出题、编排都要用它。"}
+                </p>
+                <Input
+                  type="password"
+                  className="mt-2"
+                  placeholder="sk-..."
+                  value={llmKeyInput}
+                  onChange={(e) => setLlmKeyInput(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="text-small font-medium text-ink">接口地址</label>
+                <Input
+                  className="mt-1.5"
+                  placeholder="https://api.deepseek.com"
+                  value={llmBase}
+                  onChange={(e) => setLlmBase(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="text-small font-medium text-ink">模型名</label>
+                <Input
+                  className="mt-1.5"
+                  placeholder="deepseek-chat"
+                  value={llmModel}
+                  onChange={(e) => setLlmModel(e.target.value)}
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={llmSaving}
+                  onClick={() => void saveLlm()}
+                >
+                  {llmSaving ? (
+                    <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" strokeWidth={2} />
+                  ) : null}
+                  {llmSaving ? "保存中…" : "保存"}
+                </Button>
+                {llmSaved ? (
+                  <span className="text-caption text-success">已保存，下次对话生效</span>
+                ) : null}
+              </div>
+              <p className="text-caption text-ink-disabled break-all">
+                配置文件：{llm.env_path}
               </p>
             </div>
           </div>

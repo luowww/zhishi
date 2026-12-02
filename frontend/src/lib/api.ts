@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 知拾 Web 端 — API 客户端
  * 去登录模式：后端地址由用户在设置页输入服务器 IP，保存在 localStorage
  */
@@ -1160,6 +1160,21 @@ export type MineruInstallStatus = {
 }
 
 export const systemApi = {
+  /** LLM 配置（tina.env）：Android 上用户拿不到配置文件，只能在这里填 */
+  getLlm() {
+    return request<{ api_key: string; api_key_set: boolean; base_url: string; model_name: string; env_path: string }>(
+      "GET",
+      "/api/v1/system/llm",
+    )
+  },
+  putLlm(data: { api_key?: string; base_url?: string; model_name?: string }) {
+    return request<{ api_key: string; api_key_set: boolean; base_url: string; model_name: string; env_path: string }>(
+      "PUT",
+      "/api/v1/system/llm",
+      data,
+    )
+  },
+
   getMineru() {
     return request<MineruSettings>("GET", "/api/v1/system/mineru")
   },

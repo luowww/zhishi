@@ -145,6 +145,53 @@ export interface AuthStatus {
 /** 会话失效事件：AuthContext 监听后跳登录页 */
 export const UNAUTHORIZED_EVENT = "zhishi-unauthorized"
 
+// ─── 云端账号（zhixu）─────────────────────────────────────
+// 前端只跟本地后端说话，本地后端再代理到 zhixu 服务器（见 docs/zhixu-sync-contract.md）。
+// 所以这里的请求地址都是本地后端，只是语义上是「云端账号」。
+
+/** GET /api/v1/auth/zhixu/status */
+export interface ZhixuStatus {
+  /** 服务器地址是否已配置 */
+  configured: boolean
+  /** zhixu 服务器地址（来自后端 config.yml 的 zhixu.base_url） */
+  base_url: string
+  /** 是否已用 zhixu 账号登录过 */
+  logged_in: boolean
+  /** 已登录的 zhixu 账号邮箱 */
+  email: string | null
+}
+
+/** POST /api/v1/auth/zhixu/login（成功后后端会建立本地会话，前端 refreshAuth 即可） */
+export interface ZhixuLoginResult {
+  ok: boolean
+  username?: string
+  email?: string
+}
+
+/** POST /api/v1/auth/zhixu/register */
+export interface ZhixuRegisterResult {
+  ok?: boolean
+  email?: string
+  [key: string]: unknown
+}
+
+/** GET /api/v1/sync/status */
+export interface ZhixuSyncStatus {
+  /** 待推送（outbox 里没发出去的）条数 */
+  pending: number
+  last_pull_at: string | null
+  last_push_at: string | null
+}
+
+/** POST /api/v1/sync/run */
+export interface ZhixuSyncResult {
+  pushed?: number
+  pulled?: number
+  failed?: number
+  conflicts?: unknown[]
+  [key: string]: unknown
+}
+
 export const authApi = {
   status() {
     return request<AuthStatus>("GET", "/api/v1/auth/status")
@@ -166,6 +213,36 @@ export const authApi = {
   },
   me() {
     return request<{ username: string }>("GET", "/api/v1/auth/me")
+  },
+
+  // ─── 云端账号（zhixu）───────────────────────────────────
+  /** 云端连接状态：服务器地址 + 已登录的邮箱 */
+  zhixuStatus() {
+    return request<ZhixuStatus>("GET", "/api/v1/auth/zhixu/status")
+  },
+  /** 用 zhixu 账号登录（zhixu 拿邮箱当 username） */
+  zhixuLogin(data: { username: string; password: string }) {
+    return request<ZhixuLoginResult>("POST", "/api/v1/auth/zhixu/login", data)
+  },
+  /** 注册 zhixu 账号（需要邮箱验证码） */
+  zhixuRegister(data: { email: string; password: string; verification_code: string }) {
+    return request<ZhixuRegisterResult>("POST", "/api/v1/auth/zhixu/register", data)
+  },
+  /** 发邮箱验证码 */
+  zhixuSendCode(data: { email: string }) {
+    return request<{ ok?: boolean; message?: string }>(
+      "POST",
+      "/api/v1/auth/zhixu/send-code",
+      data,
+    )
+  },
+  /** 手动触发一轮同步（push + pull） */
+  zhixuSync() {
+    return request<ZhixuSyncResult>("POST", "/api/v1/sync/run")
+  },
+  /** 同步状态：待同步条数 + 上次拉取/推送时间 */
+  zhixuSyncStatus() {
+    return request<ZhixuSyncStatus>("GET", "/api/v1/sync/status")
   },
 }
 

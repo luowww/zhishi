@@ -18,6 +18,7 @@ import { PromptsPage } from "@/features/settings/PromptsPage"
 import { PluginsPage } from "@/features/settings/PluginsPage"
 import { ServerSetupPage } from "@/features/setup/ServerSetupPage"
 import { LoginPage } from "@/features/auth/LoginPage"
+import { RegisterPage } from "@/features/auth/RegisterPage"
 import { AuthScaffold } from "@/components/layout/AuthScaffold"
 import { QuizBookListPage } from "@/features/quiz/QuizBookListPage"
 import { QuizDocDetailPage } from "@/features/quiz/QuizDocDetailPage"
@@ -95,6 +96,7 @@ export function AppRoutes() {
     <Routes>
       <Route path="/setup" element={<ServerSetupPage />} />
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/register" element={<RegisterPage />} />
       <Route path="/onboarding" element={<RequireServer><OnboardingPage /></RequireServer>} />
       <Route path="/" element={<RequireServer><DashboardPage /></RequireServer>} />
       <Route path="/chat" element={<RequireServer><ChatPage /></RequireServer>} />

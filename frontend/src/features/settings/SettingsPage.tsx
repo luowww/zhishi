@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { ChevronRight, FileScan, HardDrive, KeyRound, ListChecks, ListTodo, Loader2, MessageSquareText, Palette, Server, Sparkles, UserRound, Wifi, WifiOff } from "lucide-react"
+import { ChevronRight, FileScan, HardDrive, KeyRound, ListChecks, ListTodo, Loader2, MessageSquareText, Palette, RefreshCw, Server, Sparkles, UserRound, Wifi, WifiOff } from "lucide-react"
 import { toast } from "sonner"
 import { AppShell } from "@/components/layout/AppShell"
 import { PageHeader } from "@/components/blocks/PageHeader"
@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useAuth } from "@/context/AuthContext"
-import { getStoredApiBase, profileApi, systemApi, tasksApi, uploadsApi, type MineruSettings } from "@/lib/api"
+import { authApi, getStoredApiBase, profileApi, systemApi, tasksApi, uploadsApi, type MineruSettings, type ZhixuStatus, type ZhixuSyncStatus } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { EMPHASIS_PRESETS, applyEmphasisColor, getEmphasisColor } from "@/lib/emphasis"
 
@@ -51,6 +51,47 @@ export function SettingsPage() {
   // 图片缓存（对话 / 拍照作答上传的图，存在服务器本地）
   const [imgStats, setImgStats] = useState<{ count: number; bytes: number } | null>(null)
   const [imgBusy, setImgBusy] = useState(false)
+
+  /** 云端同步（zhixu）：当前账号 / 上次同步时间 / 待同步条数 */
+  const [zhixu, setZhixu] = useState<ZhixuStatus | null>(null)
+  const [syncStatus, setSyncStatus] = useState<ZhixuSyncStatus | null>(null)
+  const [syncing, setSyncing] = useState(false)
+
+  const loadSyncInfo = useCallback(async () => {
+    // 后端可能还没接 zhixu（老版本/离线），失败就当「未配置」，别弹错误打扰用户
+    try {
+      setZhixu(await authApi.zhixuStatus())
+    } catch {
+      setZhixu(null)
+    }
+    try {
+      setSyncStatus(await authApi.zhixuSyncStatus())
+    } catch {
+      setSyncStatus(null)
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadSyncInfo()
+  }, [loadSyncInfo])
+
+  const runSync = async () => {
+    if (syncing) return
+    setSyncing(true)
+    try {
+      const res = await authApi.zhixuSync()
+      const pushed = res.pushed ?? 0
+      const pulled = res.pulled ?? 0
+      const failed = res.failed ?? 0
+      if (failed > 0) toast.error(`同步完成，但有 ${failed} 条没传上去，稍后会自动重试`)
+      else toast.success(`同步完成：上传 ${pushed} 条，拉取 ${pulled} 条`)
+      await loadSyncInfo()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "同步失败，请稍后重试")
+    } finally {
+      setSyncing(false)
+    }
+  }
 
   const loadImgStats = useCallback(async () => {
     try {
@@ -878,6 +919,75 @@ export function SettingsPage() {
           </div>
         </Card>
 
+        {/* ─── 云端同步（zhixu）────────────────────────────── */}
+        <Card className="overflow-hidden">
+          <div className="flex items-center gap-3 px-5 py-3.5 border-b border-line-light bg-paper-2/50">
+            <div className="w-8 h-8 rounded-md bg-sea-subtle text-sea flex items-center justify-center">
+              <RefreshCw className="w-4 h-4" strokeWidth={2} />
+            </div>
+            <h3 className="text-card-title font-semibold text-ink">云端同步</h3>
+            {zhixu?.logged_in ? (
+              <Badge variant="success">已连接</Badge>
+            ) : (
+              <Badge variant="neutral">未连接</Badge>
+            )}
+          </div>
+          <div className="divide-y divide-line-light">
+            <Row
+              icon={UserRound}
+              title="当前账号"
+              desc={
+                zhixu?.logged_in
+                  ? zhixu.email || "已登录"
+                  : zhixu
+                    ? "未登录云端账号（本地功能照常可用）"
+                    : "后端暂不支持云端账号"
+              }
+              control={
+                <span className="text-caption text-ink-disabled">
+                  {zhixu?.base_url || ""}
+                </span>
+              }
+            />
+            <Row
+              icon={RefreshCw}
+              title="上次同步"
+              desc={latestSyncTime(syncStatus) || "还没有同步过"}
+              control={null}
+            />
+            <Row
+              icon={RefreshCw}
+              title="待同步"
+              desc={
+                syncStatus
+                  ? `${syncStatus.pending} 条等待上传`
+                  : "同步状态不可用"
+              }
+              control={
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={syncing}
+                  onClick={() => void runSync()}
+                >
+                  {syncing ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={2} />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5" strokeWidth={2} />
+                  )}
+                  {syncing ? "同步中…" : "立即同步"}
+                </Button>
+              }
+            />
+          </div>
+          <div className="px-5 py-3 border-t border-line-light">
+            <p className="text-caption text-ink-tertiary">
+              登录云端账号后，笔记、学习进度和答题记录会自动同步到 zhixu 服务器；
+              没登录也能照常离线使用。
+            </p>
+          </div>
+        </Card>
+
         <Card className="overflow-hidden">
           <div className="flex items-center gap-3 px-5 py-3.5 border-b border-line-light bg-paper-2/50">
             <div className="w-8 h-8 rounded-md bg-sea-subtle text-sea flex items-center justify-center">
@@ -931,6 +1041,29 @@ export function SettingsPage() {
       </div>
     </AppShell>
   )
+}
+
+/** 时间戳 → 「2025-01-02 09:30」；解析不了就原样显示 */
+function formatSyncTime(value?: string | null): string {
+  if (!value) return ""
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return value
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/** 上次同步时间 = pull / push 里更晚的那个 */
+function latestSyncTime(status: ZhixuSyncStatus | null): string {
+  if (!status) return ""
+  const candidates = [status.last_pull_at, status.last_push_at].filter(
+    (v): v is string => !!v,
+  )
+  if (candidates.length === 0) return ""
+  const parsed = candidates
+    .map((raw) => ({ raw, ts: new Date(raw).getTime() }))
+    .filter((item) => Number.isFinite(item.ts))
+    .sort((a, b) => b.ts - a.ts)
+  return formatSyncTime(parsed.length > 0 ? parsed[0].raw : candidates[0])
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {

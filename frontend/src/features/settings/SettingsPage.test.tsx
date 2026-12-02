@@ -1,0 +1,157 @@
+import { render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { MemoryRouter } from "react-router-dom"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+import { SettingsPage } from "./SettingsPage"
+
+/**
+ * 设置页「云端同步」卡片：账号 / 上次同步时间 / 待同步条数 / 立即同步。
+ * 页面很大，这里只关心这张卡片 —— AppShell 与档案接口都 mock 掉。
+ */
+const zhixuStatusMock = vi.fn()
+const zhixuSyncStatusMock = vi.fn()
+const zhixuSyncMock = vi.fn()
+const toastSuccessMock = vi.fn()
+const toastErrorMock = vi.fn()
+
+vi.mock("@/components/layout/AppShell", () => ({
+  AppShell: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+}))
+
+vi.mock("@/context/AuthContext", () => ({
+  useAuth: () => ({
+    server: { checked: true, ok: true, message: "服务器运行正常" },
+    setNickname: vi.fn(),
+  }),
+}))
+
+vi.mock("sonner", () => ({
+  toast: {
+    success: (...args: unknown[]) => toastSuccessMock(...args),
+    error: (...args: unknown[]) => toastErrorMock(...args),
+  },
+}))
+
+vi.mock("@/lib/api", () => ({
+  getStoredApiBase: () => "",
+  profileApi: {
+    get: () => Promise.resolve({ nickname: "Tina", role: "", goal: null }),
+    put: () => Promise.resolve({}),
+  },
+  tasksApi: { putGoal: () => Promise.resolve({}) },
+  uploadsApi: {
+    stats: () => Promise.resolve({ count: 0, bytes: 0 }),
+    cleanup: () => Promise.resolve({ deleted: 0, freed_bytes: 0 }),
+  },
+  systemApi: {
+    getLlm: () =>
+      Promise.resolve({
+        api_key: "",
+        api_key_set: false,
+        base_url: "https://api.deepseek.com",
+        model_name: "deepseek-chat",
+        env_path: "/tmp/tina.env",
+      }),
+    getMineru: () => Promise.reject(new Error("未就绪")),
+    putLlm: () => Promise.resolve({}),
+    putMineru: () => Promise.resolve({}),
+    installMineru: () => Promise.resolve({ state: "idle", log: [] }),
+    releaseMineru: () => Promise.resolve({}),
+    mineruInstallStatus: () => Promise.resolve({ state: "idle", log: [] }),
+  },
+  authApi: {
+    zhixuStatus: (...args: unknown[]) => zhixuStatusMock(...args),
+    zhixuSyncStatus: (...args: unknown[]) => zhixuSyncStatusMock(...args),
+    zhixuSync: (...args: unknown[]) => zhixuSyncMock(...args),
+  },
+}))
+
+function renderSettings() {
+  return render(
+    <MemoryRouter>
+      <SettingsPage />
+    </MemoryRouter>,
+  )
+}
+
+describe("设置页 · 云端同步卡片", () => {
+  beforeEach(() => {
+    zhixuStatusMock.mockReset()
+    zhixuSyncStatusMock.mockReset()
+    zhixuSyncMock.mockReset()
+    toastSuccessMock.mockReset()
+    toastErrorMock.mockReset()
+    zhixuStatusMock.mockResolvedValue({
+      configured: true,
+      base_url: "http://127.0.0.1:8765",
+      logged_in: true,
+      email: "me@example.com",
+    })
+    zhixuSyncStatusMock.mockResolvedValue({
+      pending: 3,
+      last_pull_at: "2026-01-02T08:00:00",
+      last_push_at: "2026-01-02T09:30:00",
+    })
+    zhixuSyncMock.mockResolvedValue({ pushed: 3, pulled: 5, failed: 0 })
+  })
+
+  it("显示云端账号、上次同步时间、待同步条数", async () => {
+    renderSettings()
+    expect(await screen.findByText("云端同步")).toBeInTheDocument()
+    expect(await screen.findByText("me@example.com")).toBeInTheDocument()
+    expect(await screen.findByText("2026-01-02 09:30")).toBeInTheDocument()
+    expect(await screen.findByText("3 条等待上传")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /立即同步/ })).toBeInTheDocument()
+  })
+
+  it("未登录云端账号时提示未连接（本地功能照常可用）", async () => {
+    zhixuStatusMock.mockResolvedValue({
+      configured: true,
+      base_url: "http://127.0.0.1:8765",
+      logged_in: false,
+      email: null,
+    })
+    renderSettings()
+    expect(await screen.findByText(/未登录云端账号/)).toBeInTheDocument()
+    expect(screen.getByText("未连接")).toBeInTheDocument()
+  })
+
+  it("点「立即同步」→ 调 /sync/run → toast 结果", async () => {
+    const user = userEvent.setup()
+    renderSettings()
+    await user.click(await screen.findByRole("button", { name: /立即同步/ }))
+
+    await waitFor(() => expect(zhixuSyncMock).toHaveBeenCalledTimes(1))
+    expect(toastSuccessMock).toHaveBeenCalledWith("同步完成：上传 3 条，拉取 5 条")
+    // 同步后会刷新一次状态
+    await waitFor(() => expect(zhixuSyncStatusMock).toHaveBeenCalledTimes(2))
+  })
+
+  it("同步有失败条数时用错误 toast 提醒（不假装成功）", async () => {
+    const user = userEvent.setup()
+    zhixuSyncMock.mockResolvedValue({ pushed: 1, pulled: 0, failed: 2 })
+    renderSettings()
+    await user.click(await screen.findByRole("button", { name: /立即同步/ }))
+    await waitFor(() => expect(toastErrorMock).toHaveBeenCalled())
+    expect(toastSuccessMock).not.toHaveBeenCalled()
+  })
+
+  it("同步接口报错时 toast 报错，按钮恢复可点", async () => {
+    const user = userEvent.setup()
+    zhixuSyncMock.mockRejectedValue(new Error("云端连不上"))
+    renderSettings()
+    await user.click(await screen.findByRole("button", { name: /立即同步/ }))
+    await waitFor(() => expect(toastErrorMock).toHaveBeenCalledWith("云端连不上"))
+    expect(screen.getByRole("button", { name: /立即同步/ })).toBeEnabled()
+  })
+
+  it("后端没有同步接口时卡片降级显示，不炸页面", async () => {
+    zhixuStatusMock.mockRejectedValue(new Error("404"))
+    zhixuSyncStatusMock.mockRejectedValue(new Error("404"))
+    renderSettings()
+    expect(await screen.findByText("云端同步")).toBeInTheDocument()
+    expect(await screen.findByText("后端暂不支持云端账号")).toBeInTheDocument()
+    expect(await screen.findByText("同步状态不可用")).toBeInTheDocument()
+  })
+})

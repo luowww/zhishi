@@ -92,6 +92,20 @@ class MainActivity : AppCompatActivity() {
                 val server = py.getModule("server")
                 val info = server.callAttr("start_in_thread").toString()
                 Log.i(TAG, "Python 服务已启动: $info")
+
+                // ---- TODO(onnx): 本地向量嵌入初始化（示例，暂未启用）----
+                // 位置说明：放在 uvicorn 起线程之后 —— 解压 90MB 模型 + 建 ONNX 会话要
+                // 1~3 秒，既不能挡主线程，也不该拖慢 Python 服务启动。
+                // 幂等：Python 侧 embedder.py 发现没初始化会自己再调一次；失败也不影响
+                // 后端起来（语义检索会降级成关键词检索）。
+                // 详见 android-probe/README-onnx.md
+                //
+                // runCatching {
+                //     OnnxEmbedder.init(applicationContext)
+                // }.onFailure { e ->
+                //     Log.w(TAG, "OnnxEmbedder 初始化失败，语义检索将降级", e)
+                // }
+
                 main.post { setStatus("等待后端就绪…") }
                 waitForHealth()
             } catch (e: Throwable) {

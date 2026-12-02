@@ -20,7 +20,12 @@ def read_profile(db: Session = Depends(get_db)):
 
 @router.put("/me/profile", response_model=ProfileOut)
 def put_profile(body: ProfileUpdate, db: Session = Depends(get_db)):
-    data = body.model_dump(exclude_unset=True)
+    data = (
+        # pydantic v1/v2 兼容：v2 是 model_dump，v1 是 dict（语义相同）
+        body.model_dump(exclude_unset=True)
+        if hasattr(body, "model_dump")
+        else body.dict(exclude_unset=True)
+    )
     row = update_profile(
         db,
         nickname=data["nickname"] if "nickname" in data else None,

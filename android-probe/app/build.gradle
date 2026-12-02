@@ -21,7 +21,8 @@ android {
         }
 
         python {
-            version "3.12"
+            // 3.13：Chaquopy 17 官方建议（16 KB 页兼容性最好）
+            version "3.13"
             // Chaquopy 构建时会在这里下载并打进 APK
             pip {
                 // ---- 后端核心（纯 Python，应该都能装）----

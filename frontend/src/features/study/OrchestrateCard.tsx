@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react"
+import { useEffect, useState } from "react"
 import { ArrowRight, CheckCircle2, Loader2, RotateCcw, Sparkles, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
@@ -50,6 +51,20 @@ export function OrchestrateCard({
   onClose: () => void
 }) {
   const generating = state.phase === "generating"
+  // 编排秒表：一次 LLM 调用输出全部关卡，内容多时要几分钟。
+  // 不给反馈的话用户会以为卡死（之前就有人以为挂了）。
+  const [elapsed, setElapsed] = useState(0)
+  useEffect(() => {
+    if (!generating) {
+      setElapsed(0)
+      return
+    }
+    const startedAt = Date.now()
+    const timer = window.setInterval(() => {
+      setElapsed(Math.floor((Date.now() - startedAt) / 1000))
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [generating])
   const cardWidth = Math.max(MIN_CARD_WIDTH, Math.round(width || 0) || FALLBACK_CARD_WIDTH)
 
   const outerStyle = {
@@ -89,6 +104,13 @@ export function OrchestrateCard({
               <Sparkles className="h-3.5 w-3.5" strokeWidth={2} />
             )}
             {generating ? "正在为你编排内容" : state.phase === "ready" ? "编排完成" : "编排没成功"}
+            {/* 编排是一次 LLM 调用输出全部关卡（内容多时要几分钟），
+                给个秒表让用户知道在动，而不是卡死 */}
+            {generating ? (
+              <span className="ml-1 tabular-nums text-ink-disabled">
+                {elapsed}s
+              </span>
+            ) : null}
           </div>
           <button
             type="button"

@@ -115,7 +115,15 @@ def parse_pdf_text(content: bytes) -> tuple[str, list[str]]:
     """提取 PDF 文本（PyMuPDF）。返回 (全文, 逐页文本)。
 
     若无可提取文本（扫描件），返回空 text 与空 pages。
+
+    Android 上没有 PyMuPDF（C 扩展装不了），走 pdfminer.six（纯 Python，
+    慢 3~5 倍但能力够用：逐页文本提取）。
     """
+    from ..core.paths import is_android
+
+    if is_android():
+        return _parse_pdf_text_pdfminer(content)
+
     import fitz  # PyMuPDF
 
     doc = fitz.open(stream=content, filetype="pdf")
@@ -128,8 +136,42 @@ def parse_pdf_text(content: bytes) -> tuple[str, list[str]]:
     return combined, pages
 
 
+def _parse_pdf_text_pdfminer(content: bytes) -> tuple[str, list[str]]:
+    """Android 上的 PDF 文本提取（pdfminer.six，纯 Python）。
+
+    pdfminer 按 layout 元素逐个给文本，比 PyMuPDF 慢，但只依赖纯 Python，
+    能在 Chaquopy 里跑。只取 LTTextContainer（正文），跳过线条/图片。
+    """
+    from io import BytesIO
+
+    from pdfminer.high_level import extract_pages
+    from pdfminer.layout import LTTextContainer
+
+    pages: list[str] = []
+    for page_layout in extract_pages(BytesIO(content)):
+        chunks = [
+            element.get_text()
+            for element in page_layout
+            if isinstance(element, LTTextContainer)
+        ]
+        pages.append("".join(chunks))
+
+    combined = "\n".join(pages).strip()
+    return combined, pages
+
+
 def is_pdf_scanned(content: bytes) -> bool:
     """判定 PDF 是否扫描件（无可提取文本层）。"""
+    from ..core.paths import is_android
+
+    if is_android():
+        # 复用上面的 pdfminer 提取，统计非空白字符数
+        try:
+            text, _pages = _parse_pdf_text_pdfminer(content)
+        except Exception:  # noqa: BLE001 - 解析失败就当扫描件（走 OCR 兜底）
+            return True
+        return len(text.strip()) < 20
+
     import fitz
 
     doc = fitz.open(stream=content, filetype="pdf")
@@ -205,6 +247,15 @@ def _detect_needs_mineru(doc) -> tuple[bool, str]:
 
 def inspect_pdf(content: bytes) -> PdfInspection:
     """一次开文档：文本、是否扫描、是否需要走 MinerU（含原因）。"""
+    from ..core.paths import is_android
+
+    if is_android():
+        # Android：pdfminer 只做文本提取，不检测矢量图形/公式（那需要 PyMuPDF 的
+        # page.get_drawings()）。MinerU 在平板上也没法装，所以直接判「不需要」。
+        text, pages = _parse_pdf_text_pdfminer(content)
+        is_scanned = len(text) < 20
+        return PdfInspection(text, pages, is_scanned, False, "")
+
     import fitz
 
     doc = fitz.open(stream=content, filetype="pdf")
@@ -229,6 +280,13 @@ def extract_pdf_images(content: bytes, *, min_size: int = 32) -> dict[int, list[
       文本型 PDF 里也常混着图标/装饰线，收进来只会把图床撑爆；
     - 按页面 y 坐标排序，方便调用方按出现顺序插回正文。
     """
+    from ..core.paths import is_android
+
+    if is_android():
+        # Android 上 PyMuPDF 不可用，pdfminer 提图能力太弱（拿不到图片坐标/编码），
+        # 直接返回空：资料能解析文本，但图片（几何图/函数图）拿不到。
+        return {}
+
     import fitz
 
     doc = fitz.open(stream=content, filetype="pdf")

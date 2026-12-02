@@ -85,6 +85,34 @@ jobs:
           find android-probe/app/src/main/python -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
           echo "python 包内容：" && du -sh android-probe/app/src/main/python/*
 
+      # ONNX 模型（90MB）：从 HF 的 Qdrant 仓库下载（fastembed 用的同一个源）。
+      # 用 actions/cache 缓存，避免每次构建都下 90MB。
+      # 下载失败不中断构建 —— 运行时 OnnxEmbedder.init 会失败，检索自动降级到 FTS5。
+      - name: 缓存 ONNX 模型
+        id: model-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/zhishi-bge
+          key: bge-small-zh-v1.5-onnx-v1
+
+      - name: 下载 ONNX 模型（缓存未命中时）
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.cache/zhishi-bge
+          BASE="https://huggingface.co/Qdrant/bge-small-zh-v1.5/resolve/main"
+          for f in model_optimized.onnx tokenizer.json config.json; do
+            echo "下载 $f ..."
+            curl -fL --retry 3 --connect-timeout 20 "$BASE/$f" -o ~/.cache/zhishi-bge/$f || echo "⚠ $f 下载失败"
+          done
+          ls -lh ~/.cache/zhishi-bge/
+
+      - name: 把模型放进 assets
+        run: |
+          mkdir -p android-probe/app/src/main/assets/models/bge-small-zh
+          cp ~/.cache/zhishi-bge/* android-probe/app/src/main/assets/models/bge-small-zh/ 2>/dev/null || true
+          echo "assets 里的模型："
+          ls -lh android-probe/app/src/main/assets/models/bge-small-zh/ 2>/dev/null || echo "（没有模型，运行时降级到关键词检索）"
+
       # 固定 debug 签名：Gradle 默认在 ~/.android/debug.keystore 生成随机密钥，
       # 每次构建都不同 → 覆盖安装报 INSTALL_FAILED_UPDATE_INCOMPATIBLE。
       # 必须在 assembleDebug **之前**恢复缓存，否则构建时已经生成了新密钥。

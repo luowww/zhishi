@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+import numpy as np
 from tina import Tools
 
 from ..core.config import config
@@ -823,6 +824,232 @@ def _format_results(results: list[dict], label: str) -> str:
 # 模块级单例：桌面端共用同一个 chroma client + 工具集；
 # Android（Chaquopy）没有 chromadb/fastembed，换成 SQLite FTS5 实现。
 # 名字必须保持 chroma_store——全项目都是 `from .rag import chroma_store`。
-chroma_store: ChromaStore | FtsVectorStore = (
-    FtsVectorStore() if is_android() else ChromaStore()
+class OnnxVectorStore:
+    """Android 上的**语义**检索：Kotlin 侧 ONNX 算向量 + SQLite 存 + numpy 余弦。
+
+    和 `FtsVectorStore` 的区别：
+    - FTS5 是关键词匹配（bigram 切词），同义改写搜不到
+    - 这里是真正的向量检索（bge-small-zh，512 维），"求矩阵的秩" 能匹配
+      "非零行的个数"
+
+    嵌入由 Kotlin 的 `OnnxEmbedder` 算（onnxruntime-android AAR，官方支持），
+    Python 侧通过 Chaquopy 的 jclass 调用（见 android-probe/.../embedder.py）。
+
+    向量存 SQLite BLOB（numpy float32），检索时一次性读进内存做矩阵乘——
+    一本书几百到几千个 chunk，暴力算余弦足够快（毫秒级）。
+    """
+
+    def __init__(self, embedder) -> None:
+        self._embedder = embedder
+        self._lock = threading.Lock()
+        self._conn: sqlite3.Connection | None = None
+        self._db_path: Path | None = None
+        self.tools = Tools(name="chroma")  # 包名沿用 "chroma"：工具名两端一致
+        self._register_tools()
+
+    # ---- 基础设施 ----
+
+    def _connect(self) -> sqlite3.Connection:
+        """延迟建库建表（模块导入时不碰文件系统）。"""
+        if self._conn is not None:
+            return self._conn
+        if self._db_path is None:
+            self._db_path = Path(config.storage_dir) / "vectors.db"
+        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(self._db_path), check_same_thread=False)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS vector_chunks ("
+            "document_id TEXT NOT NULL,"
+            "chunk_index INTEGER NOT NULL,"
+            "raw TEXT NOT NULL,"
+            "vector BLOB NOT NULL,"
+            "PRIMARY KEY (document_id, chunk_index)"
+            ")"
+        )
+        conn.commit()
+        self._conn = conn
+        return conn
+
+    def _reset(self) -> None:
+        with self._lock:
+            if self._conn is not None:
+                try:
+                    self._conn.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                self._conn = None
+
+    @property
+    def dimension(self) -> int:
+        return int(getattr(self._embedder, "dimension", 512) or 512)
+
+    # ---- 索引 ----
+
+    def index_document(self, doc_id: str, text: str, *, batch_size: int = 256) -> int:
+        """切块 → 算向量 → 写 SQLite。重建语义：先删该文档的旧块。"""
+        doc = str(doc_id)
+        chunks = _chunk_text(text or "", size=_FTS_CHUNK_SIZE, overlap=_FTS_CHUNK_OVERLAP)
+        if not chunks:
+            return 0
+        vectors = self._embedder.embed(chunks)
+        if len(vectors) != len(chunks):
+            raise RuntimeError(
+                f"嵌入条数不匹配：{len(vectors)} 条向量 vs {len(chunks)} 个 chunk"
+            )
+        rows = []
+        for i, (chunk, vec) in enumerate(zip(chunks, vectors)):
+            arr = np.asarray(vec, dtype=np.float32)
+            rows.append((doc, i, chunk, arr.tobytes()))
+        with self._lock:
+            conn = self._connect()
+            conn.execute("DELETE FROM vector_chunks WHERE document_id = ?", (doc,))
+            conn.executemany(
+                "INSERT INTO vector_chunks(document_id, chunk_index, raw, vector) "
+                "VALUES (?, ?, ?, ?)",
+                rows,
+            )
+            conn.commit()
+        logger.info("向量索引完成 doc=%s chunks=%d dim=%d", doc, len(rows), self.dimension)
+        return len(rows)
+
+    def delete_document_index(self, doc_id: str) -> None:
+        with self._lock:
+            conn = self._connect()
+            conn.execute("DELETE FROM vector_chunks WHERE document_id = ?", (str(doc_id),))
+            conn.commit()
+
+    # ---- 检索 ----
+
+    def search_documents(
+        self,
+        query: str,
+        top_k: int = 5,
+        document_ids: list[str] | None = None,
+        max_chars: int = 500,
+    ) -> list[dict]:
+        """语义检索：query 算向量，和库里所有 chunk 算余弦，取 top_k。"""
+        if not (query or "").strip():
+            return []
+        q_vec = np.asarray(self._embedder.embed_one(query), dtype=np.float32)
+        norm = float(np.linalg.norm(q_vec))
+        if norm > 0:
+            q_vec = q_vec / norm
+
+        with self._lock:
+            conn = self._connect()
+            sql = "SELECT document_id, chunk_index, raw, vector FROM vector_chunks"
+            params: list = []
+            if document_ids:
+                ids = [str(d) for d in document_ids if str(d).strip()]
+                if not ids:
+                    return []
+                # SQLite 参数上限 999
+                if len(ids) <= _MAX_IN_PARAMS:
+                    sql += " WHERE document_id IN (%s)" % ",".join("?" * len(ids))
+                    params = ids
+                else:
+                    # 太多就全捞再在 Python 里过滤
+                    ids_set = set(ids)
+                rows = conn.execute(sql, params).fetchall()
+                if document_ids and len(ids) > _MAX_IN_PARAMS:
+                    rows = [r for r in rows if r[0] in ids_set]
+            else:
+                rows = conn.execute(sql, params).fetchall()
+
+        if not rows:
+            return []
+
+        dim = self.dimension
+        try:
+            matrix = np.frombuffer(
+                b"".join(r[3] for r in rows), dtype=np.float32
+            ).reshape(len(rows), dim)
+        except ValueError:
+            # 维度不一致（模型换过）→ 逐条解析，跳过坏的
+            keep, vecs = [], []
+            for r in rows:
+                arr = np.frombuffer(r[3], dtype=np.float32)
+                if arr.size == dim:
+                    keep.append(r)
+                    vecs.append(arr)
+            if not vecs:
+                return []
+            rows, matrix = keep, np.vstack(vecs)
+
+        # 向量都是 L2 归一化过的，点积即余弦
+        scores = matrix @ q_vec
+        order = np.argsort(-scores)[: max(1, int(top_k))]
+        return [
+            {
+                "document_id": rows[i][0],
+                "text": (rows[i][2] or "")[:max_chars],
+                "distance": float(1.0 - scores[i]),
+            }
+            for i in order
+        ]
+
+    def search_document(
+        self, doc_id: str, query: str, top_k: int = 5, max_chars: int = 500
+    ) -> list[dict]:
+        return self.search_documents(
+            query, top_k=top_k, document_ids=[doc_id], max_chars=max_chars
+        )
+
+    # ---- 记忆（Android 上 memory.py 也会用到）----
+
+    def add_memory(self, user_id, memory_id, content, metadata=None) -> None:
+        """记忆也走向量（存在同一个库，用 doc_id = 'mem:<user>:<id>' 区分）。"""
+        key = f"mem:{user_id}:{memory_id}"
+        self.index_document(key, content or "")
+
+    def search_memories(
+        self, user_id, query: str, top_k: int = 5, max_chars: int = 500
+    ) -> list[dict]:
+        hits = self.search_documents(
+            query, top_k=top_k * 4, document_ids=None, max_chars=max_chars
+        )
+        prefix = f"mem:{user_id}:"
+        out = [h for h in hits if str(h["document_id"]).startswith(prefix)]
+        for item in out:
+            item["document_id"] = item["document_id"][len(prefix) :]
+        return out[:top_k]
+
+    # ---- 工具（给 tina）----
+
+    def _register_tools(self) -> None:
+        self.tools.register_tool(tool=self.search_documents)
+
+    def get_tools(self) -> Tools:
+        return self.tools
+
+
+def _pick_android_store() -> ChromaStore | FtsVectorStore | OnnxVectorStore:
+    """Android 上优先语义检索（ONNX），不可用就退回关键词（FTS5）。
+
+    ONNX 需要 Kotlin 侧 `OnnxEmbedder.init()` 先跑通（模型从 assets 解压），
+    任何一环失败都静默降级到 FTS5——关键词检索总比完全没有强。
+    """
+    try:
+        from embedder import EmbedderUnavailable, get_embedder  # Android 专有模块
+
+        emb = get_embedder()
+        if emb.is_available():
+            logger.info("Android 检索：ONNX 语义（%d 维）", emb.dimension)
+            return OnnxVectorStore(emb)
+        logger.warning("Android 检索：ONNX 未就绪，退回 FTS5 关键词")
+    except EmbedderUnavailable as exc:
+        logger.warning("Android 检索：ONNX 不可用（%s），退回 FTS5 关键词", exc)
+    except Exception as exc:  # noqa: BLE001 - 桌面没有 embedder 模块也会走这里
+        logger.warning("Android 检索：加载 embedder 失败（%s），退回 FTS5 关键词", exc)
+    return FtsVectorStore()
+
+
+# 模块级单例：桌面端共用同一个 chroma client + 工具集；
+# Android（Chaquopy）没有 chromadb/fastembed：
+#   - ONNX 嵌入可用 → OnnxVectorStore（语义检索）
+#   - 否则        → FtsVectorStore（关键词检索）
+# 名字必须保持 chroma_store——全项目都是 `from .rag import chroma_store`。
+chroma_store: ChromaStore | FtsVectorStore | OnnxVectorStore = (
+    _pick_android_store() if is_android() else ChromaStore()
 )

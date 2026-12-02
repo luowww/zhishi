@@ -85,6 +85,18 @@ class MainActivity : AppCompatActivity() {
         // Python 启动要几百毫秒，别放主线程
         Thread {
             try {
+                // ONNX 嵌入必须**先于** Python 启动：
+                // rag.py 在 import 时就调 _pick_android_store() 探测 ONNX 是否可用
+                // （可用 → OnnxVectorStore 语义检索；否则 → FtsVectorStore 关键词）。
+                // 首次要从 assets 解压 90MB 模型 + 建 ORT 会话（1~3 秒），
+                // 之后有 .stamp 校验，通常 <1 秒。失败不影响后端起来。
+                runCatching {
+                    OnnxEmbedder.init(applicationContext)
+                    Log.i(TAG, "OnnxEmbedder 就绪（语义检索可用）")
+                }.onFailure { e ->
+                    Log.w(TAG, "OnnxEmbedder 初始化失败，检索退回关键词模式", e)
+                }
+
                 if (!Python.isStarted()) {
                     Python.start(AndroidPlatform(this))
                 }
@@ -92,19 +104,6 @@ class MainActivity : AppCompatActivity() {
                 val server = py.getModule("server")
                 val info = server.callAttr("start_in_thread").toString()
                 Log.i(TAG, "Python 服务已启动: $info")
-
-                // ---- TODO(onnx): 本地向量嵌入初始化（示例，暂未启用）----
-                // 位置说明：放在 uvicorn 起线程之后 —— 解压 90MB 模型 + 建 ONNX 会话要
-                // 1~3 秒，既不能挡主线程，也不该拖慢 Python 服务启动。
-                // 幂等：Python 侧 embedder.py 发现没初始化会自己再调一次；失败也不影响
-                // 后端起来（语义检索会降级成关键词检索）。
-                // 详见 android-probe/README-onnx.md
-                //
-                // runCatching {
-                //     OnnxEmbedder.init(applicationContext)
-                // }.onFailure { e ->
-                //     Log.w(TAG, "OnnxEmbedder 初始化失败，语义检索将降级", e)
-                // }
 
                 main.post { setStatus("等待后端就绪…") }
                 waitForHealth()

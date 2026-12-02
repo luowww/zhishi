@@ -80,6 +80,12 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    androidResources {
+        // .onnx 不压缩：90MB 的模型压缩收益很小（ONNX 里本来就是二进制），
+        // 不压缩还能让 assets 支持 openFd（直接 mmap 到 filesDir，解压更快）
+        noCompress += ["onnx"]
+    }
 }
 
 dependencies {
@@ -89,4 +95,12 @@ dependencies {
         exclude group: "org.jetbrains.kotlin", module: "kotlin-stdlib-jdk7"
         exclude group: "org.jetbrains.kotlin", module: "kotlin-stdlib-jdk8"
     }
+
+    // ---- 本地向量嵌入（语义检索）：见 README-onnx.md ----
+    // 官方 Android AAR，自带 arm64-v8a 的 libonnxruntime.so。
+    // 用 Kotlin 侧推理替代装不上的 fastembed（Python 的 onnxruntime 在 Android 没有 wheel）。
+    implementation "com.microsoft.onnxruntime:onnxruntime-android:1.20.0"
+    // HuggingFace tokenizer.json 的纯 Java 实现（无 JNI），省掉自己写 WordPiece。
+    // 万一它在 Android 上跑不起来，Tokenizer.kt 里有内置 WordPiece 兜底，不影响功能。
+    implementation "ai.djl.huggingface:tokenizers:0.30.0"
 }

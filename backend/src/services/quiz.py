@@ -1253,6 +1253,8 @@ class QuizService:
             ref_doc_id = prov.document_id if prov else None
 
         graded = 0
+        from ..plugins.hooks import emit_async
+
         for ans in pending:
             question = db.get(GlobalQuestion, ans.question_id)
             if question is None:
@@ -1266,6 +1268,18 @@ class QuizService:
             ans.ai_reason = ai_reason
             self.update_ref_stats(db, ans.question_id, ref_doc_id, status)
             graded += 1
+            # 插件钩子：answer.graded。统一结算的每一题都要通知 —— 只在即时作答
+            # （submit_answer）里 emit 的话，插件漏掉整场结算，错题本就少一半数据。
+            emit_async(
+                "answer.graded",
+                {
+                    "question_id": ans.question_id,
+                    "status": status,
+                    "user_answer": ans.user_answer,
+                    "correct_answer": question.answer,
+                    "session_id": session.id,
+                },
+            )
 
         # 全部判完 → 收尾（这里必须自己 commit：complete_session 在会话已 completed 时不会提交）
         total = (

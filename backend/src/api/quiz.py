@@ -184,6 +184,21 @@ async def grade_standalone(body: quiz_schemas.QuizAnswerSubmit, db: Session = De
             result,
             body.user_answer,
         )
+    # 插件钩子：answer.graded。聊天里 show_question 卡片作答走这条路径，
+    # 不 emit 的话插件（错题本/术语表）完全感知不到这种作答。
+    if result.get("status") and result.get("status") != "pending":
+        from ..plugins.hooks import emit_async
+
+        emit_async(
+            "answer.graded",
+            {
+                "question_id": result.get("question_id") or body.question_id,
+                "status": result.get("status"),
+                "user_answer": body.user_answer,
+                "correct_answer": result.get("correct_answer"),
+                "session_id": None,  # 卡片作答没有刷题会话
+            },
+        )
     return result
 
 

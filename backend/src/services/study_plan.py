@@ -70,8 +70,11 @@ from .quiz import quiz_service
 
 logger = logging.getLogger(__name__)
 
-# 一章最多切几关（关卡太多用户做不完，也没必要）
-MAX_LEVELS = 6
+# 关卡数**不设硬上限**：切几关由 Agent 按这一章的知识点密度自己定。
+# 以前这里写死 6，超过就截断 —— 等于人为规定「一章最多 6 个知识点」，
+# 内容多的章节被迫合并、内容少的硬凑。现在只留一个安全阀（防止模型输出
+# 失控导致 plan_json 过大），实际等于不限制。
+MAX_LEVELS = 99
 # 一关最多几道题：**只做兜底校验**，正常由 Agent 自己按知识点挑
 MAX_QUESTIONS_PER_LEVEL = 6
 # 该章题目少于这个数时，试着让出题 Agent 补几道

@@ -10,7 +10,9 @@ import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import java.net.HttpURLConnection
@@ -46,13 +48,28 @@ class MainActivity : AppCompatActivity() {
 
         // Android 15+ 强制 edge-to-edge：应用全屏绘制，内容会顶到状态栏/导航栏下面。
         // setDecorFitsSystemWindows(true) 在 API 35+ 已失效，只能自己吃 insets。
-        // 前端的 index.html 有 viewport-fit=cover + env(safe-area-inset-*)，
-        // 所以这里把系统栏高度作为 padding 让给 WebView，两边配合才不会重叠。
+        //
+        // 沉浸式：隐藏**状态栏**（顶部时间/电量），保留导航栏（底部手势条）。
+        // 用户从屏幕顶部下滑时状态栏临时出现（BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE）。
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.statusBars())
+            systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+
+        // WebView 只避开「刘海 / 挖孔」和「导航栏」：
+        // 状态栏已隐藏，systemBars().top 会是 0，但 displayCutout 仍是真实高度，
+        // 取两者最大值才不会让内容钻到摄像头下面。
         ViewCompat.setOnApplyWindowInsetsListener(webView) { view, insets ->
-            val bars = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            view.setPadding(
+                maxOf(bars.left, cutout.left),
+                maxOf(bars.top, cutout.top),
+                maxOf(bars.right, cutout.right),
+                maxOf(bars.bottom, cutout.bottom),
             )
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
 

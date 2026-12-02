@@ -79,6 +79,11 @@ _PUBLIC_API = {
     "/api/v1/auth/status",
     "/api/v1/auth/setup",
     "/api/v1/auth/login",
+    # 云端账号（zhixu）：登录页此时还没有本地会话，必须放行
+    "/api/v1/auth/zhixu/status",
+    "/api/v1/auth/zhixu/login",
+    "/api/v1/auth/zhixu/register",
+    "/api/v1/auth/zhixu/send-code",
     "/api/v1/pwa-reset",
 }
 

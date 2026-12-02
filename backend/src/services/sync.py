@@ -1,0 +1,787 @@
+"""zhixu 同步引擎：本地变更入队 → 推送；服务器变更 → 写回本地表。
+
+契约见 docs/zhixu-sync-contract.md §3。
+
+设计要点：
+- **离线优先**：未登录 zhixu 时所有入口都安全返回（`{"error": "未登录 zhixu"}`），
+  不抛异常、不丢本地数据，本地功能完全不受影响。
+- **入队幂等**：同一 table+record 只保留最新一条 outbox（另有唯一索引兜底）。
+- **防抖**：enqueue 之后 3 秒内的重复变更合并成一次 push（threading.Timer）。
+  Timer 里自己开 `SessionLocal()`——请求的 db 到那时早就关了。
+- **退避**：push 失败 attempts += 1，下次重试 3/9/27/81/243… 上限 300 秒。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import threading
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable
+
+from sqlalchemy import inspect as sa_inspect
+from sqlalchemy import or_, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from ..core.config import config
+from ..core.database import SessionLocal
+from ..models import (
+    ChapterStudyPlanProgress,
+    QuizAnswer,
+    SyncOutbox,
+    SyncState,
+    UserNote,
+)
+
+logger = logging.getLogger(__name__)
+
+# ---- zhixu 客户端：优先用 Agent B 的 core/zhixu_client.py ----
+try:  # pragma: no cover - 依赖 Agent B 的模块是否存在
+    from ..core.zhixu_client import ZhixuClient  # type: ignore[attr-defined]
+except Exception:  # ImportError（还没合并）或模块内部错误，一律降级到最小实现
+    ZhixuClient = None  # type: ignore[assignment]
+
+try:  # pragma: no cover
+    from ..core.zhixu_client import ZhixuError  # type: ignore[attr-defined]
+except Exception:  # pragma: no cover
+
+    class ZhixuError(Exception):
+        """zhixu 调用失败（本地占位版；Agent B 的模块合并后自动用它的）。"""
+
+        def __init__(self, status: int = 0, detail: str = "") -> None:
+            super().__init__(detail or f"zhixu 请求失败（HTTP {status}）")
+            self.status = status
+            self.detail = detail
+
+
+DEBOUNCE_SECONDS = 3.0
+BACKOFF_BASE_SECONDS = 3.0
+BACKOFF_MAX_SECONDS = 300.0
+DEFAULT_PUSH_LIMIT = 100
+DEFAULT_PULL_LIMIT = 500
+
+# 参与同步的表（pull 写回也只做这几张，其余见 _WRITE_BACK 的 TODO）
+SYNC_TABLES: tuple[str, ...] = ("user_notes", "chapter_study_plan_progress", "quiz_answers")
+
+PUSH_PATH = "/api/v1/sync/push"
+PULL_PATH = "/api/v1/sync/pull"
+
+
+# ---------------------------------------------------------------- 小工具
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _iso_z(value: datetime | None) -> str | None:
+    """UTC 时间 → ``2026-12-03T10:00:00Z``（zhixu 契约里的时间格式）。"""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _parse_dt(value: Any) -> datetime | None:
+    """解析服务器返回的时间（支持 ``...Z`` / 带偏移 / 纯日期时间）。"""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value
+    raw = str(value).strip()
+    if not raw:
+        return None
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    try:
+        return datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+
+
+def _epoch(value: datetime | None) -> float:
+    """时间戳（naive 按 UTC 处理），用于比较 SQLite 读出来的时间。"""
+    if value is None:
+        return 0.0
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.timestamp()
+
+
+def backoff_seconds(attempts: int) -> float:
+    """第 n 次失败后的等待秒数：3 / 9 / 27 / 81 / 243 … 上限 300。"""
+    n = max(1, int(attempts or 1))
+    return min(BACKOFF_MAX_SECONDS, BACKOFF_BASE_SECONDS * (3 ** (n - 1)))
+
+
+def _base_url() -> str:
+    """zhixu 服务器地址（Agent B 在 config 里加 zhixu_base_url，没有就给默认值）。"""
+    raw = getattr(config, "zhixu_base_url", "") or ""
+    return str(raw).strip().rstrip("/") or "http://127.0.0.1:8765"
+
+
+def _timeout() -> float:
+    raw = getattr(config, "zhixu_timeout_seconds", 15.0) or 15.0
+    try:
+        return max(1.0, float(raw))
+    except (TypeError, ValueError):
+        return 15.0
+
+
+_DEVICE_ID: str | None = None
+
+
+def device_id() -> str:
+    """本机设备标识（push 时告诉服务器是哪台机器，冲突时「后写胜出」靠它定位）。
+
+    优先 config.zhixu_device_id；否则在 storage 目录落一个 uuid 复用（重启不变）。
+    """
+    global _DEVICE_ID
+    if _DEVICE_ID:
+        return _DEVICE_ID
+    configured = str(getattr(config, "zhixu_device_id", "") or "").strip()
+    if configured:
+        _DEVICE_ID = configured
+        return _DEVICE_ID
+    try:
+        path = config.storage_dir / "zhixu_device_id"
+        if path.is_file():
+            existing = path.read_text(encoding="utf-8").strip()
+            if existing:
+                _DEVICE_ID = existing
+                return _DEVICE_ID
+        generated = uuid.uuid4().hex
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(generated, encoding="utf-8")
+        _DEVICE_ID = generated
+        return _DEVICE_ID
+    except OSError:
+        logger.warning("无法持久化设备标识，本次运行使用临时 id")
+        _DEVICE_ID = uuid.uuid4().hex
+        return _DEVICE_ID
+
+
+def _access_token(db: Session) -> str | None:
+    """取 zhixu 的 access_token（Agent B 的 zhixu_accounts 表）。
+
+    表还没建（Agent B 未合并）、没登录、或读表出错 → 一律返回 None，
+    调用方按「未登录 zhixu」处理（离线优先，不报错）。
+    """
+    try:
+        if not sa_inspect(db.get_bind()).has_table("zhixu_accounts"):
+            return None
+    except Exception:  # pragma: no cover - 极端情况下 inspect 失败
+        return None
+    row = None
+    try:
+        row = db.execute(
+            text(
+                "SELECT access_token FROM zhixu_accounts "
+                "ORDER BY updated_at DESC, created_at DESC LIMIT 1"
+            )
+        ).fetchone()
+    except Exception:
+        # 表结构跟契约不完全一致时退回最简单的查询
+        try:
+            db.rollback()
+            row = db.execute(text("SELECT access_token FROM zhixu_accounts LIMIT 1")).fetchone()
+        except Exception:
+            logger.debug("读取 zhixu token 失败", exc_info=True)
+            return None
+    token = (row[0] if row else "") or ""
+    return str(token).strip() or None
+
+
+class _FallbackZhixuClient:
+    """zhixu HTTP 客户端最小可用版（httpx）。
+
+    TODO(Agent B): ``core/zhixu_client.py`` 合并后本类就是死代码，直接删掉。
+    签名与契约 §2.1 的 ``ZhixuClient.request(method, path, *, token=None, **kw)``
+    保持一致，所以上层 ``_zhixu_request()`` 不用改。
+    """
+
+    def __init__(self, base_url: str, timeout: float = 15.0) -> None:
+        self.base_url = (base_url or "").rstrip("/")
+        self.timeout = timeout
+
+    async def request(self, method: str, path: str, *, token: str | None = None, **kw) -> dict:
+        import httpx
+
+        url = f"{self.base_url}{path}"
+        headers = dict(kw.pop("headers", {}) or {})
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        try:
+            async with httpx.AsyncClient(timeout=self.timeout) as client:
+                resp = await client.request(method, url, headers=headers, **kw)
+        except Exception as exc:  # 网络错误 / 超时
+            raise ZhixuError(0, f"连接 zhixu 失败：{exc}") from exc
+        if resp.status_code >= 400:
+            raise ZhixuError(resp.status_code, (resp.text or "")[:500])
+        if not resp.content:
+            return {}
+        try:
+            data = resp.json()
+        except ValueError:
+            return {"raw": resp.text}
+        return data if isinstance(data, dict) else {"data": data}
+
+
+def _make_client():
+    """按 Agent B 的客户端是否可用，选实现。"""
+    if ZhixuClient is not None:
+        return ZhixuClient(_base_url(), _timeout())
+    return _FallbackZhixuClient(_base_url(), _timeout())
+
+
+async def _zhixu_request(method: str, path: str, *, token: str | None = None, **kw) -> dict:
+    """统一出口（测试里 monkeypatch 这个函数就能完全离线）。"""
+    client = _make_client()
+    return await client.request(method, path, token=token, **kw)
+
+
+# ---------------------------------------------------------------- pull 写回
+
+
+_USER_NOTE_FIELDS = (
+    "user_id",
+    "collection_id",
+    "document_id",
+    "question_id",
+    "page_number",
+    "title",
+    "content_md",
+    "note_type",
+    "folder",
+    "is_draft",
+    "user_tags",
+    "created_at",
+    "updated_at",
+)
+
+_PROGRESS_FIELDS = (
+    "current_level",
+    "queue_json",
+    "cleared_json",
+    "attempts_json",
+    "doubts_json",
+    "status",
+    "advanced_completed",
+    "session_id",
+    "updated_at",
+)
+
+_QUIZ_ANSWER_FIELDS = (
+    "user_id",
+    "session_id",
+    "question_id",
+    "user_answer",
+    "status",
+    "grade_method",
+    "string_match_status",
+    "ai_reason",
+    "time_spent_seconds",
+    "attachments",
+    "answered_at",
+)
+
+_DATETIME_FIELDS = frozenset({"created_at", "updated_at", "answered_at"})
+
+
+def _apply_fields(row: Any, payload: dict, allowed: tuple[str, ...]) -> None:
+    """把服务器 payload 的字段刷到本地行上（只认白名单里的列）。"""
+    for field in allowed:
+        if field not in payload:
+            continue
+        value = payload[field]
+        if field in _DATETIME_FIELDS:
+            parsed = _parse_dt(value)
+            if parsed is None:
+                continue
+            value = parsed
+        setattr(row, field, value)
+
+
+def _record_id(record: dict) -> str:
+    return str(record.get("id") or "").strip()
+
+
+def _payload_of(record: dict) -> dict:
+    payload = record.get("payload")
+    return payload if isinstance(payload, dict) else {}
+
+
+def _write_user_note(db: Session, record: dict) -> int:
+    """user_notes：按 id upsert / 删除。"""
+    rid = _record_id(record)
+    if not rid:
+        return 0
+    row = db.get(UserNote, rid)
+    if record.get("deleted"):
+        if row is None:
+            return 0
+        db.delete(row)
+        return 1
+    payload = _payload_of(record)
+    if not payload:
+        return 0
+    if row is None:
+        row = UserNote(id=rid)
+        db.add(row)
+    _apply_fields(row, payload, _USER_NOTE_FIELDS)
+    if not row.folder:
+        row.folder = "我的笔记"  # 列是 NOT NULL，服务器没带就兜底
+    return 1
+
+
+def _write_chapter_study_plan_progress(db: Session, record: dict) -> int:
+    """chapter_study_plan_progress：主键是 plan_id（记录 id 即 plan_id）。"""
+    rid = _record_id(record)
+    if not rid:
+        return 0
+    row = db.get(ChapterStudyPlanProgress, rid)
+    if record.get("deleted"):
+        if row is None:
+            return 0
+        db.delete(row)
+        return 1
+    payload = _payload_of(record)
+    if not payload:
+        return 0
+    if row is None:
+        row = ChapterStudyPlanProgress(plan_id=rid)
+        db.add(row)
+    _apply_fields(row, payload, _PROGRESS_FIELDS)
+    return 1
+
+
+def _write_quiz_answer(db: Session, record: dict) -> int:
+    """quiz_answers：按 id upsert；同会话同题已有别 id 的行时后写胜出（改那一行）。"""
+    rid = _record_id(record)
+    if not rid:
+        return 0
+    row = db.get(QuizAnswer, rid)
+    if record.get("deleted"):
+        if row is None:
+            return 0
+        db.delete(row)
+        return 1
+    payload = _payload_of(record)
+    if not payload:
+        return 0
+    if row is None:
+        session_id = payload.get("session_id")
+        question_id = payload.get("question_id")
+        status = payload.get("status")
+        if not session_id or not question_id or not status:
+            logger.warning("quiz_answers 记录缺 session_id/question_id/status，跳过：%s", rid)
+            return 0
+        # 另一端先写过同一题：直接覆盖那一条，别撞 uq_quiz_answers_session_question
+        existing = (
+            db.query(QuizAnswer)
+            .filter(
+                QuizAnswer.session_id == session_id,
+                QuizAnswer.question_id == question_id,
+            )
+            .first()
+        )
+        if existing is not None:
+            row = existing
+        else:
+            row = QuizAnswer(id=rid)
+            db.add(row)
+    _apply_fields(row, payload, _QUIZ_ANSWER_FIELDS)
+    return 1
+
+
+# 表名 → 写回函数；不在这里的表只记日志跳过（契约 §3.4）
+_WRITE_BACK: dict[str, Callable[[Session, dict], int]] = {
+    "user_notes": _write_user_note,
+    "chapter_study_plan_progress": _write_chapter_study_plan_progress,
+    "quiz_answers": _write_quiz_answer,
+}
+
+
+def _outbox_item(row: SyncOutbox) -> dict:
+    """outbox 行 → zhixu 契约里的表项（{id, updated_at, payload, deleted}）。"""
+    payload: Any = {}
+    if row.payload:
+        try:
+            payload = json.loads(row.payload)
+        except (TypeError, ValueError):
+            payload = {}
+    if not isinstance(payload, dict):
+        payload = {"value": payload}
+    updated_at = payload.get("updated_at")
+    if not isinstance(updated_at, str) or not updated_at:
+        updated_at = _iso_z(row.created_at)
+    return {
+        "id": row.record_id,
+        "updated_at": updated_at,
+        "payload": payload,
+        "deleted": row.op == "delete",
+    }
+
+
+class SyncService:
+    """同步引擎（模块级单例 ``sync_service``）。"""
+
+    def __init__(self) -> None:
+        # 测试里关掉防抖 Timer，免得后台线程跟临时库较劲
+        self.debounce_enabled = True
+        self.debounce_seconds = DEBOUNCE_SECONDS
+        self._timer: threading.Timer | None = None
+        self._timer_lock = threading.Lock()
+
+    # ---- 入队（业务代码改完数据后调） ----
+
+    def enqueue(
+        self,
+        db: Session,
+        table_name: str,
+        record_id: str,
+        op: str = "upsert",
+        payload: dict | None = None,
+    ) -> None:
+        """写一条 outbox 记录（幂等：同 table+record 只保留最新一条）。
+
+        **会自己 commit**：调用方应在业务数据已提交之后调用。
+        入队失败不会打断业务流程（只记日志），离线优先。
+        """
+        table = str(table_name or "").strip()
+        rid = str(record_id or "").strip()
+        if not table or not rid:
+            logger.warning("enqueue 参数不完整：table=%r record=%r", table_name, record_id)
+            return
+        normalized_op = str(op or "upsert").strip().lower()
+        if normalized_op not in ("upsert", "delete"):
+            normalized_op = "upsert"
+        data = json.dumps(payload, ensure_ascii=False, default=str) if payload is not None else None
+
+        try:
+            row = self._find_outbox(db, table, rid)
+            if row is None:
+                db.add(
+                    SyncOutbox(
+                        table_name=table,
+                        record_id=rid,
+                        op=normalized_op,
+                        payload=data,
+                        created_at=_now(),
+                    )
+                )
+            else:
+                self._refresh_outbox(row, normalized_op, data)
+            db.commit()
+        except IntegrityError:
+            # 并发 enqueue 撞唯一索引：回滚后按「更新已有行」再来一次
+            db.rollback()
+            try:
+                row = self._find_outbox(db, table, rid)
+                if row is None:
+                    raise
+                self._refresh_outbox(row, normalized_op, data)
+                db.commit()
+            except Exception:
+                db.rollback()
+                logger.exception("enqueue 重试失败：%s/%s", table, rid)
+                return
+        except Exception:
+            db.rollback()
+            logger.exception("enqueue 失败：%s/%s", table, rid)
+            return
+
+        self._schedule_push()
+
+    @staticmethod
+    def _find_outbox(db: Session, table: str, record_id: str) -> SyncOutbox | None:
+        return (
+            db.query(SyncOutbox)
+            .filter(SyncOutbox.table_name == table, SyncOutbox.record_id == record_id)
+            .first()
+        )
+
+    @staticmethod
+    def _refresh_outbox(row: SyncOutbox, op: str, data: str | None) -> None:
+        row.op = op
+        row.payload = data
+        row.created_at = _now()  # 保留最新一条：时间也刷新
+        row.attempts = 0
+        row.last_error = None
+        row.next_retry_at = None
+
+    # ---- 防抖 ----
+
+    def _schedule_push(self, delay: float | None = None) -> None:
+        """3 秒防抖：重复 enqueue 只保留最后一个 Timer。"""
+        if not self.debounce_enabled:
+            return
+        wait = self.debounce_seconds if delay is None else delay
+        with self._timer_lock:
+            if self._timer is not None:
+                self._timer.cancel()
+            timer = threading.Timer(wait, self._run_debounced_push)
+            timer.daemon = True
+            self._timer = timer
+            timer.start()
+
+    def _run_debounced_push(self) -> None:
+        """Timer 回调：**自己开 Session**（请求的 db 到这里已经失效）。"""
+        with self._timer_lock:
+            self._timer = None
+        db = SessionLocal()
+        try:
+            result = asyncio.run(self.push(db))
+            logger.info("防抖 push 完成：%s", result)
+        except Exception:
+            logger.exception("防抖 push 失败")
+        finally:
+            db.close()
+
+    # ---- 推送 ----
+
+    async def push(self, db: Session, *, limit: int = DEFAULT_PUSH_LIMIT) -> dict:
+        """把 outbox 里到期的行按表分组推给 zhixu。
+
+        成功 → 删 outbox 行并记 last_push_at；
+        失败 → attempts += 1、记 last_error、按退避安排下次重试（不丢数据）。
+        """
+        limit = max(1, int(limit or DEFAULT_PUSH_LIMIT))
+        now = _now()
+        rows = (
+            db.query(SyncOutbox)
+            .filter(or_(SyncOutbox.next_retry_at.is_(None), SyncOutbox.next_retry_at <= now))
+            .order_by(SyncOutbox.created_at.asc())
+            .limit(limit)
+            .all()
+        )
+        if not rows:
+            return {"pushed": 0, "failed": 0, "conflicts": [], "pending": 0}
+
+        token = _access_token(db)
+        if not token:
+            logger.info("未登录 zhixu，跳过 push（本地 %s 条待发）", len(rows))
+            return {
+                "pushed": 0,
+                "failed": 0,
+                "conflicts": [],
+                "pending": len(rows),
+                "error": "未登录 zhixu",
+            }
+
+        tables: dict[str, list[dict]] = {}
+        for row in rows:
+            tables.setdefault(row.table_name, []).append(_outbox_item(row))
+        body = {"device_id": device_id(), "tables": tables}
+
+        try:
+            resp = await _zhixu_request("POST", PUSH_PATH, token=token, json=body)
+        except Exception as exc:
+            wait = self._mark_failed(db, rows, exc)
+            db.commit()
+            logger.warning("push 失败（%s 条，%.0f 秒后重试）：%s", len(rows), wait, exc)
+            return {
+                "pushed": 0,
+                "failed": len(rows),
+                "conflicts": [],
+                "error": str(exc),
+                "retry_in": wait,
+            }
+
+        resp = resp if isinstance(resp, dict) else {}
+        rejected = {str(i) for i in (resp.get("rejected") or []) if str(i)}
+        failed_ids = {r.id for r in rows if r.id in rejected or r.record_id in rejected}
+        failed_rows = [r for r in rows if r.id in failed_ids]
+        ok_rows = [r for r in rows if r.id not in failed_ids]
+
+        retry_in = 0.0
+        if failed_rows:
+            retry_in = self._mark_failed(db, failed_rows, "服务器拒绝了这条记录")
+        if ok_rows:
+            db.query(SyncOutbox).filter(
+                SyncOutbox.id.in_([r.id for r in ok_rows])
+            ).delete(synchronize_session=False)
+            self._touch_push_state(db, {r.table_name for r in ok_rows})
+        db.commit()
+
+        return {
+            "pushed": len(ok_rows),
+            "failed": len(failed_rows),
+            "conflicts": list(resp.get("conflicts") or []),
+            "pending": db.query(SyncOutbox).count(),
+            **({"retry_in": retry_in} if failed_rows else {}),
+        }
+
+    def _mark_failed(self, db: Session, rows: list[SyncOutbox], error: Any) -> float:
+        """失败退避：attempts += 1，下次重试时间 = 3 * 3^(attempts-1)，上限 300 秒。"""
+        message = str(error)[:500]
+        wait = 0.0
+        for row in rows:
+            row.attempts = int(row.attempts or 0) + 1
+            row.last_error = message
+            wait = max(wait, backoff_seconds(row.attempts))
+            row.next_retry_at = _now() + timedelta(seconds=backoff_seconds(row.attempts))
+        return wait
+
+    # ---- 拉取 ----
+
+    async def pull(
+        self,
+        db: Session,
+        *,
+        tables: list[str] | None = None,
+        limit: int = DEFAULT_PULL_LIMIT,
+    ) -> dict:
+        """从上次 server_time 开始拉增量，写回本地表并推进游标。"""
+        limit = max(1, int(limit or DEFAULT_PULL_LIMIT))
+        wanted = [str(t).strip() for t in (tables or SYNC_TABLES) if str(t).strip()]
+        if not wanted:
+            return {"pulled": 0, "tables": {}, "skipped": []}
+
+        token = _access_token(db)
+        if not token:
+            logger.info("未登录 zhixu，跳过 pull")
+            return {"pulled": 0, "tables": {}, "skipped": [], "error": "未登录 zhixu"}
+
+        params: dict[str, Any] = {"limit": limit, "tables": ",".join(wanted)}
+        since = self._pull_cursor(db, wanted)
+        if since is not None:
+            params["since"] = since
+
+        try:
+            resp = await _zhixu_request("GET", PULL_PATH, token=token, params=params)
+        except Exception as exc:
+            logger.warning("pull 失败：%s", exc)
+            return {"pulled": 0, "tables": {}, "skipped": [], "error": str(exc)}
+
+        resp = resp if isinstance(resp, dict) else {}
+        remote = resp.get("tables")
+        if not isinstance(remote, dict):
+            remote = {}
+        server_time = _parse_dt(resp.get("server_time")) or _now()
+
+        counts: dict[str, int] = {}
+        skipped: list[str] = []
+        for table_name, records in remote.items():
+            handler = _WRITE_BACK.get(table_name)
+            if handler is None:
+                # TODO(写回): chat_messages / chat_sessions / daily_activity / reminders
+                # 契约 §3.4 只要求写回 3 张表，其余先只记日志跳过。
+                logger.info(
+                    "pull 跳过未支持写回的表：%s（%s 条）",
+                    table_name,
+                    len(records) if isinstance(records, list) else 0,
+                )
+                skipped.append(table_name)
+                continue
+            if not isinstance(records, list):
+                continue
+            written = 0
+            for record in records:
+                if not isinstance(record, dict):
+                    continue
+                try:
+                    # 每条一个 SAVEPOINT：单条写坏（撞唯一约束等）只丢这一条，
+                    # 不回滚本轮已写回的数据，也不让游标白白推进。
+                    with db.begin_nested():
+                        written += handler(db, record)
+                except Exception:
+                    logger.exception("写回 %s 失败，已跳过：%s", table_name, record.get("id"))
+            counts[table_name] = written
+
+        if counts:
+            for table_name in counts:
+                self._state(db, table_name).last_pull_at = server_time
+            db.commit()
+
+        return {
+            "pulled": sum(counts.values()),
+            "tables": counts,
+            "skipped": skipped,
+            "server_time": _iso_z(server_time),
+        }
+
+    def _pull_cursor(self, db: Session, tables: list[str]) -> str | None:
+        """这批表里最早的 last_pull_at 作为 since；有表从没拉过 → None（全量）。"""
+        states = (
+            db.query(SyncState).filter(SyncState.table_name.in_(list(tables))).all()
+        )
+        by_name = {s.table_name: s for s in states}
+        times: list[datetime] = []
+        for name in tables:
+            state = by_name.get(name)
+            if state is None or state.last_pull_at is None:
+                return None
+            times.append(state.last_pull_at)
+        if not times:
+            return None
+        return _iso_z(min(times, key=_epoch))
+
+    # ---- 全量 ----
+
+    async def sync_all(self, db: Session) -> dict:
+        """push + pull 一轮（前端「立即同步」/ 每 5 分钟的定时任务）。"""
+        pushed = await self.push(db)
+        pulled = await self.pull(db)
+        return {"push": pushed, "pull": pulled}
+
+    def reset_cursor(self, db: Session, tables: list[str] | None = None) -> None:
+        """清掉游标 → 下次 pull 走全量（契约 §3.5：登录 zhixu 成功后调）。"""
+        wanted = [str(t).strip() for t in (tables or SYNC_TABLES) if str(t).strip()]
+        for name in wanted:
+            self._state(db, name).last_pull_at = None
+        db.commit()
+
+    async def pull_all(self, db: Session) -> dict:
+        """重置游标后全量拉一遍（登录 zhixu 成功后用，Agent B 的 api/auth.py 调它）。"""
+        self.reset_cursor(db)
+        return await self.pull(db)
+
+    # ---- 状态 ----
+
+    def status(self, db: Session) -> dict:
+        """给前端/调试看的同步状态。"""
+        pending = db.query(SyncOutbox).count()
+        failed = db.query(SyncOutbox).filter(SyncOutbox.attempts > 0).count()
+        states = db.query(SyncState).all()
+        pull_times = [s.last_pull_at for s in states if s.last_pull_at is not None]
+        push_times = [s.last_push_at for s in states if s.last_push_at is not None]
+        last_pull = max(pull_times, key=_epoch) if pull_times else None
+        last_push = max(push_times, key=_epoch) if push_times else None
+        return {
+            "pending": pending,
+            "failed": failed,
+            "last_pull_at": _iso_z(last_pull),
+            "last_push_at": _iso_z(last_push),
+            "logged_in": _access_token(db) is not None,
+            "base_url": _base_url(),
+            "tables": {
+                s.table_name: {
+                    "last_pull_at": _iso_z(s.last_pull_at),
+                    "last_push_at": _iso_z(s.last_push_at),
+                }
+                for s in states
+            },
+        }
+
+    # ---- 游标写入 ----
+
+    def _state(self, db: Session, table_name: str) -> SyncState:
+        state = db.get(SyncState, table_name)
+        if state is None:
+            state = SyncState(table_name=table_name)
+            db.add(state)
+        return state
+
+    def _touch_push_state(self, db: Session, table_names: set[str]) -> None:
+        now = _now()
+        for table_name in table_names:
+            self._state(db, table_name).last_push_at = now
+
+
+# 模块级单例
+sync_service = SyncService()

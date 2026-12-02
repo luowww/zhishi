@@ -25,6 +25,7 @@ from .tracking import (
 from .chat import ChatMessage, ChatSession, CompanionMessage, CompanionSession
 from .goal import DailyTask, Goal, UserProfile
 from .auth import AuthSession, AuthUser, ZhixuAccount
+from .sync import SyncOutbox, SyncState
 
 __all__ = [
     "KBCollection",
@@ -64,4 +65,6 @@ __all__ = [
     "AuthUser",
     "AuthSession",
     "ZhixuAccount",
+    "SyncState",
+    "SyncOutbox",
 ]

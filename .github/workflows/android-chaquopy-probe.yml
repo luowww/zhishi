@@ -85,6 +85,12 @@ jobs:
           find android-probe/app/src/main/python -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
           echo "python 包内容：" && du -sh android-probe/app/src/main/python/*
 
+      - name: 固定 debug 签名（否则每次构建密钥都不同，装新版必须先卸载）
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: zhishi-debug-keystore-v1
+
       # 构建日志同时落盘，失败时用来抓关键错误（GitHub 页面会把长日志截断）
       - name: 编译 debug APK（Chaquopy 会在这里 pip 装依赖）
         id: build

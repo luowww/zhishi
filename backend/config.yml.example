@@ -17,6 +17,13 @@ pdf_parse_policy: smart
 mineru_install_dir: ""
 mineru_idle_seconds: 600
 
+# ── zhixu（云端服务器）─────────────────────────────────────
+# 本地后端把登录/注册/同步请求代理到这台服务器（见 docs/zhixu-sync-contract.md）。
+# 未登录云端也能用本地全部功能（离线优先）。
+zhixu:
+  base_url: "http://127.0.0.1:8765"   # 用户可在设置页改
+  timeout_seconds: 15
+
 # ── 插件 ──────────────────────────────────────────────────
 # 两种来源，都是本机单用户、不做沙箱（等同于自己 pip install）：
 #

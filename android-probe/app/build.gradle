@@ -50,7 +50,9 @@ android {
                 install "numpy"          // 有官方 Android wheel，预期 ✓
                 install "Pillow"         // 有官方 Android wheel，预期 ✓
                 install "pypdf"          // 纯 Python，但依赖 cryptography
-                install "jieba"          // 纯 Python，中文分词（替代 fastembed）
+                // jieba：Python 3.12 下能从源码编译（19MB wheel），3.13 下 Chaquopy 构建失败
+                // （Could not find a version that satisfies the requirement jieba）。
+                // 中文分词改用 bigram（二字切分），对 FTS5 检索够用且零依赖。
                 install "pdfminer.six"   // 纯 Python，替代 PyMuPDF
                 // install "onnxruntime"  // 预期失败，先注释掉单独验
                 // install "pymupdf"      // 预期失败

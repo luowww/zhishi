@@ -104,4 +104,10 @@ dependencies {
     // HuggingFace tokenizer.json 的纯 Java 实现（无 JNI），省掉自己写 WordPiece。
     // 万一它在 Android 上跑不起来，Tokenizer.kt 里有内置 WordPiece 兜底，不影响功能。
     implementation "ai.djl.huggingface:tokenizers:0.30.0"
+
+    // ---- PDF 内嵌图片提取：见 README-pdfbox.md ----
+    // Apache PDFBox 的 Android 移植版（去掉了 java.awt，改用 android.graphics）。
+    // 桌面端用 PyMuPDF 提图，Android 装不了；pdfminer 提不到图（480 页的书 0 张）。
+    // 关键 API：PDImageXObject.getImage() 直接返回 android.graphics.Bitmap。
+    implementation "com.tom-roush:pdfbox-android:2.0.27.0"
 }

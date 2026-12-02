@@ -97,6 +97,14 @@ class MainActivity : AppCompatActivity() {
                     Log.w(TAG, "OnnxEmbedder 初始化失败，检索退回关键词模式", e)
                 }
 
+                // ---- TODO(pdfbox): PDFBox 资源加载器（字体 / ICC），提图基本用不到 ----
+                // 现在**不需要**这行：parser.py 提图前会自己 best-effort 调一次
+                // PdfImageExtractor.ensureInitialized(context)（Context 从 Chaquopy 的
+                // Python.getPlatform().getApplication() 拿）。想让它在启动时就绪的话，
+                // 取消下面两行注释即可（见 README-pdfbox.md）：
+                // runCatching { PdfImageExtractor.ensureInitialized(applicationContext) }
+                //     .onFailure { Log.w(TAG, "PDFBox 资源加载器初始化失败（不影响提图）", it) }
+
                 if (!Python.isStarted()) {
                     Python.start(AndroidPlatform(this))
                 }

@@ -12,12 +12,15 @@ from __future__ import annotations
 
 import csv
 import json
+import logging
 import zipfile
 import io
 from pathlib import Path
 from typing import Optional
 
 from ..core.errors import AppError
+
+logger = logging.getLogger(__name__)
 
 TEXT_EXTENSIONS = {".txt", ".md", ".csv", ".json", ".html", ".htm"}
 RICH_EXTENSIONS = {".docx"}
@@ -279,13 +282,16 @@ def extract_pdf_images(content: bytes, *, min_size: int = 32) -> dict[int, list[
     - 跳过 ``min_size`` 以下的小图：MinerU 会把公式符号切成一堆碎图，
       文本型 PDF 里也常混着图标/装饰线，收进来只会把图床撑爆；
     - 按页面 y 坐标排序，方便调用方按出现顺序插回正文。
+
+    Android 上没有 PyMuPDF（C 扩展装不了），改调 Kotlin 侧的 PDFBox
+    （[`_extract_pdf_images_android`]），返回结构与这里完全一致。
     """
     from ..core.paths import is_android
 
     if is_android():
-        # Android 上 PyMuPDF 不可用，pdfminer 提图能力太弱（拿不到图片坐标/编码），
-        # 直接返回空：资料能解析文本，但图片（几何图/函数图）拿不到。
-        return {}
+        # PyMuPDF 装不上；pdfminer.six 虽然纯 Python 能跑，但提不到图
+        # （实测 480 页的书：PyMuPDF 168 张，pdfminer 0 张）。走 PDFBox。
+        return _extract_pdf_images_android(content, min_size=min_size)
 
     import fitz
 
@@ -333,6 +339,141 @@ def extract_pdf_images(content: bytes, *, min_size: int = 32) -> dict[int, list[
     finally:
         doc.close()
     return out
+
+
+# ---------------------------------------------------------------------------
+# Android：PDFBox（Kotlin）提图
+# ---------------------------------------------------------------------------
+
+#: Kotlin 侧入口，见 android-probe/.../PdfImageExtractor.kt
+_PDF_IMAGE_EXTRACTOR_CLASS = "com.zhishi.probe.PdfImageExtractor"
+
+#: jclass 拿到的类对象缓存（每次 jclass() 都要走一次 JNI 查找，没必要反复做）
+_pdf_image_extractor = None
+
+
+def _pdf_image_extractor_cls():
+    """惰性取 Kotlin 的 ``PdfImageExtractor`` 类（只有 Android / Chaquopy 上有）。"""
+    global _pdf_image_extractor
+    if _pdf_image_extractor is None:
+        from java import jclass  # noqa: PLC0415 - 桌面端没有 java 模块，只能放函数里
+
+        _pdf_image_extractor = jclass(_PDF_IMAGE_EXTRACTOR_CLASS)
+    return _pdf_image_extractor
+
+
+def _android_context():
+    """从 Chaquopy 的 AndroidPlatform 拿 Application（它就是一个 Context）。"""
+    from com.chaquo.python import Python  # noqa: PLC0415
+
+    platform = Python.getPlatform()
+    return platform.getApplication()
+
+
+def _extract_pdf_images_android(
+    content: bytes, *, min_size: int = 32
+) -> dict[int, list[dict]]:
+    """Android：调 Kotlin 的 PDFBox 提图，返回和桌面（PyMuPDF）同结构的数据。
+
+    流程：``bytes → 临时 PDF 文件 → jclass 调 Kotlin → 读回图片字节 → 组装``。
+    PDFBox 只吃真实文件路径（不认 BytesIO），所以必须先落盘。
+
+    返回 ``{页码(1 基): [{"data": b"...", "ext": "jpg", "width": 258,
+    "height": 258, "y": 0.0}]}`` —— 和 PyMuPDF 分支逐字段一致，
+    因为 ``kb.py`` 的 ``_persist_pdf_images()`` 直接消费它（存图床 + 登记 +
+    往该页正文末尾插 ``![](images/xxx)``）。
+
+    与桌面版的两点差别（都可接受）：
+
+    - ``ext`` 恒为 ``jpg``：Kotlin 侧统一压成 JPEG（质量 85），原图是 PNG 的
+      也会转码（PDFBox 解出来是 Bitmap，没有「原始编码字节」可取）；
+    - ``y`` 恒为 ``0.0``：要拿图片在页面上的位置得自己解析内容流
+      （``PDFStreamEngine`` 子类 + 变换矩阵），这一版不做。反正调用方只是
+      按顺序把图插到页尾，同页内的相对顺序由 PDFBox 遍历资源字典的顺序决定。
+
+    任何异常都返回 ``{}``：图片是增强项，缺图不能把整篇解析搞挂（和改动前的
+    降级行为一致）。
+    """
+    import shutil
+    import tempfile
+
+    from ..core.paths import runtime_dir
+
+    work_dir: Optional[str] = None
+    try:
+        extractor = _pdf_image_extractor_cls()
+
+        # 临时目录放在运行目录下：Android 上没有 /tmp，tempfile 的默认值
+        # （TMPDIR → /tmp → cwd）在 Chaquopy 里要么不存在要么不可写
+        base = runtime_dir() / "tmp"
+        base.mkdir(parents=True, exist_ok=True)
+        work_dir = tempfile.mkdtemp(prefix="pdfimg_", dir=str(base))
+
+        pdf_path = Path(work_dir) / "input.pdf"
+        pdf_path.write_bytes(content)
+        out_dir = Path(work_dir) / "images"
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        # PDFBox 的资源加载器（字体 / ICC）：提图基本用不到，best-effort 初始化一次
+        try:
+            extractor.ensureInitialized(_android_context())
+        except Exception as exc:  # noqa: BLE001 - 拿不到 Context 也不影响提图
+            logger.debug("PDFBoxResourceLoader 初始化跳过：%s: %s", type(exc).__name__, exc)
+
+        raw = extractor.extractImagesJson(
+            str(pdf_path), str(out_dir), max(1, int(min_size))
+        )
+        # Kotlin 出错时返回 "[]"，不会抛异常；这里再兜一层解析失败
+        items = json.loads(str(raw) if raw is not None else "[]")
+        if not isinstance(items, list):
+            logger.warning("PDFBox 提图返回了非数组 JSON，跳过图片")
+            return {}
+
+        out: dict[int, list[dict]] = {}
+        for item in items:
+            try:
+                page_no = int(item.get("page") or 0)
+                file_name = str(item.get("file") or "")
+                if page_no <= 0 or not file_name:
+                    continue
+                image_path = out_dir / file_name
+                if not image_path.is_file():
+                    continue
+                data = image_path.read_bytes()
+                if not data:
+                    continue
+                ext = Path(file_name).suffix.lstrip(".").lower() or "jpg"
+                out.setdefault(page_no, []).append(
+                    {
+                        "data": data,
+                        "ext": ext,
+                        "width": int(item.get("w") or 0),
+                        "height": int(item.get("h") or 0),
+                        "y": float(item.get("y") or 0.0),
+                    }
+                )
+            except Exception:  # noqa: BLE001 - 单张图坏了不影响其它图
+                continue
+
+        for page_items in out.values():
+            page_items.sort(key=lambda it: it["y"])
+
+        logger.info(
+            "Android PDF 提图（PDFBox）：%s 页 / %s 张（min_size=%s）",
+            len(out),
+            sum(len(v) for v in out.values()),
+            min_size,
+        )
+        return out
+    except Exception as exc:  # noqa: BLE001 - 降级：没有图也能解析文本
+        logger.warning(
+            "Android PDF 提图失败，跳过图片：%s: %s", type(exc).__name__, exc
+        )
+        return {}
+    finally:
+        if work_dir:
+            # 图片字节已经读进内存了，临时 PDF / JPEG 立刻删掉（一本书可能几十 MB）
+            shutil.rmtree(work_dir, ignore_errors=True)
 
 
 def parse_zip_markdown(content: bytes) -> tuple[str, dict[str, bytes]]:

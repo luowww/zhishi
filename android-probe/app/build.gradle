@@ -1,8 +1,10 @@
 plugins {
     id 'com.android.application'
-    id 'com.chaquo.python'
     id 'org.jetbrains.kotlin.android'
 }
+
+// Chaquopy 由根 build.gradle 的 buildscript 引入（绕过 17.x 的 marker 解析问题）
+apply plugin: 'com.chaquo.python'
 
 android {
     namespace 'com.zhishi.probe'
@@ -21,8 +23,7 @@ android {
         }
 
         python {
-            // 16.1.0 只支持到 3.12（3.13 要 Chaquopy 17）
-            version "3.12"
+            version "3.13"
             // Chaquopy 构建时会在这里下载并打进 APK
             pip {
                 // ---- 后端核心（纯 Python，应该都能装）----
@@ -99,7 +100,7 @@ dependencies {
     // ---- 本地向量嵌入（语义检索）：见 README-onnx.md ----
     // 官方 Android AAR，自带 arm64-v8a 的 libonnxruntime.so。
     // 用 Kotlin 侧推理替代装不上的 fastembed（Python 的 onnxruntime 在 Android 没有 wheel）。
-    implementation "com.microsoft.onnxruntime:onnxruntime-android:1.20.0"
+    implementation "com.microsoft.onnxruntime:onnxruntime-android:1.22.0"
     // HuggingFace tokenizer.json 的纯 Java 实现（无 JNI），省掉自己写 WordPiece。
     // 万一它在 Android 上跑不起来，Tokenizer.kt 里有内置 WordPiece 兜底，不影响功能。
     implementation "ai.djl.huggingface:tokenizers:0.30.0"

@@ -42,6 +42,7 @@ from .api.system import router as system_router
 from .api.auth import router as auth_router
 from .api.uploads import router as uploads_router
 from .api.jobs import router as jobs_router
+from .api.sync import router as sync_router
 from .core.config import config
 from .core.database import SessionLocal, init_db
 from .core.errors import AppError
@@ -141,6 +142,7 @@ app.include_router(onboarding_router)
 app.include_router(system_router)
 app.include_router(uploads_router)
 app.include_router(jobs_router)
+app.include_router(sync_router)
 
 _START_TIME = time.time()
 

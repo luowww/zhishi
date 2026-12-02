@@ -96,6 +96,100 @@ class MineruSettingsUpdate(BaseModel):
     pdf_parse_policy: Optional[Literal["smart", "all", "scanned_only"]] = None
 
 
+# ---- LLM（tina.env）----
+#
+# Android / 单机部署时用户拿不到 backend/tina.env，只能通过设置页填。
+# 这里读写的是 `tina.env`（llm.py 每次创建客户端都重新读它），改完下次对话就生效。
+
+
+class LlmSettingsOut(BaseModel):
+    api_key: str = ""  # 打码后的（sk-****abcd）
+    api_key_set: bool = False
+    base_url: str = ""
+    model_name: str = ""
+    env_path: str = ""
+
+
+class LlmSettingsUpdate(BaseModel):
+    api_key: Optional[str] = None
+    base_url: Optional[str] = None
+    model_name: Optional[str] = None
+
+
+def _mask_key(key: str) -> str:
+    """只露后 4 位：sk-xxxxxxxxabcd → sk-****abcd。"""
+    value = (key or "").strip()
+    if not value:
+        return ""
+    if len(value) <= 8:
+        return "****"
+    return f"{value[:3]}****{value[-4:]}"
+
+
+def _read_tina_env() -> dict:
+    """解析 tina.env（KEY=VALUE，支持 # 注释和空行）。"""
+    from ..core.paths import tina_env_path
+
+    path = tina_env_path()
+    out: dict = {}
+    if path.is_file():
+        try:
+            for line in path.read_text(encoding="utf-8").splitlines():
+                text = line.strip()
+                if not text or text.startswith("#") or "=" not in text:
+                    continue
+                key, _, value = text.partition("=")
+                out[key.strip()] = value.strip().strip("'\"")
+        except OSError:
+            pass
+    return out
+
+
+def _write_tina_env(updates: dict) -> None:
+    """更新 tina.env 里指定的键，保留注释和顺序；新键追加到末尾。"""
+    from ..core.paths import tina_env_path
+
+    path = tina_env_path()
+    lines: list[str] = []
+    if path.is_file():
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            lines = []
+
+    seen: set[str] = set()
+    merged: list[str] = []
+    for line in lines:
+        text = line.strip()
+        if text and not text.startswith("#") and "=" in text:
+            key = text.split("=", 1)[0].strip()
+            if key in updates:
+                merged.append(f"{key}={updates[key]}")
+                seen.add(key)
+                continue
+        merged.append(line)
+    for key, value in updates.items():
+        if key not in seen:
+            merged.append(f"{key}={value}")
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(merged).rstrip() + "\n", encoding="utf-8")
+
+
+def _llm_out() -> LlmSettingsOut:
+    from ..core.paths import tina_env_path
+
+    data = _read_tina_env()
+    key = data.get("LLM_API_KEY") or data.get("DEEPSEEK_API_KEY") or ""
+    return LlmSettingsOut(
+        api_key=_mask_key(key),
+        api_key_set=bool(key),
+        base_url=data.get("BASE_URL") or "",
+        model_name=data.get("MODEL_NAME") or "",
+        env_path=str(tina_env_path()),
+    )
+
+
 def _mineru_out() -> MineruSettingsOut:
     data = config.mineru_settings_public()
     data.update(
@@ -127,6 +221,39 @@ def mineru_install_status():
 def mineru_release():
     """立即释放 mineru-api 进程（空闲时会自动释放）。"""
     return {"released": mineru_service.release()}
+
+
+@router.get("/llm", response_model=LlmSettingsOut)
+def get_llm_settings() -> LlmSettingsOut:
+    """LLM 配置（tina.env）：api_key 只返回打码后的，用于判断"有没有配"。"""
+    return _llm_out()
+
+
+@router.put("/llm", response_model=LlmSettingsOut)
+def put_llm_settings(body: LlmSettingsUpdate) -> LlmSettingsOut:
+    """保存 LLM 配置到 tina.env。llm.py 每次创建客户端都重读，下次对话即生效。"""
+    updates: dict = {}
+    data = (
+        body.model_dump(exclude_unset=True)
+        if hasattr(body, "model_dump")
+        else body.dict(exclude_unset=True)
+    )
+    if "api_key" in data and data["api_key"] is not None:
+        key = str(data["api_key"]).strip()
+        # 传空串表示"不改"（前端回显的是打码值，用户没动它就别覆盖真 key）
+        if key and "****" not in key:
+            updates["LLM_API_KEY"] = key
+    if "base_url" in data and data["base_url"] is not None:
+        updates["BASE_URL"] = str(data["base_url"]).strip().rstrip("/")
+    if "model_name" in data and data["model_name"] is not None:
+        updates["MODEL_NAME"] = str(data["model_name"]).strip()
+
+    if updates:
+        try:
+            _write_tina_env(updates)
+        except OSError as e:
+            raise AppError(f"写入 tina.env 失败: {e}") from e
+    return _llm_out()
 
 
 @router.put("/mineru", response_model=MineruSettingsOut)

@@ -435,6 +435,47 @@ def put_plugin_config(plugin_id: str, body: dict) -> dict:
     }
 
 
+# ---- skill 浏览 ----
+#
+# skill 是自然语言，模型会照着做，写歪了**不会报错**，只会让 Tina 变得很怪。
+# 所以必须有一个「我现在生效的 skill 到底写了什么」的只读入口（复用 /prompts 的思路）。
+
+
+@router.get("/skills")
+def list_skills() -> dict:
+    """当前生效的 skill 列表（只有摘要，正文用下面的接口看）。"""
+    from ..plugins import skills as skills_mod
+    from ..plugins.registry import plugin_registry
+
+    plugin_registry.ensure_skills_loaded()
+    return {
+        "skills": skills_mod.skill_registry.status(),
+        "errors": skills_mod.skill_registry.errors(),
+        "user_dir": str(skills_mod.user_skills_root()),
+        "bundled_dir": str(skills_mod.bundled_skills_root()),
+    }
+
+
+@router.get("/skills/{skill_id}")
+def get_skill(skill_id: str) -> dict:
+    """读一个 skill 的 ``SKILL.md`` 原文（原样返回，不渲染、不裁）。"""
+    from ..plugins import skills as skills_mod
+    from ..plugins.registry import plugin_registry
+
+    plugin_registry.ensure_skills_loaded()
+    skill = skills_mod.skill_registry.get((skill_id or "").strip())
+    if skill is None:
+        available = "、".join(s.skill_id for s in skills_mod.skill_registry.skills())
+        raise AppError(f"没有这个技能：{skill_id}。当前可用：{available or '（没有）'}")
+    content = ""
+    if skill.path is not None:
+        try:
+            content = skill.path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:  # pragma: no cover - 文件刚被删
+            raise AppError(f"读取 skill 失败：{exc}") from None
+    return {"skill": skill.summary(), "content": content}
+
+
 @router.get("/prompts")
 def list_prompts() -> dict:
     """列出所有提示词模板（分类 + 文件名 + 大小）。

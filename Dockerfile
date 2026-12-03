@@ -39,6 +39,7 @@ RUN pip install --upgrade pip \
 # 应用代码与配置
 COPY backend/src /app/backend/src
 COPY backend/prompts /app/backend/prompts
+COPY backend/skills /app/backend/skills
 COPY backend/config.yml.example /app/backend/config.yml
 COPY docker/entrypoint.sh /app/entrypoint.sh
 

@@ -23,6 +23,8 @@ OUT = REPO / "desktop" / "zhishi-backend"
 
 datas = [
     (str(BACKEND / "prompts"), "prompts"),
+    # 随程序发布的 skill（示例 + 官方）；用户自己写的在 storage/skills/，不打进包
+    (str(BACKEND / "skills"), "skills"),
     # 只带模板，不带 config.yml：里面有 mineru_api_token 等本机配置，不能进安装包。
     # 缺 config.yml 时 config.py 会退回内置默认值，首次保存设置时自动生成。
     (str(BACKEND / "config.yml.example"), "."),

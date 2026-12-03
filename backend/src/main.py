@@ -177,6 +177,14 @@ def _on_startup() -> None:
     db = SessionLocal()
     try:
         ensure_default_collections(db)
+        # 一次性收口：老版本用随机 UUID 建的默认分区 → 统一到 default-study，
+        # 并清掉「生活区」（产品上不做）。幂等：没有多余分区时什么都不做。
+        try:
+            from .services.kb import merge_collections_into_study
+
+            merge_collections_into_study(db)
+        except Exception:
+            logger.warning("分区合并失败，跳过", exc_info=True)
         requeued, failed = resume_interrupted_parses(db)
         if requeued or failed:
             logger.warning(

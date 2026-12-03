@@ -573,11 +573,15 @@ DEFAULT_LIFE_COLLECTION_ID = "default-life"
 
 
 def ensure_default_collections(db: Session) -> None:
-    """确保默认学习区/生活区存在。
+    """确保默认**学习区**存在。
 
     **ID 必须固定**（不用随机 UUID）：两台设备各自生成 UUID 的话，
     平板上传的资料挂在平板的分区下，笔记本默认选中自己的分区就看不到
     （数据同步过来了，但按 collection_id 过滤时对不上）。
+
+    **不再建「生活区」**：产品上资料一律归学习区（生活区只在检索/对话里用，
+    不需要独立分区）。老库里残留的 zone=life 分区由
+    :func:`merge_collections_into_study` 迁移时清掉。
     """
     if db.query(KBCollection).first() is not None:
         return
@@ -585,11 +589,93 @@ def ensure_default_collections(db: Session) -> None:
     study = KBCollection(
         id=DEFAULT_STUDY_COLLECTION_ID, name="学习区", zone="study", is_default=True
     )
-    life = KBCollection(id=DEFAULT_LIFE_COLLECTION_ID, name="生活区", zone="life")
-    db.add_all([study, life])
+    db.add(study)
     db.commit()
-    for col in (study, life):
-        _enqueue_collection(db, col)
+    _enqueue_collection(db, study)
+
+
+def merge_collections_into_study(db: Session) -> dict:
+    """把历史遗留的重复分区合并进 ``default-study``，并清掉 zone=life。
+
+    老版本用随机 UUID 建默认分区，两台设备同步后会出现
+    「学习区/生活区/学习区/生活区」四个同名标签；产品上又不需要生活区。
+    这里做一次性收口：
+
+    1. 所有 zone=life 的资料 → zone=study、collection_id=default-study
+    2. 所有非 default-study 的 study 分区 → 其资料的 collection_id 改成 default-study
+    3. 删掉除 default-study 外的所有分区
+    4. 被改过的资料 enqueue 到同步 outbox（推到 zhixu + 其他设备）
+    """
+    from ..models import Document, DocumentGroup, GlobalDocument
+
+    study = db.get(KBCollection, DEFAULT_STUDY_COLLECTION_ID)
+    if study is None:
+        study = KBCollection(
+            id=DEFAULT_STUDY_COLLECTION_ID, name="学习区", zone="study", is_default=True
+        )
+        db.add(study)
+        db.commit()
+
+    others = (
+        db.query(KBCollection)
+        .filter(KBCollection.id != DEFAULT_STUDY_COLLECTION_ID)
+        .all()
+    )
+    other_ids = [c.id for c in others]
+
+    moved = 0
+    if other_ids:
+        # 资料：分区改成 default-study，生活区的一并改成 study
+        docs = (
+            db.query(Document)
+            .filter(Document.collection_id.in_(other_ids))
+            .all()
+        )
+        for doc in docs:
+            doc.collection_id = DEFAULT_STUDY_COLLECTION_ID
+            doc.zone = "study"
+            moved += 1
+        # 资料组 / 全局文档也归到学习区（字段可空，一并兜住）
+        db.query(DocumentGroup).filter(
+            DocumentGroup.collection_id.in_(other_ids)
+        ).update(
+            {DocumentGroup.collection_id: DEFAULT_STUDY_COLLECTION_ID},
+            synchronize_session=False,
+        )
+        db.query(GlobalDocument).filter(
+            GlobalDocument.collection_id.in_(other_ids)
+        ).update(
+            {GlobalDocument.collection_id: DEFAULT_STUDY_COLLECTION_ID},
+            synchronize_session=False,
+        )
+        # 生活区但 collection_id 已经是 default-study 的（理论上没有）也顺手清 zone
+        db.query(Document).filter(Document.zone == "life").update(
+            {Document.zone: "study"}, synchronize_session=False
+        )
+
+    # 删掉多余分区
+    removed = 0
+    for col in others:
+        db.delete(col)
+        removed += 1
+
+    db.commit()
+
+    # 被改过的资料要同步出去，否则其他设备还挂在老分区下
+    if moved:
+        for doc in db.query(Document).filter(
+            Document.collection_id == DEFAULT_STUDY_COLLECTION_ID
+        ).all():
+            _enqueue_document(db, doc)
+
+    if removed or moved:
+        logger.warning(
+            "分区合并完成：移走 %s 本资料、删掉 %s 个多余分区（统一到 %s）",
+            moved,
+            removed,
+            DEFAULT_STUDY_COLLECTION_ID,
+        )
+    return {"documents_moved": moved, "collections_removed": removed}
 
 
 def _existing_tables(db: Session) -> set[str]:

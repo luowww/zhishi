@@ -276,23 +276,27 @@ export function QuizBookListPage() {
           ) : null}
           <QuestionGenJobsBanner jobs={genJobs} />
           <ParsingTasksBanner />
-          {collections.length > 1 && (
+          {/* 分区 Tab：只列学习区。产品上不做「生活区」（资料一律归学习区），
+              历史库里可能还残留 zone=life 的分区，这里过滤掉。 */}
+          {collections.filter((c) => c.zone !== "life").length > 1 && (
             <div className="flex flex-wrap gap-2">
-              {collections.map((coll) => (
-                <button
-                  key={coll.id}
-                  type="button"
-                  onClick={() => setSelectedCollectionId(coll.id === selectedCollectionId ? "" : coll.id)}
-                  className={`px-3 py-1.5 rounded-lg text-small font-medium transition-colors
-                    ${
-                      coll.id === selectedCollectionId
-                        ? "bg-primary text-white"
-                        : "bg-surface-soft text-ink-secondary hover:bg-surface-soft/80 border border-line-soft"
-                    }`}
-                >
-                  {coll.name}
-                </button>
-              ))}
+              {collections
+                .filter((c) => c.zone !== "life")
+                .map((coll) => (
+                  <button
+                    key={coll.id}
+                    type="button"
+                    onClick={() => setSelectedCollectionId(coll.id === selectedCollectionId ? "" : coll.id)}
+                    className={`px-3 py-1.5 rounded-lg text-small font-medium transition-colors
+                      ${
+                        coll.id === selectedCollectionId
+                          ? "bg-primary text-white"
+                          : "bg-surface-soft text-ink-secondary hover:bg-surface-soft/80 border border-line-soft"
+                      }`}
+                  >
+                    {coll.name}
+                  </button>
+                ))}
             </div>
           )}
 

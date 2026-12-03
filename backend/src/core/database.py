@@ -185,14 +185,26 @@ class _LazySession:
     对外表现得跟 ``Session`` 一样（属性全部转发）。
     """
 
-    __slots__ = ("_session",)
+    __slots__ = ("_session", "_engine")
 
     def __init__(self) -> None:
         self._session: Session | None = None
+        self._engine = None
 
     def _get(self) -> Session:
-        if self._session is None:
+        # 每次访问都看「当前账号的 engine」有没有变（switch_user 会变）。
+        # 只绑一次的话，登录流程里 save_account 先摸了一下会话 → 绑在匿名库，
+        # 之后切库也不生效 → 用户/会话全写进匿名库，账号库空着。
+        engine = current_engine()
+        if self._session is None or self._engine is not engine:
+            if self._session is not None:
+                # 旧库的会话直接关掉：切库前业务已经 commit 过了
+                try:
+                    self._session.close()
+                except Exception:  # noqa: BLE001
+                    pass
             self._session = SessionLocal()
+            self._engine = engine
         return self._session
 
     def __getattr__(self, name: str):

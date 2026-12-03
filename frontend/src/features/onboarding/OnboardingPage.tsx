@@ -80,6 +80,10 @@ function historyToMessages(raw: Array<Record<string, unknown>>): Msg[] {
     const id = String(row.id || uid())
     if (role === "user") {
       if (content === "开始引导") continue
+      // kickoff 的内部提示（「（系统：用户刚打开知拾…）」）不是用户说的话，
+      // 不能当用户气泡渲染；漏了它还会让下面的「有历史就不 kickoff」判定
+      // 误以为已经有对话，导致 Tina 的开场白永远不生成（页面一片空白）。
+      if (/^[（(]系统[：:]/.test(content)) continue
       out.push({ id, kind: "user", text: content })
       continue
     }

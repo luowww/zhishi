@@ -1,10 +1,14 @@
 package com.zhishi.probe
 
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
@@ -33,6 +37,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private val main = Handler(Looper.getMainLooper())
 
+    /** WebView 的 <input type="file"> 回调（onShowFileChooser 里存，onActivityResult 里用） */
+    private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
+
+    companion object {
+        private const val FILE_CHOOSER_REQUEST = 1001
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,6 +55,31 @@ class MainActivity : AppCompatActivity() {
             // 本地回环是 http，需要放行明文（manifest 里也开了 usesCleartextTraffic）
             settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             webViewClient = WebViewClient()
+            // WebView 默认不支持 <input type="file">：不实现 onShowFileChooser 的话，
+            // 前端「上传资料」点下去毫无反应（fileInputRef.click() 被静默忽略）。
+            webChromeClient = object : WebChromeClient() {
+                override fun onShowFileChooser(
+                    webView: WebView?,
+                    filePathCallback: ValueCallback<Array<Uri>>?,
+                    fileChooserParams: FileChooserParams?,
+                ): Boolean {
+                    fileChooserCallback?.onReceiveValue(null)
+                    fileChooserCallback = filePathCallback
+                    val intent = fileChooserParams?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }
+                    return try {
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, FILE_CHOOSER_REQUEST)
+                        true
+                    } catch (e: Exception) {
+                        Log.w(TAG, "打开文件选择器失败", e)
+                        fileChooserCallback = null
+                        false
+                    }
+                }
+            }
         }
 
         // Android 15+ 强制 edge-to-edge：应用全屏绘制，内容会顶到状态栏/导航栏下面。
@@ -120,6 +156,24 @@ class MainActivity : AppCompatActivity() {
                 main.post { setStatus("启动失败: ${e.javaClass.simpleName}: ${e.message}") }
             }
         }.start()
+    }
+
+    /**
+     * 文件选择器回来了：把结果交回 WebView（否则 `<input type="file">` 永远等不到值）。
+     */
+    @Deprecated("WebView 的文件选择仍走 startActivityForResult")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == FILE_CHOOSER_REQUEST) {
+            val result = if (resultCode == RESULT_OK && data != null) {
+                WebChromeClient.FileChooserParams.parseResult(resultCode, data)
+            } else {
+                null
+            }
+            fileChooserCallback?.onReceiveValue(result)
+            fileChooserCallback = null
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
     }
 
     /**

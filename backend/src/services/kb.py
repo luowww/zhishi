@@ -606,7 +606,7 @@ def merge_collections_into_study(db: Session) -> dict:
     3. 删掉除 default-study 外的所有分区
     4. 被改过的资料 enqueue 到同步 outbox（推到 zhixu + 其他设备）
     """
-    from ..models import Document, DocumentGroup, GlobalDocument
+    from ..models import Document, DocumentGroup
 
     study = db.get(KBCollection, DEFAULT_STUDY_COLLECTION_ID)
     if study is None:
@@ -635,17 +635,11 @@ def merge_collections_into_study(db: Session) -> dict:
             doc.collection_id = DEFAULT_STUDY_COLLECTION_ID
             doc.zone = "study"
             moved += 1
-        # 资料组 / 全局文档也归到学习区（字段可空，一并兜住）
+        # 资料组也归到学习区（GlobalDocument 是全局去重表，不分分区，不用动）
         db.query(DocumentGroup).filter(
             DocumentGroup.collection_id.in_(other_ids)
         ).update(
             {DocumentGroup.collection_id: DEFAULT_STUDY_COLLECTION_ID},
-            synchronize_session=False,
-        )
-        db.query(GlobalDocument).filter(
-            GlobalDocument.collection_id.in_(other_ids)
-        ).update(
-            {GlobalDocument.collection_id: DEFAULT_STUDY_COLLECTION_ID},
             synchronize_session=False,
         )
         # 生活区但 collection_id 已经是 default-study 的（理论上没有）也顺手清 zone

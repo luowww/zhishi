@@ -93,7 +93,14 @@ export function LoginPage() {
     }
   }
 
-  const title = isSetup ? "创建管理员账号" : "登录"
+  const title =
+    mode === "cloud"
+      ? isSetup
+        ? "登录云端账号"
+        : "登录"
+      : isSetup
+        ? "创建管理员账号"
+        : "登录"
 
   return (
     <AuthScaffold>
@@ -117,50 +124,49 @@ export function LoginPage() {
           <h2 className="font-display text-display-m text-ink">{title}</h2>
         </div>
 
-        {/* 登录方式切换：首次部署（need_setup）只能建本地账号，不显示 Tab */}
-        {!isSetup && (
-          <div
-            role="tablist"
-            aria-label="登录方式"
-            className="mt-4 mb-5 flex gap-1 rounded-full border border-line bg-paper-2 p-1"
-          >
-            {(
-              [
-                { value: "local" as const, label: "本地账号" },
-                { value: "cloud" as const, label: "云端账号" },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.value}
-                type="button"
-                role="tab"
-                aria-selected={mode === tab.value}
-                onClick={() => {
-                  setMode(tab.value)
-                  setError("")
-                }}
-                className={cn(
-                  "flex-1 h-9 rounded-full text-small font-medium transition-colors",
-                  mode === tab.value
-                    ? "bg-ink text-paper"
-                    : "text-ink-soft hover:text-sea",
-                )}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-        )}
+        {/* 登录方式切换：首次部署（need_setup）也允许直接云端登录
+            —— 云端登录成功后后端会自动建本地账号，不用先手动建一个 */}
+        <div
+          role="tablist"
+          aria-label="登录方式"
+          className="mt-4 mb-5 flex gap-1 rounded-full border border-line bg-paper-2 p-1"
+        >
+          {(
+            [
+              { value: "local" as const, label: isSetup ? "新建本地账号" : "本地账号" },
+              { value: "cloud" as const, label: "云端账号" },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.value}
+              type="button"
+              role="tab"
+              aria-selected={mode === tab.value}
+              onClick={() => {
+                setMode(tab.value)
+                setError("")
+              }}
+              className={cn(
+                "flex-1 h-9 rounded-full text-small font-medium transition-colors",
+                mode === tab.value
+                  ? "bg-ink text-paper"
+                  : "text-ink-soft hover:text-sea",
+              )}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
 
         <p className="text-caption text-ink-soft mb-6 leading-relaxed">
-          {isSetup
-            ? "这是首次部署，请设置用于访问知拾的用户名和密码。"
-            : mode === "cloud"
-              ? "用云端（zhixu）账号登录，学习记录会在多台设备间同步。"
+          {mode === "cloud"
+            ? "用云端（zhixu）账号登录，学习记录会在多台设备间同步。"
+            : isSetup
+              ? "这是首次部署，请设置用于访问知拾的用户名和密码。"
               : "请输入用户名和密码进入知拾。"}
         </p>
 
-        {mode === "cloud" && !isSetup ? (
+        {mode === "cloud" ? (
           <>
             <form className="space-y-4" onSubmit={submitCloud} noValidate>
               <input

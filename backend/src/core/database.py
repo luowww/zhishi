@@ -94,6 +94,16 @@ def _set_sqlite_pragma(dbapi_connection, connection_record):  # noqa: ARG001
 
 def _create_engine(url: str) -> Engine:
     """建 engine，并给 SQLite 挂上 PRAGMA（每个库都要挂，不能只挂默认库）。"""
+    # 账号库在 data/users/<key>/ 下：切库前目录可能还不存在
+    # （首次登录 / 手动清过 users 但 active_user.json 还留着），
+    # 不建目录的话 SQLite 直接 "unable to open database file"。
+    if _is_sqlite:
+        try:
+            db_path = url.split("sqlite:///", 1)[-1]
+            if db_path and db_path != ":memory:":
+                Path(db_path).expanduser().parent.mkdir(parents=True, exist_ok=True)
+        except Exception:  # noqa: BLE001 - 建目录失败让后面的连接报原错
+            pass
     eng = create_engine(url, **_engine_kwargs)
     if _is_sqlite:
         event.listen(eng, "connect", _set_sqlite_pragma)

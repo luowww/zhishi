@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 from ..core.config import config
 from ..core.database import SessionLocal
 from ..models import (
+    ChapterStudyPlan,
     ChapterStudyPlanProgress,
     ChatMessage,
     ChatSession,
@@ -88,6 +89,7 @@ SYNC_TABLES: tuple[str, ...] = (
     "chat_messages",
     "goals",
     "document_learning_paths",
+    "chapter_study_plans",
 )
 
 PUSH_PATH = "/api/v1/sync/push"
@@ -319,6 +321,18 @@ _DOCUMENT_FIELDS = (
     "indexing_status",
     "segment_status",
     "question_gen_status",
+    "created_at",
+    "updated_at",
+)
+
+_CHAPTER_PLAN_FIELDS = (
+    "document_id",
+    "chapter_id",
+    "chapter_title",
+    "plan_json",
+    "status",
+    "kind",
+    "phase",
     "created_at",
     "updated_at",
 )
@@ -569,6 +583,50 @@ def _is_degraded_path(path_json: str | None) -> bool:
     title = str(data.get("title") or "")
     markers = ("未识别文档", "未命名文档", "标题无法确认", "正文不可检索", "待人工确认")
     return any(m in title for m in markers)
+
+
+def _write_chapter_plan(db: Session, record: dict) -> int:
+    """chapter_study_plans：按 id upsert（关卡编排 = 学习计划）。
+
+    必须同步：学习功能完全依赖它（知识点 → 题目 → 关卡）。
+    没有它，另一台设备点「学习这一章」会重新编排一遍（慢且结果不同）。
+    """
+    rid = _record_id(record)
+    if not rid:
+        return 0
+    payload = _payload_of(record)
+    if not payload:
+        return 0
+    row = db.get(ChapterStudyPlan, rid)
+    if record.get("deleted"):
+        if row is None:
+            return 0
+        db.delete(row)
+        return 1
+    if row is None:
+        doc_id = str(payload.get("document_id") or "").strip()
+        chapter_id = str(payload.get("chapter_id") or "").strip()
+        if not doc_id or not chapter_id:
+            return 0  # 两个都是 NOT NULL
+        # (document_id, chapter_id) 有唯一约束：另一台设备可能已经建过一条
+        row = (
+            db.query(ChapterStudyPlan)
+            .filter(
+                ChapterStudyPlan.document_id == doc_id,
+                ChapterStudyPlan.chapter_id == chapter_id,
+            )
+            .first()
+        )
+        if row is None:
+            row = ChapterStudyPlan(
+                id=rid,
+                document_id=doc_id,
+                chapter_id=chapter_id,
+            )
+            db.add(row)
+    if not _apply_fields(row, payload, _CHAPTER_PLAN_FIELDS):
+        return 0  # 本地更新，保留本地
+    return 1
 
 
 def _write_learning_path(db: Session, record: dict) -> int:
@@ -946,6 +1004,7 @@ _TABLE_MODELS: dict[str, Any] = {
     "chat_messages": ChatMessage,
     "goals": Goal,
     "document_learning_paths": DocumentLearningPath,
+    "chapter_study_plans": ChapterStudyPlan,
 }
 
 # 主键不是 id 的表：record_id 用哪个列
@@ -981,6 +1040,7 @@ _WRITE_BACK: dict[str, Callable[[Session, dict], int]] = {
     "chat_messages": _write_chat_message,
     "goals": _write_goal,
     "document_learning_paths": _write_learning_path,
+    "chapter_study_plans": _write_chapter_plan,
 }
 
 

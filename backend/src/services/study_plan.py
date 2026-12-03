@@ -594,6 +594,41 @@ def _iso(value: Optional[datetime]) -> Optional[str]:
     return value.isoformat() if value else None
 
 
+def _enqueue_chapter_plan(db: Session, plan: ChapterStudyPlan) -> None:
+    """把关卡编排（学习计划）投进同步 outbox。
+
+    学习功能完全依赖它（知识点 → 题目 → 关卡）。不同步的话，
+    另一台设备点「学习这一章」会从头编排一遍。
+    """
+    try:
+        from .sync import sync_service
+
+        sync_service.enqueue(
+            db,
+            "chapter_study_plans",
+            plan.id,
+            "upsert",
+            {
+                "id": plan.id,
+                "document_id": plan.document_id,
+                "chapter_id": plan.chapter_id,
+                "chapter_title": plan.chapter_title,
+                "plan_json": plan.plan_json,
+                "status": plan.status,
+                "kind": plan.kind,
+                "phase": plan.phase,
+                "created_at": plan.created_at.isoformat() if plan.created_at else None,
+                "updated_at": plan.updated_at.isoformat() if plan.updated_at else None,
+            },
+        )
+    except Exception:  # noqa: BLE001 - 同步失败不能影响学习
+        logger.warning(
+            "enqueue chapter_study_plans 失败 id=%s",
+            getattr(plan, "id", "?"),
+            exc_info=True,
+        )
+
+
 def _enqueue_progress(db: Session, progress: ChapterStudyPlanProgress) -> None:
     """把关卡进度投进同步 outbox（失败不影响学习流程）。
 
@@ -1439,6 +1474,7 @@ class StudyPlanService:
         db.add(plan)
         db.commit()
         db.refresh(plan)
+        _enqueue_chapter_plan(db, plan)
         return plan, True
 
     def find_reusable_plan(

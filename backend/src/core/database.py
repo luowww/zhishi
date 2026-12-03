@@ -205,6 +205,11 @@ class _LazySession:
                     pass
             self._session = SessionLocal()
             self._engine = engine
+            logger.warning(
+                "LazySession 绑定 engine=%s（user=%s）",
+                getattr(getattr(engine, "url", None), "database", "?"),
+                user_context.current_user_key(),
+            )
         return self._session
 
     def __getattr__(self, name: str):

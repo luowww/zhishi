@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.webkit.CookieManager
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
@@ -76,6 +77,16 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+        }
+
+        // 登录态靠 Set-Cookie: zhishi_session 维持。WebView 默认接受 cookie，
+        // 但「进程内 cookie 同步 + 持久化」必须显式打开，否则：
+        //   POST /auth/zhixu/login 返回 200 且带 Set-Cookie，
+        //   紧接着的 GET /auth/status 却不带 Cookie
+        //   → 前端判定「云端登录成功，但本地会话没建立」。
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(webView, true)
         }
 
         // Android 15+ 强制 edge-to-edge：应用全屏绘制，内容会顶到状态栏/导航栏下面。

@@ -1667,9 +1667,19 @@ class SyncService:
         """登录 zhixu 后 / 启动时：拉云端 + 补推本地历史数据。
 
         这样换设备或升级版本后，用户不需要手动点任何按钮。
+
+        **云端优先**：全新设备（本地只有出厂默认值）登录时只拉不推。
+        否则「本地刚建的默认档案（updated_at=现在）」会盖掉云端的真实数据
+        —— 用户换台设备就被要求重走一遍新手引导。
+        本地已经有真实数据时（老用户升级上来）才补推，避免丢历史。
         """
+        fresh = self._is_fresh_install(db)
         pulled = await self.pull_all(db)
-        enqueued = self.enqueue_all(db)
+        if fresh:
+            enqueued = 0
+            logger.info("bootstrap：全新设备，以云端为准（不补推本地默认值）")
+        else:
+            enqueued = self.enqueue_all(db)
         pushed = await self.push(db) if enqueued else {"pushed": 0, "failed": 0}
         logger.info(
             "bootstrap：拉取 %s 条，补推入队 %s，推送 %s",
@@ -1677,7 +1687,36 @@ class SyncService:
             enqueued,
             pushed.get("pushed"),
         )
-        return {"pull": pulled, "enqueued": enqueued, "push": pushed}
+        return {"pull": pulled, "enqueued": enqueued, "push": pushed, "fresh": fresh}
+
+    def _is_fresh_install(self, db: Session) -> bool:
+        """本地是不是「全新设备」（除了出厂默认值什么都没有）。
+
+        判据（全部满足才算全新）：
+        - user_profiles 只有一条，且是默认值（见 ``_is_default_profile``）
+        - 业务表全空：笔记 / 资料 / 题库 / 会话 / 目标
+
+        只要有任何一张表有数据，就按老用户处理（补推本地历史）。
+        """
+        from ..models import (
+            ChatMessage,
+            ChatSession,
+            Document,
+            Goal,
+            GlobalQuestion,
+            UserNote,
+        )
+
+        profile = db.get(UserProfile, 1)
+        if profile is not None and not _is_default_profile(profile):
+            return False
+        for model in (UserNote, Document, GlobalQuestion, ChatSession, ChatMessage, Goal):
+            try:
+                if db.query(model).first() is not None:
+                    return False
+            except Exception:  # noqa: BLE001 - 表不存在就当空
+                continue
+        return True
 
     # ---- 全量 ----
 

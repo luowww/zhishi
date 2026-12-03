@@ -31,7 +31,9 @@ async def preview(file: UploadFile = File(...)):
     content = await file.read()
     filename = file.filename or "document.pdf"
     # MinerU 可能几十分钟：必须丢线程池，否则堵住事件循环 → 全站请求排队超时（502）
-    result = await asyncio.to_thread(mineru_service.parse_pdf, content)
+    result = await asyncio.to_thread(
+        mineru_service.parse_pdf, content, filename=filename
+    )
 
     pages = []
     for p in result["page_mds"]:

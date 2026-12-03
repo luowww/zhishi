@@ -50,7 +50,15 @@ def create_llm(
     *,
     multimodal: bool = False,
 ) -> BaseAPI:
-    """创建 tina LLM 客户端，默认读取 backend/tina.env。
+    """创建 tina LLM 客户端。
+
+    **优先 zhixu 网关**（登录了 zhixu 且拿到了 ``api_key`` / ``llm_base_url``），
+    否则 fallback 到 ``backend/tina.env``（用户自己填的 DeepSeek key）。
+    判断逻辑只有一处：:func:`services.gateway.resolve_llm_config`。
+
+    ``env_path`` 仍然传：即使走网关，``MAX_INPUT`` / ``TEMPERATURE`` 这些
+    跟「模型能力」有关的参数还是从 tina.env 读（tina 的 BaseAPI 只在参数缺失时
+    才读 env，显式传进去的 api_key / base_url / model 优先）。
 
     multimodal=True 时返回 BaseMultimodalAPI（支持图片 / file_id 内容块）。
     """
@@ -60,10 +68,28 @@ def create_llm(
         env = str(tina_env_path())
     else:
         env = env_path
+
+    kwargs: dict = {}
+    try:
+        from ..services.gateway import resolve_llm_config
+
+        api_key, base_url, gw_model = resolve_llm_config()
+    except Exception:  # noqa: BLE001 - 读凭据失败不该让对话起不来
+        logger.warning("解析 LLM 配置失败，回退 tina.env", exc_info=True)
+        api_key, base_url, gw_model = "", "", ""
+
+    if api_key and base_url:
+        kwargs["api_key"] = api_key
+        kwargs["base_url"] = base_url
+        if not model:
+            model = gw_model or None
+        logger.debug("LLM 走 zhixu 网关：%s（model=%s）", base_url, model)
+
     cls = BaseMultimodalAPI if multimodal else BaseAPI
     return cls(
         model=model,
         env_path=env if os.path.isfile(env) else None,
+        **kwargs,
     )
 
 

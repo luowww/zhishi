@@ -8,21 +8,24 @@ import { Card } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
 import { useAuth } from "@/context/AuthContext"
-import { authApi, getStoredApiBase, profileApi, systemApi, tasksApi, uploadsApi, type MineruSettings, type ZhixuStatus, type ZhixuSyncStatus } from "@/lib/api"
+import { authApi, getStoredApiBase, profileApi, systemApi, tasksApi, uploadsApi, type LlmSettings, type MineruSettings, type ZhixuStatus, type ZhixuSyncStatus } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { EMPHASIS_PRESETS, applyEmphasisColor, getEmphasisColor } from "@/lib/emphasis"
 
 export function SettingsPage() {
   const navigate = useNavigate()
 
-  /** LLM 配置（tina.env）：Android 上用户拿不到配置文件，只能在这里填 */
-  const [llm, setLlm] = useState<{ api_key: string; api_key_set: boolean; base_url: string; model_name: string; env_path: string }>({
+  /** LLM 配置：登录了 zhixu 走云端网关（gateway），否则读 tina.env */
+  const [llm, setLlm] = useState<LlmSettings>({
     api_key: "",
     api_key_set: false,
     base_url: "",
     model_name: "",
     env_path: "",
+    provider: "tina_env",
+    gateway_ready: false,
   })
   const [llmKeyInput, setLlmKeyInput] = useState("")
   const [llmBase, setLlmBase] = useState("")
@@ -106,8 +109,15 @@ export function SettingsPage() {
       try {
         const data = await systemApi.getLlm()
         setLlm(data)
-        setLlmBase(data.base_url || "https://api.deepseek.com")
-        setLlmModel(data.model_name || "deepseek-chat")
+        // 走网关时这几个输入框是「备用配置」，别把网关的地址/模型名填进去
+        // （否则用户一点保存就把网关地址写进 tina.env 了）
+        if (data.provider === "gateway") {
+          setLlmBase("")
+          setLlmModel("")
+        } else {
+          setLlmBase(data.base_url || "https://api.deepseek.com")
+          setLlmModel(data.model_name || "deepseek-chat")
+        }
       } catch {
         /* 老后端没有这个接口，静默跳过 */
       }
@@ -164,6 +174,8 @@ export function SettingsPage() {
   const [mineruBase, setMineruBase] = useState("https://mineru.net")
   const [mineruModel, setMineruModel] = useState<"pipeline" | "vlm">("vlm")
   const [mineruPolicy, setMineruPolicy] = useState<"smart" | "all" | "scanned_only">("smart")
+  /** 扫描件优先走 zhixu 网关的 /v1/ocr（默认开；关掉回本地 mineru-api） */
+  const [mineruGatewayOcr, setMineruGatewayOcr] = useState(true)
   const [mineruConfigPath, setMineruConfigPath] = useState("")
   const [mineruInstalled, setMineruInstalled] = useState(false)
   const [mineruAvailable, setMineruAvailable] = useState(false)
@@ -211,6 +223,7 @@ export function SettingsPage() {
     setMineruBase(m.api_base || "https://mineru.net")
     setMineruModel(m.model_version === "pipeline" ? "pipeline" : "vlm")
     setMineruPolicy(m.pdf_parse_policy || "smart")
+    setMineruGatewayOcr(m.ocr_via_gateway !== false)
     setMineruConfigPath(m.config_path || "")
     setMineruInstalled(!!m.installed)
     setMineruAvailable(!!m.available)
@@ -345,6 +358,7 @@ export function SettingsPage() {
         api_base: mineruBase.trim() || "https://mineru.net",
         model_version: mineruModel,
         pdf_parse_policy: mineruPolicy,
+        ocr_via_gateway: mineruGatewayOcr,
       })
       applyMineru(saved)
       toast.success("MinerU 配置已写入服务器配置文件")
@@ -610,6 +624,24 @@ export function SettingsPage() {
             ) : (
               <>
                 <div>
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-small font-medium text-ink">扫描件用云端 OCR（zhixu）</div>
+                      <p className="mt-0.5 text-caption text-ink-tertiary">
+                        登录 zhixu 后不用自己配 MinerU：扫描件先走云端 OCR（每天 500 页 / 单次 50MB）。
+                        关掉或云端失败时回退到下面的本地 / mineru.net 配置。
+                      </p>
+                    </div>
+                    <Switch
+                      checked={mineruGatewayOcr}
+                      disabled={savingMineru}
+                      onCheckedChange={setMineruGatewayOcr}
+                      aria-label="扫描件用云端 OCR"
+                    />
+                  </div>
+                </div>
+
+                <div>
                   <div className="text-small text-ink-soft mb-1.5 font-medium">解析方式</div>
                   <div className="flex gap-2">
                     {(
@@ -860,20 +892,34 @@ export function SettingsPage() {
               <KeyRound className="w-4 h-4" strokeWidth={2} />
             </div>
             <h3 className="text-card-title font-semibold text-ink">模型（LLM）</h3>
+            {llm.provider === "gateway" ? (
+              <Badge variant="success">使用云端网关（zhixu）</Badge>
+            ) : null}
           </div>
           <div className="divide-y divide-line-light">
             <div className="px-5 py-3.5 space-y-3">
+              {llm.provider === "gateway" ? (
+                <p className="text-small text-ink-soft rounded-[4px] border border-line bg-paper-2 px-3 py-2.5">
+                  已登录 {llm.gateway_email || "zhixu 账号"}：对话、出题、编排都走云端网关（
+                  <span className="font-mono text-ink">{llm.model_name || "deepseek-flash"}</span>
+                  ），不用自己配 key。下面是<b>备用配置</b>——网关连不上时才用。
+                </p>
+              ) : null}
               <div>
                 <label className="text-small font-medium text-ink">API Key</label>
                 <p className="mt-0.5 text-caption text-ink-tertiary">
-                  {llm.api_key_set
-                    ? `已配置（${llm.api_key}）。重新填一个可以换 key。`
-                    : "还没配置。Tina 的对话、出题、编排都要用它。"}
+                  {llm.provider === "gateway"
+                    ? llm.local_key_set
+                      ? "已配置备用 key。填一个可以换掉它。"
+                      : "还没配置备用 key（网关不可用时会没有模型可用）。"
+                    : llm.api_key_set
+                      ? `已配置（${llm.api_key}）。重新填一个可以换 key。`
+                      : "还没配置。Tina 的对话、出题、编排都要用它。"}
                 </p>
                 <Input
                   type="password"
                   className="mt-2"
-                  placeholder="sk-..."
+                  placeholder={llm.provider === "gateway" ? "可选：sk-..." : "sk-..."}
                   value={llmKeyInput}
                   onChange={(e) => setLlmKeyInput(e.target.value)}
                 />
@@ -913,7 +959,9 @@ export function SettingsPage() {
                 ) : null}
               </div>
               <p className="text-caption text-ink-disabled break-all">
-                配置文件：{llm.env_path}
+                {llm.provider === "gateway"
+                  ? `当前网关：${llm.base_url || "—"}（key ${llm.api_key || "—"}）`
+                  : `配置文件：${llm.env_path}`}
               </p>
             </div>
           </div>

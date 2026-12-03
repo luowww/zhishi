@@ -1242,12 +1242,35 @@ export type MineruSettings = {
   api_base: string
   model_version: "pipeline" | "vlm"
   pdf_parse_policy: "smart" | "all" | "scanned_only"
+  /** 扫描件是否优先走 zhixu 网关的 /v1/ocr（默认开；关掉回本地 mineru-api） */
+  ocr_via_gateway?: boolean
   config_path?: string
   /** 运行时状态 */
   installed?: boolean
   available?: boolean
   installing?: boolean
   install_dir?: string
+}
+
+/** LLM 配置视图：登录了 zhixu 就是 gateway（云端网关），否则是 tina_env（本地配置） */
+export type LlmSettings = {
+  api_key: string
+  api_key_set: boolean
+  base_url: string
+  model_name: string
+  env_path: string
+  provider?: "gateway" | "tina_env"
+  gateway_ready?: boolean
+  gateway_email?: string | null
+  local_key_set?: boolean
+  ocr_via_gateway?: boolean
+}
+
+/** 扫描件解析现在走哪条路 */
+export type OcrStatus = {
+  ocr_via_gateway: boolean
+  gateway_ready: boolean
+  effective: "gateway" | "mineru"
 }
 
 export type MineruInstallStatus = {
@@ -1258,19 +1281,17 @@ export type MineruInstallStatus = {
 }
 
 export const systemApi = {
-  /** LLM 配置（tina.env）：Android 上用户拿不到配置文件，只能在这里填 */
+  /** LLM 配置：登录了 zhixu 走云端网关（provider=gateway），否则读 tina.env */
   getLlm() {
-    return request<{ api_key: string; api_key_set: boolean; base_url: string; model_name: string; env_path: string }>(
-      "GET",
-      "/api/v1/system/llm",
-    )
+    return request<LlmSettings>("GET", "/api/v1/system/llm")
   },
-  putLlm(data: { api_key?: string; base_url?: string; model_name?: string }) {
-    return request<{ api_key: string; api_key_set: boolean; base_url: string; model_name: string; env_path: string }>(
-      "PUT",
-      "/api/v1/system/llm",
-      data,
-    )
+  putLlm(data: { api_key?: string; base_url?: string; model_name?: string; ocr_via_gateway?: boolean }) {
+    return request<LlmSettings>("PUT", "/api/v1/system/llm", data)
+  },
+
+  /** 扫描件现在走网关 OCR 还是本地 MinerU */
+  getOcrStatus() {
+    return request<OcrStatus>("GET", "/api/v1/system/ocr")
   },
 
   getMineru() {

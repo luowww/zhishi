@@ -68,6 +68,11 @@ def current_token(db: Session, user_id: int = LOCAL_USER_ID) -> Optional[str]:
     return account.access_token if account is not None else None
 
 
+def _clean(value: Optional[str]) -> str:
+    """空 / None / 纯空白 → 空串（用于判断「这次要不要覆盖」）。"""
+    return str(value or "").strip()
+
+
 def _upsert_account(
     db: Session,
     *,
@@ -75,21 +80,37 @@ def _upsert_account(
     access_token: str,
     base_url: str,
     user_id: int,
+    api_key: Optional[str] = None,
+    llm_base_url: Optional[str] = None,
 ) -> ZhixuAccount:
+    """写入/更新凭据。``api_key`` / ``llm_base_url`` 为空时**保留旧值**。
+
+    zhixu 的 ``/auth/token`` 只在「首次下发」时给 ``api_key`` 明文，之后返回
+    ``null`` + ``api_key_prefix``。所以登录响应里没有明文时绝不能把本地已有的
+    覆盖成 NULL，否则用户每次重新登录都会把网关 key 弄丢。
+    """
     account = get_account(db, user_id)
     now = _utcnow_naive()
+    new_key = _clean(api_key)
+    new_llm_base = _clean(llm_base_url).rstrip("/")
     if account is None:
         account = ZhixuAccount(
             user_id=user_id,
             email=(email or "").strip(),
             access_token=access_token,
             base_url=base_url,
+            api_key=new_key or None,
+            llm_base_url=new_llm_base or None,
         )
         db.add(account)
     else:
         account.email = (email or "").strip()
         account.access_token = access_token
         account.base_url = base_url
+        if new_key:
+            account.api_key = new_key
+        if new_llm_base:
+            account.llm_base_url = new_llm_base
         account.updated_at = now
         db.query(ZhixuAccount).filter(
             ZhixuAccount.user_id == user_id, ZhixuAccount.id != account.id
@@ -106,12 +127,17 @@ def save_account(
     access_token: str,
     base_url: str,
     user_id: int = LOCAL_USER_ID,
+    api_key: Optional[str] = None,
+    llm_base_url: Optional[str] = None,
 ) -> ZhixuAccount:
     """登录成功后：**先切到该账号的本地库**，再把凭据 upsert 进去。
 
     顺序很重要：切库必须在写库之前，否则凭据会写进「上一个账号 / 匿名」的库。
     ``api/auth.py`` 里 ``db`` 是 ``get_db`` 给的**延迟绑定**会话（第一次用才连库），
     所以这里切完库之后 ``db`` 自然落在新库上 —— 调用方一行都不用改。
+
+    ``api_key`` / ``llm_base_url`` 是 LLM 网关凭据（zhixu 的 ``/auth/token`` 下发）；
+    传空表示「这次没拿到」，此时保留本地旧值（见 :func:`_upsert_account`）。
 
     另外顺手做一次「匿名数据搬家」（只在账号库还空着时生效，见
     ``database.adopt_anonymous_data``）：用户先匿名用了很久、第一次登录 zhixu 时，
@@ -128,7 +154,13 @@ def save_account(
         logger.warning("匿名数据迁移失败（不影响登录）", exc_info=True)
 
     account = _upsert_account(
-        db, email=email, access_token=access_token, base_url=base_url, user_id=user_id
+        db,
+        email=email,
+        access_token=access_token,
+        base_url=base_url,
+        user_id=user_id,
+        api_key=api_key,
+        llm_base_url=llm_base_url,
     )
 
     # 兜底：万一会话在切库前就被用过了（绑到了旧库），凭据也得在「当前库」里有一份。
@@ -142,14 +174,17 @@ def save_account(
                     access_token=access_token,
                     base_url=base_url,
                     user_id=user_id,
+                    api_key=api_key,
+                    llm_base_url=llm_base_url,
                 )
                 logger.warning("凭据补写进当前库（会话绑定到了旧库）")
 
     logger.info(
-        "已保存 zhixu 账号凭据：%s @ %s（本地库 %s）",
+        "已保存 zhixu 账号凭据：%s @ %s（本地库 %s，网关 %s）",
         account.email,
         account.base_url,
         current_user_key(),
+        "已启用" if account.api_key and account.llm_base_url else "未启用",
     )
     return account
 

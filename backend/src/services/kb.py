@@ -431,7 +431,9 @@ def _background_parse(doc_id: str, filename: str, content: bytes, collection_id:
                         parse_method,
                         reason,
                     )
-                    pre_mineru = mineru_service.parse_pdf(content, parse_method=parse_method)
+                    pre_mineru = mineru_service.parse_pdf(
+                        content, parse_method=parse_method, filename=filename
+                    )
                     pre_reason = reason
                 except MineruUnavailable as exc:
                     # 需要 OCR 但本机不可用：排队等待，不算失败
@@ -1059,7 +1061,11 @@ class KnowledgeBaseService:
             text, pages = inspection.text, inspection.pages
             if use_mineru:
                 try:
-                    mineru = mineru_service.parse_pdf(content, parse_method=parse_method)
+                    mineru = mineru_service.parse_pdf(
+                        content,
+                        parse_method=parse_method,
+                        filename=doc.display_name or "document.pdf",
+                    )
                 except MineruUnavailable as exc:
                     doc.indexing_status = "blocked"
                     doc.parse_reason = f"{reason}（等待 OCR：{exc.message}）"

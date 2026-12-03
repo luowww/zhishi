@@ -35,6 +35,16 @@ logger = logging.getLogger(__name__)
 class MineruUnavailable(AppError):
     """本机 MinerU 未安装/未就绪（需要 OCR 但当前不可用）。"""
 
+
+def _friendly_error(exc: BaseException) -> str:
+    """网关 OCR 失败的说明（AppError 有 ``message``，其它用类型名兜底）。"""
+    message = getattr(exc, "message", None)
+    if isinstance(message, str) and message.strip():
+        return message.strip()
+    text = str(exc).strip()
+    return text or type(exc).__name__
+
+
 _BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 
 DEFAULT_MINERU_PORT = 49683
@@ -281,12 +291,72 @@ class MineruService:
         lang: str = "ch",
         formula_enable: bool = True,
         parse_method: str = "auto",
+        filename: str = "document.pdf",
     ) -> dict:
         """提交 PDF 解析，返回 {total_pages, page_mds, images}。
 
         parse_method（本地 mineru-api）：auto=自动 / txt=只用文本层 / ocr=强制渲染+OCR。
         文本型但公式丢失的 PDF 应传 "ocr"，否则会沿用坏掉的文本层。
+
+        **优先 zhixu 网关**：登录了 zhixu（有 api_key + llm_base_url）且设置页的
+        「扫描件用云端 OCR」开着时，先打 ``POST /v1/ocr``；未登录 / 开关关闭 /
+        网关报错（含 429 额度用完）都**回退**本地 mineru-api（或 mineru.net），
+        回退失败时把网关那边的失败原因一并带出来，用户才知道到底卡在哪。
         """
+        gateway_error = ""
+        try:
+            via_gateway = self._parse_pdf_via_gateway(content, filename=filename)
+            if via_gateway is not None:
+                return via_gateway
+        except Exception as exc:  # noqa: BLE001 - 网关挂了不能挡住解析
+            gateway_error = _friendly_error(exc)
+            logger.warning("网关 OCR 失败，回退本地 MinerU：%s", gateway_error)
+
+        try:
+            return self._parse_pdf_local_or_cloud(
+                content,
+                port=port,
+                lang=lang,
+                formula_enable=formula_enable,
+                parse_method=parse_method,
+            )
+        except MineruUnavailable as exc:
+            if gateway_error:
+                raise MineruUnavailable(
+                    f"云端 OCR 不可用（{gateway_error}）；{exc.message}"
+                ) from exc
+            raise
+
+    def _parse_pdf_via_gateway(self, content: bytes, *, filename: str) -> Optional[dict]:
+        """走 zhixu 网关 OCR；**没启用时返回 None**（不报错，交给调用方走本地）。
+
+        返回结构与 MinerU 完全一致（``total_pages`` / ``page_mds`` / ``images``），
+        所以 kb.py 里落盘、改写图片引用、分段那些逻辑一行都不用改。
+        """
+        from . import gateway as gateway_service
+
+        if not gateway_service.ocr_via_gateway_enabled():
+            logger.debug("扫描件不用云端 OCR（设置页开关已关闭）")
+            return None
+        creds = gateway_service.gateway_credentials()
+        if creds is None:
+            logger.debug("扫描件不用云端 OCR（未登录 zhixu / 没有网关凭据）")
+            return None
+        api_key, llm_base_url = creds
+        return gateway_service.ocr_via_gateway_sync(
+            api_key, llm_base_url, content, filename
+        )
+
+    def _parse_pdf_local_or_cloud(
+        self,
+        content: bytes,
+        *,
+        port: int,
+        lang: str,
+        formula_enable: bool,
+        parse_method: str,
+    ) -> dict:
+        """原来的两条路：云端 mineru.net 或本地 mineru-api。"""
         if config.mineru_mode == "cloud":
             return self._parse_pdf_cloud(content, lang=lang, formula_enable=formula_enable)
         return self._parse_pdf_local(

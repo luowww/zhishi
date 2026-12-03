@@ -56,6 +56,14 @@ class ZhixuAccount(Base):
 
     token 是 zhixu 的 JWT，**明文**存在本地 SQLite（APK 沙箱内，单机自用）；
     v1 不做加密，要加密再上 ``cryptography``。
+
+    另外两个字段是 **LLM 网关** 的凭据（zhixu 上线 OpenAI 兼容网关后下发的）：
+
+    - ``api_key``：``sk-zhixu-xxx``，登录时 zhixu 首次下发明文，之后只给前缀；
+      所以「登录响应里没有它」时必须保留本地已有的（不能覆盖成 NULL）
+    - ``llm_base_url``：网关地址（``https://xxx/v1``），LLM 请求与扫描件 OCR 都打这里
+
+    有了它们，用户不用再自己配 DeepSeek key / MinerU token。
     """
 
     __tablename__ = "zhixu_accounts"
@@ -66,6 +74,9 @@ class ZhixuAccount(Base):
     email: Mapped[str] = mapped_column(String(255), nullable=False)
     access_token: Mapped[str] = mapped_column(Text, nullable=False)
     base_url: Mapped[str] = mapped_column(String(255), nullable=False)
+    # 网关凭据（老库没有这两列，core/database._sync_sqlite_schema 会自动 ALTER 补上）
+    api_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    llm_base_url: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow_naive)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=_utcnow_naive, onupdate=_utcnow_naive

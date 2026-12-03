@@ -202,8 +202,19 @@ async def zhixu_login(
     if not token:
         raise AppError("zhixu 未返回 access_token，请检查服务器地址是否正确", status_code=502)
 
+    # LLM 网关凭据：首次登录 zhixu 给 api_key 明文，之后只给 api_key_prefix（api_key=null）。
+    # save_account 对空值保留本地旧值，所以这里无脑传即可。
+    payload = data or {}
+    gateway_key = str(payload.get("api_key") or "").strip()
+    gateway_base = str(payload.get("llm_base_url") or "").strip()
+
     zhixu_accounts.save_account(
-        db, email=username, access_token=token, base_url=client.base_url
+        db,
+        email=username,
+        access_token=token,
+        base_url=client.base_url,
+        api_key=gateway_key,
+        llm_base_url=gateway_base,
     )
     user = _ensure_local_user(db, username, body.password)
     session_token = auth_service.create_session(db, user)
@@ -228,6 +239,8 @@ async def zhixu_login(
         "zhixu": True,
         "email": username,
         "base_url": client.base_url,
+        # 网关是否就绪（前端可以据此提示「已使用云端模型/OCR」）
+        "gateway": bool(gateway_key or gateway_base),
     }
 
 
@@ -270,4 +283,21 @@ def zhixu_status(db: Session = Depends(get_db)):
         "account_base_url": account.base_url if account is not None else None,
         # 换了服务器地址但还没重新登录：前端可以提示「请重新登录云端账号」
         "stale": bool(account is not None and account.base_url != base_url),
+        # LLM 网关：登录了 zhixu 就有（api_key + llm_base_url），LLM / OCR 都走它
+        "gateway_ready": bool(
+            account is not None and account.api_key and account.llm_base_url
+        ),
+        "llm_base_url": account.llm_base_url if account is not None else None,
+        # 只给前缀（sk-zhixu-****abcd），明文不出接口
+        "api_key_hint": _mask_key(account.api_key) if account is not None else "",
     }
+
+
+def _mask_key(key: str | None) -> str:
+    """脱敏：sk-zhixu-xxxxxxxxabcd → sk-zhixu****abcd。"""
+    value = str(key or "").strip()
+    if not value:
+        return ""
+    if len(value) <= 8:
+        return "****"
+    return f"{value[:8]}****{value[-4:]}"

@@ -34,6 +34,9 @@ _DEFAULTS = {
     # MinerU 独立安装目录（留空则用 ~/.zhishi/mineru）；闲时自动释放进程
     "mineru_install_dir": "",
     "mineru_idle_seconds": 600,
+    # 扫描件优先走 zhixu 网关的 /v1/ocr（登录 zhixu 后就不用自己配 MinerU token）；
+    # 关掉则回到本地 mineru-api / mineru.net。网关失败会自动回退本地。
+    "ocr_via_gateway": True,
 }
 
 class Config:
@@ -250,6 +253,37 @@ class Config:
             return 600
 
     @property
+    def ocr_via_gateway(self) -> bool:
+        """扫描件是否优先走 zhixu 网关的 ``/v1/ocr``（默认 **True**）。
+
+        默认开着的理由：登录 zhixu 后用户已经拿到了网关凭据，不用再自己装
+        MinerU / 申请 mineru.net token。关掉就回到本地 mineru-api（或 mineru.net）。
+        网关失败会自动回退本地，所以这个开关只决定「先试谁」。
+        """
+        raw = os.environ.get("OCR_VIA_GATEWAY")
+        if raw is None:
+            raw = self._data.get("ocr_via_gateway", True)
+        if isinstance(raw, bool):
+            return raw
+        if isinstance(raw, (int, float)):
+            return bool(raw)
+        return str(raw).strip().lower() in {"1", "true", "yes", "on"}
+
+    @property
+    def gateway_model(self) -> str:
+        """zhixu 网关用的模型名（网关注册表里的 ``model_id``，默认 ``deepseek-flash``）。
+
+        网关只认注册表里的 id，改这个值就能换模型，不用改代码：
+        ``ZHIXU_GATEWAY_MODEL`` 环境变量 或 ``config.yml`` 的 ``gateway_model``。
+        """
+        raw = (
+            os.environ.get("ZHIXU_GATEWAY_MODEL")
+            or self._data.get("gateway_model")
+            or "deepseek-flash"
+        )
+        return str(raw).strip() or "deepseek-flash"
+
+    @property
     def zhixu_base_url(self) -> str:
         """zhixu 服务器地址（config.yml 的 ``zhixu.base_url``，默认 http://127.0.0.1:8765）。"""
         raw = self._data.get("zhixu") or {}
@@ -349,6 +383,7 @@ class Config:
             "api_base": self.mineru_api_base,
             "model_version": self.mineru_model_version,
             "pdf_parse_policy": self.pdf_parse_policy,
+            "ocr_via_gateway": self.ocr_via_gateway,
             "config_path": str(self.config_path()),
         }
 

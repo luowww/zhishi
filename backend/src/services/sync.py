@@ -35,6 +35,7 @@ from ..models import (
     Document,
     Goal,
     KBCollection,
+    DocumentLearningPath,
     DocumentSegment,
     GlobalQuestion,
     QuestionProvenance,
@@ -86,6 +87,7 @@ SYNC_TABLES: tuple[str, ...] = (
     "chat_sessions",
     "chat_messages",
     "goals",
+    "document_learning_paths",
 )
 
 PUSH_PATH = "/api/v1/sync/push"
@@ -321,6 +323,15 @@ _DOCUMENT_FIELDS = (
     "updated_at",
 )
 
+_LEARNING_PATH_FIELDS = (
+    "document_id",
+    "path_json",
+    "status",
+    "model",
+    "created_at",
+    "updated_at",
+)
+
 _GOAL_FIELDS = (
     "user_id",
     "text",
@@ -539,6 +550,42 @@ def _write_global_question(db: Session, record: dict) -> int:
         )
         db.add(row)
     if not _apply_fields(row, payload, _GLOBAL_QUESTION_FIELDS):
+        return 0  # 本地更新，保留本地
+    return 1
+
+
+def _write_learning_path(db: Session, record: dict) -> int:
+    """document_learning_paths：按 id upsert（书本目录结构）。
+
+    必须同步：章节/知识点都是从这条 `path_json` 渲染的。
+    没有它，另一台设备的资料页会降级成「1 章全文（章节结构待人工确认）」。
+    """
+    rid = _record_id(record)
+    if not rid:
+        return 0
+    row = db.get(DocumentLearningPath, rid)
+    if record.get("deleted"):
+        if row is None:
+            return 0
+        db.delete(row)
+        return 1
+    payload = _payload_of(record)
+    if not payload:
+        return 0
+    if row is None:
+        doc_id = str(payload.get("document_id") or "").strip()
+        if not doc_id:
+            return 0  # document_id 是 NOT NULL + unique
+        # 同文档可能已有一条（另一台设备生成的）→ 按 document_id 找出来更新
+        row = (
+            db.query(DocumentLearningPath)
+            .filter(DocumentLearningPath.document_id == doc_id)
+            .first()
+        )
+        if row is None:
+            row = DocumentLearningPath(id=rid, document_id=doc_id)
+            db.add(row)
+    if not _apply_fields(row, payload, _LEARNING_PATH_FIELDS):
         return 0  # 本地更新，保留本地
     return 1
 
@@ -866,6 +913,7 @@ _TABLE_MODELS: dict[str, Any] = {
     "chat_sessions": ChatSession,
     "chat_messages": ChatMessage,
     "goals": Goal,
+    "document_learning_paths": DocumentLearningPath,
 }
 
 # 主键不是 id 的表：record_id 用哪个列
@@ -900,6 +948,7 @@ _WRITE_BACK: dict[str, Callable[[Session, dict], int]] = {
     "chat_sessions": _write_chat_session,
     "chat_messages": _write_chat_message,
     "goals": _write_goal,
+    "document_learning_paths": _write_learning_path,
 }
 
 
@@ -1194,6 +1243,10 @@ class SyncService:
             for table_name in counts:
                 self._state(db, table_name).last_pull_at = server_time
             db.commit()
+            # 分段同步过来了，但解析全文（storage 里的 parsed.md）不在同步范围。
+            # 章节识别/正文索引都靠它，所以用分段内容在本地重建一份。
+            if counts.get("document_segments"):
+                self._rebuild_parsed_from_segments(db)
 
         return {
             "pulled": sum(counts.values()),
@@ -1295,6 +1348,51 @@ class SyncService:
             logger.warning("写入本地向量失败 doc=%s: %s", document_id, exc)
             return {"pulled": 0, "error": str(exc)}
         return {"pulled": n}
+
+    # ---- 解析全文重建（parsed.md 不在同步范围，用分段拼回来）----
+
+    def _rebuild_parsed_from_segments(self, db: Session) -> int:
+        """给「有分段但本地没有 parsed.md」的文档重建解析全文。
+
+        章节识别、正文索引、知识点提取都依赖 `storage/parsed/{doc}.md`。
+        多端同步只传 `document_segments`（结构化文本），所以新设备拉完后
+        必须用分段内容拼一份 parsed.md 出来，否则资料页会显示
+        「正文索引不可用（章节结构待人工确认）」。
+        """
+        try:
+            from ..core.storage import storage
+        except Exception:  # noqa: BLE001
+            return 0
+
+        doc_ids = [
+            row[0]
+            for row in db.query(DocumentSegment.document_id)
+            .distinct()
+            .all()
+        ]
+        rebuilt = 0
+        for doc_id in doc_ids:
+            try:
+                if storage.read_parsed(doc_id):
+                    continue  # 本地已有（自己解析过的），不覆盖
+                segs = (
+                    db.query(DocumentSegment)
+                    .filter(DocumentSegment.document_id == doc_id)
+                    .order_by(DocumentSegment.order_index)
+                    .all()
+                )
+                if not segs:
+                    continue
+                text = "\n\n".join((s.content or "").strip() for s in segs).strip()
+                if not text:
+                    continue
+                storage.save_parsed(doc_id, text)
+                rebuilt += 1
+            except Exception:  # noqa: BLE001
+                logger.warning("重建 parsed 失败 doc=%s", doc_id, exc_info=True)
+        if rebuilt:
+            logger.warning("用分段重建解析全文：%s 篇", rebuilt)
+        return rebuilt
 
     # ---- 全量补推（历史数据：装新版本前创建的数据从没入过队）----
 

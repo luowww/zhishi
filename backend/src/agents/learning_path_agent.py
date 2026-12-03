@@ -174,6 +174,31 @@ async def generate_learning_path(document_id: str) -> dict:
                     rec.path_json = json.dumps(path, ensure_ascii=False)
                     rec.model = "deepseek-v4-flash"
                     db.commit()
+                    # 目录结构要同步：另一台设备的资料页靠它渲染章节/知识点
+                    try:
+                        from ..services.sync import sync_service
+
+                        sync_service.enqueue(
+                            db,
+                            "document_learning_paths",
+                            rec.id,
+                            "upsert",
+                            {
+                                "id": rec.id,
+                                "document_id": rec.document_id,
+                                "path_json": rec.path_json,
+                                "status": rec.status,
+                                "model": rec.model,
+                                "created_at": (
+                                    rec.created_at.isoformat() if rec.created_at else None
+                                ),
+                                "updated_at": (
+                                    rec.updated_at.isoformat() if rec.updated_at else None
+                                ),
+                            },
+                        )
+                    except Exception:  # noqa: BLE001
+                        logger.warning("enqueue document_learning_paths 失败", exc_info=True)
 
                     # 题目 chapter_id 迁移到新目录（不迁的话老题全变孤儿）
                     try:

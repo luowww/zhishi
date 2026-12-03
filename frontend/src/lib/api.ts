@@ -327,20 +327,80 @@ async function requestBlob(path: string): Promise<Blob> {
   return res.blob()
 }
 
-/** 解析 SSE 流，逐条回调 JSON data */
+/** 解析 SSE 流，逐条回调 JSON data。
+ *
+ * **Android WebView 的坑**：它的 `fetch` 不支持真正的流式响应 ——
+ * `res.body.getReader()` 要么直接不存在，要么能拿到 reader 但永远不吐 chunk
+ * （整段响应被缓冲到结束才给）。表现就是「Tina 光标一直闪、但一个字都不出来」。
+ *
+ * 所以这里带超时降级：第一个 chunk 超过 `FIRST_CHUNK_TIMEOUT_MS` 还没到，
+ * 就放弃流式、把整段 body 读回来按 SSE 格式解析（牺牲实时性换可用性）。
+ */
+const FIRST_CHUNK_TIMEOUT_MS = 4000
+
+function _consumeSseText(
+  text: string,
+  onChunk: ((data: Record<string, unknown>) => void) | undefined,
+  emit: (json: Record<string, unknown>) => void
+): void {
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith("data:")) continue
+    const payload = trimmed.slice(5).trim()
+    if (!payload || payload === "[DONE]") continue
+    try {
+      const json = JSON.parse(payload) as Record<string, unknown>
+      emit(json)
+      onChunk?.(json)
+    } catch {
+      /* 忽略解析错误 */
+    }
+  }
+}
+
 export async function readSseStream(
   res: Response,
   onChunk?: (data: Record<string, unknown>) => void
 ): Promise<string> {
-  const reader = res.body?.getReader()
-  if (!reader) throw new Error("无法建立流式连接")
+  let fullContent = ""
+  const emit = (json: Record<string, unknown>) => {
+    if (typeof json.content === "string") {
+      fullContent += json.content
+    }
+  }
+
+  const reader = res.body?.getReader?.()
+  if (!reader) {
+    // 环境压根不支持流式：整段读回来解析
+    _consumeSseText(await res.text(), onChunk, emit)
+    return fullContent
+  }
 
   const decoder = new TextDecoder()
-  let fullContent = ""
   let buffer = ""
 
   while (true) {
-    const { done, value } = await reader.read()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), FIRST_CHUNK_TIMEOUT_MS)
+    })
+
+    const chunk = await Promise.race([reader.read(), timeout])
+    if (timer) clearTimeout(timer)
+
+    if (chunk === "timeout") {
+      // 首块超时 → WebView 把响应缓冲了，放弃流式，整段读
+      try {
+        await reader.cancel()
+      } catch {
+        /* ignore */
+      }
+      const rest = await res.text()
+      _consumeSseText(buffer + rest, onChunk, emit)
+      return fullContent
+    }
+
+    const { done, value } = chunk
     if (done) break
 
     buffer += decoder.decode(value, { stream: true })
@@ -348,16 +408,13 @@ export async function readSseStream(
     buffer = lines.pop() || ""
 
     for (const line of lines) {
-      if (line.startsWith("data: ")) {
-        try {
-          const json = JSON.parse(line.slice(6)) as Record<string, unknown>
-          if (typeof json.content === "string") {
-            fullContent += json.content
-          }
-          onChunk?.(json)
-        } catch {
-          /* 忽略解析错误 */
-        }
+      if (!line.startsWith("data: ")) continue
+      try {
+        const json = JSON.parse(line.slice(6)) as Record<string, unknown>
+        emit(json)
+        onChunk?.(json)
+      } catch {
+        /* 忽略解析错误 */
       }
     }
   }

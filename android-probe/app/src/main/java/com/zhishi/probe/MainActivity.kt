@@ -55,6 +55,13 @@ class MainActivity : AppCompatActivity() {
             // WebView 默认不支持 <input type="file">：不实现 onShowFileChooser 的话，
             // 前端「上传资料」点下去毫无反应（fileInputRef.click() 被静默忽略）。
             webChromeClient = object : WebChromeClient() {
+                // 把前端 console 打到 logcat：排查「流式没输出」这类问题时，
+                // 没有它就只能靠猜（前端报错在 WebView 里是看不见的）。
+                override fun onConsoleMessage(msg: android.webkit.ConsoleMessage): Boolean {
+                    Log.i(TAG, "webview console [${msg.messageLevel()}] ${msg.message()} @${msg.lineNumber()}")
+                    return true
+                }
+
                 override fun onShowFileChooser(
                     webView: WebView?,
                     filePathCallback: ValueCallback<Array<Uri>>?,

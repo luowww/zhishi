@@ -40,10 +40,6 @@ class MainActivity : AppCompatActivity() {
     /** WebView 的 <input type="file"> 回调（onShowFileChooser 里存，onActivityResult 里用） */
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
 
-    companion object {
-        private const val FILE_CHOOSER_REQUEST = 1001
-    }
-
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -229,5 +225,8 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val TAG = "zhishi-android"
+
+        /** WebView <input type="file"> 的选择请求码 */
+        private const val FILE_CHOOSER_REQUEST = 1001
     }
 }

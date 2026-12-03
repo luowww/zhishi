@@ -43,6 +43,21 @@ export function DashboardPage() {
   const [tasksLoading, setTasksLoading] = useState(false)
   const [editingGoal, setEditingGoal] = useState(false)
 
+  // 切到首页时拉一次档案 + 目标，拉完重新读 profile
+  usePageSync(["user_profiles", "goals"])
+  useEffect(
+    () =>
+      onPageSynced(() => {
+        profileApi
+          .get()
+          .then((profile) => {
+            if (profile.goal?.text) setGoalDraft(profile.goal.text)
+          })
+          .catch(() => {})
+      }),
+    [],
+  )
+
   useEffect(() => {
     let cancelled = false
     profileApi

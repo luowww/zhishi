@@ -230,6 +230,27 @@ def _enqueue_question(db: Session, gq: GlobalQuestion) -> None:
                 "sub_index": gq.sub_index,
             },
         )
+        # 溯源也要同步：没有它，另一台设备虽然能在题库里看到题，
+        # 但 `list_questions(document_id=...)` 查不到，资料页显示「未出题」。
+        for prov in (
+            db.query(QuestionProvenance)
+            .filter(QuestionProvenance.question_id == gq.id)
+            .all()
+        ):
+            sync_service.enqueue(
+                db,
+                "question_provenance",
+                prov.id,
+                "upsert",
+                {
+                    "id": prov.id,
+                    "question_id": prov.question_id,
+                    "document_id": prov.document_id,
+                    "excerpt": prov.excerpt,
+                    "page_number": prov.page_number,
+                    "chapter_id": prov.chapter_id,
+                },
+            )
     except Exception:  # noqa: BLE001 - 同步失败不能影响出题
         logger.warning(
             "enqueue global_questions 失败 id=%s", getattr(gq, "id", "?"), exc_info=True
@@ -438,8 +459,13 @@ class QuestionService:
         group_id: Optional[str] = None,
         chapter_id: Optional[str] = None,
     ) -> dict:
-        """列出题目（带文档级统计）。``chapter_id`` 给了就只取那一章的题。"""
-        q = db.query(GlobalQuestion).join(
+        """列出题目（带文档级统计）。``chapter_id`` 给了就只取那一章的题。
+
+        用 **outerjoin** 而不是 join：多端同步来的题只有 global_questions、
+        没有 question_provenance（不知道来自哪本书哪一页）。INNER JOIN 会把
+        这些题整批过滤掉，导致「题库」列表空白（详情接口却能查到）。
+        """
+        q = db.query(GlobalQuestion).outerjoin(
             QuestionProvenance,
             QuestionProvenance.question_id == GlobalQuestion.id,
         )

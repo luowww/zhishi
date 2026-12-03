@@ -33,6 +33,7 @@ from ..models import (
     Document,
     DocumentSegment,
     GlobalQuestion,
+    QuestionProvenance,
     QuizAnswer,
     SyncOutbox,
     SyncState,
@@ -74,6 +75,7 @@ SYNC_TABLES: tuple[str, ...] = (
     "global_questions",
     "documents",
     "document_segments",
+    "question_provenance",
 )
 
 PUSH_PATH = "/api/v1/sync/push"
@@ -309,6 +311,14 @@ _DOCUMENT_FIELDS = (
     "updated_at",
 )
 
+_QUESTION_PROVENANCE_FIELDS = (
+    "question_id",
+    "document_id",
+    "excerpt",
+    "page_number",
+    "chapter_id",
+)
+
 _DOCUMENT_SEGMENT_FIELDS = (
     "document_id",
     "order_index",
@@ -432,6 +442,35 @@ def _write_global_question(db: Session, record: dict) -> int:
         )
         db.add(row)
     _apply_fields(row, payload, _GLOBAL_QUESTION_FIELDS)
+    return 1
+
+
+def _write_question_provenance(db: Session, record: dict) -> int:
+    """question_provenance：按 id upsert（题目溯源，决定题目属于哪本书哪一页）。
+
+    同步来的题如果缺这条，`list_questions(document_id=...)` 就查不到，
+    资料页会显示「未出题」——题库里有题但挂不到书上。
+    """
+    rid = _record_id(record)
+    if not rid:
+        return 0
+    row = db.get(QuestionProvenance, rid)
+    if record.get("deleted"):
+        if row is None:
+            return 0
+        db.delete(row)
+        return 1
+    payload = _payload_of(record)
+    if not payload:
+        return 0
+    if row is None:
+        qid = str(payload.get("question_id") or "").strip()
+        did = str(payload.get("document_id") or "").strip()
+        if not qid or not did:
+            return 0  # 两个都是 NOT NULL
+        row = QuestionProvenance(id=rid, question_id=qid, document_id=did)
+        db.add(row)
+    _apply_fields(row, payload, _QUESTION_PROVENANCE_FIELDS)
     return 1
 
 
@@ -564,6 +603,7 @@ _WRITE_BACK: dict[str, Callable[[Session, dict], int]] = {
     "global_questions": _write_global_question,
     "documents": _write_document,
     "document_segments": _write_document_segment,
+    "question_provenance": _write_question_provenance,
 }
 
 
@@ -867,7 +907,13 @@ class SyncService:
         }
 
     def _pull_cursor(self, db: Session, tables: list[str]) -> str | None:
-        """这批表里最早的 last_pull_at 作为 since；有表从没拉过 → None（全量）。"""
+        """这批表里最早的有效 ``last_pull_at`` 作为 since。
+
+        **跳过从没拉过的表**（``last_pull_at`` 为 None），不能因为它们让整批
+        退回全量 —— 否则只要有一张表永远没数据（比如 quiz_answers），
+        每 5 分钟的定时 pull 都会把全部表重拉一遍。
+        只有**所有**表都没拉过时才返回 None（首次全量）。
+        """
         states = (
             db.query(SyncState).filter(SyncState.table_name.in_(list(tables))).all()
         )
@@ -876,7 +922,7 @@ class SyncService:
         for name in tables:
             state = by_name.get(name)
             if state is None or state.last_pull_at is None:
-                return None
+                continue
             times.append(state.last_pull_at)
         if not times:
             return None

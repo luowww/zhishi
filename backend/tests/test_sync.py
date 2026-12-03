@@ -199,7 +199,7 @@ def test_pull_writes_back_user_notes(db, svc, logged_in, monkeypatch):
     assert db.get(SyncState, "chat_messages") is None
     assert calls[0]["params"]["tables"] == (
         "user_notes,chapter_study_plan_progress,quiz_answers,global_questions,"
-        "documents,document_segments"
+        "documents,document_segments,question_provenance"
     )
 
     # 幂等：再拉一次还是同一条（upsert 而不是插入新行）

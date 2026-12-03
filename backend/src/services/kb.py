@@ -46,6 +46,79 @@ from .rag import chroma_store
 
 logger = logging.getLogger(__name__)
 
+
+def _enqueue_document(db: Session, doc: Document) -> None:
+    """把资料元数据投进同步 outbox。
+
+    多端同步后，另一台设备能看到「这本书」的条目（名称/页数/状态），
+    但**没有原文件**——原 PDF 不上传。
+    """
+    try:
+        from .sync import sync_service
+
+        sync_service.enqueue(
+            db,
+            "documents",
+            doc.id,
+            "upsert",
+            {
+                "id": doc.id,
+                "user_id": doc.user_id,
+                "collection_id": doc.collection_id,
+                "group_id": doc.group_id,
+                "display_name": doc.display_name,
+                "zone": doc.zone,
+                "content_hash": doc.content_hash,
+                "file_type": doc.file_type,
+                "pdf_page_count": doc.pdf_page_count,
+                "is_scanned_pdf": doc.is_scanned_pdf,
+                "indexing_status": doc.indexing_status,
+                "segment_status": doc.segment_status,
+                "question_gen_status": doc.question_gen_status,
+                "created_at": doc.created_at.isoformat() if doc.created_at else None,
+                "updated_at": doc.updated_at.isoformat() if doc.updated_at else None,
+            },
+        )
+    except Exception:  # noqa: BLE001 - 同步失败不能影响解析
+        logger.warning(
+            "enqueue documents 失败 id=%s", getattr(doc, "id", "?"), exc_info=True
+        )
+
+
+def _enqueue_segments(db: Session, doc_id: str) -> int:
+    """把该文档的所有分段投进同步 outbox（多端可见目录/正文）。"""
+    try:
+        from ..models import DocumentSegment
+        from .sync import sync_service
+
+        segs = (
+            db.query(DocumentSegment)
+            .filter(DocumentSegment.document_id == doc_id)
+            .all()
+        )
+        for seg in segs:
+            sync_service.enqueue(
+                db,
+                "document_segments",
+                seg.id,
+                "upsert",
+                {
+                    "id": seg.id,
+                    "document_id": seg.document_id,
+                    "order_index": seg.order_index,
+                    "title": seg.title,
+                    "content": seg.content,
+                    "char_start": seg.char_start,
+                    "char_end": seg.char_end,
+                },
+            )
+        return len(segs)
+    except Exception:  # noqa: BLE001
+        logger.warning(
+            "enqueue document_segments 失败 doc=%s", doc_id, exc_info=True
+        )
+        return 0
+
 _IMAGE_RE = re.compile(r"!\[[^\]]*\]\(([^)]+)\)")
 
 
@@ -397,6 +470,9 @@ def _background_parse(doc_id: str, filename: str, content: bytes, collection_id:
         doc.segment_status = "completed"
         doc.updated_at = datetime.now(timezone.utc)
         db.commit()
+        # 多端同步：资料元数据 + 全部分段（笔记本端没有原文件也能看目录/正文）
+        _enqueue_document(db, doc)
+        _enqueue_segments(db, doc_id)
         parsed_text = storage.read_parsed(doc_id) or ""
         # 插件钩子：document.parsed（已 commit，插件另开连接能看到 completed）
         _emit_document_parsed(doc, text_len=len(parsed_text))

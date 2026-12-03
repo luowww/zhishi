@@ -30,6 +30,8 @@ from ..core.config import config
 from ..core.database import SessionLocal
 from ..models import (
     ChapterStudyPlanProgress,
+    Document,
+    DocumentSegment,
     GlobalQuestion,
     QuizAnswer,
     SyncOutbox,
@@ -70,6 +72,8 @@ SYNC_TABLES: tuple[str, ...] = (
     "chapter_study_plan_progress",
     "quiz_answers",
     "global_questions",
+    "documents",
+    "document_segments",
 )
 
 PUSH_PATH = "/api/v1/sync/push"
@@ -285,6 +289,35 @@ _GLOBAL_QUESTION_FIELDS = (
     "sub_index",
 )
 
+_DOCUMENT_FIELDS = (
+    "user_id",
+    "collection_id",
+    "group_id",
+    "global_document_id",
+    "display_name",
+    "zone",
+    "content_hash",
+    "file_type",
+    "pdf_page_count",
+    "is_scanned_pdf",
+    "parse_reason",
+    "tags",
+    "indexing_status",
+    "segment_status",
+    "question_gen_status",
+    "created_at",
+    "updated_at",
+)
+
+_DOCUMENT_SEGMENT_FIELDS = (
+    "document_id",
+    "order_index",
+    "title",
+    "content",
+    "char_start",
+    "char_end",
+)
+
 _PROGRESS_FIELDS = (
     "current_level",
     "queue_json",
@@ -402,6 +435,67 @@ def _write_global_question(db: Session, record: dict) -> int:
     return 1
 
 
+def _write_document(db: Session, record: dict) -> int:
+    """documents：按 id upsert（资料元数据，不含原文件）。"""
+    rid = _record_id(record)
+    if not rid:
+        return 0
+    row = db.get(Document, rid)
+    if record.get("deleted"):
+        if row is None:
+            return 0
+        db.delete(row)
+        return 1
+    payload = _payload_of(record)
+    if not payload:
+        return 0
+    if row is None:
+        name = str(payload.get("display_name") or "").strip()
+        if not name:
+            return 0  # display_name 是 NOT NULL
+        row = Document(
+            id=rid,
+            display_name=name,
+            content_hash=str(payload.get("content_hash") or rid),
+            zone=str(payload.get("zone") or "study"),
+        )
+        db.add(row)
+    _apply_fields(row, payload, _DOCUMENT_FIELDS)
+    return 1
+
+
+def _write_document_segment(db: Session, record: dict) -> int:
+    """document_segments：按 id upsert（分段/目录文本）。
+
+    多端同步后，笔记本端即使没有原 PDF，也能看到分段内容和目录。
+    """
+    rid = _record_id(record)
+    if not rid:
+        return 0
+    row = db.get(DocumentSegment, rid)
+    if record.get("deleted"):
+        if row is None:
+            return 0
+        db.delete(row)
+        return 1
+    payload = _payload_of(record)
+    if not payload:
+        return 0
+    if row is None:
+        doc_id = str(payload.get("document_id") or "").strip()
+        if not doc_id:
+            return 0  # document_id 是 NOT NULL
+        row = DocumentSegment(
+            id=rid,
+            document_id=doc_id,
+            order_index=int(payload.get("order_index") or 0),
+            content=str(payload.get("content") or ""),
+        )
+        db.add(row)
+    _apply_fields(row, payload, _DOCUMENT_SEGMENT_FIELDS)
+    return 1
+
+
 def _write_chapter_study_plan_progress(db: Session, record: dict) -> int:
     """chapter_study_plan_progress：主键是 plan_id（记录 id 即 plan_id）。"""
     rid = _record_id(record)
@@ -468,6 +562,8 @@ _WRITE_BACK: dict[str, Callable[[Session, dict], int]] = {
     "chapter_study_plan_progress": _write_chapter_study_plan_progress,
     "quiz_answers": _write_quiz_answer,
     "global_questions": _write_global_question,
+    "documents": _write_document,
+    "document_segments": _write_document_segment,
 }
 
 

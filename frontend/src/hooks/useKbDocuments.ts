@@ -27,14 +27,13 @@ export function useKbDocuments(options: UseKbDocumentsOptions = {}) {
 
   const loadDocuments = useCallback(
     async (collectionId: string, zone?: string, silent = false) => {
-      if (!collectionId) {
-        setDocuments([])
-        return []
-      }
       if (!silent) setLoadingDocuments(true)
       try {
-        const res = await kbApi.listDocuments(1, 50, collectionId, {
+        // 没选具体分区时按「区」查：多端同步后可能同时存在多个同名分区
+        //（历史遗留的随机 UUID），按 collection_id 过滤会漏掉别的设备传的资料。
+        const res = await kbApi.listDocuments(1, 50, collectionId || undefined, {
           ungroupedOnly: ungroupedOnly || undefined,
+          zone: collectionId ? undefined : zone,
         })
         const items = (res.documents || []) as Record<string, unknown>[]
         const docs = items.map((d) => mapKbDocument(d, zone))
@@ -52,10 +51,10 @@ export function useKbDocuments(options: UseKbDocumentsOptions = {}) {
 
   const refreshDocuments = useCallback(
     async (silent = false) => {
-      if (!selectedCollectionId) return []
-      return loadDocuments(selectedCollectionId, selectedCollection?.zone, silent)
+      const zone = selectedCollection?.zone || zoneFilter || preferZone
+      return loadDocuments(selectedCollectionId, zone, silent)
     },
-    [selectedCollectionId, selectedCollection?.zone, loadDocuments]
+    [selectedCollectionId, selectedCollection?.zone, loadDocuments, zoneFilter, preferZone]
   )
 
   const updateDocument = useCallback((docId: string, patch: Partial<KnowledgeDoc>) => {
@@ -85,12 +84,9 @@ export function useKbDocuments(options: UseKbDocumentsOptions = {}) {
   }, [zoneFilter, preferDefault, preferZone])
 
   useEffect(() => {
-    if (selectedCollectionId) {
-      void loadDocuments(selectedCollectionId, selectedCollection?.zone)
-    } else {
-      setDocuments([])
-    }
-  }, [selectedCollectionId, selectedCollection?.zone, loadDocuments])
+    const zone = selectedCollection?.zone || zoneFilter || preferZone
+    void loadDocuments(selectedCollectionId, zone)
+  }, [selectedCollectionId, selectedCollection?.zone, loadDocuments, zoneFilter, preferZone])
 
   const hasOcrInProgress = documents.some((d) => d.ocr_status === "processing")
 

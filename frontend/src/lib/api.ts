@@ -539,11 +539,12 @@ export const kbApi = {
     return request<any>("POST", "/api/v1/kb/upload", formData, true)
   },
 
-  listDocuments(page = 1, limit = 20, collectionId?: string, opts?: { groupId?: string; ungroupedOnly?: boolean }) {
+  listDocuments(page = 1, limit = 20, collectionId?: string, opts?: { groupId?: string; ungroupedOnly?: boolean; zone?: string }) {
     const params = new URLSearchParams({ page: String(page), limit: String(limit) })
     if (collectionId) params.set("collection_id", collectionId)
     if (opts?.groupId) params.set("group_id", opts.groupId)
     if (opts?.ungroupedOnly) params.set("ungrouped_only", "true")
+    if (opts?.zone) params.set("zone", opts.zone)
     return request<any>("GET", `/api/v1/kb/documents?${params}`)
   },
 

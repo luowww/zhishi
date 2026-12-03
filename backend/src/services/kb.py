@@ -566,17 +566,28 @@ def _spawn_background(fn, *args) -> None:
     jobs.spawn(fn, *args)
 
 
+DEFAULT_STUDY_COLLECTION_ID = "default-study"
+DEFAULT_LIFE_COLLECTION_ID = "default-life"
+
+
 def ensure_default_collections(db: Session) -> None:
-    """确保默认学习区/生活区存在。"""
-    if db.query(KBCollection).first() is None:
-        study = KBCollection(name="学习区", zone="study", is_default=True)
-        life = KBCollection(name="生活区", zone="life")
-        db.add_all([study, life])
-        db.commit()
-        # 分区必须同步：否则平板和笔记本各自生成 id 不同的默认分区，
-        # 平板上传的资料挂在平板的分区下，笔记本按自己的分区过滤就看不到。
-        for col in (study, life):
-            _enqueue_collection(db, col)
+    """确保默认学习区/生活区存在。
+
+    **ID 必须固定**（不用随机 UUID）：两台设备各自生成 UUID 的话，
+    平板上传的资料挂在平板的分区下，笔记本默认选中自己的分区就看不到
+    （数据同步过来了，但按 collection_id 过滤时对不上）。
+    """
+    if db.query(KBCollection).first() is not None:
+        return
+
+    study = KBCollection(
+        id=DEFAULT_STUDY_COLLECTION_ID, name="学习区", zone="study", is_default=True
+    )
+    life = KBCollection(id=DEFAULT_LIFE_COLLECTION_ID, name="生活区", zone="life")
+    db.add_all([study, life])
+    db.commit()
+    for col in (study, life):
+        _enqueue_collection(db, col)
 
 
 def _existing_tables(db: Session) -> set[str]:
@@ -1387,10 +1398,16 @@ class KnowledgeBaseService:
         *,
         group_id: Optional[str] = None,
         ungrouped_only: bool = False,
+        zone: Optional[str] = None,
     ) -> dict:
         q = db.query(Document)
         if collection_id:
             q = q.filter(Document.collection_id == collection_id)
+        # 按区（study/life）过滤而不是按 collection_id：
+        # 多端同步后可能同时存在多个「学习区」（历史遗留的随机 UUID），
+        # 用 zone 过滤才不会因为分区 id 对不上而看不到资料。
+        if zone:
+            q = q.filter(Document.zone == zone)
         if group_id:
             q = q.filter(Document.group_id == group_id)
         elif ungrouped_only:

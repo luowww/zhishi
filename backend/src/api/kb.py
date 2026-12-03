@@ -115,6 +115,7 @@ def list_documents(
     collection_id: Optional[str] = None,
     group_id: Optional[str] = None,
     ungrouped_only: bool = Query(False),
+    zone: Optional[str] = None,
     db: Session = Depends(get_db),
 ):
     data = kb_service.list_documents(
@@ -124,6 +125,7 @@ def list_documents(
         collection_id=collection_id,
         group_id=group_id,
         ungrouped_only=ungrouped_only,
+        zone=zone,
     )
     docs = []
     for d in data["documents"]:

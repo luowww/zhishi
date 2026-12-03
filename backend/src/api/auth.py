@@ -208,6 +208,20 @@ async def zhixu_login(
     gateway_key = str(payload.get("api_key") or "").strip()
     gateway_base = str(payload.get("llm_base_url") or "").strip()
 
+    # 本地也没有 key（新设备 / 旧版本升级上来的）→ 主动建一把。
+    # zhixu 的 api_key 是账号级的，明文只在创建时返回一次；第二台设备登录
+    # 只会拿到 api_key_prefix，拿不到明文。不主动建的话这台设备永远用不了网关。
+    if not gateway_key:
+        existing = zhixu_accounts.get_account(db)
+        if existing is None or not existing.api_key:
+            try:
+                created = await client.create_api_key(token, name="zhishi 客户端")
+                gateway_key = str((created or {}).get("api_key") or "").strip()
+                if gateway_key:
+                    logger.info("已为本设备新建 LLM 网关 key")
+            except Exception:  # noqa: BLE001 - 建 key 失败不影响登录
+                logger.warning("新建 LLM 网关 key 失败", exc_info=True)
+
     zhixu_accounts.save_account(
         db,
         email=username,

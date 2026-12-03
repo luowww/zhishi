@@ -198,3 +198,16 @@ class ZhixuClient:
     async def me(self, token: str) -> dict:
         """GET {base}/api/v1/auth/users/me（Bearer token）。"""
         return await self.request("GET", "/auth/users/me", token=token)
+
+    async def create_api_key(self, access_token: str, name: str = "") -> dict:
+        """``POST /api/v1/api-keys``：给当前用户新建一把 LLM 网关 key。
+
+        用于「登录只回 api_key_prefix、明文拿不回来」的场景：客户端本地没有
+        key 时主动建一把（每设备一把，吊销互不影响）。返回里带明文 ``api_key``。
+        """
+        body: dict[str, Any] = {}
+        if name:
+            body["name"] = name[:100]
+        return await self.request(
+            "POST", "/api/v1/api-keys", token=access_token, json=body
+        )

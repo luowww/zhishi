@@ -33,6 +33,7 @@ from ..models import (
     ChatMessage,
     ChatSession,
     Document,
+    Goal,
     KBCollection,
     DocumentSegment,
     GlobalQuestion,
@@ -84,6 +85,7 @@ SYNC_TABLES: tuple[str, ...] = (
     "kb_collections",
     "chat_sessions",
     "chat_messages",
+    "goals",
 )
 
 PUSH_PATH = "/api/v1/sync/push"
@@ -319,6 +321,16 @@ _DOCUMENT_FIELDS = (
     "updated_at",
 )
 
+_GOAL_FIELDS = (
+    "user_id",
+    "text",
+    "attributes_json",
+    "valid_until",
+    "status",
+    "created_at",
+    "completed_at",
+)
+
 _CHAT_SESSION_FIELDS = (
     "title",
     "kind",
@@ -496,6 +508,38 @@ def _write_global_question(db: Session, record: dict) -> int:
         )
         db.add(row)
     _apply_fields(row, payload, _GLOBAL_QUESTION_FIELDS)
+    return 1
+
+
+def _write_goal(db: Session, record: dict) -> int:
+    """goals：按 id upsert（学习目标）。
+
+    必须同步：否则平板设了目标，笔记本首页还是「写下这段时间要学什么」。
+    """
+    rid = _record_id(record)
+    if not rid:
+        return 0
+    row = db.get(Goal, rid)
+    if record.get("deleted"):
+        if row is None:
+            return 0
+        db.delete(row)
+        return 1
+    payload = _payload_of(record)
+    if not payload:
+        return 0
+    if row is None:
+        text = str(payload.get("text") or "").strip()
+        if not text:
+            return 0  # text 是 NOT NULL
+        row = Goal(
+            id=rid,
+            user_id=int(payload.get("user_id") or 1),
+            text=text,
+            status=str(payload.get("status") or "active"),
+        )
+        db.add(row)
+    _apply_fields(row, payload, _GOAL_FIELDS)
     return 1
 
 
@@ -778,6 +822,7 @@ _WRITE_BACK: dict[str, Callable[[Session, dict], int]] = {
     "kb_collections": _write_collection,
     "chat_sessions": _write_chat_session,
     "chat_messages": _write_chat_message,
+    "goals": _write_goal,
 }
 
 

@@ -14,6 +14,7 @@ import { useNavigate } from "react-router-dom"
 import { useKeyboardInset } from "@/hooks/useKeyboardInset"
 import { ChatCitationSidebar } from "@/components/blocks/ChatCitationSidebar"
 import { chatApi, kbApi, normalizeChatHistory } from "@/lib/api"
+import { onPageSynced, usePageSync } from "@/hooks/usePageSync"
 import type { ChatQuestionWidget } from "@/features/chat/ChatQuestionCard"
 import type { ChatTipPayload } from "@/features/chat/ChatTipCard"
 import {
@@ -402,6 +403,10 @@ export function TinaPanel({
       return [] as TinaSessionItem[]
     }
   }
+
+  // 切到 Tina 页时拉一次云端会话/消息，拉完刷新会话列表
+  usePageSync(["chat_sessions", "chat_messages"])
+  useEffect(() => onPageSynced(() => void loadSessions()), [])
 
   useEffect(() => {
     kbApi

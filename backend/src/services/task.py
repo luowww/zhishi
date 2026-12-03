@@ -155,6 +155,40 @@ def get_active_goal(db: Session) -> Optional[Goal]:
     )
 
 
+def _enqueue_goal(db: Session, row: Goal) -> None:
+    """把目标投进同步 outbox（多端目标一致）。
+
+    没有这一步：平板设了目标，笔记本首页还是「写下这段时间要学什么」。
+    """
+    try:
+        from .sync import sync_service
+
+        sync_service.enqueue(
+            db,
+            "goals",
+            row.id,
+            "upsert",
+            {
+                "id": row.id,
+                "user_id": row.user_id,
+                "text": row.text,
+                "attributes_json": row.attributes_json,
+                "valid_until": (
+                    row.valid_until.isoformat() if row.valid_until else None
+                ),
+                "status": row.status,
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+                "completed_at": (
+                    row.completed_at.isoformat() if row.completed_at else None
+                ),
+            },
+        )
+    except Exception:  # noqa: BLE001 - 同步失败不能影响目标设置
+        logging.getLogger(__name__).warning(
+            "enqueue goals 失败 id=%s", getattr(row, "id", "?"), exc_info=True
+        )
+
+
 def upsert_active_goal(
     db: Session,
     text: str,
@@ -176,6 +210,7 @@ def upsert_active_goal(
     db.add(row)
     db.commit()
     db.refresh(row)
+    _enqueue_goal(db, row)
     return row
 
 

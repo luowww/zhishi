@@ -10,6 +10,7 @@ import { EmptyNotes, MistRings, SageSprig, SealMark, TimeMotif } from "@/compone
 import { Button } from "@/components/ui/button"
 import { useAuth } from "@/context/AuthContext"
 import { tasksApi, profileApi } from "@/lib/api"
+import { onPageSynced, usePageSync } from "@/hooks/usePageSync"
 import { isTodayTasksSnapshot, noticeTodayTasks, TASKS_EVENT } from "@/lib/taskNotify"
 import type { TodayTasksResult } from "@/types"
 

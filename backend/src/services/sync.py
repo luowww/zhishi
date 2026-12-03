@@ -31,6 +31,7 @@ from ..core.database import SessionLocal
 from ..models import (
     ChapterStudyPlanProgress,
     Document,
+    KBCollection,
     DocumentSegment,
     GlobalQuestion,
     QuestionProvenance,
@@ -78,6 +79,7 @@ SYNC_TABLES: tuple[str, ...] = (
     "document_segments",
     "question_provenance",
     "user_profiles",
+    "kb_collections",
 )
 
 PUSH_PATH = "/api/v1/sync/push"
@@ -313,6 +315,15 @@ _DOCUMENT_FIELDS = (
     "updated_at",
 )
 
+_COLLECTION_FIELDS = (
+    "user_id",
+    "name",
+    "zone",
+    "description",
+    "is_default",
+    "created_at",
+)
+
 _USER_PROFILE_FIELDS = (
     "nickname",
     "role",
@@ -460,6 +471,38 @@ def _write_global_question(db: Session, record: dict) -> int:
         )
         db.add(row)
     _apply_fields(row, payload, _GLOBAL_QUESTION_FIELDS)
+    return 1
+
+
+def _write_collection(db: Session, record: dict) -> int:
+    """kb_collections：按 id upsert（分区/学习区·生活区）。
+
+    必须同步：否则平板和笔记本各自生成默认分区（id 不同），
+    平板上传的资料挂在平板的分区下，笔记本按自己的分区过滤就看不到。
+    """
+    rid = _record_id(record)
+    if not rid:
+        return 0
+    row = db.get(KBCollection, rid)
+    if record.get("deleted"):
+        if row is None:
+            return 0
+        db.delete(row)
+        return 1
+    payload = _payload_of(record)
+    if not payload:
+        return 0
+    if row is None:
+        name = str(payload.get("name") or "").strip()
+        if not name:
+            return 0  # name 是 NOT NULL
+        row = KBCollection(
+            id=rid,
+            name=name,
+            zone=str(payload.get("zone") or "study"),
+        )
+        db.add(row)
+    _apply_fields(row, payload, _COLLECTION_FIELDS)
     return 1
 
 
@@ -648,6 +691,7 @@ _WRITE_BACK: dict[str, Callable[[Session, dict], int]] = {
     "document_segments": _write_document_segment,
     "question_provenance": _write_question_provenance,
     "user_profiles": _write_user_profile,
+    "kb_collections": _write_collection,
 }
 
 

@@ -47,6 +47,32 @@ from .rag import chroma_store
 logger = logging.getLogger(__name__)
 
 
+def _enqueue_collection(db: Session, col: KBCollection) -> None:
+    """把分区投进同步 outbox（多端分区 id 必须一致）。"""
+    try:
+        from .sync import sync_service
+
+        sync_service.enqueue(
+            db,
+            "kb_collections",
+            col.id,
+            "upsert",
+            {
+                "id": col.id,
+                "user_id": col.user_id,
+                "name": col.name,
+                "zone": col.zone,
+                "description": col.description,
+                "is_default": col.is_default,
+                "created_at": col.created_at.isoformat() if col.created_at else None,
+            },
+        )
+    except Exception:  # noqa: BLE001
+        logger.warning(
+            "enqueue kb_collections 失败 id=%s", getattr(col, "id", "?"), exc_info=True
+        )
+
+
 def _enqueue_document(db: Session, doc: Document) -> None:
     """把资料元数据投进同步 outbox。
 
@@ -547,6 +573,10 @@ def ensure_default_collections(db: Session) -> None:
         life = KBCollection(name="生活区", zone="life")
         db.add_all([study, life])
         db.commit()
+        # 分区必须同步：否则平板和笔记本各自生成 id 不同的默认分区，
+        # 平板上传的资料挂在平板的分区下，笔记本按自己的分区过滤就看不到。
+        for col in (study, life):
+            _enqueue_collection(db, col)
 
 
 def _existing_tables(db: Session) -> set[str]:

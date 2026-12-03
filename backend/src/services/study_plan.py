@@ -1,4 +1,4 @@
-﻿"""关卡式学习刷题：把一章的知识点与题目编排成「知识点 → 题目」的关卡。
+"""关卡式学习刷题：把一章的知识点与题目编排成「知识点 → 题目」的关卡。
 
 编排走两条路，**优先让 Agent 选题**：
 
@@ -592,6 +592,38 @@ def _loads_doubts(raw: str | None) -> dict[str, dict[str, list[dict]]]:
 
 def _iso(value: Optional[datetime]) -> Optional[str]:
     return value.isoformat() if value else None
+
+
+def _enqueue_progress(db: Session, progress: ChapterStudyPlanProgress) -> None:
+    """把关卡进度投进同步 outbox（失败不影响学习流程）。
+
+    在业务 commit **之后**调用（`enqueue` 自己会 commit）。
+    record_id 用 plan_id —— 进度表的主键就是 plan_id。
+    """
+    try:
+        from .sync import sync_service
+
+        sync_service.enqueue(
+            db,
+            "chapter_study_plan_progress",
+            progress.plan_id,
+            "upsert",
+            {
+                "plan_id": progress.plan_id,
+                "current_level": progress.current_level,
+                "queue_json": progress.queue_json,
+                "cleared_json": progress.cleared_json,
+                "attempts_json": progress.attempts_json,
+                "status": progress.status,
+                "session_id": progress.session_id,
+            },
+        )
+    except Exception:  # noqa: BLE001 - 同步失败不能影响学习
+        logger.warning(
+            "enqueue chapter_study_plan_progress 失败 plan_id=%s",
+            getattr(progress, "plan_id", "?"),
+            exc_info=True,
+        )
 
 
 class StudyPlanService:
@@ -2140,6 +2172,7 @@ class StudyPlanService:
         progress.status = state["status"]
         progress.session_id = state.get("session_id")
         db.commit()
+        _enqueue_progress(db, progress)
 
     def remembered(self, db: Session, plan_id: str) -> dict:
         """用户点「我记住了」：把本关题目排进队列，返回第一道题。"""

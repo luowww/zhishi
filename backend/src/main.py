@@ -190,9 +190,30 @@ async def _poll_task_completion() -> None:
             db.close()
 
 
+async def _poll_sync() -> None:
+    """每 5 分钟把本地 outbox 推给 zhixu（未登录时静默跳过）。
+
+    单独 push 不 pull：pull 在登录和手动同步时做，定时只保证「本地变更不丢」。
+    """
+    from .services.sync import sync_service
+
+    while True:
+        await asyncio.sleep(300)
+        db = SessionLocal()
+        try:
+            result = await sync_service.push(db)
+            if result.get("pushed"):
+                logger.info("定时同步：推送 %s 条", result.get("pushed"))
+        except Exception:
+            logger.warning("定时同步失败", exc_info=True)
+        finally:
+            db.close()
+
+
 @app.on_event("startup")
 async def _start_task_poll() -> None:
     asyncio.create_task(_poll_task_completion())
+    asyncio.create_task(_poll_sync())
 
 
 _NO_STORE = {

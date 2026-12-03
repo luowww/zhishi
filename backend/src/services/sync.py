@@ -905,9 +905,32 @@ def _write_user_profile(db: Session, record: dict) -> int:
     if row is None:
         row = UserProfile(user_id=uid)
         db.add(row)
+    # 本地还是「出厂默认」时，无条件用云端覆盖。
+    # 新设备登录时 user_profiles 是空的 → get_or_create_profile 建了 pending，
+    # updated_at 是「刚刚」→ 走时间戳比较会被判定「本地更新」，
+    # 结果不但不拉云端，反而把 pending 推上去把云端的 completed 覆盖掉
+    # （用户在新设备上又看到一次新手引导）。
+    if _is_default_profile(row):
+        _apply_fields(row, payload, _USER_PROFILE_FIELDS, compare_ts=False)
+        return 1
     if not _apply_fields(row, payload, _USER_PROFILE_FIELDS):
         return 0  # 本地更新，保留本地
     return 1
+
+
+def _is_default_profile(row: UserProfile) -> bool:
+    """还没被用户动过的档案（新设备刚建的）。
+
+    判据：昵称空 + 引导没完成 + 没有 Tina 记忆 + 没有自定义任务上限。
+    只要用户填过任意一项，就不算默认值，正常走时间戳比较。
+    """
+    return (
+        not (row.nickname or "").strip()
+        and (row.onboarding_status or "pending") in {"pending", "in_progress"}
+        and not (row.tina_memory_json or "").strip()
+        and row.task_max_daily_count is None
+        and row.task_max_study_minutes is None
+    )
 
 
 def _write_question_provenance(db: Session, record: dict) -> int:

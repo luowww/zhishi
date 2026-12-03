@@ -1,13 +1,17 @@
 # skills 开发指南
 
-> **先说结论**：**代码里没有 skill 机制**。`backend/` 下 `grep -ri skill` **零命中**——没有 `api.skill()`、
-> 没有 `SKILL.md` 加载器、没有 `storage/skills/`、没有 skill 相关的表或路由。
-> 所以本文分两半：
-> **① 今天就能用的**（第 2～4 节）——仓库里已有的 `docs/plugin-skills/` 教程体系，以及「用插件写一个 skill 形态的能力包」；
-> **② 设计构想（尚未实现）**（第 5～6 节）——真正的 Agent Skill 机制长什么样、该落在哪几个文件、怎么分期做。
+> **先说结论**：**skill 机制已经实现**（`backend/src/plugins/skills.py`）。
+> 一份 `SKILL.md`（frontmatter + 正文）丢进 `storage/skills/<id>/` 就生效：
+> **摘要**（name / description / when_to_use）进系统提示词，**正文**由模型调
+> `use_skill(skill_id)` 按需取。插件也可以自带 skill（`<插件目录>/skills/`，跟着插件启停）。
+> 本文分三部分：
+> **① 今天就能用的**（第 2～3 节）——仓库里已有的 `docs/plugin-skills/` 教程体系，以及「用插件写一个 skill 形态的能力包」（skill 之前的唯一做法，仍然有效）；
+> **② skill 机制实现说明**（第 4 节）——目录约定、`SKILL.md` 格式、两级加载、接口签名、怎么调试；
+> **③ 调试与术语索引**（第 5～6 节）。
 >
-> 核对依据：`backend/src/plugins/**`、`backend/src/agents/**`、`backend/src/services/chat.py`、
-> `frontend/src/types/index.ts`。凡引用都给 `文件:行号`。
+> 核对依据：`backend/src/plugins/skills.py`、`backend/src/plugins/registry.py`、
+> `backend/src/api/system.py`、`backend/tests/test_skills.py`、`backend/skills/`。
+> 凡引用都给 `文件:行号`（行号会漂，函数名不会）。
 
 ---
 
@@ -15,17 +19,18 @@
 
 | 出现位置 | 指什么 | 有代码吗 |
 |---|---|---|
+| `storage/skills/<id>/SKILL.md`、`backend/skills/<id>/SKILL.md` | **Agent Skill：一份 Markdown 说明书**，摘要进提示词、正文按需取 | ✅ `plugins/skills.py` |
+| `<插件目录>/skills/<id>/SKILL.md` | 插件自带的 skill，**跟着插件启停** | ✅ 同上 |
 | `docs/plugin-skills/*.md` | **4 篇照着抄的插件教程**（"skill" = 教程单元，不是运行时概念） | 是文档，不是代码 |
 | `frontend/src/types/index.ts:120`、`docs/TEAM.md` | **学习域的知识点掌握度**（`SkillMastery` / `SkillNode` / KT 模型），与插件毫无关系 | 是前端/算法概念 |
-| 「Agent Skill」（能力包 / 提示词包） | **不存在**。`grep -ri "skill" backend/` 零命中 | ❌ |
 
-所以本文第 2～4 节讲「已有的那个 skill」，第 5 节起讲「你想的那个 skill 怎么实现」。
+所以本文第 2～3 节讲「教程形态的 skill」和「插件形态的 skill」，第 4 节讲「真正的 Agent Skill 怎么用」。
 
 ---
 
 ## 1. skills 和插件的区别
 
-### 1.1 现在（skill = 教程）
+### 1.1 另一层含义：`docs/plugin-skills/` 里的 4 篇教程
 
 `docs/plugin-skills/` 是**写给插件作者的 4 篇教程**，每篇一个可复制的完整例子（`docs/plugin-skills/README.md:5-10`）：
 
@@ -39,19 +44,19 @@
 **它们不参与任何运行时**：不会被后端扫描、不会被 Agent 读取、不占 `extensions` 键。
 删掉整个目录，程序行为零变化。
 
-### 1.2 将来（skill = 能力包）的定位区别
+### 1.2 两个层次的定位区别
 
-如果要做成「Agent 能按需加载的能力包」，它和插件是**两个层次**的东西：
+skill 和插件是**两个层次**的东西（skill 已实现，见第 4 节）：
 
-| 维度 | 插件（已实现） | skill（构想） |
+| 维度 | 插件（已实现） | skill（已实现） |
 |---|---|---|
-| 本质 | 一个 **Python 包**，注册面（route/tool/hook/prompt） | 一份 **Markdown 说明书 + 可选资源文件** |
+| 本质 | 一个 **Python 包**，注册面（route/tool/hook/prompt） | 一份 **Markdown 说明书**（`SKILL.md`） |
 | 谁能写 | 会 Python 的人 | 会写文档的人（这是做 skill 的全部理由） |
-| 加载方式 | 扫描 `storage/plugins/*/plugin.json`，动态 import | 构想：扫描 `skills/*/SKILL.md`，读 frontmatter |
-| 生效方式 | 注册到 `PluginAPI`（路由/工具/钩子/提示词） | 构想：注入系统提示词（全文或摘要）+ 可选注册 1 个工具 |
-| 粒度 | 一个领域（英语、化学） | 一个任务/套路（"怎么批改作文"、"怎么出选择题"） |
-| 能不能跑代码 | 能（进程内，完全信任） | 构想：**不能**（纯文本），要跑代码就写插件 |
-| 卸载风险 | 高（有代码） | 低（只有文本） |
+| 加载方式 | 扫描 `storage/plugins/*/plugin.json`，动态 import | 扫描 `**/SKILL.md`，只读 frontmatter |
+| 生效方式 | 注册到 `PluginAPI`（路由/工具/钩子/提示词） | 摘要注入系统提示词 + 正文由 `use_skill` 按需取 |
+| 粒度 | 一个领域（英语、化学） | 一个任务/套路（"怎么讲一道题"、"怎么总结目录"） |
+| 能不能跑代码 | 能（进程内，完全信任） | **不能**（纯文本），要跑代码就写插件 |
+| 卸载风险 | 高（有代码） | 低（只有文本，删目录即失效） |
 
 一句话：**插件是"给系统装一个器官"，skill 是"给模型贴一张操作卡"。**
 skill 的卖点是**零代码、可审阅、可热插拔**——它不该变成"第二个插件系统"。
@@ -110,9 +115,12 @@ docs/plugin-skills/
 
 ---
 
-## 3. 一个最小可用的 skill 示例（**现在就能跑通**）
+## 3. 用插件写一个「skill 形态的能力包」（skill 之前的做法，仍然有效）
 
-因为 skill 运行时不存在，**「最小可用的 skill」今天只能落成「一个插件」**。
+**先看第 4 节**：纯文本的做法现在有 `SKILL.md` 了，一般不需要再写插件。
+这一节保留的是「**必须跑代码**的 skill」——比如要查数据库、要调外部服务、
+要往实体 `extensions` 里塞数据。这时写插件，把流程写进提示词、数据靠工具取。
+
 下面这份是「skill 形态的插件」：把一套操作流程写进提示词，再配一个工具让模型能取到流程里的数据。
 它和 `docs/plugin-skills/01-minimal-tool.md` 同构，但**只做 skill 该做的事**（提示词为主、工具为辅）。
 
@@ -252,141 +260,295 @@ curl -b cookies.txt -X PUT http://127.0.0.1:8000/api/v1/system/plugins/writing_c
 
 | | 说明 | 依据 |
 |---|---|---|
-| ✅ 让模型按固定流程做事 | `prompt_section` 每次聊天都进系统提示词 | `registry.py:417-437`；`services/chat.py:1028,1032-1044` |
+| ✅ 让模型按固定流程做事 | `prompt_section` 每次聊天都进系统提示词 | `registry.py:prompt_section()`；`services/chat.py:_plugin_tools_section()` |
 | ✅ 让用户调参数 | `settings` + `api.config` + 设置页表单 | `external.py:257-300`；`api.py:44-57` |
 | ✅ 按需取长文档 | 注册一个工具 | `api.py:83-93` |
-| ✅ 只在聊天里生效 | 工具默认只进聊天 Agent | `services/chat.py:378-380`；`agent_tools.py:10-17` |
-| ❌ 只在"批改作文"时注入 | 提示词是**常驻**的，没有按场景触发的机制 | 无代码 |
-| ❌ 让模型自己"发现"有这个 skill | 现在是全量注入，不是按需加载 | 无代码 |
-| ❌ 出题/讲题 Agent 用它 | 那些 Agent 没有 `plugin_tools` 插槽 | `registry.py:417-437` 只被 `chat.py` 消费 |
-| ❌ 携带可执行脚本 | 插件能跑 Python，但那是插件不是 skill | 见第 5 节 |
+| ✅ 只在聊天里生效 | 工具默认只进聊天 Agent | `services/chat.py:367-380`；`agent_tools.py:10-17` |
+| ⚠️ 只在"批改作文"时注入 | 提示词是**常驻**的。想按场景注入 → 用 skill 的 `when_to_use`（摘要常驻、正文按需），见第 4 节 | `skills.py` |
+| ❌ 让模型自己"发现"有这个 skill | 插件侧仍是全量注入；skill 侧才有「摘要常驻 + 正文按需」两级加载 | 第 4 节 |
+| ❌ 出题/讲题 Agent 用它 | 那些 Agent 没有 `plugin_tools` 插槽 | `prompt_section()` 只被 `chat.py` 消费 |
+| ❌ 携带可执行脚本 | 插件能跑 Python，但那是插件不是 skill | 见 4.8 |
 
 ---
 
-## 4. 设计构想：Agent Skill 机制（**尚未实现**）
+## 4. Agent Skill 机制（**已实现**）
 
-> 本节是设计，不是现状。写它是因为「skill = 一份 Markdown 就能扩展模型行为」这件事对知拾很值：
-> 用户/教研能自己写「怎么讲定语从句」「怎么批改作文」，不用碰 Python。
-> 下面的格式与落点都按现有代码结构设计，**照着做不需要新机制**（复用 `external.py` 的扫描 + `prompt_section` 的注入）。
+> **实现落点**：`backend/src/plugins/skills.py`（加载器 + 提示词段落 + `use_skill` 工具）；
+> 接线 `backend/src/plugins/registry.py`；只读接口 `backend/src/api/system.py`；
+> 测试 `backend/tests/test_skills.py`（28 个用例）；示例 `backend/skills/`。
+> 本节是**现状说明**，不是构想——每一条都能在代码里找到。行号会漂，函数名不会。
 
-### 4.1 目标与非目标
+### 4.1 一句话与设计约束
 
-**目标**
+一份 `SKILL.md`（frontmatter + 正文）丢进目录就生效：**摘要**进系统提示词，
+**正文**由模型调 `use_skill(skill_id)` 按需取。**零代码**，会写文档的人就能加能力。
 
-1. 一份 `SKILL.md`（Markdown + frontmatter）丢进目录就能生效，**零代码**。
-2. 两级加载：**常驻只有一行摘要**（name + description），正文按需注入——避免几十个 skill 把上下文吃光。
-3. 与插件同一套开关/信任/热重载语义，不引入第二套生命周期。
+三条硬约束（决定了下面的所有设计）：
 
-**非目标**
+1. **提示词是常驻成本**。`services/chat.py` 的注释写过：系统提示词是 prompt 缓存的前缀，
+   放会变的东西 = 每次全价重算。所以摘要必须**短且稳定**（按 `skill_id` 排序，不带时间戳）。
+2. **不能全量注入正文**。`api.prompt_section` 是全量注入，10 个 skill 各 2KB 就是 20KB 常驻。
+   所以必须**两级加载**。
+3. **写歪了不会报错**。skill 是自然语言，模型照着做——一份写坏的 skill 能让 Tina 变得很怪。
+   所以要有「看当前生效的全文」的只读入口，且解析失败要能被看见（`errors`）。
 
-1. 不做沙箱、不做权限——skill 是文本，本来就没有代码执行。
-2. 不做"skill 带脚本"（要脚本就写插件）。
-3. 不做 skill 之间的依赖解析（第一版）。
+**非目标**：不做沙箱/权限（skill 是文本，没有代码执行）；不做「skill 带脚本」（要脚本就写插件）；
+不做 skill 之间的依赖解析。
 
-### 4.2 格式草案：`SKILL.md`
+### 4.2 目录约定（三个来源，按优先级）
+
+| 优先级 | 路径 | `source` | 谁写 | 生命周期 |
+|---|---|---|---|---|
+| 1 | `backend/skills/<skill_id>/SKILL.md` | `bundled` | 官方 / 示例 | 随程序发布；冻结后在只读资源目录（`core/paths.py:resource_dir()`），打包见 `packaging/zhishi-backend.spec`、`Dockerfile` |
+| 2 | `<storage_dir>/skills/<skill_id>/SKILL.md` | `user` | 用户 / 教研 | 丢目录即生效，删目录 + `reload()` 即消失；**可覆盖同名 bundled**（改内置行为不用改代码） |
+| 3 | `<storage_dir>/plugins/<plugin_id>/skills/<skill_id>/SKILL.md` | `plugin` | 插件作者 | **跟着插件启停**：插件停用 → 它的目录压根不传进加载器 |
+
+- `skill_id` = 目录名（或文件名）。规则见 `skills.py` 的 `_ID_RE`：**不能含空格、`/`、`\`、`:`、反引号、引号，≤64 字符**。
+  中文可以（`讲解一道题`），但**建议用英文小写下划线**（`explain_question`）——它是工具参数，模型拼错就取不到。
+- 也认平铺写法 `skills/<skill_id>.md`；`README.md` / `index.md` 跳过（目录说明不是 skill）。
+- 插件自带的 skill 撞名 → 让位给已有那个（用户版 > 插件版），并在 `errors` 里记一条。
+  插件 vs 插件撞名同理，先扫到的赢（按 plugin_id 排序，顺序确定）。
+- 内置插件（`backend/src/plugins/builtin/<id>/`）目录下的 `skills/` **不扫**——它只剩英语插件，
+  迁移时一起处理；外部插件、用户目录、bundled 三处够用。
+
+### 4.3 `SKILL.md` 格式
 
 ```markdown
 ---
-name: writing_check
-title: 作文批改
-description: 用户发来英语作文要批改时用；按内容/语言/结构三项打分并给修改建议
-version: 0.1.0
-api_version: "1"
-enabled: true
-triggers: ["批改", "作文", "writing"]      # 可选：只用于提示模型"什么时候想起我"
-resources: ["rubric.md"]                    # 可选：同目录下的资料文件
+name: 讲解一道题
+description: 按「考点 → 思路 → 步骤 → 易错点」四段讲一道题，先给结论再展开
+when_to_use: 用户问「这题怎么做」「讲讲这道题」「为什么选 C」，或题目卡片刚被判错
+version: 1.0.0
+allowed_tools: [search_questions, search_knowledge_base]
 ---
 
-# 作文批改
-
-## 什么时候用
-用户把一篇英语作文贴进来，或说"帮我看看这篇写得怎么样"。
-
-## 怎么做
-1. 先通读，用一句话说这篇作文想表达什么。
-2. 按 内容 / 语言 / 结构 三项各给一个分数，每项举一个原文例子。
-3. 最多 3 条修改建议，按"改完收益最大"排序。
-4. 不重写整篇，不编造原文里没有的错误。
-
-## 红线
-- 不要给"多读多写"这种空建议。
-- 学生说"随便看看"时也只输出这三段，不要扩展成课程规划。
+## 步骤
+1. 先确认题面
+2. 点考点
+...
 ```
 
-**为什么是 Markdown + frontmatter**：与 `plugin.json` 同构（都是"清单 + 内容"），
-用户能直接在编辑器里改；解析只需 `yaml.safe_load` 一次（`backend/requirements.txt` 里已有 pyyaml——`core/config.py` 就在读 yml）。
+| 字段 | 必填 | 用途 |
+|---|---|---|
+| `name` | ✅ | 展示名（`讲解一道题`）。**缺了整份 skill 跳过**并记 error |
+| `description` | 建议 | 进提示词摘要的「一句话」。写得「可判断」一点（说什么、不说什么） |
+| `when_to_use` | 建议 | 进摘要的「何时用」那一行，帮模型判断要不要取全文 |
+| `version` | 可选 | 只展示，不做校验（skill 没有 `api_version`，也不参与插件门禁） |
+| `allowed_tools` | 可选 | **只是写给模型看的建议**（YAML 列表或逗号分隔字符串都收），不做拦截/校验 |
 
-### 4.3 存放位置（三个选项）
+正文随便写（Markdown）。约定：正文写「怎么做」，别写「你是谁」——
+人设归 `prompts/chat/zhishi_agent.md.j2`，skill 只说流程和红线。
+`backend/skills/` 里有两个能跑的样板：`explain_question`（讲一道题）、`summarize_toc`（总结目录）。
 
-| 方案 | 路径 | 优点 | 缺点 |
-|---|---|---|---|
-| **A（推荐）** | `<storage_dir>/skills/<name>/SKILL.md` | 与 `plugins/` 平级，装/卸/备份一致；用户数据目录里可写 | 要新写一个扫描器（可照抄 `external.iter_external`） |
-| B | `backend/prompts/skills/<name>.md.j2` | 复用现成的 `render_prompt`（`core/prompts.py`）与 `/system/prompts` 浏览接口（`api/system.py:438-501`） | 只读目录，用户装不了；和"提示词模板"混在一起 |
-| C | 塞进插件目录 `plugins/<id>/skills/*.md` | 零新增扫描器；skill 天然属于某个插件 | 用户单独写 skill 也得先建插件（把简单的事变复杂） |
+**加一个自己的 skill，三步**：
 
-**推荐 A + C 都支持**：全局 `storage/skills/`（用户自己写的）+ 插件内 `skills/`（插件作者附带的，跟着插件装/卸）。
+```bash
+# ① 建目录（默认 storage_dir 是 backend/storage，相对 backend/）
+mkdir -p backend/storage/skills/my_skill
 
-### 4.4 加载与注入（复用现有两条链）
+# ② 写 SKILL.md（frontmatter 至少要有 name）
+cat > backend/storage/skills/my_skill/SKILL.md <<'EOF'
+---
+name: 讲定语从句
+description: 用户问到定语从句（that/which/who）怎么选时用
+when_to_use: 用户问「定语从句怎么用」「这里该用 which 还是 that」
+---
+## 步骤
+1. 先判断从句修饰的是人还是物
+...
+EOF
+
+# ③ 生效（不重启后端）
+curl -b cookies.txt -X POST http://127.0.0.1:8000/api/v1/system/plugins/reload
+```
+
+然后在设置页/接口确认：`GET /api/v1/system/skills` 里出现 `my_skill`（`source=user`）。
+`description` / `when_to_use` 写得越「可判断」，模型越会用对。
+
+### 4.4 两级加载（性能关键）
 
 ```
-启动/reload
-  └─ registry._load_skills()                      # 新增，位置：registry.py:157-160 的 _ensure_loaded 里
-       ├─ 扫 <storage_dir>/skills/*/SKILL.md      # 照 external.iter_external 的容错写法
-       ├─ 扫 storage/plugins/*/skills/*.md        # 插件附带的（可选，二期）
-       └─ 解析 frontmatter → SkillPack(name, title, description, body, resources)
+扫描（启动 / reload / 第一次用到）
+  └─ registry._ensure_skills()                    registry.py:175
+       └─ skills.skill_registry.load(plugin_roots) skills.py:401
+            ├─ 扫 backend/skills/*/SKILL.md        → source=bundled
+            ├─ 扫 storage/skills/*/SKILL.md        → source=user（可覆盖 bundled）
+            ├─ 扫 storage/plugins/<id>/skills/**   → source=plugin（只传启用中的插件）
+            └─ 每个文件只读「到第二个 --- 为止」那一小段（_read_head, skills.py:153）
+               → Skill(skill_id, name, description, when_to_use, ...)  ← 不含正文
 
 拼系统提示词（每次聊天请求）
-  └─ services/chat.py:1032-1044 的 _plugin_tools_section()
-       └─ registry.prompt_section()              # registry.py:417-437
-            ├─ 已有：插件 prompt_parts（全量）
-            └─ 新增：skill 摘要清单（**只有 name + description + 触发词**）
-                     "## 可用的技能
-                      - `writing_check`（作文批改）：用户发来作文要批改时用
-                      需要细则时调 get_skill('writing_check')"
+  └─ services/chat.py:_plugin_tools_section()      → 模板变量 plugin_tools
+       └─ registry.prompt_section()               registry.py:469
+            ├─ 插件 prompt_parts（原样，全量）
+            ├─ skill 摘要段落（新增）              skills.py:507
+            └─ MCP 工具清单（原样）
+
+模型调 use_skill(skill_id)
+  └─ skills.use_skill → skill_registry.read()      skills.py:547 / 525
+       └─ Skill.body() 才 read_text 读正文全文      skills.py:225
 ```
 
-**按需取正文**：注册一个内置工具 `get_skill(name)`（在 `registry` 初始化时塞进一个内部 `Tools`），
-模型判断需要时调它，正文才进上下文。**这就是「两级加载」**：摘要常驻（几十 token/个），正文按需（几百 token）。
+注入到提示词里的样子（真实输出，见 `skill_registry.prompt_section()`）：
 
-> 为什么不用"全量注入"：现有 `prompt_section` 就是全量注入（`api.py:118-122`），
-> 一个插件写 2KB 领域说明还行，10 个 skill 各 2KB 就是 20KB 常驻——直接把正文预算吃穿
-> （手册 `11.4` 也提过同样的顾虑：出题 prompt 里领域知识建议上限 1～2KB）。
+```
+## 可用技能
+下面是用户/插件预置的**做法说明**。遇到对应场景时先调 `use_skill(skill_id)` 取全文再照做；没取到就别声称按它做了。
+- 讲解一道题（`explain_question`）：按「考点 → 思路 → 步骤 → 易错点」四段讲一道题，先给结论再展开
+  何时用：用户问「这题怎么做」「讲讲这道题」「为什么选 C」，或题目卡片刚被判错
+- 总结一本书的目录（`summarize_toc`）：把一本书的目录整理成「几大块 + 每块讲什么 + 先学哪块」，不逐条罗列章节
+  何时用：用户说「这本书讲什么」「帮我看看目录」「从哪一章开始学」「列个提纲」
+```
 
-### 4.5 skill 怎么被 Agent 使用
+**「只读 frontmatter」是怎么保证的**：`_read_head()` 逐行读到收尾的 `---` 就 `break`，
+再加 80 行 / 16KB 上限兜底（防止有人忘写收尾 `---`）。测试
+`test_scan_reads_only_frontmatter` 用 `Path.read_text` 探针断言「扫描阶段一次都没读正文」。
 
-| 阶段 | 做法 | 落到哪 |
+### 4.5 接口签名
+
+`backend/src/plugins/skills.py`（模块级）：
+
+```python
+# 路径
+user_skills_root() -> Path              # <storage_dir>/skills
+bundled_skills_root() -> Path           # <resource_dir>/skills（开发时 backend/skills）
+plugin_skills_root(plugin_path) -> Path # <插件目录>/skills
+
+# 解析（纯函数，无副作用，最好测）
+parse_frontmatter(text) -> (dict | None, str | None)     # (数据, 错误)，二者不同时有值
+split_frontmatter(text) -> (dict | None, str)            # (frontmatter, 正文)
+load_skill_file(path, *, skill_id, source="user", plugin_id=None) -> (Skill | None, str | None)
+iter_skill_files(root) -> Iterator[(skill_id, Path)]     # 目录不存在时静默产出空
+
+# 数据对象
+@dataclass(frozen=True)
+class Skill:
+    skill_id: str; name: str; description: str = ""; when_to_use: str = ""
+    version: str = ""; allowed_tools: tuple[str, ...] = ()
+    path: Path | None = None; source: str = "user"; plugin_id: str | None = None
+    display -> str            # name 或 skill_id
+    body() -> str             # 读正文（去掉 frontmatter）——**只有这里读盘**
+    prompt_line() -> str      # 提示词里的一行
+    render() -> str           # use_skill 的返回值（标题 + 摘要 + 正文）
+    summary() -> dict         # 给 status / 接口用（不含正文）
+
+# 注册表（进程级单例 skill_registry）
+class SkillRegistry:
+    load(plugin_roots=None, *, user_root=None, bundled_root=None) -> None   # 全量重建
+    skills() -> list[Skill]        # 按 skill_id 排序
+    get(skill_id) -> Skill | None
+    errors() -> list[dict]         # [{skill_id, plugin_id, source, error, path}]
+    status() -> list[dict]         # summary() 列表
+    prompt_section() -> str        # 「## 可用技能」段落；没有 skill 时 ""
+    read(skill_id) -> str          # use_skill 的实现；取不到返回一句人话，不抛
+    tools() -> Tools | None        # 没有 skill 时 None（不白占 schema）
+    clear() -> None
+
+# 给 Agent 的工具
+use_skill(skill_id: str) -> str    # 工具函数本体（docstring 就是给模型的说明）
+build_tools() -> Tools             # 单例工具包，工具名就是 use_skill
+```
+
+> **工具名为什么是 `use_skill` 而不是 `skills_use_skill`**：tina 的 `Tools(name=...)`
+> 会把包名当命名空间前缀拼进工具名。提示词里写的是 `use_skill`，模型照提示词调就会
+> 找不到工具，所以 `_rename_tool()`（`skills.py:578`）把 `Tool.name` 和 schema 里的名字
+> 一起改回 `use_skill`；tina 执行时按 `Tool.name` 反查，改完调用链自洽。
+> （`chat_*` 那些工具没这么做，提示词和 schema 本来就对不上，别学。）
+
+接线（`backend/src/plugins/registry.py`）：
+
+| 位置 | 做了什么 |
+|---|---|
+| `_ensure_skills()` `:175` | 懒加载；先 `_ensure_external()`（要知道哪些插件活着）再拿锁 |
+| `_load_skills()` `:195` | 只把 `_external_active` 里的插件目录传进去 → **插件停用即失效** |
+| `ensure_skills_loaded()` `:167` | 公开入口，只读接口用 |
+| `tools()` `:400` | 追加 `use_skill` 包（有 skill 才加） |
+| `prompt_section()` `:469` | 段落顺序：插件能力 → **skill 摘要** → MCP 工具 |
+| `status()` `:502` | 多返回 `skills: [...]`、`skills_dir`；skill 错误并进 `errors` |
+| `reload()` `:591` | `skill_registry.clear()` + `_skills_loaded = False` → 重扫（热装卸） |
+
+HTTP（`backend/src/api/system.py`，都要登录）：
+
+| 接口 | 返回 |
+|---|---|
+| `GET /api/v1/system/skills` | `{skills: [summary...], errors: [...], user_dir, bundled_dir}` |
+| `GET /api/v1/system/skills/{skill_id}` | `{skill: summary, content: SKILL.md 原文}`（原样，不渲染不裁） |
+
+### 4.6 容错
+
+| 情况 | 行为 |
+|---|---|
+| frontmatter 缺失 / 没闭合 / 不是合法 YAML / 不是 mapping | 跳过这个文件，`errors` 记一条（含原因和路径），**其它 skill 照常加载** |
+| 缺 `name` | 同上（错误信息里点名 `name`） |
+| 目录名不能当 `skill_id`（有空格/斜杠/冒号…） | 跳过并记 error |
+| 正文为空 | **摘要照常注入**；`use_skill` 返回「只有摘要，没有正文」 |
+| 正文里有 `---` / 像 frontmatter 的坏 YAML | 无影响（只读了文件头，见 `test_body_fence_does_not_confuse_parser`） |
+| 目录不存在（`storage/skills/` 没建） | 静默返回空列表，**不记错误**（这不是异常状态） |
+| 同名 skill 冲突 | 用户 > 插件；落败的一方记 error（bundled 被用户覆盖是**正常行为**，不记错） |
+| `use_skill("不存在")` | 返回「没有这个技能：x。当前可用：a、b」，**不抛异常** |
+| 加载过程整个炸了 | `registry._ensure_skills()` 吞掉 + 记日志，最坏情况是提示词里没有 skill 段落 |
+
+### 4.7 怎么调试
+
+```bash
+# ① 生效了哪些 skill（含 source / 大小 / 错误）
+curl -b cookies.txt http://127.0.0.1:8000/api/v1/system/skills | python -m json.tool
+
+# ② 模型到底会看到什么（摘要全文；正文不该出现在这里）
+curl -b cookies.txt http://127.0.0.1:8000/api/v1/system/skills \
+  | python -c "import json,sys;[print(s['skill_id'],'|',s['name'],'|',s['source']) for s in json.load(sys.stdin)['skills']]"
+
+# ③ 看某份 SKILL.md 的原文（判断「模型为什么会这么答」）
+curl -b cookies.txt http://127.0.0.1:8000/api/v1/system/skills/explain_question
+
+# ④ 插件停用后它的 skill 应该消失
+curl -b cookies.txt -X PATCH http://127.0.0.1:8000/api/v1/system/plugins/writing_check \
+  -H "Content-Type: application/json" -d '{"enabled":false}'
+
+# ⑤ 改了文件不重启：reload 会重扫 skill（不用重启后端）
+curl -b cookies.txt -X POST http://127.0.0.1:8000/api/v1/system/plugins/reload
+```
+
+不开服务时用 Python 直接看（`cd backend`）：
+
+```python
+from src.plugins import skills
+skills.skill_registry.load()                      # 只扫内置 + 用户（不传插件目录）
+print(skills.skill_registry.prompt_section())     # 模型看到的摘要
+print(len(skills.skill_registry.prompt_section()))# 注入成本：超过 4KB 就该砍摘要
+print(skills.skill_registry.read("explain_question"))  # 正文
+print(skills.skill_registry.errors())             # 哪份写歪了
+```
+
+排障顺序（和 `status()` 的字段对应）：
+
+| 现象 | 看哪里 | 常见原因 |
 |---|---|---|
-| 现在（无 skill） | 插件在 `register` 里 `api.prompt_section(...)`，全量进聊天提示词 | `api.py:110-114` |
-| skill v1 | 摘要清单进 `prompt_section()`，正文靠 `get_skill` 工具按需取 | `registry.py:417-437` + 新工具 |
-| skill v2 | 让 `prompt_section(target=...)` 支持定向注入（比如只进出题 Agent） | `api.py:110` 加参数 + `registry` 加 `question_gen_section()`（手册 `11.4` 方案 a） |
-| skill v3 | 关键词触发：`triggers` 命中用户消息时才注入正文（省一次工具调用） | `services/chat.py` 拼 prompt 处（`:1028`） |
+| 提示词里没有「可用技能」 | `GET /system/skills` 是不是空 | 目录不存在 / 文件不叫 `SKILL.md` / frontmatter 写歪（看 `errors`） |
+| 有摘要但模型不调 `use_skill` | 摘要文案 | `description` / `when_to_use` 写得太抽象，模型判断不出「什么时候用」 |
+| 调了但报「没有这个技能」 | `skill_id` 拼写 | 模型把中文名当 id 了——`description` 里少写「用 `xxx` 这个 id」的提示，或 id 太难拼 |
+| 插件停用了 skill 还在 | `GET /system/skills` 的 `source`/`plugin_id` | 没 reload（`reload()` 才重扫） |
+| 改了 SKILL.md 没生效 | — | 同上：改文件后要 `reload()`（加载是缓存的） |
+| 摘要太长吃 token | `len(prompt_section())` | `description` 写成了段落；摘要是常驻成本，控制在 2 行内 |
 
-### 4.6 分阶段实现建议（附落点）
+跑得起来的验收：
 
-| 期 | 做什么 | 改动点 | 工作量 |
-|---|---|---|---|
-| 1 | 只读扫描 + 摘要注入 | 新文件 `backend/src/plugins/skills.py`（照 `external.py:373-422` 的扫描容错写法）；`registry.py:157-160` 加 `_ensure_skills()`；`registry.py:417-437` 拼摘要 | 1 天 |
-| 2 | `get_skill` 工具 + 状态可见 | `registry.py` 加一个内部 `Tools`；`status()`（`:441-519`）加 `"skills": [...]` | 半天 |
-| 3 | 设置页开关 + 列表 | `api/system.py:331-336` 返回里带 skills；`PluginsPage.tsx` 加一段列表（`GET/PATCH` 复用现有开关写法 `api/system.py:504-515`） | 1 天 |
-| 4 | 插件内 `skills/` + 校验 | `external.iter_external` 之后追加扫描；`plugin.json` 加可选字段 `skills: ["skills/"]` | 1 天 |
-| 5 | 定向注入（`target`） | `api.py:110`、`registry.py:417`、`agents/question_gen_agent.py` 两处 `render_prompt` | 1 天 |
+```bash
+cd backend
+python -m pytest tests/test_skills.py -q     # 28 个用例：解析 / 两级加载 / 插件自带 / 容错 / 接线
+python -m pytest tests -q                    # 全量回归
+```
 
-**验收**（照 `tests_plugins/verify_external.py` 的风格写一个新脚本，临时 `storage_dir`，不碰真实数据）：
+### 4.8 已知边界（下一轮再说）
 
-1. 丢一个 `SKILL.md` 进 `storage/skills/x/` → `status()["skills"]` 里出现它，`enabled=true`；
-2. frontmatter 缺 `name` / `api_version` 不匹配 → 进 `errors`，其它 skill 照常加载；
-3. 系统提示词里**只有摘要**，没有正文（断言 `"## 怎么做"` 不在 prompt 里）；
-4. `get_skill("x")` 返回正文；`get_skill("不存在")` 返回一句人话而不是抛异常；
-5. 删掉目录 + `reload()` → 摘要消失（热卸载）。
-
-### 4.7 必须先想清楚的三个坑
-
-1. **skill 与插件的提示词会打架**。两者都往系统提示词末尾追加（`registry.py:417-437`），
-   顺序是 `_apis` 的插入顺序 + skill 摘要在后。要定一条规矩：**skill 只说"怎么做"，插件说"有什么能力"**，避免互相覆盖。
-2. **提示词是常驻成本**。`services/chat.py:1025-1026` 的注释明确说过「系统提示词是 prompt 缓存的前缀，放会变的东西 = 每次全价重算」。
-   所以 skill 摘要必须**稳定**（别把时间戳/随机数写进去），否则缓存全失效。
-3. **谁来审内容**。skill 是自然语言，模型会照着做——一份写坏的 skill 能让 Tina 变得很怪，且**没有报错**。
-   建议 v1 就加一个「查看当前生效的 skill 全文」的设置页入口（复用 `/system/prompts` 那套只读浏览，`api/system.py:438-501`）。
+| 限制 | 说明 |
+|---|---|
+| 只有**对话 Agent** 的提示词里有「可用技能」段落 | `prompt_section()` 只被 `services/chat.py` 消费。出题/讲题/任务/编排/陪练/教练的提示词里没有这个段落；它们的 `use_skill` 是否注入取决于 `config.yml` 的 `plugins.agent_tools`（默认 **False**） |
+| 不做关键词触发 | 没有 `triggers` 字段。正文只在模型主动调 `use_skill` 时进上下文（省一次工具调用的触发机制是 v3 的事） |
+| `allowed_tools` 不做校验 | 只是给模型看的建议；真限制工具要改工具注入逻辑 |
+| 没有设置页界面 | 后端有只读接口（`/system/skills`），前端 `PluginsPage.tsx` 还没接；查/改直接看文件 |
+| 不扫内置插件目录 | `backend/src/plugins/builtin/<id>/skills/` 不参与加载（外部插件 + 用户 + bundled 三处够用） |
+| skill 不能带脚本 | 要跑代码就写插件（第 3 节）；skill 是纯文本，这是它的安全边界 |
 
 ---
 
@@ -424,25 +586,30 @@ curl -b cookies.txt http://127.0.0.1:8000/api/v1/system/plugins \
 | 钩子「时灵时不灵」 | 后端日志 | 同步钩子异常被吞（`hooks.py:83-89`）；异步钩子积压 256 会被丢（`:162-169`） |
 | 改了代码没生效 | — | 没 reload（`reload()` 会 `unload_all_plugin_modules`，`registry.py:535`） |
 
-### 5.2 跑得起来的两个验收
+### 5.2 跑得起来的三个验收
 
 ```bash
 cd backend
 python tests_plugins/verify_external.py        # 58 个 check，临时目录，不碰真实数据
-pytest tests/test_plugin_hooks_async.py -q     # 9 个用例：emit_async 不阻塞/吞异常/拷贝 payload + agent_tools 开关
+python -m pytest tests/test_plugin_hooks_async.py -q   # 9 个用例：emit_async 不阻塞/吞异常/拷贝 payload + agent_tools 开关
+python -m pytest tests/test_skills.py -q               # 28 个用例：frontmatter 解析 / 两级加载 / 插件自带 / 容错 / 接线
 ```
 
 > ⚠️ 手册里反复引用的 `scratch/probe_plugins.py` / `scratch/probe_english_paper.py` **不在仓库里**，
-> 别照着找。能跑的只有上面两个（见 `docs/插件系统现状评估.md` 第 5 节 D 类）。
+> 别照着找。能跑的只有上面三个（见 `docs/插件系统现状评估.md` 第 5 节 D 类）。
 
-### 5.3 skill 机制做出来之后怎么调（预留）
+### 5.3 skill 怎么调（已实现）
 
 | 要查 | 手段 |
 |---|---|
-| 哪些 skill 生效了 | `GET /api/v1/system/plugins` 的 `skills[]`（新增） |
-| 模型到底看到了什么 | 复用 `/api/v1/system/prompts` 的只读浏览（`api/system.py:438-501`），加一个 `GET /api/v1/system/skills/{name}` |
-| 为什么没触发 | 看 `status()["errors"]`（frontmatter 不合法）+ 把摘要清单打出来看 `description` 写得够不够"可判断" |
-| 注入成本 | 打印 `len(plugin_registry.prompt_section())`，超 4KB 就要拆摘要 |
+| 哪些 skill 生效了 | `GET /api/v1/system/skills`（含 `source` / `plugin_id` / `size` / `errors`）；或 `plugin_registry.status()["skills"]` |
+| 模型到底看到了什么（摘要） | 同一个接口的 `skills[]`；要原文就 `GET /api/v1/system/skills/{skill_id}` |
+| 为什么没触发 | 看 `errors`（frontmatter 不合法）+ 把摘要打出来看 `description` / `when_to_use` 够不够「可判断」 |
+| 插件停用后 skill 还在 | 没 `reload()`；或插件本身没停（`GET /system/plugins` 看 `enabled`） |
+| 注入成本 | `len(plugin_registry.prompt_section())`，超 4KB 就该砍摘要（每个 skill 建议 ≤ 2 行） |
+| 正文到底多大 | `GET /system/skills` 的 `size`（字节）；正文只在 `use_skill` 时进上下文，但太大也会吃掉一轮预算 |
+
+完整排障表见 4.7。
 
 ---
 
@@ -452,8 +619,10 @@ pytest tests/test_plugin_hooks_async.py -q     # 9 个用例：emit_async 不阻
 |---|---|---|
 | `plugin-skills` | 4 篇插件教程（文档，非运行时） | `docs/plugin-skills/` |
 | `SkillMastery` / `SkillNode` | 学习域知识点掌握度，与插件无关 | `frontend/src/types/index.ts:120`；`docs/TEAM.md:93-140` |
-| Agent Skill | **不存在**，本文第 4 节的构想 | — |
-| `api.prompt_section` | 现在唯一"注入模型行为"的插件面 | `api.py:110-114`；`registry.py:417-437` |
+| Agent Skill | **一份 `SKILL.md`**：摘要进提示词、正文按需取，零代码 | `plugins/skills.py`；`backend/skills/`；本文第 4 节 |
+| `use_skill` | 唯一的 skill 工具，返回正文全文 | `skills.py:use_skill()`；`registry.tools()` |
+| `skill_registry` | skill 注册表单例（加载/查询/摘要/工具） | `skills.py:SkillRegistry` |
+| `api.prompt_section` | 插件"注入模型行为"的面（全量注入） | `api.py:110-114`；`registry.prompt_section()` |
 | `api.config` | 插件读设置项 | `api.py:44-57` |
 | `settings`（manifest） | 设置项声明，决定设置页表单 | `external.py:257-300` |
 | `emit_async` | 热路径事件投递（线程池 2 worker，积压 256 丢） | `hooks.py:104-207` |

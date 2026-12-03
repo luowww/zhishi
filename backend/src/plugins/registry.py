@@ -1,6 +1,6 @@
-"""插件注册表：外部插件 + 内置插件 + 外部 MCP server。
+"""插件注册表：外部插件 + 内置插件 + 外部 MCP server + skill。
 
-三个来源
+四个来源
 --------
 1. **外部插件**（``storage/plugins/<id>/plugin.json`` + 代码）：**主推形态**。
    官方插件（bundled）、用户本地装的（local）、以后从插件服务器下的（remote）都落到这里，
@@ -11,6 +11,10 @@
    现在只剩英语插件，等它迁成外部插件（下一轮）之后这里就空了。
 3. **MCP server**（``config.yml`` 的 ``plugins.mcp_servers``）：逃生口，默认空。
    tina 自带客户端，零成本，想接 Notion / Obsidian / 某个学校服务时加一行配置就行。
+4. **skill**（``SKILL.md``，见 :mod:`src.plugins.skills`）：纯文本的「怎么做」，
+   不需要 Python。用户自己写的放 ``storage/skills/``，和插件无关；
+   插件作者附带的放 ``storage/plugins/<id>/skills/``，**跟着插件启停**
+   （插件停用 → 它的 skill 根本不加载，``_load_skills`` 只传启用中的插件目录）。
 
 开关在 ``config.yml``::
 
@@ -28,18 +32,22 @@
 路由挂载是**可重挂**的：``mount_routes(app)`` 记下 app 和插入位置，
 ``reload()`` 之后 ``_sync_routes()`` 会把插件路由整体摘掉重挂，
 所以「停用 → 路由消失」「装完 → 路由立刻可用」都不用重启后端。
+
+skill 也走 ``reload()``：``reload()`` 会 ``skills.skill_registry.clear()`` 再重扫，
+所以「删掉 SKILL.md → 摘要从系统提示词里消失」同样不用重启。
 """
 
 from __future__ import annotations
 
 import logging
 import threading
+from pathlib import Path
 from typing import Any, Optional
 
 from tina.agent.core.tools import Tools
 
 from ..core.config import config
-from . import external, hooks
+from . import external, hooks, skills
 from .api import PluginAPI
 from .builtin import iter_builtin
 
@@ -95,6 +103,8 @@ class PluginRegistry:
         # 真正按「外部插件」加载成功的 id（不能只看 _apis：和内置插件同 id 时是同一个键）
         self._external_active: set[str] = set()
         self._external_loaded = False
+        # skill（用户目录 + 启用中的插件目录；跟着插件启停，见 plugins/skills.py）
+        self._skills_loaded = False
         # MCP
         self._client: Optional[Any] = None
         self._mcp_tools: Optional[Tools] = None
@@ -154,9 +164,47 @@ class PluginRegistry:
             finally:
                 self._mcp_loaded = True
 
+    def ensure_skills_loaded(self) -> None:
+        """公开的懒加载入口（只读接口 / 排查脚本用）。
+
+        正常流程由 ``tools()`` / ``prompt_section()`` / ``status()`` 顺带触发；
+        单独读 skill 的接口需要显式调一次，否则第一次请求会看到空列表。
+        """
+        self._ensure_skills()
+
+    def _ensure_skills(self) -> None:
+        """扫描 skill（用户目录 + 启用中的插件目录）。
+
+        必须在 ``_ensure_external()`` 之后：插件自带的 skill 要跟着插件启停，
+        所以得先知道哪些插件真的加载成功了。读几个小文件，同步做没问题。
+        """
+        if self._skills_loaded:
+            return
+        # 注意：先在外面把外部插件加载完再拿锁（Lock 不可重入）
+        self._ensure_external()
+        with self._lock:
+            if self._skills_loaded:
+                return
+            try:
+                self._load_skills()
+            except Exception:
+                logger.warning("skill 加载失败", exc_info=True)
+            finally:
+                self._skills_loaded = True
+
+    def _load_skills(self) -> None:
+        """只把**启用中**的插件目录交给 skill 加载器，停用的插件连带它的 skill 一起消失。"""
+        plugin_roots: list[tuple[str, Path]] = []
+        for plugin_id in sorted(self._external_active):
+            pkg = self._external_found.get(plugin_id)
+            if pkg is not None:
+                plugin_roots.append((plugin_id, pkg.path))
+        skills.skill_registry.load(plugin_roots)
+
     def _ensure_loaded(self) -> None:
         self._ensure_builtin()
         self._ensure_external()
+        self._ensure_skills()
         self._ensure_mcp()
 
     def _load_builtin(self) -> None:
@@ -353,6 +401,10 @@ class PluginRegistry:
         """插件工具包列表；没有任何插件工具时返回 None。"""
         self._ensure_loaded()
         out: list[Tools] = [*self._builtin_tools, *self._external_tools]
+        # skill 只有 ``use_skill`` 一个工具，而且只在真有 skill 时才装（省 schema）
+        skill_tools = skills.skill_registry.tools()
+        if skill_tools is not None:
+            out.append(skill_tools)
         if self._mcp_tools is not None and self._mcp_tools.tools:
             out.append(self._mcp_tools)
         return out or None
@@ -415,13 +467,22 @@ class PluginRegistry:
         app.openapi_schema = None
 
     def prompt_section(self) -> str:
-        """给系统提示词用的插件段落；没有插件时返回空串。"""
+        """给系统提示词用的插件段落；没有插件时返回空串。
+
+        段落顺序固定：插件能力 → skill 摘要 → MCP 工具。系统提示词是 prompt 缓存
+        的前缀，**顺序和内容都必须稳定**（skill 按 skill_id 排序，见 ``skills.py``）。
+        """
         self._ensure_loaded()
         parts: list[str] = []
         for api in self._apis.values():
             block = api.prompt_block()
             if block:
                 parts.append(block)
+
+        # skill 只注入摘要（name/description/when_to_use），正文靠 use_skill 按需取
+        skill_block = skills.skill_registry.prompt_section()
+        if skill_block:
+            parts.append(skill_block)
 
         if self._mcp_tools is not None and self._mcp_tools.tools:
             lines = []
@@ -446,6 +507,7 @@ class PluginRegistry:
         """
         self._ensure_builtin()
         self._ensure_external()
+        self._ensure_skills()
         from .builtin import BUILTIN_PLUGINS
 
         all_meta = {pid: meta for pid, meta, _fn in iter_builtin()}
@@ -511,7 +573,15 @@ class PluginRegistry:
                 ],
             },
             "hooks": hooks.describe(),
-            "errors": [*self._builtin_errors, *self._external_errors, *self._mcp_errors],
+            # skill：只有摘要，正文用 GET /api/v1/system/skills/<skill_id> 看
+            "skills": skills.skill_registry.status(),
+            "skills_dir": str(skills.user_skills_root()),
+            "errors": [
+                *self._builtin_errors,
+                *self._external_errors,
+                *skills.skill_registry.errors(),
+                *self._mcp_errors,
+            ],
             # 外部插件相关（设置页展示用）
             "plugins_dir": str(external.plugins_root()),
             "api_version": external.PLUGIN_API_VERSION,
@@ -547,6 +617,9 @@ class PluginRegistry:
             self._mcp_tools = None
             self._mcp_errors = []
             self._mcp_loaded = False
+            # skill 跟着插件一起重建：插件停用后它的 skill 必须消失
+            skills.skill_registry.clear()
+            self._skills_loaded = False
         self._ensure_loaded()
         self._sync_routes()
 

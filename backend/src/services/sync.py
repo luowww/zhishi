@@ -554,24 +554,51 @@ def _write_global_question(db: Session, record: dict) -> int:
     return 1
 
 
+def _is_degraded_path(path_json: str | None) -> bool:
+    """判断是不是「降级目录」（没识别出正文时生成的兜底结构）。
+
+    降级版只有一章「全文（章节结构待人工确认）」，同步它只会把另一台
+    设备的正确目录覆盖掉。
+    """
+    if not path_json:
+        return True
+    try:
+        data = json.loads(path_json)
+    except (TypeError, ValueError):
+        return True
+    title = str(data.get("title") or "")
+    markers = ("未识别文档", "未命名文档", "标题无法确认", "正文不可检索", "待人工确认")
+    return any(m in title for m in markers)
+
+
 def _write_learning_path(db: Session, record: dict) -> int:
     """document_learning_paths：按 id upsert（书本目录结构）。
 
     必须同步：章节/知识点都是从这条 `path_json` 渲染的。
     没有它，另一台设备的资料页会降级成「1 章全文（章节结构待人工确认）」。
+
+    两种特殊情况：
+    1. 服务器推来的是**降级目录**（没识别出正文）→ 直接丢弃，不要覆盖本地的正确目录
+    2. 本地是降级目录、服务器是正确目录 → **强制覆盖**（不能因为本地 updated_at
+       更新就保留降级版）
     """
     rid = _record_id(record)
     if not rid:
         return 0
+    payload = _payload_of(record)
+    if not payload:
+        return 0
+
+    server_path = payload.get("path_json")
+    if _is_degraded_path(server_path):
+        return 0  # 降级目录不参与同步
+
     row = db.get(DocumentLearningPath, rid)
     if record.get("deleted"):
         if row is None:
             return 0
         db.delete(row)
         return 1
-    payload = _payload_of(record)
-    if not payload:
-        return 0
     if row is None:
         doc_id = str(payload.get("document_id") or "").strip()
         if not doc_id:
@@ -585,6 +612,11 @@ def _write_learning_path(db: Session, record: dict) -> int:
         if row is None:
             row = DocumentLearningPath(id=rid, document_id=doc_id)
             db.add(row)
+
+    # 本地是降级目录 → 无条件用服务器的正确版覆盖
+    if _is_degraded_path(row.path_json):
+        _apply_fields(row, payload, _LEARNING_PATH_FIELDS, compare_ts=False)
+        return 1
     if not _apply_fields(row, payload, _LEARNING_PATH_FIELDS):
         return 0  # 本地更新，保留本地
     return 1

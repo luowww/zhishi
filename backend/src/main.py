@@ -193,14 +193,28 @@ async def _poll_task_completion() -> None:
 async def _poll_sync() -> None:
     """每 5 分钟把本地 outbox 推给 zhixu（未登录时静默跳过）。
 
-    单独 push 不 pull：pull 在登录和手动同步时做，定时只保证「本地变更不丢」。
+    启动时先跑一次 bootstrap：补推「从没推过」的表（升级前创建的历史数据），
+    用户不需要手动点任何按钮。
     """
     from .services.sync import sync_service
+
+    # 启动先补推一次（已登录才有意义；未登录时内部直接返回）
+    db = SessionLocal()
+    try:
+        result = await sync_service.bootstrap(db)
+        if result.get("enqueued"):
+            logger.info("启动补推：%s", result.get("enqueued"))
+    except Exception:
+        logger.warning("启动补推失败", exc_info=True)
+    finally:
+        db.close()
 
     while True:
         await asyncio.sleep(300)
         db = SessionLocal()
         try:
+            # 每次定时也检查一遍「有没有从没推过的表」（比如升级后新加的表）
+            sync_service.enqueue_all(db)
             result = await sync_service.push(db)
             if result.get("pushed"):
                 logger.info("定时同步：推送 %s 条", result.get("pushed"))

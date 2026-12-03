@@ -423,8 +423,37 @@ _QUIZ_ANSWER_FIELDS = (
 _DATETIME_FIELDS = frozenset({"created_at", "updated_at", "answered_at"})
 
 
-def _apply_fields(row: Any, payload: dict, allowed: tuple[str, ...]) -> None:
-    """把服务器 payload 的字段刷到本地行上（只认白名单里的列）。"""
+def _should_overwrite(row: Any, payload: dict) -> bool:
+    """服务器数据是否应该覆盖本地行（比较时间戳）。
+
+    增量同步的正确语义：**谁的时间戳新用谁**，不能无条件用服务器覆盖本地。
+    否则本地刚改、还没推上去的数据会被服务器上的旧版本冲掉
+    （这正是「两边数据不统一」的根因）。
+
+    比较规则：
+    - 服务器没带时间戳 → 覆盖（没法比，以服务器为准）
+    - 本地没有该行（新建）→ 覆盖
+    - 服务器 >= 本地 → 覆盖；否则保留本地
+    """
+    server_ts = _parse_dt(payload.get("updated_at") or payload.get("created_at"))
+    if server_ts is None:
+        return True
+    local_ts = getattr(row, "updated_at", None) or getattr(row, "created_at", None)
+    if local_ts is None:
+        return True
+    return _epoch(server_ts) >= _epoch(local_ts)
+
+
+def _apply_fields(
+    row: Any, payload: dict, allowed: tuple[str, ...], *, compare_ts: bool = True
+) -> bool:
+    """把服务器 payload 的字段刷到本地行上（只认白名单里的列）。
+
+    ``compare_ts=True`` 时先比时间戳：本地更新就**不覆盖**，返回 False。
+    返回 True 表示确实写入了。
+    """
+    if compare_ts and not _should_overwrite(row, payload):
+        return False
     for field in allowed:
         if field not in payload:
             continue
@@ -435,6 +464,7 @@ def _apply_fields(row: Any, payload: dict, allowed: tuple[str, ...]) -> None:
                 continue
             value = parsed
         setattr(row, field, value)
+    return True
 
 
 def _record_id(record: dict) -> str:
@@ -463,7 +493,8 @@ def _write_user_note(db: Session, record: dict) -> int:
     if row is None:
         row = UserNote(id=rid)
         db.add(row)
-    _apply_fields(row, payload, _USER_NOTE_FIELDS)
+    if not _apply_fields(row, payload, _USER_NOTE_FIELDS):
+        return 0  # 本地更新，保留本地
     if not row.folder:
         row.folder = "我的笔记"  # 列是 NOT NULL，服务器没带就兜底
     return 1
@@ -507,7 +538,8 @@ def _write_global_question(db: Session, record: dict) -> int:
             question_type=str(payload.get("question_type") or "single_choice"),
         )
         db.add(row)
-    _apply_fields(row, payload, _GLOBAL_QUESTION_FIELDS)
+    if not _apply_fields(row, payload, _GLOBAL_QUESTION_FIELDS):
+        return 0  # 本地更新，保留本地
     return 1
 
 
@@ -539,7 +571,8 @@ def _write_goal(db: Session, record: dict) -> int:
             status=str(payload.get("status") or "active"),
         )
         db.add(row)
-    _apply_fields(row, payload, _GOAL_FIELDS)
+    if not _apply_fields(row, payload, _GOAL_FIELDS):
+        return 0  # 本地更新，保留本地
     return 1
 
 
@@ -564,7 +597,8 @@ def _write_chat_session(db: Session, record: dict) -> int:
             kind=str(payload.get("kind") or "chat"),
         )
         db.add(row)
-    _apply_fields(row, payload, _CHAT_SESSION_FIELDS)
+    if not _apply_fields(row, payload, _CHAT_SESSION_FIELDS):
+        return 0  # 本地更新，保留本地
     return 1
 
 
@@ -598,7 +632,8 @@ def _write_chat_message(db: Session, record: dict) -> int:
             content=str(payload.get("content") or ""),
         )
         db.add(row)
-    _apply_fields(row, payload, _CHAT_MESSAGE_FIELDS)
+    if not _apply_fields(row, payload, _CHAT_MESSAGE_FIELDS):
+        return 0  # 本地更新，保留本地
     return 1
 
 
@@ -630,7 +665,8 @@ def _write_collection(db: Session, record: dict) -> int:
             zone=str(payload.get("zone") or "study"),
         )
         db.add(row)
-    _apply_fields(row, payload, _COLLECTION_FIELDS)
+    if not _apply_fields(row, payload, _COLLECTION_FIELDS):
+        return 0  # 本地更新，保留本地
     return 1
 
 
@@ -655,7 +691,8 @@ def _write_user_profile(db: Session, record: dict) -> int:
     if row is None:
         row = UserProfile(user_id=uid)
         db.add(row)
-    _apply_fields(row, payload, _USER_PROFILE_FIELDS)
+    if not _apply_fields(row, payload, _USER_PROFILE_FIELDS):
+        return 0  # 本地更新，保留本地
     return 1
 
 
@@ -684,7 +721,8 @@ def _write_question_provenance(db: Session, record: dict) -> int:
             return 0  # 两个都是 NOT NULL
         row = QuestionProvenance(id=rid, question_id=qid, document_id=did)
         db.add(row)
-    _apply_fields(row, payload, _QUESTION_PROVENANCE_FIELDS)
+    if not _apply_fields(row, payload, _QUESTION_PROVENANCE_FIELDS):
+        return 0  # 本地更新，保留本地
     return 1
 
 
@@ -713,7 +751,8 @@ def _write_document(db: Session, record: dict) -> int:
             zone=str(payload.get("zone") or "study"),
         )
         db.add(row)
-    _apply_fields(row, payload, _DOCUMENT_FIELDS)
+    if not _apply_fields(row, payload, _DOCUMENT_FIELDS):
+        return 0  # 本地更新，保留本地
     return 1
 
 
@@ -745,7 +784,8 @@ def _write_document_segment(db: Session, record: dict) -> int:
             content=str(payload.get("content") or ""),
         )
         db.add(row)
-    _apply_fields(row, payload, _DOCUMENT_SEGMENT_FIELDS)
+    if not _apply_fields(row, payload, _DOCUMENT_SEGMENT_FIELDS):
+        return 0  # 本地更新，保留本地
     return 1
 
 
@@ -766,7 +806,8 @@ def _write_chapter_study_plan_progress(db: Session, record: dict) -> int:
     if row is None:
         row = ChapterStudyPlanProgress(plan_id=rid)
         db.add(row)
-    _apply_fields(row, payload, _PROGRESS_FIELDS)
+    if not _apply_fields(row, payload, _PROGRESS_FIELDS):
+        return 0  # 本地更新，保留本地
     return 1
 
 
@@ -805,11 +846,47 @@ def _write_quiz_answer(db: Session, record: dict) -> int:
         else:
             row = QuizAnswer(id=rid)
             db.add(row)
-    _apply_fields(row, payload, _QUIZ_ANSWER_FIELDS)
+    if not _apply_fields(row, payload, _QUIZ_ANSWER_FIELDS):
+        return 0  # 本地更新，保留本地
     return 1
 
 
 # 表名 → 写回函数；不在这里的表只记日志跳过（契约 §3.4）
+# 表名 → 模型（全量补推时用来遍历本地所有行）
+_TABLE_MODELS: dict[str, Any] = {
+    "user_notes": UserNote,
+    "chapter_study_plan_progress": ChapterStudyPlanProgress,
+    "quiz_answers": QuizAnswer,
+    "global_questions": GlobalQuestion,
+    "documents": Document,
+    "document_segments": DocumentSegment,
+    "question_provenance": QuestionProvenance,
+    "user_profiles": UserProfile,
+    "kb_collections": KBCollection,
+    "chat_sessions": ChatSession,
+    "chat_messages": ChatMessage,
+    "goals": Goal,
+}
+
+# 主键不是 id 的表：record_id 用哪个列
+_TABLE_ID_COLUMN: dict[str, str] = {
+    "user_profiles": "user_id",  # 单行档案，主键就是 user_id
+}
+
+
+def _row_payload(row: Any) -> dict:
+    """把 ORM 行反射成 payload（日期转 ISO，其余原样）。"""
+    out: dict[str, Any] = {}
+    for col in row.__table__.columns:
+        value = getattr(row, col.name, None)
+        if isinstance(value, datetime):
+            value = _iso_z(value) if value.tzinfo else value.isoformat()
+        elif isinstance(value, date):
+            value = value.isoformat()
+        out[col.name] = value
+    return out
+
+
 _WRITE_BACK: dict[str, Callable[[Session, dict], int]] = {
     "user_notes": _write_user_note,
     "chapter_study_plan_progress": _write_chapter_study_plan_progress,
@@ -1218,6 +1295,54 @@ class SyncService:
             logger.warning("写入本地向量失败 doc=%s: %s", document_id, exc)
             return {"pulled": 0, "error": str(exc)}
         return {"pulled": n}
+
+    # ---- 全量补推（历史数据：装新版本前创建的数据从没入过队）----
+
+    def enqueue_all(
+        self, db: Session, tables: list[str] | None = None, *, only_never_pushed: bool = True
+    ) -> dict:
+        """把本地数据全部入队。
+
+        ``only_never_pushed=True`` 时只处理「从没 push 过」的表 ——
+        这是登录/启动时自动补推历史数据用的：升级前创建的数据（目标、
+        聊天、笔记、资料…）当时没有 enqueue 代码，永远推不上去。
+        """
+        wanted = [t for t in (tables or SYNC_TABLES) if t in _TABLE_MODELS]
+        counts: dict[str, int] = {}
+        for table in wanted:
+            state = self._state(db, table)
+            if only_never_pushed and state.last_push_at is not None:
+                continue  # 推过就跳过，避免每次启动重推全部
+            model = _TABLE_MODELS[table]
+            id_col = _TABLE_ID_COLUMN.get(table, "id")
+            rows = db.query(model).all()
+            if not rows:
+                continue
+            for row in rows:
+                rid = getattr(row, id_col, None)
+                if rid is None:
+                    continue
+                self.enqueue(db, table, str(rid), "upsert", _row_payload(row))
+            counts[table] = len(rows)
+        if counts:
+            logger.info("全量补推入队：%s", counts)
+        return counts
+
+    async def bootstrap(self, db: Session) -> dict:
+        """登录 zhixu 后 / 启动时：拉云端 + 补推本地历史数据。
+
+        这样换设备或升级版本后，用户不需要手动点任何按钮。
+        """
+        pulled = await self.pull_all(db)
+        enqueued = self.enqueue_all(db)
+        pushed = await self.push(db) if enqueued else {"pushed": 0, "failed": 0}
+        logger.info(
+            "bootstrap：拉取 %s 条，补推入队 %s，推送 %s",
+            pulled.get("pulled"),
+            enqueued,
+            pushed.get("pushed"),
+        )
+        return {"pull": pulled, "enqueued": enqueued, "push": pushed}
 
     # ---- 全量 ----
 

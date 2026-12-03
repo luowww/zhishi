@@ -210,14 +210,18 @@ async def zhixu_login(
     auth_service.clear_login_failures(key)
     _set_session_cookie(response, request, session_token)
     logger.info("zhixu 登录成功：%s @ %s", username, client.base_url)
-    # 登录后拉一次全量（契约 §3.5）：换设备时把云端的笔记/进度/作答拿回来
+    # 登录后：拉云端全量 + 补推本地历史数据（用户不用点任何按钮）
     try:
         from ..services.sync import sync_service
 
-        pulled = await sync_service.pull_all(db)
-        logger.info("登录后全量同步：拉取 %s 条", pulled.get("pulled"))
+        result = await sync_service.bootstrap(db)
+        logger.info(
+            "登录后 bootstrap：拉取 %s 条，补推入队 %s",
+            (result.get("pull") or {}).get("pulled"),
+            result.get("enqueued"),
+        )
     except Exception:  # noqa: BLE001 - 同步失败不影响登录
-        logger.warning("登录后全量同步失败", exc_info=True)
+        logger.warning("登录后 bootstrap 失败", exc_info=True)
     return {
         "ok": True,
         "username": user.username,

@@ -30,6 +30,7 @@ from ..core.config import config
 from ..core.database import SessionLocal
 from ..models import (
     ChapterStudyPlan,
+    DailyTask,
     ChapterStudyPlanProgress,
     ChatMessage,
     ChatSession,
@@ -90,6 +91,7 @@ SYNC_TABLES: tuple[str, ...] = (
     "goals",
     "document_learning_paths",
     "chapter_study_plans",
+    "daily_tasks",
 )
 
 PUSH_PATH = "/api/v1/sync/push"
@@ -323,6 +325,25 @@ _DOCUMENT_FIELDS = (
     "question_gen_status",
     "created_at",
     "updated_at",
+)
+
+_DAILY_TASK_FIELDS = (
+    "user_id",
+    "goal_id",
+    "for_date",
+    "title",
+    "description",
+    "kind",
+    "payload_json",
+    "checker",
+    "fingerprint",
+    "status",
+    "href",
+    "due_at",
+    "completed_at",
+    "expired_at",
+    "evidence_json",
+    "created_at",
 )
 
 _CHAPTER_PLAN_FIELDS = (
@@ -583,6 +604,62 @@ def _is_degraded_path(path_json: str | None) -> bool:
     title = str(data.get("title") or "")
     markers = ("未识别文档", "未命名文档", "标题无法确认", "正文不可检索", "待人工确认")
     return any(m in title for m in markers)
+
+
+def _write_daily_task(db: Session, record: dict) -> int:
+    """daily_tasks：按 id upsert（今日任务）。
+
+    必须同步：否则两台设备的「今日任务」各生成一套，进度对不上。
+    (user_id, for_date, fingerprint) 有唯一约束——同一件事在另一台设备
+    已经生成过就更新那条，不要插重复。
+    """
+    rid = _record_id(record)
+    if not rid:
+        return 0
+    payload = _payload_of(record)
+    if not payload:
+        return 0
+    row = db.get(DailyTask, rid)
+    if record.get("deleted"):
+        if row is None:
+            return 0
+        db.delete(row)
+        return 1
+    if row is None:
+        fp = str(payload.get("fingerprint") or "").strip()
+        for_date = payload.get("for_date")
+        if fp and for_date:
+            row = (
+                db.query(DailyTask)
+                .filter(
+                    DailyTask.user_id == int(payload.get("user_id") or 1),
+                    DailyTask.for_date == _parse_dt(for_date),
+                    DailyTask.fingerprint == fp,
+                )
+                .first()
+            )
+        if row is None:
+            title = str(payload.get("title") or "").strip()
+            kind = str(payload.get("kind") or "").strip()
+            checker = str(payload.get("checker") or "").strip()
+            if not title or not kind or not checker or not fp:
+                return 0  # 这几个都是 NOT NULL
+            parsed_date = _parse_dt(for_date)
+            if parsed_date is None:
+                return 0
+            row = DailyTask(
+                id=rid,
+                user_id=int(payload.get("user_id") or 1),
+                for_date=parsed_date.date() if hasattr(parsed_date, "date") else parsed_date,
+                title=title,
+                kind=kind,
+                checker=checker,
+                fingerprint=fp,
+            )
+            db.add(row)
+    if not _apply_fields(row, payload, _DAILY_TASK_FIELDS):
+        return 0  # 本地更新，保留本地
+    return 1
 
 
 def _write_chapter_plan(db: Session, record: dict) -> int:
@@ -1005,6 +1082,7 @@ _TABLE_MODELS: dict[str, Any] = {
     "goals": Goal,
     "document_learning_paths": DocumentLearningPath,
     "chapter_study_plans": ChapterStudyPlan,
+    "daily_tasks": DailyTask,
 }
 
 # 主键不是 id 的表：record_id 用哪个列
@@ -1041,6 +1119,7 @@ _WRITE_BACK: dict[str, Callable[[Session, dict], int]] = {
     "goals": _write_goal,
     "document_learning_paths": _write_learning_path,
     "chapter_study_plans": _write_chapter_plan,
+    "daily_tasks": _write_daily_task,
 }
 
 

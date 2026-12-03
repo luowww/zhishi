@@ -18,7 +18,7 @@ import json
 import logging
 import threading
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 
 from sqlalchemy import inspect as sa_inspect
@@ -1310,22 +1310,26 @@ class SyncService:
         wanted = [t for t in (tables or SYNC_TABLES) if t in _TABLE_MODELS]
         counts: dict[str, int] = {}
         for table in wanted:
-            state = self._state(db, table)
-            if only_never_pushed and state.last_push_at is not None:
-                continue  # 推过就跳过，避免每次启动重推全部
-            model = _TABLE_MODELS[table]
-            id_col = _TABLE_ID_COLUMN.get(table, "id")
-            rows = db.query(model).all()
-            if not rows:
-                continue
-            for row in rows:
-                rid = getattr(row, id_col, None)
-                if rid is None:
+            try:
+                state = self._state(db, table)
+                if only_never_pushed and state.last_push_at is not None:
+                    continue  # 推过就跳过，避免每次启动重推全部
+                model = _TABLE_MODELS[table]
+                id_col = _TABLE_ID_COLUMN.get(table, "id")
+                rows = db.query(model).all()
+                if not rows:
                     continue
-                self.enqueue(db, table, str(rid), "upsert", _row_payload(row))
-            counts[table] = len(rows)
+                for row in rows:
+                    rid = getattr(row, id_col, None)
+                    if rid is None:
+                        continue
+                    self.enqueue(db, table, str(rid), "upsert", _row_payload(row))
+                counts[table] = len(rows)
+            except Exception:  # noqa: BLE001 - 单表失败不能拖累其它表
+                logger.warning("补推 %s 失败，跳过", table, exc_info=True)
+                continue
         if counts:
-            logger.info("全量补推入队：%s", counts)
+            logger.warning("全量补推入队：%s", counts)  # 用 warning 保证能进日志
         return counts
 
     async def bootstrap(self, db: Session) -> dict:

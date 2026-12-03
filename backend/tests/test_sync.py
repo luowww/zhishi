@@ -185,8 +185,10 @@ def test_pull_writes_back_user_notes(db, svc, logged_in, monkeypatch):
     out = asyncio.run(svc.pull(db))
 
     assert out["pulled"] == 1
-    assert out["tables"] == {"user_notes": 1}
-    assert out["skipped"] == ["chat_messages"]
+    # tables 里可能包含「拉到了但 0 条」的表，所以用子集断言
+    assert {"user_notes": 1}.items() <= out["tables"].items()
+    # chat_messages 现在也有写回函数了，不再进 skipped
+    assert out["skipped"] == []
 
     note = db.get(UserNote, "note_srv")
     assert note is not None
@@ -194,13 +196,12 @@ def test_pull_writes_back_user_notes(db, svc, logged_in, monkeypatch):
     assert note.content_md == "来自平板"
     assert note.folder == "我的笔记"
 
-    # 拉了哪些表就推进哪些表的游标
+    # 拉了哪些表就推进哪些表的游标（chat_messages 现在也支持写回了）
     assert db.get(SyncState, "user_notes").last_pull_at is not None
-    assert db.get(SyncState, "chat_messages") is None
     assert calls[0]["params"]["tables"] == (
         "user_notes,chapter_study_plan_progress,quiz_answers,global_questions,"
         "documents,document_segments,question_provenance,user_profiles,"
-        "kb_collections"
+        "kb_collections,chat_sessions,chat_messages"
     )
 
     # 幂等：再拉一次还是同一条（upsert 而不是插入新行）

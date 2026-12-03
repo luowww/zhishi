@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { useNavigate, useLocation } from "react-router-dom"
 import { Folder, Loader2, NotebookPen, Plus, StickyNote } from "lucide-react"
 import { AppShell } from "@/components/layout/AppShell"
@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { EmptyState } from "@/components/ui/empty-state"
 import { SearchInput } from "@/components/ui/search-input"
 import { notesApi, type NoteFolder, type NoteItem } from "@/lib/api"
+import { onPageSynced, usePageSync } from "@/hooks/usePageSync"
 import { NoteCard } from "@/components/blocks/NoteCard"
 import { TipDeck } from "@/features/notes/TipDeck"
 import { cn } from "@/lib/utils"
@@ -103,7 +104,7 @@ export function NotesPage() {
   const [activeFolder, setActiveFolder] = useState("全部")
   const tab = location.hash === "#tips" ? "tips" : "notes"
 
-  useEffect(() => {
+  const loadNotes = useCallback(() => {
     let cancelled = false
     Promise.allSettled([
       notesApi.list({ limit: 100 }),
@@ -123,6 +124,12 @@ export function NotesPage() {
       cancelled = true
     }
   }, [])
+
+  useEffect(() => loadNotes(), [loadNotes])
+
+  // 切到笔记页时拉一次云端笔记，拉完刷新列表
+  usePageSync(["user_notes"])
+  useEffect(() => onPageSynced(() => loadNotes()), [loadNotes])
 
   const setTab = (next: "notes" | "tips") => {
     navigate({ pathname: "/notes", hash: next === "tips" ? "tips" : "notes" }, { replace: true })

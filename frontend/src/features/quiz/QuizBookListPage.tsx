@@ -23,6 +23,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { useKbDocuments } from "@/hooks/useKbDocuments"
+import { usePageSync, onPageSynced } from "@/hooks/usePageSync"
 import { kbApi, questionsApi, quizApi } from "@/lib/api"
 import { toast } from "sonner"
 import { QuizBookCard, type BookCardStats } from "./QuizBookCard"
@@ -42,6 +43,10 @@ export function QuizBookListPage() {
     loadingCollections,
     refreshDocuments,
   } = useKbDocuments({ preferZone: "study", ungroupedOnly: true })
+
+  // 切到资料页时拉一次云端数据（分区 + 资料 + 分段），拉完刷新列表
+  usePageSync(["kb_collections", "documents", "document_segments"])
+  useEffect(() => onPageSynced(() => refreshDocuments()), [refreshDocuments])
 
   const [statsMap, setStatsMap] = useState<Record<string, BookCardStats>>({})
   const [loadingStats, setLoadingStats] = useState(false)

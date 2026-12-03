@@ -192,6 +192,14 @@ export interface ZhixuSyncResult {
   [key: string]: unknown
 }
 
+/** POST /api/v1/sync/pull（可按表拉） */
+export interface ZhixuPullResult {
+  pulled: number
+  tables: Record<string, number>
+  skipped?: string[]
+  server_time?: string
+}
+
 export const authApi = {
   status() {
     return request<AuthStatus>("GET", "/api/v1/auth/status")
@@ -239,6 +247,11 @@ export const authApi = {
   /** 手动触发一轮同步（push + pull） */
   zhixuSync() {
     return request<ZhixuSyncResult>("POST", "/api/v1/sync/run")
+  },
+  /** 按表拉取（页面切换时用，只拉当前页需要的表） */
+  zhixuPull(tables?: string[]) {
+    const qs = tables && tables.length ? `?tables=${encodeURIComponent(tables.join(","))}` : ""
+    return request<ZhixuPullResult>("POST", `/api/v1/sync/pull${qs}`)
   },
   /** 同步状态：待同步条数 + 上次拉取/推送时间 */
   zhixuSyncStatus() {

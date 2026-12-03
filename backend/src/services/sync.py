@@ -30,6 +30,8 @@ from ..core.config import config
 from ..core.database import SessionLocal
 from ..models import (
     ChapterStudyPlanProgress,
+    ChatMessage,
+    ChatSession,
     Document,
     KBCollection,
     DocumentSegment,
@@ -80,6 +82,8 @@ SYNC_TABLES: tuple[str, ...] = (
     "question_provenance",
     "user_profiles",
     "kb_collections",
+    "chat_sessions",
+    "chat_messages",
 )
 
 PUSH_PATH = "/api/v1/sync/push"
@@ -315,6 +319,27 @@ _DOCUMENT_FIELDS = (
     "updated_at",
 )
 
+_CHAT_SESSION_FIELDS = (
+    "title",
+    "kind",
+    "crisis",
+    "memory_cursor",
+    "last_prompt_tokens",
+    "active_quiz_session_id",
+    "active_quiz_question_id",
+)
+
+_CHAT_MESSAGE_FIELDS = (
+    "session_id",
+    "role",
+    "content",
+    "reasoning_content",
+    "citations",
+    "payload",
+    "attachments",
+    "created_at",
+)
+
 _COLLECTION_FIELDS = (
     "user_id",
     "name",
@@ -471,6 +496,65 @@ def _write_global_question(db: Session, record: dict) -> int:
         )
         db.add(row)
     _apply_fields(row, payload, _GLOBAL_QUESTION_FIELDS)
+    return 1
+
+
+def _write_chat_session(db: Session, record: dict) -> int:
+    """chat_sessions：按 id upsert（Tina 会话）。"""
+    rid = _record_id(record)
+    if not rid:
+        return 0
+    row = db.get(ChatSession, rid)
+    if record.get("deleted"):
+        if row is None:
+            return 0
+        db.delete(row)
+        return 1
+    payload = _payload_of(record)
+    if not payload:
+        return 0
+    if row is None:
+        row = ChatSession(
+            id=rid,
+            title=str(payload.get("title") or "对话"),
+            kind=str(payload.get("kind") or "chat"),
+        )
+        db.add(row)
+    _apply_fields(row, payload, _CHAT_SESSION_FIELDS)
+    return 1
+
+
+def _write_chat_message(db: Session, record: dict) -> int:
+    """chat_messages：按 id upsert（Tina 消息）。
+
+    多端同步后，另一台设备能看到同一段对话（Tina 记忆是本地向量库，
+    不在同步范围，所以换设备后她"忘了"上下文，但历史消息还在）。
+    """
+    rid = _record_id(record)
+    if not rid:
+        return 0
+    row = db.get(ChatMessage, rid)
+    if record.get("deleted"):
+        if row is None:
+            return 0
+        db.delete(row)
+        return 1
+    payload = _payload_of(record)
+    if not payload:
+        return 0
+    if row is None:
+        sid = str(payload.get("session_id") or "").strip()
+        role = str(payload.get("role") or "").strip()
+        if not sid or not role:
+            return 0  # 两个都是 NOT NULL
+        row = ChatMessage(
+            id=rid,
+            session_id=sid,
+            role=role,
+            content=str(payload.get("content") or ""),
+        )
+        db.add(row)
+    _apply_fields(row, payload, _CHAT_MESSAGE_FIELDS)
     return 1
 
 
@@ -692,6 +776,8 @@ _WRITE_BACK: dict[str, Callable[[Session, dict], int]] = {
     "question_provenance": _write_question_provenance,
     "user_profiles": _write_user_profile,
     "kb_collections": _write_collection,
+    "chat_sessions": _write_chat_session,
+    "chat_messages": _write_chat_message,
 }
 
 

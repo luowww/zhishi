@@ -25,6 +25,61 @@ from ..tools.tina_mood_actions import TinaMoodActions, last_assistant_raw_text
 
 logger = logging.getLogger(__name__)
 
+
+def _enqueue_chat_session(db: Session, session: ChatSession) -> None:
+    """把会话投进同步 outbox（Tina 聊天记录跨设备可见）。"""
+    try:
+        from .sync import sync_service
+
+        sync_service.enqueue(
+            db,
+            "chat_sessions",
+            session.id,
+            "upsert",
+            {
+                "id": session.id,
+                "title": session.title,
+                "kind": session.kind,
+                "crisis": session.crisis,
+                "memory_cursor": session.memory_cursor,
+                "last_prompt_tokens": session.last_prompt_tokens,
+                "active_quiz_session_id": session.active_quiz_session_id,
+                "active_quiz_question_id": session.active_quiz_question_id,
+            },
+        )
+    except Exception:  # noqa: BLE001 - 同步失败不能影响聊天
+        logger.warning(
+            "enqueue chat_sessions 失败 id=%s", getattr(session, "id", "?"), exc_info=True
+        )
+
+
+def _enqueue_chat_message(db: Session, msg: ChatMessage) -> None:
+    """把消息投进同步 outbox。"""
+    try:
+        from .sync import sync_service
+
+        sync_service.enqueue(
+            db,
+            "chat_messages",
+            msg.id,
+            "upsert",
+            {
+                "id": msg.id,
+                "session_id": msg.session_id,
+                "role": msg.role,
+                "content": msg.content,
+                "reasoning_content": msg.reasoning_content,
+                "citations": msg.citations,
+                "payload": msg.payload,
+                "attachments": msg.attachments,
+                "created_at": msg.created_at.isoformat() if msg.created_at else None,
+            },
+        )
+    except Exception:  # noqa: BLE001 - 同步失败不能影响聊天
+        logger.warning(
+            "enqueue chat_messages 失败 id=%s", getattr(msg, "id", "?"), exc_info=True
+        )
+
 # 同一批写入的消息 created_at 会完全相同（SQLAlchemy 批量插入复用默认值），
 # 排序一律补上 SQLite 的 rowid（插入顺序）兜底。
 _ROWID = literal_column("chat_messages.rowid")
@@ -399,6 +454,7 @@ class ChatService:
         db.add(session)
         db.commit()
         db.refresh(session)
+        _enqueue_chat_session(db, session)
         return session
 
     def get_session(self, db: Session, session_id: str) -> ChatSession:
@@ -483,6 +539,7 @@ class ChatService:
             session.updated_at = datetime.now(timezone.utc)
         db.commit()
         db.refresh(msg)
+        _enqueue_chat_message(db, msg)
         return msg.id
 
     def _load_messages(

@@ -38,6 +38,7 @@ from ..models import (
     SyncOutbox,
     SyncState,
     UserNote,
+    UserProfile,
 )
 
 logger = logging.getLogger(__name__)
@@ -76,6 +77,7 @@ SYNC_TABLES: tuple[str, ...] = (
     "documents",
     "document_segments",
     "question_provenance",
+    "user_profiles",
 )
 
 PUSH_PATH = "/api/v1/sync/push"
@@ -311,6 +313,22 @@ _DOCUMENT_FIELDS = (
     "updated_at",
 )
 
+_USER_PROFILE_FIELDS = (
+    "nickname",
+    "role",
+    "onboarding_status",
+    "onboarding_session_id",
+    "task_closed_on",
+    "task_refill_round",
+    "task_refill_round_on",
+    "tina_style",
+    "study_tier",
+    "tina_memory_json",
+    "task_max_daily_count",
+    "task_max_study_minutes",
+    "updated_at",
+)
+
 _QUESTION_PROVENANCE_FIELDS = (
     "question_id",
     "document_id",
@@ -442,6 +460,31 @@ def _write_global_question(db: Session, record: dict) -> int:
         )
         db.add(row)
     _apply_fields(row, payload, _GLOBAL_QUESTION_FIELDS)
+    return 1
+
+
+def _write_user_profile(db: Session, record: dict) -> int:
+    """user_profiles：按 user_id upsert（引导状态、昵称、Tina 风格等）。
+
+    **引导状态必须同步**：否则平板走完引导（``onboarding_status=done``），
+    笔记本还是 ``pending``，用户要重走一遍。
+    record_id 是 ``user_id``（这张表的主键就是 user_id，不是 uuid）。
+    """
+    rid = _record_id(record)
+    if not rid:
+        return 0
+    try:
+        uid = int(rid)
+    except (TypeError, ValueError):
+        return 0
+    payload = _payload_of(record)
+    if not payload:
+        return 0
+    row = db.get(UserProfile, uid)
+    if row is None:
+        row = UserProfile(user_id=uid)
+        db.add(row)
+    _apply_fields(row, payload, _USER_PROFILE_FIELDS)
     return 1
 
 
@@ -604,6 +647,7 @@ _WRITE_BACK: dict[str, Callable[[Session, dict], int]] = {
     "documents": _write_document,
     "document_segments": _write_document_segment,
     "question_provenance": _write_question_provenance,
+    "user_profiles": _write_user_profile,
 }
 
 

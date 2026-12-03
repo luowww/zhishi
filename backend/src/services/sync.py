@@ -97,6 +97,11 @@ SYNC_TABLES: tuple[str, ...] = (
 PUSH_PATH = "/api/v1/sync/push"
 PULL_PATH = "/api/v1/sync/pull"
 
+# pull 游标的容错窗口：服务器返回的 server_time 是「这一批的最后一个」，
+# 可能晚于同批里别的表实际写入的 server_ts（实测差了 3 分 15 秒）。
+# 减一个窗口避免永久跳过；重复拉是安全的（handler 都按 id upsert）。
+_CURSOR_SLACK = timedelta(minutes=10)
+
 
 # ---------------------------------------------------------------- 小工具
 
@@ -629,15 +634,21 @@ def _write_daily_task(db: Session, record: dict) -> int:
         fp = str(payload.get("fingerprint") or "").strip()
         for_date = payload.get("for_date")
         if fp and for_date:
-            row = (
-                db.query(DailyTask)
-                .filter(
-                    DailyTask.user_id == int(payload.get("user_id") or 1),
-                    DailyTask.for_date == _parse_dt(for_date),
-                    DailyTask.fingerprint == fp,
+            # for_date 是 Date 列，必须拿 .date() 去比：
+            # 拿 datetime 比 SQLite 里存成 '2026-12-03' 的 DATE 永远不相等
+            # （更糟的是驱动会抛类型错误，被外层 except 吞掉 → 那条记录静默丢失）。
+            parsed = _parse_dt(for_date)
+            day = parsed.date() if parsed is not None else None
+            if day is not None:
+                row = (
+                    db.query(DailyTask)
+                    .filter(
+                        DailyTask.user_id == int(payload.get("user_id") or 1),
+                        DailyTask.for_date == day,
+                        DailyTask.fingerprint == fp,
+                    )
+                    .first()
                 )
-                .first()
-            )
         if row is None:
             title = str(payload.get("title") or "").strip()
             kind = str(payload.get("kind") or "").strip()
@@ -1456,14 +1467,22 @@ class SyncService:
                     logger.exception("写回 %s 失败，已跳过：%s", table_name, record.get("id"))
             counts[table_name] = written
 
-        if counts:
-            for table_name in counts:
-                self._state(db, table_name).last_pull_at = server_time
-            db.commit()
-            # 分段同步过来了，但解析全文（storage 里的 parsed.md）不在同步范围。
-            # 章节识别/正文索引都靠它，所以用分段内容在本地重建一份。
-            if counts.get("document_segments"):
-                self._rebuild_parsed_from_segments(db)
+        # 所有请求过的表都推进游标（包括这次没数据的）：
+        # 否则它永远是 None，_pull_cursor 会一直退回全量（每 5 分钟全表重拉）。
+        #
+        # **减一个容错窗口**：zhixu 返回的 server_time 是「这一批的最后一个」，
+        # 可能晚于某些表里实际数据的 server_ts（同一批里别的表先写）。
+        # 直接用它会把这批里更早的行永久跳过——实测 daily_tasks 就是这么丢的
+        # （server_ts 13:16:37，但游标被推到 13:19:52）。
+        # 重复拉是安全的：所有 handler 都按 id upsert。
+        cursor = server_time - _CURSOR_SLACK
+        for table_name in wanted:
+            self._state(db, table_name).last_pull_at = cursor
+        db.commit()
+        # 分段同步过来了，但解析全文（storage 里的 parsed.md）不在同步范围。
+        # 章节识别/正文索引都靠它，所以用分段内容在本地重建一份。
+        if counts.get("document_segments"):
+            self._rebuild_parsed_from_segments(db)
 
         return {
             "pulled": sum(counts.values()),
@@ -1475,10 +1494,13 @@ class SyncService:
     def _pull_cursor(self, db: Session, tables: list[str]) -> str | None:
         """这批表里最早的有效 ``last_pull_at`` 作为 since。
 
-        **跳过从没拉过的表**（``last_pull_at`` 为 None），不能因为它们让整批
-        退回全量 —— 否则只要有一张表永远没数据（比如 quiz_answers），
-        每 5 分钟的定时 pull 都会把全部表重拉一遍。
-        只有**所有**表都没拉过时才返回 None（首次全量）。
+        **只要有一张表从没拉过（``last_pull_at`` 为 None）就返回 None（全量）**：
+        ``since`` 是全局的，用别的表的时间当游标会把「那张表里 server_ts 更早
+        的记录」永久漏掉 —— 实测 daily_tasks 就是这样丢的（server_ts 13:16:33
+        比其它表的 last_pull_at 13:16:37 早 4 秒，再也不会被拉下来）。
+
+        代价是首次/新增表后会多拉一次全量，但 pull 本身按表计数，
+        重复拉不会写重复数据（handler 都是按 id upsert）。
         """
         states = (
             db.query(SyncState).filter(SyncState.table_name.in_(list(tables))).all()
@@ -1488,7 +1510,8 @@ class SyncService:
         for name in tables:
             state = by_name.get(name)
             if state is None or state.last_pull_at is None:
-                continue
+                # 有表没拉过 → 全量，别拿别表的游标去裁它
+                return None
             times.append(state.last_pull_at)
         if not times:
             return None

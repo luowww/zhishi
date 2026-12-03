@@ -1410,10 +1410,25 @@ class SyncService:
         return {"pushed": len(chunks)}
 
     async def pull_vectors(self, db: Session, document_id: str) -> dict:
-        """从 zhixu 拉某文档的向量写回本地（先删后插）。"""
+        """从 zhixu 拉某文档的向量写回本地（本地已有就跳过，不覆盖）。
+
+        向量体积大，不放登录全量 pull；打开某本书时才调这个。
+        本地已经算过向量（自己解析过）就不该拉——那会把本地的覆盖掉，
+        而且没必要（同样的文本算出来是一样的）。
+        """
         token = _access_token(db)
         if not token:
             return {"error": "未登录 zhixu", "pulled": 0}
+
+        # 本地已有向量 → 跳过
+        try:
+            from .rag import chroma_store
+
+            if chroma_store.export_vectors(document_id):
+                return {"pulled": 0, "skipped": "本地已有向量"}
+        except Exception:  # noqa: BLE001 - 检查失败就当没有，继续拉
+            pass
+
         try:
             resp = await _zhixu_request(
                 "GET",
@@ -1439,6 +1454,7 @@ class SyncService:
         except Exception as exc:  # noqa: BLE001
             logger.warning("写入本地向量失败 doc=%s: %s", document_id, exc)
             return {"pulled": 0, "error": str(exc)}
+        logger.warning("按需拉取向量：doc=%s chunks=%s", document_id, n)
         return {"pulled": n}
 
     # ---- 解析全文重建（parsed.md 不在同步范围，用分段拼回来）----

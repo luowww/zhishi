@@ -56,7 +56,7 @@ import { SectionHeader } from "@/components/blocks/SectionHeader"
 import { ChapterMindMap } from "@/components/blocks/ChapterMindMap"
 import { QuestionGenJobsBanner } from "./QuestionGenJobsBanner"
 import { QuizStartDialog } from "./QuizStartDialog"
-import { questionsApi, quizApi, analyticsApi, kbApi, getThumbnailUrl, studyPlanApi } from "@/lib/api"
+import { questionsApi, quizApi, analyticsApi, kbApi, getThumbnailUrl, studyPlanApi, authApi } from "@/lib/api"
 import { accuracyPercent, formatAccuracy, splitTagLabels } from "@/lib/utils"
 import { useKbDocuments } from "@/hooks/useKbDocuments"
 import type { KnowledgeDoc, LearningPathChapter, LearningPathResult, Question, QuestionGenJob, QuestionListResult, QuizSession, TagStatsResult } from "@/types"
@@ -182,6 +182,15 @@ export function QuizDocDetailPage() {
   }, [docId])
 
   useEffect(() => { loadQuestionData() }, [loadQuestionData])
+
+  // 打开资料时按需拉这本书的向量（本地已有会自动跳过）。
+  // 向量体积大，不放进登录全量 pull；换设备后第一次打开这本书才补一次。
+  useEffect(() => {
+    if (!docId) return
+    void authApi.zhixuPullVectors(docId).catch(() => {
+      // 未登录 zhixu / 服务器不可达：静默跳过，不影响本地检索
+    })
+  }, [docId])
 
   useEffect(() => {
     if (!docId) return

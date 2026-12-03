@@ -70,3 +70,26 @@ async def run(db: Session = Depends(get_db)):
 def status(db: Session = Depends(get_db)):
     """同步状态：待发条数 / 失败条数 / 上次同步时间 / 是否已登录 zhixu。"""
     return sync_service.status(db)
+
+
+@router.post("/pull-vectors")
+async def pull_vectors(
+    document_id: str = Query(..., description="要拉向量的文档 id"),
+    db: Session = Depends(get_db),
+):
+    """按需拉某本文档的向量（打开资料时调）。
+
+    向量体积大（100 页书 ≈ 500KB base64），不放进登录全量 pull，
+    而是打开某本书时才拉那一本。本地没有向量时才能从云端补——
+    否则会把本地算好的覆盖掉。
+    """
+    return _raise_if_error(await sync_service.pull_vectors(db, document_id))
+
+
+@router.post("/push-vectors")
+async def push_vectors(
+    document_id: str = Query(..., description="要推向量的文档 id"),
+    db: Session = Depends(get_db),
+):
+    """手动把某本文档的向量推给 zhixu（解析完成后会自动推，这里是兜底）。"""
+    return _raise_if_error(await sync_service.push_vectors(db, document_id))

@@ -253,6 +253,13 @@ export const authApi = {
     const qs = tables && tables.length ? `?tables=${encodeURIComponent(tables.join(","))}` : ""
     return request<ZhixuPullResult>("POST", `/api/v1/sync/pull${qs}`)
   },
+  /** 按需拉某本文档的向量（打开资料时调，本地已有会自动跳过） */
+  zhixuPullVectors(documentId: string) {
+    return request<{ pulled: number; skipped?: string; error?: string }>(
+      "POST",
+      `/api/v1/sync/pull-vectors?document_id=${encodeURIComponent(documentId)}`,
+    )
+  },
   /** 同步状态：待同步条数 + 上次拉取/推送时间 */
   zhixuSyncStatus() {
     return request<ZhixuSyncStatus>("GET", "/api/v1/sync/status")

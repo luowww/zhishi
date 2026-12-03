@@ -30,6 +30,7 @@ from ..core.config import config
 from ..core.database import SessionLocal
 from ..models import (
     ChapterStudyPlanProgress,
+    GlobalQuestion,
     QuizAnswer,
     SyncOutbox,
     SyncState,
@@ -64,7 +65,12 @@ DEFAULT_PUSH_LIMIT = 100
 DEFAULT_PULL_LIMIT = 500
 
 # 参与同步的表（pull 写回也只做这几张，其余见 _WRITE_BACK 的 TODO）
-SYNC_TABLES: tuple[str, ...] = ("user_notes", "chapter_study_plan_progress", "quiz_answers")
+SYNC_TABLES: tuple[str, ...] = (
+    "user_notes",
+    "chapter_study_plan_progress",
+    "quiz_answers",
+    "global_questions",
+)
 
 PUSH_PATH = "/api/v1/sync/push"
 PULL_PATH = "/api/v1/sync/pull"
@@ -263,6 +269,22 @@ _USER_NOTE_FIELDS = (
     "updated_at",
 )
 
+_GLOBAL_QUESTION_FIELDS = (
+    "content_hash",
+    "stem",
+    "question_type",
+    "options",
+    "answer",
+    "explanation",
+    "tags",
+    "source_type",
+    "difficulty",
+    "html_content",
+    "answer_params",
+    "material_id",
+    "sub_index",
+)
+
 _PROGRESS_FIELDS = (
     "current_level",
     "queue_json",
@@ -338,6 +360,48 @@ def _write_user_note(db: Session, record: dict) -> int:
     return 1
 
 
+def _write_global_question(db: Session, record: dict) -> int:
+    """global_questions：按 id upsert（题库，多端共享）。
+
+    content_hash 有唯一约束：如果本地已有同 hash 的题（不同 id），
+    说明是同一个题目换了 id —— 以服务器为准更新那一行。
+    """
+    rid = _record_id(record)
+    if not rid:
+        return 0
+    row = db.get(GlobalQuestion, rid)
+    if record.get("deleted"):
+        if row is None:
+            return 0
+        db.delete(row)
+        return 1
+    payload = _payload_of(record)
+    if not payload:
+        return 0
+
+    content_hash = str(payload.get("content_hash") or "").strip()
+    if row is None and content_hash:
+        # 同 hash 已存在（另一台设备生成的同一题）→ 按 hash 找出来更新
+        row = (
+            db.query(GlobalQuestion)
+            .filter(GlobalQuestion.content_hash == content_hash)
+            .first()
+        )
+    if row is None:
+        stem = str(payload.get("stem") or "").strip()
+        if not stem:
+            return 0  # stem 是 NOT NULL，没有就跳过
+        row = GlobalQuestion(
+            id=rid,
+            content_hash=content_hash or rid,
+            stem=stem,
+            question_type=str(payload.get("question_type") or "single_choice"),
+        )
+        db.add(row)
+    _apply_fields(row, payload, _GLOBAL_QUESTION_FIELDS)
+    return 1
+
+
 def _write_chapter_study_plan_progress(db: Session, record: dict) -> int:
     """chapter_study_plan_progress：主键是 plan_id（记录 id 即 plan_id）。"""
     rid = _record_id(record)
@@ -403,6 +467,7 @@ _WRITE_BACK: dict[str, Callable[[Session, dict], int]] = {
     "user_notes": _write_user_note,
     "chapter_study_plan_progress": _write_chapter_study_plan_progress,
     "quiz_answers": _write_quiz_answer,
+    "global_questions": _write_global_question,
 }
 
 
@@ -720,6 +785,78 @@ class SyncService:
         if not times:
             return None
         return _iso_z(min(times, key=_epoch))
+
+    # ---- 向量同步（多端复用，换设备不用重算）----
+
+    async def push_vectors(self, db: Session, document_id: str) -> dict:
+        """把本地某文档的向量推给 zhixu。
+
+        本地没有向量（关键词库 / 文档还没索引）时直接返回 0，不算失败。
+        """
+        token = _access_token(db)
+        if not token:
+            return {"error": "未登录 zhixu", "pushed": 0}
+        try:
+            from .rag import chroma_store
+
+            chunks = chroma_store.export_vectors(document_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("导出本地向量失败 doc=%s: %s", document_id, exc)
+            return {"pushed": 0, "error": str(exc)}
+        if not chunks:
+            return {"pushed": 0, "reason": "本地没有向量"}
+
+        dim = int(getattr(chroma_store, "dimension", 512) or 512)
+        model = str(getattr(chroma_store, "model_name", "") or "bge-small-zh-v1.5")
+        try:
+            await _zhixu_request(
+                "POST",
+                "/sync/vectors",
+                token=token,
+                json={
+                    "document_id": str(document_id),
+                    "model": model,
+                    "dim": dim,
+                    "chunks": chunks,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("上传向量失败 doc=%s: %s", document_id, exc)
+            return {"pushed": 0, "error": str(exc)}
+        logger.info("向量已上传 doc=%s chunks=%d", document_id, len(chunks))
+        return {"pushed": len(chunks)}
+
+    async def pull_vectors(self, db: Session, document_id: str) -> dict:
+        """从 zhixu 拉某文档的向量写回本地（先删后插）。"""
+        token = _access_token(db)
+        if not token:
+            return {"error": "未登录 zhixu", "pulled": 0}
+        try:
+            resp = await _zhixu_request(
+                "GET",
+                "/sync/vectors",
+                token=token,
+                params={"document_id": str(document_id)},
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("拉取向量失败 doc=%s: %s", document_id, exc)
+            return {"pulled": 0, "error": str(exc)}
+        chunks = (resp or {}).get("chunks") or []
+        if not chunks:
+            return {"pulled": 0}
+        try:
+            from .rag import chroma_store
+
+            n = chroma_store.import_vectors(
+                document_id,
+                chunks,
+                model=str((resp or {}).get("model") or ""),
+                dim=int((resp or {}).get("dim") or 0),
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("写入本地向量失败 doc=%s: %s", document_id, exc)
+            return {"pulled": 0, "error": str(exc)}
+        return {"pulled": n}
 
     # ---- 全量 ----
 

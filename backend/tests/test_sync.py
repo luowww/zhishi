@@ -197,7 +197,9 @@ def test_pull_writes_back_user_notes(db, svc, logged_in, monkeypatch):
     # 拉了哪些表就推进哪些表的游标
     assert db.get(SyncState, "user_notes").last_pull_at is not None
     assert db.get(SyncState, "chat_messages") is None
-    assert calls[0]["params"]["tables"] == "user_notes,chapter_study_plan_progress,quiz_answers"
+    assert calls[0]["params"]["tables"] == (
+        "user_notes,chapter_study_plan_progress,quiz_answers,global_questions"
+    )
 
     # 幂等：再拉一次还是同一条（upsert 而不是插入新行）
     asyncio.run(svc.pull(db))

@@ -21,7 +21,7 @@ from ..core.llm import create_agent
 from ..core.prompts import render_prompt
 from ..models import Document, DocumentLearningPath
 from ..plugins.agent_tools import plugin_agent_kwargs
-from ..services.question import question_service
+from ..services.question import _enqueue_question, question_service
 from ..services.question_gen_jobs import question_gen_jobs
 from ..tools.learning_path_tools import ensure_chapter_ids
 from ..tools.question_gen_tools import QuestionGenTools
@@ -263,6 +263,7 @@ def _store_questions(document_id: str, questions: list) -> tuple[int, int]:
             try:
                 _gq, is_new = question_service.store_question(db, document, q)
                 db.commit()
+                _enqueue_question(db, _gq)
                 if is_new:
                     created += 1
                 else:

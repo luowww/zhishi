@@ -6,6 +6,7 @@ QuestionService 持有题目领域逻辑；纯函数（规范化/hash/输出）�
 from __future__ import annotations
 
 import json
+import logging
 from typing import Optional
 
 from sqlalchemy import func
@@ -194,6 +195,45 @@ def _question_out(
         "user_answer_status": user_status,
         "attempt_count": ref.attempt_count if ref else 0,
     }
+
+
+logger = logging.getLogger(__name__)
+
+
+def _enqueue_question(db: Session, gq: GlobalQuestion) -> None:
+    """把题目投进同步 outbox（失败不影响出题）。
+
+    在业务 commit **之后**调用（`enqueue` 自己会 commit）。
+    """
+    try:
+        from .sync import sync_service
+
+        sync_service.enqueue(
+            db,
+            "global_questions",
+            gq.id,
+            "upsert",
+            {
+                "id": gq.id,
+                "content_hash": gq.content_hash,
+                "stem": gq.stem,
+                "question_type": gq.question_type,
+                "options": gq.options,
+                "answer": gq.answer,
+                "explanation": gq.explanation,
+                "tags": gq.tags,
+                "source_type": gq.source_type,
+                "difficulty": gq.difficulty,
+                "html_content": gq.html_content,
+                "answer_params": gq.answer_params,
+                "material_id": gq.material_id,
+                "sub_index": gq.sub_index,
+            },
+        )
+    except Exception:  # noqa: BLE001 - 同步失败不能影响出题
+        logger.warning(
+            "enqueue global_questions 失败 id=%s", getattr(gq, "id", "?"), exc_info=True
+        )
 
 
 class QuestionService:

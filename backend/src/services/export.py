@@ -38,7 +38,7 @@ from ..models import (
     QuestionProvenance,
 )
 from ..services.kb import _resolve_collection, kb_service
-from ..services.question import question_service
+from ..services.question import _enqueue_question, question_service
 from ..utils import parse_tags, sha256_hex
 
 logger = logging.getLogger(__name__)
@@ -443,6 +443,7 @@ class ExportService:
             try:
                 _gq, is_new = question_service.store_question(db, doc, q)
                 db.commit()
+                _enqueue_question(db, _gq)
                 if is_new:
                     imported_questions += 1
                 else:

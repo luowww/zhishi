@@ -405,6 +405,20 @@ def _background_parse(doc_id: str, filename: str, content: bytes, collection_id:
                 chroma_store.index_document(doc_id, parsed_text)
             except Exception as ie:
                 logger.warning("向量化失败 doc=%s: %s", doc_id, ie)
+            # 索引建好后把向量推给 zhixu（多端复用，换设备不用重算）。
+            # _background_parse 跑在独立线程里，可以安全地新开事件循环。
+            try:
+                import asyncio
+
+                from .sync import sync_service
+
+                loop = asyncio.new_event_loop()
+                try:
+                    loop.run_until_complete(sync_service.push_vectors(db, doc_id))
+                finally:
+                    loop.close()
+            except Exception as se:
+                logger.warning("推送向量失败 doc=%s: %s", doc_id, se)
         logger.info("后台解析完成 doc=%s", doc_id)
         try:
             from .task import evaluate

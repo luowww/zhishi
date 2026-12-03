@@ -42,7 +42,9 @@ GATEWAY_MODEL = "deepseek-flash"
 OCR_PATH = "/ocr"
 
 #: 网关 OCR 的单次上限（zhixu 侧限制，仅用于提前给友好提示）
-OCR_MAX_BYTES = 50 * 1024 * 1024
+# 单文件上限：MinerU 云端硬限 200MB，客户端不再收得比它更紧
+# （教科书扫描件动辄 100~180MB，卡 50MB 会让用户「上传了但永远解析不了」）
+OCR_MAX_BYTES = 200 * 1024 * 1024
 OCR_DAILY_PAGES = 500
 
 _OCR_TIMEOUT = 1800.0  # 一本扫描书可能要几十分钟

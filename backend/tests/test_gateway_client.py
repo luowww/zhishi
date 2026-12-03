@@ -325,12 +325,15 @@ def test_ocr_via_gateway_rejects_oversize_before_upload(monkeypatch):
         monkeypatch,
         lambda request: called.append("hit") or httpx.Response(200, json={}),
     )
+    # 真实上限 200MB，直接构造 200MB bytes 会吃掉测试进程内存；
+    # 这里把常量调小到 1KB，验证的是「本地先挡住、不发请求」这条逻辑。
+    monkeypatch.setattr(gateway, "OCR_MAX_BYTES", 1024)
 
     with pytest.raises(AppError) as excinfo:
         gateway.ocr_via_gateway_sync(
-            GATEWAY_KEY, GATEWAY_BASE, b"x" * (gateway.OCR_MAX_BYTES + 1), "big.pdf"
+            GATEWAY_KEY, GATEWAY_BASE, b"x" * 1025, "big.pdf"
         )
-    assert "50MB" in excinfo.value.message
+    assert "MB" in excinfo.value.message
     assert called == []  # 本地就挡住了，不发请求
 
 

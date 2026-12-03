@@ -247,6 +247,17 @@ async def zhixu_login(
         )
     except Exception:  # noqa: BLE001 - 同步失败不影响登录
         logger.warning("登录后 bootstrap 失败", exc_info=True)
+
+    # 切库之后（登录会把库切到 data/users/<hash>/）再跑一次分区合并：
+    # 启动时跑的是匿名库，账号库里如果还残留老分区（随机 UUID / 生活区），
+    # 不在这里收口的话，一登录又会看到「学习区/生活区/学习区/生活区」。
+    try:
+        from ..services.kb import merge_collections_into_study
+
+        merge_collections_into_study(db)
+    except Exception:  # noqa: BLE001 - 迁移失败不影响登录
+        logger.warning("登录后分区合并失败", exc_info=True)
+
     return {
         "ok": True,
         "username": user.username,

@@ -1153,6 +1153,10 @@ class SyncService:
         self.debounce_seconds = DEBOUNCE_SECONDS
         self._timer: threading.Timer | None = None
         self._timer_lock = threading.Lock()
+        # push 串行化：定时器 / 防抖 / 手动「立即同步」可能同时触发，
+        # 并发 push 会在服务器撞唯一约束（client_snapshots 409），
+        # 客户端看到的是 502，白跑一轮。用锁保证同一时刻只有一次 push。
+        self._push_lock = threading.Lock()
 
     # ---- 入队（业务代码改完数据后调） ----
 
@@ -1266,7 +1270,26 @@ class SyncService:
 
         成功 → 删 outbox 行并记 last_push_at；
         失败 → attempts += 1、记 last_error、按退避安排下次重试（不丢数据）。
+
+        **串行化**：定时器 / 防抖 / 手动「立即同步」可能同时触发，
+        并发 push 会在服务器撞唯一约束（409），这里用锁保证同一时刻只有一次。
         """
+        if not self._push_lock.acquire(blocking=False):
+            # 已有一次 push 在跑，这一轮直接跳过（outbox 里的数据还在，下一轮再推）
+            return {
+                "pushed": 0,
+                "failed": 0,
+                "conflicts": [],
+                "pending": db.query(SyncOutbox).count(),
+                "skipped": "push in progress",
+            }
+        try:
+            return await self._push_locked(db, limit=limit)
+        finally:
+            self._push_lock.release()
+
+    async def _push_locked(self, db: Session, *, limit: int) -> dict:
+        """push 的真正实现（调用方已持有 ``_push_lock``）。"""
         limit = max(1, int(limit or DEFAULT_PUSH_LIMIT))
         now = _now()
         rows = (

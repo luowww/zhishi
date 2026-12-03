@@ -1,6 +1,7 @@
-"""文件存储服务（单用户）。
+"""文件存储服务。
 
-布局：
+布局（每个 zhixu 账号一份，根目录随 ``database.switch_user()`` 变）：
+
   storage_dir/
     documents/{doc_id}/          # 每文档独立文件夹
       original.{ext}             # 原始上传文件
@@ -9,6 +10,10 @@
       pages/page_001.md ...      # 按页解析产物（出题/伴学的真源）
       images/                    # 该文档的图片（图床引用目录）
     thumbnails/{doc_id}.png      # 文档封面缩略图
+
+匿名（未登录 zhixu）用 ``config.yml`` 的 ``storage_dir``；
+登录后是 ``<data>/users/<account_key>/storage``。插件/skill 例外，它们是设备级的
+（``config.device_storage_dir``）。
 
 图床说明：
 - 所有 md 图片统一以相对路径 images/{file_name} 引用
@@ -41,11 +46,25 @@ def _with_page_heading(num: int, text: str) -> str:
 
 
 class StorageService:
-    """文件存储门面，操作均基于 config.storage_dir。"""
+    """文件存储门面。
 
-    def __init__(self, base_dir: str | None = None) -> None:
-        self.base = Path(base_dir or config.storage_dir).resolve()
-        self.base.mkdir(parents=True, exist_ok=True)
+    根目录**不是固定的**：默认取 ``config.storage_dir``，而 ``config.storage_dir``
+    会跟着 ``database.switch_user()`` 变（每个 zhixu 账号一个 storage）。
+    所以 ``storage`` 这个模块级单例换账号后自动指向新账号的目录，不用重建。
+
+    传 ``base_dir`` 可以钉死一个目录（测试/导出用，不跟账号切换）。
+    """
+
+    def __init__(self, base_dir: str | Path | None = None) -> None:
+        self._fixed_base = Path(base_dir).resolve() if base_dir else None
+
+    @property
+    def base(self) -> Path:
+        """当前用户的 storage 根目录（随切库变化，自动创建）。"""
+        d = self._fixed_base or Path(config.storage_dir)
+        d = Path(d).resolve()
+        d.mkdir(parents=True, exist_ok=True)
+        return d
 
     # ---- 文档文件夹 ----
 

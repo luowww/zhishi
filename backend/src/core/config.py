@@ -12,6 +12,7 @@ from pathlib import Path
 import yaml
 
 from .paths import backend_dir, is_frozen, runtime_dir
+from .user_context import current_user_key
 
 # backend/ 目录（config.yml 所在位置）作为相对路径基准
 _BACKEND_DIR = backend_dir()
@@ -103,10 +104,32 @@ class Config:
 
     @property
     def storage_dir(self) -> Path:
+        """**当前用户**的 storage 根目录。
+
+        - 匿名（未登录 zhixu）：``config.yml`` 里的 ``storage_dir``（老布局，兼容）
+        - 已登录：``<data>/users/<account_key>/storage``
+
+        随 ``database.switch_user()`` 变化，所以全项目直接用 ``config.storage_dir``
+        的地方（documents / uploads / RAG 索引 / 缓存）天然按账号隔离。
+        """
+        key = current_user_key()
+        if key:
+            return self.user_storage_dir(key)
+        return self._resolve(self._data["storage_dir"])
+
+    @property
+    def device_storage_dir(self) -> Path:
+        """**设备级** storage 根目录（不随账号切换）。
+
+        放「装在设备上的东西」：插件、skill。换账号不该让已装插件消失。
+        """
         return self._resolve(self._data["storage_dir"])
 
     @property
     def image_base_dir(self) -> Path:
+        key = current_user_key()
+        if key:
+            return self.user_storage_dir(key) / "images"
         return self._resolve(self._data["image_base_dir"])
 
     @property
@@ -116,6 +139,43 @@ class Config:
             rel = url.replace("sqlite:///./", "")
             return f"sqlite:///{runtime_dir() / rel}"
         return url
+
+    @property
+    def database_path(self) -> Path | None:
+        """默认（匿名）SQLite 库的文件路径；非 SQLite / 内存库返回 None。"""
+        url = self.database_url
+        prefix = "sqlite:///"
+        if not url.startswith(prefix):
+            return None
+        raw = url[len(prefix):]
+        if not raw or raw == ":memory:" or raw.startswith("file:"):
+            return None
+        path = Path(raw)
+        return path if path.is_absolute() else path.resolve()
+
+    @property
+    def data_dir(self) -> Path:
+        """多用户隔离的根目录：默认库所在目录（默认就是仓库的 ``data/``）。"""
+        db_path = self.database_path
+        return db_path.parent if db_path is not None else (runtime_dir() / "data")
+
+    @property
+    def users_root(self) -> Path:
+        """``<data>/users``：每个 zhixu 账号一个子目录。"""
+        return self.data_dir / "users"
+
+    def user_dir(self, account_key: str) -> Path:
+        """某个账号的本地环境目录 ``<data>/users/<account_key>``。"""
+        return self.users_root / account_key
+
+    def user_storage_dir(self, account_key: str) -> Path:
+        """某个账号的 storage 根目录。"""
+        return self.user_dir(account_key) / "storage"
+
+    @property
+    def active_user_path(self) -> Path:
+        """「当前是哪个账号」的持久化标记（重启后据此切库）。"""
+        return self.data_dir / "active_user.json"
 
     @property
     def max_concurrency(self) -> int:
@@ -234,8 +294,12 @@ class Config:
 
     @property
     def plugins_dir(self) -> Path:
-        """外部插件安装目录：``<storage_dir>/plugins``（每个插件一个子目录）。"""
-        return self.storage_dir / "plugins"
+        """外部插件安装目录：``<device_storage_dir>/plugins``（每个插件一个子目录）。
+
+        **设备级**，不随 zhixu 账号切换：插件是「装在这台机器上的软件」，
+        换账号后还得能用。
+        """
+        return self.device_storage_dir / "plugins"
 
     @property
     def plugins_allow_unsigned(self) -> bool:
@@ -297,9 +361,12 @@ class Config:
         return p.resolve()
 
     def ensure_dirs(self) -> None:
+        """建好运行需要的目录（设备级 + 当前用户的 storage）。"""
+        self.device_storage_dir.mkdir(parents=True, exist_ok=True)
+        self._resolve(self._data["image_base_dir"]).mkdir(parents=True, exist_ok=True)
         self.storage_dir.mkdir(parents=True, exist_ok=True)
         self.image_base_dir.mkdir(parents=True, exist_ok=True)
-        (runtime_dir() / "data").mkdir(parents=True, exist_ok=True)
+        self.data_dir.mkdir(parents=True, exist_ok=True)
 
 
 config = Config()

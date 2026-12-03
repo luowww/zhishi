@@ -74,8 +74,11 @@ _EMPTY_BODY_HINT = "（这个技能只写了摘要，没有正文）"
 
 
 def user_skills_root() -> Path:
-    """用户自己写的 skill：``<storage_dir>/skills``（目录不存在很正常）。"""
-    return Path(config.storage_dir) / SKILLS_DIRNAME
+    """用户自己写的 skill：``<device_storage_dir>/skills``（目录不存在很正常）。
+
+    设备级（不随 zhixu 账号切换）：skill 是「装在这台机器上的能力」。
+    """
+    return Path(config.device_storage_dir) / SKILLS_DIRNAME
 
 
 def bundled_skills_root() -> Path:

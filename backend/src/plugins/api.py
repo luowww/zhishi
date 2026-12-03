@@ -60,13 +60,14 @@ class PluginAPI:
 
     @property
     def data_dir(self) -> Path:
-        """插件自己的数据目录 ``<storage_dir>/plugins/<plugin_id>/data``（自动创建）。
+        """插件自己的数据目录 ``<device_storage_dir>/plugins/<plugin_id>/data``（自动创建）。
 
         约定：插件的数据只写这里，安装/升级/卸载都不动它；别往主库加表。
+        设备级（不随 zhixu 账号切换）：插件装在哪台机器上，数据就跟着那台机器。
         """
         from ..core.config import config
 
-        d = Path(config.storage_dir) / "plugins" / self.plugin_id / "data"
+        d = Path(config.device_storage_dir) / "plugins" / self.plugin_id / "data"
         d.mkdir(parents=True, exist_ok=True)
         return d
 

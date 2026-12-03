@@ -165,3 +165,8 @@ android-probe/app/src/main/python/web/
 
 # Android local embedding model (90MB, copied manually before build; see android-probe/README-onnx.md)
 android-probe/app/src/main/assets/models/
+
+# --- multi-user isolation: one local db per zhixu account ---
+data/users/
+data/active_user.json
+data/*.db.pre-multiuser.bak

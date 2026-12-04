@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import threading
@@ -37,11 +38,224 @@ MODEL_CONTEXT_TOKENS = max(
 _BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 
 
+def _api_error_detail(exc: BaseException) -> str:
+    """从 ``APIRequestFailed.error_details`` 里挖出服务端给的**人话**。
+
+    两种形状都认：OpenAI 的 ``{"error": {"message": ...}}`` 和 FastAPI 的
+    ``{"detail": ...}``。挖不出来返回空串（调用方走兜底）。
+    """
+    raw = getattr(exc, "error_details", "") or ""
+    if not isinstance(raw, str) or not raw.strip():
+        return ""
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    err = data.get("error")
+    if isinstance(err, dict):
+        message = err.get("message")
+        if isinstance(message, str) and message.strip():
+            return message.strip()
+    detail = data.get("detail")
+    if isinstance(detail, str) and detail.strip():
+        return detail.strip()
+    return ""
+
+
 def format_agent_error(exc: BaseException) -> str:
-    """拼给用户看的错误。TimeoutError 等 str(e) 为空，必须带上类型名。"""
+    """拼给用户看的错误。
+
+    ``APIRequestFailed`` 的 ``str()`` 是「API request failed:request http://…
+    status code 429. {"error":…}」这种**英文 + 原始 JSON + 带 URL** 的长串，
+    直接怼到界面上（平板尤其难看）。这里优先取服务端给的 message（网关的
+    「请求过于频繁（1 次/分钟），请 11 秒后重试」、上游的「积分不足」等），
+    再退回 tina 的分类话术。
+
+    非 HTTP 异常（``TimeoutError`` 等 ``str(e)`` 为空的）**必须带上类型名**，
+    否则界面上只剩一对空括号。
+    """
+    detail = _api_error_detail(exc)
+    try:
+        from tina.core.error import classify_api_error
+
+        info = classify_api_error(exc) or {}
+    except Exception:  # noqa: BLE001 - 分类失败就用下面的兜底
+        info = {}
+
+    if detail:
+        # 服务端自己写的话最具体，直接用（不再套一层「请求失败：」）
+        return detail
+    message = str(info.get("message") or "").strip()
+    if info.get("kind") in {"balance", "auth", "rate_limit", "server"} and message:
+        return message
+
     name = type(exc).__name__
-    detail = str(exc).strip()
-    return f"{name}: {detail}" if detail else name
+    text = str(exc).strip()
+    return f"{name}: {text}" if text else name
+
+
+def _gateway_stream_guard_enabled() -> bool:
+    """网关流式兜底开关（默认开）。
+
+    ``ZHISHI_GATEWAY_STREAM_GUARD=0`` 或 config.yml 的
+    ``gateway_stream_guard: false`` 可关掉，用于排查「到底是不是兜底在起作用」。
+    """
+    raw = os.environ.get("ZHISHI_GATEWAY_STREAM_GUARD")
+    if raw is not None and str(raw).strip():
+        return str(raw).strip().lower() not in {"0", "false", "no", "off"}
+    try:
+        from .config import config
+
+        return bool(config._data.get("gateway_stream_guard", True))
+    except Exception:  # noqa: BLE001 - 读不到配置就按开处理
+        return True
+
+
+class _GatewayStreamGuard:
+    """zhixu 网关的**流式 tool_calls 兜底**。
+
+    ## 为什么需要（2026-12 实测）
+
+    zhixu 网关的 ``POST /v1/chat/completions`` 在 ``stream=true`` 时只转发
+    ``delta.content`` / ``delta.reasoning_content``，**丢掉 ``delta.tool_calls``**，
+    并把 ``finish_reason`` 写成 ``stop``（非流式接口的 ``tool_calls`` 是完整的）。
+
+    知拾全链路走流式（见模块 docstring），于是走网关时：
+
+    - 模型决定调工具的那一轮，前端只收到 reasoning，正文和工具调用都没有；
+    - tina 的 Agent（``agent_runtime.arun_prediction_stream``）拿不到
+      ``tool_calls`` chunk 就不执行工具，``tool_called`` 一直是 False，
+      一轮结束直接 break → **Tina 一句话都不说**；
+    - 表现就是「引导页卡住、没法对话」，而且所有靠工具的 Agent（出题、辅导、
+      关卡、任务）都会静默失效。
+
+    直连 DeepSeek 没有这个问题（``delta.tool_calls`` 正常），所以 A/B 对比
+    看起来像是「接网关就不行」。
+
+    ## 做法
+
+    整轮流里「既没有正文、也没有任何工具调用」时，用**非流式**再取一次，
+    把 ``content`` / ``tool_calls`` 还原成 tina 期望的 chunk 序列交回给 Agent。
+    只在网关模式 + 传了 tools 时生效，且只在真的一无所有时才多花一次请求。
+
+    网关侧修好后这段可以整块删掉（``gateway_stream_guard: false`` 先关掉验证）。
+    """
+
+    async def apredict_stream(self, **kwargs):
+        inner = await super().apredict_stream(**kwargs)
+        return self._zhishi_guard_stream(inner, kwargs)
+
+    async def _zhishi_guard_stream(self, inner, kwargs):
+        saw_content = False
+        saw_tool = False
+        async for chunk in inner:
+            if isinstance(chunk, dict):
+                if chunk.get("content"):
+                    saw_content = True
+                if (
+                    chunk.get("tool_calls")
+                    or chunk.get("tool_name")
+                    or chunk.get("tool_arguments")
+                ):
+                    saw_tool = True
+            yield chunk
+
+        if saw_content or saw_tool or not kwargs.get("tools"):
+            return
+        for chunk in await self._zhishi_recover_via_nonstream(kwargs):
+            yield chunk
+
+    async def _zhishi_recover_via_nonstream(self, kwargs) -> list[dict]:
+        """非流式补取一轮，返回可交给 Agent 的 chunk 列表（失败返回空列表）。"""
+        try:
+            data = await self.apredict_no_stream(**kwargs)
+        except Exception:  # noqa: BLE001 - 兜底失败不能把这一轮弄挂
+            logger.warning("网关流式兜底：非流式重取失败", exc_info=True)
+            return []
+        if not isinstance(data, dict):
+            return []
+
+        usage = data.get("usage")
+        tool_calls = data.get("tool_calls") or []
+        if tool_calls:
+            normalized = []
+            for i, tc in enumerate(tool_calls):
+                if not isinstance(tc, dict):
+                    continue
+                fn = tc.get("function") or {}
+                args = fn.get("arguments")
+                args_text = (
+                    args
+                    if isinstance(args, str)
+                    else json.dumps(args or {}, ensure_ascii=False)
+                )
+                index = tc.get("index")
+                normalized.append(
+                    {
+                        "index": i if index is None else index,
+                        "id": tc.get("id") or f"call_zhishi_{i}",
+                        "type": tc.get("type") or "function",
+                        "function": {"name": str(fn.get("name") or ""), "arguments": args_text},
+                    }
+                )
+            if not normalized:
+                return []
+            logger.warning(
+                "网关流式响应缺少 tool_calls（正文也为空），已用非流式补取：%s",
+                [n["function"]["name"] for n in normalized],
+            )
+            chunks: list[dict] = []
+            for tc in normalized:
+                name = tc["function"]["name"]
+                chunks.append(
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_name": name,
+                        "tool_index": tc["index"],
+                    }
+                )
+                chunks.append(
+                    {
+                        "role": "assistant",
+                        "content": "",
+                        "tool_arguments": tc["function"]["arguments"],
+                        "tool_name": name,
+                        "tool_index": tc["index"],
+                    }
+                )
+            final: dict = {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": normalized,
+                "id": normalized[0]["id"],
+            }
+            if usage:
+                final["usage"] = usage
+            chunks.append(final)
+            return chunks
+
+        content = str(data.get("content") or "")
+        if not content:
+            logger.warning("网关流式响应既无正文也无工具调用，本轮为空")
+            return []
+        logger.warning(
+            "网关流式响应只有 reasoning、没有正文，已用非流式补取 %d 字", len(content)
+        )
+        chunk = {"role": "assistant", "content": content}
+        if usage:
+            chunk["usage"] = usage
+        return [chunk]
+
+
+class _GatewayBaseAPI(_GatewayStreamGuard, BaseAPI):
+    """走网关时的 BaseAPI（多一层流式 tool_calls 兜底）。"""
+
+
+class _GatewayMultimodalAPI(_GatewayStreamGuard, BaseMultimodalAPI):
+    """走网关时的 BaseMultimodalAPI（同上）。"""
 
 
 def create_llm(
@@ -70,6 +284,7 @@ def create_llm(
         env = env_path
 
     kwargs: dict = {}
+    use_gateway = False
     try:
         from ..services.gateway import resolve_llm_config
 
@@ -81,11 +296,17 @@ def create_llm(
     if api_key and base_url:
         kwargs["api_key"] = api_key
         kwargs["base_url"] = base_url
+        use_gateway = True
         if not model:
             model = gw_model or None
         logger.debug("LLM 走 zhixu 网关：%s（model=%s）", base_url, model)
 
-    cls = BaseMultimodalAPI if multimodal else BaseAPI
+    # 网关的流式响应不转发 tool_calls（见 _GatewayStreamGuard），套一层兜底
+    guard = use_gateway and _gateway_stream_guard_enabled()
+    if multimodal:
+        cls = _GatewayMultimodalAPI if guard else BaseMultimodalAPI
+    else:
+        cls = _GatewayBaseAPI if guard else BaseAPI
     return cls(
         model=model,
         env_path=env if os.path.isfile(env) else None,

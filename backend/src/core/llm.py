@@ -113,6 +113,44 @@ def _gateway_stream_guard_enabled() -> bool:
         return True
 
 
+def _ensure_reasoning_field(messages) -> None:
+    """给**带 tool_calls 的 assistant 消息**补一个 ``reasoning_content`` 空串。
+
+    ## 为什么
+
+    DeepSeek 的思考模式要求：带 tools 的多轮对话里，assistant 消息要回传
+    ``reasoning_content``（缺失 → ``400 The `reasoning_content` in the
+    thinking mode must be passed back to the API``，网关再译成 502）。
+
+    tina 0.7.4 **本身是支持的**（``agent_runtime._reasoning_field``：一旦见过
+    reasoning，后续每条 assistant 消息都带，缺失补空串）。但它只在「模型这一轮
+    真的返回过 reasoning」时才进入回传模式；而经过网关后，某些路由下这一轮的
+    reasoning 拿不到（网关按 model profile 决定要不要透传），于是那条 assistant
+    消息**一个字段都没有**，下一轮就 400。
+
+    实测（2026-12-04，平板 → 网关）：目录提取 Agent 连续 3 次触发里挂了 2 次，
+    失败请求里的 assistant 消息就是「有 content + tool_calls、无 reasoning_content」。
+
+    ## 做法
+
+    只补**带 tool_calls 的 assistant 消息**，且只在字段真的不存在时补空串：
+    - 空串是合法的（上游接受，tina 自己也这么补）
+    - 纯文本 assistant 消息不动，保持非思考模型的 wire format 干净
+    - 已有值的不覆盖（保住真正的推理内容）
+
+    就地修改（调用方传进来的就是同一批 dict，补完后 tina 的上下文也一致）。
+    """
+    if not isinstance(messages, list):
+        return
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+        if msg.get("role") != "assistant" or not msg.get("tool_calls"):
+            continue
+        if msg.get("reasoning_content") is None:
+            msg["reasoning_content"] = ""
+
+
 class _GatewayStreamGuard:
     """zhixu 网关的**流式 tool_calls 兜底**。
 
@@ -144,16 +182,24 @@ class _GatewayStreamGuard:
     """
 
     async def apredict_stream(self, **kwargs):
+        _ensure_reasoning_field(kwargs.get("messages"))
         inner = await super().apredict_stream(**kwargs)
         return self._zhishi_guard_stream(inner, kwargs)
+
+    async def apredict_no_stream(self, **kwargs):
+        _ensure_reasoning_field(kwargs.get("messages"))
+        return await super().apredict_no_stream(**kwargs)
 
     async def _zhishi_guard_stream(self, inner, kwargs):
         saw_content = False
         saw_tool = False
+        saw_reasoning = False
         async for chunk in inner:
             if isinstance(chunk, dict):
                 if chunk.get("content"):
                     saw_content = True
+                if chunk.get("reasoning_content"):
+                    saw_reasoning = True
                 if (
                     chunk.get("tool_calls")
                     or chunk.get("tool_name")
@@ -164,11 +210,28 @@ class _GatewayStreamGuard:
 
         if saw_content or saw_tool or not kwargs.get("tools"):
             return
-        for chunk in await self._zhishi_recover_via_nonstream(kwargs):
+        for chunk in await self._zhishi_recover_via_nonstream(
+            kwargs, stream_saw_reasoning=saw_reasoning
+        ):
             yield chunk
 
-    async def _zhishi_recover_via_nonstream(self, kwargs) -> list[dict]:
-        """非流式补取一轮，返回可交给 Agent 的 chunk 列表（失败返回空列表）。"""
+    async def _zhishi_recover_via_nonstream(
+        self, kwargs, *, stream_saw_reasoning: bool = False
+    ) -> list[dict]:
+        """非流式补取一轮，返回可交给 Agent 的 chunk 列表（失败返回空列表）。
+
+        **必须把 ``reasoning_content`` 一起交回 Agent**：tina 的流式循环靠
+        ``chunk["reasoning_content"]`` 累积推理内容，并据此把运行时切进
+        「推理回传模式」（``agent_runtime._reasoning_field``）。这一轮如果
+        模型确实想过，但我们把 reasoning 吞掉，tina 会认为「从来没出现过」，
+        于是这条 assistant 消息**不带 reasoning_content**；下一次带 tools 的
+        请求就会被上游拒绝：
+
+            The `reasoning_content` in the thinking mode must be passed back
+            to the API.  (400)
+
+        网关再把它译成 502，表现成「聊几句就偶发 出错了」。
+        """
         try:
             data = await self.apredict_no_stream(**kwargs)
         except Exception:  # noqa: BLE001 - 兜底失败不能把这一轮弄挂
@@ -176,6 +239,16 @@ class _GatewayStreamGuard:
             return []
         if not isinstance(data, dict):
             return []
+
+        # tina 只认「含 reasoning_content 键、且没有 tool_* 键」的 chunk 来累积推理，
+        # 见 agent_runtime 的 `elif "reasoning_content" in chunk` 分支。
+        # 流里已经给过 reasoning 就别再补，否则 tina 会重复累积同一段思考。
+        reasoning = "" if stream_saw_reasoning else str(data.get("reasoning_content") or "")
+        lead: list[dict] = (
+            [{"role": "assistant", "content": "", "reasoning_content": reasoning}]
+            if reasoning
+            else []
+        )
 
         usage = data.get("usage")
         tool_calls = data.get("tool_calls") or []
@@ -206,7 +279,7 @@ class _GatewayStreamGuard:
                 "网关流式响应缺少 tool_calls（正文也为空），已用非流式补取：%s",
                 [n["function"]["name"] for n in normalized],
             )
-            chunks: list[dict] = []
+            chunks: list[dict] = list(lead)
             for tc in normalized:
                 name = tc["function"]["name"]
                 chunks.append(
@@ -240,14 +313,14 @@ class _GatewayStreamGuard:
         content = str(data.get("content") or "")
         if not content:
             logger.warning("网关流式响应既无正文也无工具调用，本轮为空")
-            return []
+            return lead
         logger.warning(
             "网关流式响应只有 reasoning、没有正文，已用非流式补取 %d 字", len(content)
         )
         chunk = {"role": "assistant", "content": content}
         if usage:
             chunk["usage"] = usage
-        return [chunk]
+        return lead + [chunk]
 
 
 class _GatewayBaseAPI(_GatewayStreamGuard, BaseAPI):

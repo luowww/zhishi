@@ -9,7 +9,7 @@
  * 这个 hook 把「切页面」也变成一次同步事件：
  *   - 挂载时拉一次
  *   - 30 秒内重复挂载不重复拉（避免来回切页面打爆接口）
- *   - 未登录 zhixu 时静默跳过（离线优先）
+ *   - **没登录 zhixu 时根本不发请求**（见 `zhixuLoggedIn`）
  *   - 拉完触发一次 window 事件，让页面自己刷新数据
  */
 import { useEffect, useRef } from "react"
@@ -20,6 +20,34 @@ import { authApi } from "@/lib/api"
 const THROTTLE_MS = 30_000
 
 const lastPullAt = new Map<string, number>()
+
+/**
+ * 云端登录态缓存（30 秒）。
+ *
+ * 数据共享必须登录云端，所以没登录时 pull 一定拿不到东西 —— 与其发一次
+ * 请求再静默 catch（控制台/平板 logcat 里留一条 400/401），不如先问一次状态。
+ * 缓存 30 秒，和 pull 的节流窗口对齐，避免每次切页多打一个请求。
+ */
+let loggedInCache: { at: number; value: boolean } | null = null
+
+async function zhixuLoggedIn(): Promise<boolean> {
+  const now = Date.now()
+  if (loggedInCache && now - loggedInCache.at < THROTTLE_MS) return loggedInCache.value
+  try {
+    const st = await authApi.zhixuStatus()
+    const value = Boolean((st as { logged_in?: boolean })?.logged_in)
+    loggedInCache = { at: now, value }
+    return value
+  } catch {
+    // 状态都读不到（服务器不可达）：别发 pull，等下次
+    return false
+  }
+}
+
+/** 登录/登出后清掉缓存，让下一次切页立刻反映新状态 */
+export function invalidateZhixuLoginCache() {
+  loggedInCache = null
+}
 
 /** 页面拉完数据后广播，页面监听 `zhishi:synced` 事件刷新列表 */
 export const PAGE_SYNC_EVENT = "zhishi:synced"
@@ -36,18 +64,20 @@ export function usePageSync(tables: string[]) {
     let cancelled = false
     inFlight.current = true
 
-    authApi
-      .zhixuPull(tables)
-      .then((res) => {
-        if (cancelled) return
-        lastPullAt.set(key, Date.now())
-        const pulled = res?.pulled ?? 0
-        // 只有真的拉到新数据才通知页面刷新，避免无谓重渲染
-        if (pulled > 0) {
-          window.dispatchEvent(
-            new CustomEvent(PAGE_SYNC_EVENT, { detail: { tables, pulled, result: res } }),
-          )
-        }
+    zhixuLoggedIn()
+      .then((loggedIn) => {
+        if (cancelled || !loggedIn) return null
+        return authApi.zhixuPull(tables).then((res) => {
+          if (cancelled) return
+          lastPullAt.set(key, Date.now())
+          const pulled = res?.pulled ?? 0
+          // 只有真的拉到新数据才通知页面刷新，避免无谓重渲染
+          if (pulled > 0) {
+            window.dispatchEvent(
+              new CustomEvent(PAGE_SYNC_EVENT, { detail: { tables, pulled, result: res } }),
+            )
+          }
+        })
       })
       .catch(() => {
         // 未登录 zhixu / 服务器不可达：静默跳过，不影响本地功能

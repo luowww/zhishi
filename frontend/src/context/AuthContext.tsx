@@ -16,6 +16,7 @@ import {
   authApi,
   UNAUTHORIZED_EVENT,
 } from "@/lib/api"
+import { invalidateZhixuLoginCache } from "@/hooks/usePageSync"
 
 interface User {
   id: number
@@ -73,6 +74,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [username, setUsername] = useState<string | null>(null)
 
   const refreshAuth = useCallback(async (): Promise<AuthPhase> => {
+    // 登录态可能刚变（登录/登出/换账号），云端登录缓存作废，
+    // 否则页面级同步会按旧状态决定「要不要 pull」。
+    invalidateZhixuLoginCache()
     if (!isServerConfigured()) {
       setAuthPhase("unknown")
       return "unknown"

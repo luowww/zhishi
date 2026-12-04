@@ -215,6 +215,73 @@ class SyncService:
 
 ---
 
+## 3.6 一致性与边界（v1.1 补充）
+
+> 这一节是**行为规范**，不是实现建议。真机联调时踩到的三类问题（孤儿数据滞留、
+> 服务端静默丢数据、游标跑到未来导致同步静默死亡）都由此处定义来兜住。
+
+**前提**：这个分支上没有本地账号，数据共享必须登录 zhixu。所以
+**云端是唯一真相源**，本地库 = 「云端的一份副本 + 待上传队列」。
+
+### 3.6.1 push 回执（record-level）
+
+`POST /sync/push` **必须回执到记录级**，客户端据此决定删哪些 outbox：
+
+```json
+{
+  "accepted": 3,
+  "skipped": 1,
+  "written":    {"user_notes": ["id1", "id2"], "documents": ["id3"]},
+  "skipped_ids":{"user_notes": ["id4"]},
+  "server_time": "2026-12-04T12:00:00Z",
+  "conflicts": [{"table": "user_notes", "id": "id4", "reason": "stale_client_ts"}]
+}
+```
+
+- `written`：**确实落库**的记录 id（新增或覆盖）。
+- `skipped_ids`：被拒的记录 id（当前只有 `client_ts` 不比服务端新这一种）。
+  服务端已有更新版本 → 本地这条已过时，客户端**可以**删 outbox，等下次 pull 收敛。
+- 客户端规则：**只有出现在 `written` 或 `skipped_ids` 里的 outbox 行才删**；
+  两者都没有的 = 服务端没处理 → 保留 outbox，`attempts+1` 退避重试。
+- **向后兼容**：响应里没有 `written` 字段（老服务端）→ 退化为「`accepted >= 本次行数`
+  才全删，否则全部重试」，并记一条 warning。
+
+### 3.6.2 孤儿数据必须能补推
+
+本地有、云端没有的记录**不能删**（离线优先，删了就是用户数据丢失），
+但也不能永远躺着。两条出口：
+
+1. `POST /api/v1/sync/repush`：忽略 `last_push_at`，把**全部本地行**重新入队
+   （幂等 upsert，服务端按 `client_ts` 后写胜出，不会产生重复行）。
+2. 启动时**一次性**自动补推（`sync_state` 里留 `__repush_once__` 哨兵，做完置位），
+   让升级上来的客户端自动把历史孤儿补上，不用用户点。
+
+`enqueue_all(only_never_pushed=True)` 的表级水位线（`last_push_at` 非空就整表跳过）
+**只用于「日常补推」**，不能作为「这些行一定在云端」的依据。
+
+### 3.6.3 游标（pull 的 `since`）
+
+- 游标 = 服务端返回的 `server_time` − 容错窗口，且**不能超过本机 `now()`**
+  （服务端时区配错 / 客户端时钟跑快时，游标跑到未来会让 `server_ts > since`
+  永远查不到东西 → 同步静默死亡，且没有任何报错）。
+- **任一所请求的表本地为空 → 本次整体全量拉**（`since=None`）。否则「本地空表 +
+  游标已推进」会让这张表永远拉不到历史数据（实测：笔记本 `global_questions`
+  空了但游标已过，题目永远进不来）。重复拉是安全的：所有 handler 按 id upsert。
+
+### 3.6.4 冲突与单调字段
+
+- 同 id 按 `client_ts` **后写胜出**（服务端已实现）。
+- **单调字段不能被回退**：`user_profiles.onboarding_status` 的
+  `completed` 不得被另一台设备的 `pending/in_progress` 覆盖
+  （否则用户会在已完成引导的设备上又看一遍引导页）。pull 写回时取「更靠后的状态」。
+
+### 3.6.5 删除
+
+云端 `deleted_at` 非空（墓碑）→ 本地删。本地删了但没推成功 → 云端还在 →
+下次 pull 会「复活」；所以删除也必须走 outbox（`op=delete`），不能只删本地。
+
+---
+
 ## 4. Agent C：前端
 
 ### 4.1 改 `features/auth/LoginPage.tsx`

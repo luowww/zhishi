@@ -89,7 +89,17 @@ def test_enqueue_is_idempotent(db, svc):
 
 
 def test_push_success_clears_outbox(db, svc, logged_in, monkeypatch):
-    calls = _fake_request(monkeypatch, {"ok": True, "conflicts": []})
+    # 契约 §3.6.1：服务端按记录回执，客户端只删 written/skipped_ids 里出现过的
+    calls = _fake_request(
+        monkeypatch,
+        {
+            "accepted": 2,
+            "skipped": 0,
+            "written": {"user_notes": ["note_1"], "quiz_answers": ["ans_1"]},
+            "skipped_ids": {},
+            "conflicts": [],
+        },
+    )
     svc.enqueue(db, "user_notes", "note_1", "upsert", {"title": "笔记"})
     svc.enqueue(db, "quiz_answers", "ans_1", "upsert", {"status": "correct"})
 
@@ -305,7 +315,16 @@ def test_pull_without_login_returns_error(db, svc, monkeypatch):
 
 
 def test_sync_all_runs_push_then_pull(db, svc, logged_in, monkeypatch):
-    _fake_request(monkeypatch, {"ok": True, "tables": {}, "server_time": "2026-12-03T12:00:00Z"})
+    _fake_request(
+        monkeypatch,
+        {
+            "accepted": 1,
+            "written": {"user_notes": ["note_1"]},
+            "skipped_ids": {},
+            "tables": {},
+            "server_time": "2026-12-03T12:00:00Z",
+        },
+    )
     svc.enqueue(db, "user_notes", "note_1", "upsert", {"title": "笔记"})
 
     out = asyncio.run(svc.sync_all(db))
@@ -316,15 +335,181 @@ def test_sync_all_runs_push_then_pull(db, svc, logged_in, monkeypatch):
     assert svc.status(db)["pending"] == 0
 
 
+# ---------------------------------------------------------------- 回执 / 孤儿 / 游标（契约 §3.6）
+
+
+def test_push_only_confirmed_rows_leave_outbox(db, svc, logged_in, monkeypatch):
+    """服务端只确认了一条 → 另一条必须留在 outbox 重试（不能「200 就全删」）。"""
+    _fake_request(
+        monkeypatch,
+        {"accepted": 1, "written": {"user_notes": ["note_1"]}, "skipped_ids": {}},
+    )
+    svc.enqueue(db, "user_notes", "note_1", "upsert", {"title": "确认了"})
+    svc.enqueue(db, "user_notes", "note_2", "upsert", {"title": "没回执"})
+
+    out = asyncio.run(svc.push(db))
+
+    assert out["pushed"] == 1
+    assert out["failed"] == 1
+    left = db.query(SyncOutbox).all()
+    assert [r.record_id for r in left] == ["note_2"]
+    assert left[0].attempts == 1  # 已退避
+    assert "未回执" in (left[0].last_error or "")
+
+
+def test_push_conflict_rows_are_dropped(db, svc, logged_in, monkeypatch):
+    """冲突（服务端已有更新版本）也算「处理过」：删 outbox，等 pull 收敛。"""
+    _fake_request(
+        monkeypatch,
+        {
+            "accepted": 0,
+            "written": {},
+            "skipped_ids": {"user_notes": ["note_1"]},
+            "conflicts": [{"table": "user_notes", "id": "note_1", "reason": "stale_client_ts"}],
+        },
+    )
+    svc.enqueue(db, "user_notes", "note_1", "upsert", {"title": "旧"})
+
+    out = asyncio.run(svc.push(db))
+
+    assert out["pushed"] == 1  # 视为已处理
+    assert out["failed"] == 0
+    assert db.query(SyncOutbox).count() == 0
+    assert out["conflicts"]
+
+
+def test_push_legacy_response_without_receipt(db, svc, logged_in, monkeypatch):
+    """老服务端没有 written：accepted 够数就全删（向后兼容）。"""
+    _fake_request(monkeypatch, {"accepted": 2, "skipped": 0})
+    svc.enqueue(db, "user_notes", "note_1", "upsert", {"title": "a"})
+    svc.enqueue(db, "user_notes", "note_2", "upsert", {"title": "b"})
+
+    out = asyncio.run(svc.push(db))
+
+    assert out["pushed"] == 2
+    assert db.query(SyncOutbox).count() == 0
+
+
+def test_repush_ignores_table_watermark(db, svc):
+    """孤儿补推：表级 last_push_at 已推进，repush 仍要把行重新入队。"""
+    from src.models import UserNote
+
+    db.add(UserNote(id="note_x", user_id=1, title="孤儿笔记", content_md="x"))
+    db.add(SyncState(table_name="user_notes", last_push_at=datetime(2026, 12, 1)))
+    db.commit()
+
+    # 日常补推：user_notes 的水位线已过 → 跳过它（其他没推过的表照旧入队）
+    daily = svc.enqueue_all(db)
+    assert "user_notes" not in daily
+    assert db.query(SyncOutbox).filter_by(record_id="note_x").count() == 0
+
+    # 全量重推：忽略水位线 → 入队
+    counts = svc.repush(db)
+    assert counts.get("user_notes") == 1
+    assert db.query(SyncOutbox).filter_by(record_id="note_x").count() == 1
+
+
+def test_repush_once_only_runs_once(db, svc, logged_in):
+    from src.models import UserNote
+
+    db.add(UserNote(id="note_y", user_id=1, title="孤儿", content_md="x"))
+    db.commit()
+
+    assert svc.repush_once(db)  # 第一次：入队
+    db.query(SyncOutbox).delete()
+    db.commit()
+
+    assert svc.repush_once(db) == {}  # 第二次：哨兵在，直接返回
+    assert db.query(SyncOutbox).count() == 0
+    # 哨兵不能出现在 status 的 tables 里
+    assert "__repush_once__" not in svc.status(db)["tables"]
+    assert svc.status(db)["repush_done"] is True
+
+
+def test_repush_once_skips_when_not_logged_in(db, svc):
+    """未登录不该全量入队（否则几千行塞进 outbox 白占空间，且哨兵会置位）。"""
+    from src.models import UserNote
+
+    db.add(UserNote(id="note_nl", user_id=1, title="离线", content_md="x"))
+    db.commit()
+
+    assert svc.repush_once(db) == {}
+    assert db.query(SyncOutbox).count() == 0
+    assert svc.status(db)["repush_done"] is False  # 没置位，登录后还能补
+
+
+def test_pull_full_when_local_table_empty(db, svc, logged_in, monkeypatch):
+    """本地表为空 + 游标已推进 → 仍要全量拉（否则历史数据永远进不来）。"""
+    calls = _fake_request(
+        monkeypatch, {"server_time": "2026-12-03T12:00:00Z", "tables": {}}
+    )
+    db.add(SyncState(table_name="user_notes", last_pull_at=datetime(2026, 12, 1)))
+    db.commit()
+
+    asyncio.run(svc.pull(db, tables=["user_notes"]))
+
+    assert "since" not in calls[-1]["params"]  # 空表 → 全量
+
+
+def test_pull_incremental_when_local_has_rows(db, svc, logged_in, monkeypatch):
+    from src.models import UserNote
+
+    calls = _fake_request(
+        monkeypatch, {"server_time": "2026-12-03T12:00:00Z", "tables": {}}
+    )
+    db.add(UserNote(id="note_z", user_id=1, title="已有", content_md="x"))
+    db.add(SyncState(table_name="user_notes", last_pull_at=datetime(2026, 12, 1)))
+    db.commit()
+
+    asyncio.run(svc.pull(db, tables=["user_notes"]))
+
+    assert calls[-1]["params"]["since"].startswith("2026-12-01")  # 增量
+
+
+def test_onboarding_status_never_regresses(db, svc):
+    """引导状态单调：completed 不能被云端的 in_progress 回退（契约 §3.6.4）。"""
+    from src.models import UserProfile
+    from src.services.sync import _write_user_profile
+
+    db.add(
+        UserProfile(
+            user_id=1,
+            nickname="王晨",
+            onboarding_status="completed",
+            updated_at=datetime(2026, 12, 1),
+        )
+    )
+    db.commit()
+
+    written = _write_user_profile(
+        db,
+        {
+            "id": "1",
+            "updated_at": "2026-12-04T12:00:00Z",
+            "payload": {
+                "nickname": "小李",
+                "onboarding_status": "in_progress",
+                "updated_at": "2026-12-04T12:00:00Z",
+            },
+        },
+    )
+
+    assert written == 1
+    row = db.get(UserProfile, 1)
+    assert row.nickname == "小李"  # 其他字段照样同步
+    assert row.onboarding_status == "completed"  # 但不回退
+
+
 def test_pull_all_resets_cursor_to_full(db, svc, logged_in, monkeypatch):
-    """登录 zhixu 成功后要能全量拉：pull_all 先清游标，请求里就不带 since。"""
+    """本地表为空时本轮就是全量（不带 since）；pull_all 清游标后依然全量。"""
     calls = _fake_request(monkeypatch, {"server_time": "2026-12-03T12:00:00Z", "tables": {}})
     for name in SYNC_TABLES:
         db.add(SyncState(table_name=name, last_pull_at=datetime(2026, 12, 1)))
     db.commit()
 
+    # 空表 + 游标已推进 → 仍然全量（契约 §3.6.3）
     asyncio.run(svc.pull(db))
-    assert calls[-1]["params"]["since"].startswith("2026-12-01")  # 增量
+    assert "since" not in calls[-1]["params"]
 
     asyncio.run(svc.pull_all(db))
     assert "since" not in calls[-1]["params"]  # 全量

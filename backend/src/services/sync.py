@@ -916,16 +916,26 @@ def _write_user_profile(db: Session, record: dict) -> int:
     if row is None:
         row = UserProfile(user_id=uid)
         db.add(row)
+    prev_status = (getattr(row, "onboarding_status", None) or "").strip()
     # 本地还是「出厂默认」时，无条件用云端覆盖。
     # 新设备登录时 user_profiles 是空的 → get_or_create_profile 建了 pending，
     # updated_at 是「刚刚」→ 走时间戳比较会被判定「本地更新」，
     # 结果不但不拉云端，反而把 pending 推上去把云端的 completed 覆盖掉
     # （用户在新设备上又看到一次新手引导）。
     if _is_default_profile(row):
-        _apply_fields(row, payload, _USER_PROFILE_FIELDS, compare_ts=False)
-        return 1
-    if not _apply_fields(row, payload, _USER_PROFILE_FIELDS):
-        return 0  # 本地更新，保留本地
+        applied = _apply_fields(row, payload, _USER_PROFILE_FIELDS, compare_ts=False)
+    else:
+        applied = _apply_fields(row, payload, _USER_PROFILE_FIELDS)
+        if not applied:
+            return 0  # 本地更新，保留本地
+    # 引导状态**单调**（契约 §3.6.4）：completed 不能被另一台设备的
+    # pending/in_progress 回退，否则用户在已完成引导的设备上又看一遍引导页。
+    # 实测：平板 completed（王晨/在职）被笔记本 in_progress（小李）覆盖。
+    if applied and prev_status == "completed" and (row.onboarding_status or "") != "completed":
+        logger.info(
+            "pull：onboarding_status 不回退（completed ← %s）", row.onboarding_status
+        )
+        row.onboarding_status = "completed"
     return 1
 
 
@@ -1334,7 +1344,15 @@ class SyncService:
             .all()
         )
         if not rows:
-            return {"pushed": 0, "failed": 0, "conflicts": [], "pending": 0}
+            # 没有「到期可发」的行 —— 但 outbox 里可能还有正在退避的，
+            # pending 必须按真实条数报，否则前端「待同步 N 条」会显示 0，
+            # 用户以为同步完了，其实数据还压在本地。
+            return {
+                "pushed": 0,
+                "failed": 0,
+                "conflicts": [],
+                "pending": db.query(SyncOutbox).count(),
+            }
 
         token = _access_token(db)
         if not token:
@@ -1343,7 +1361,7 @@ class SyncService:
                 "pushed": 0,
                 "failed": 0,
                 "conflicts": [],
-                "pending": len(rows),
+                "pending": db.query(SyncOutbox).count(),
                 "error": "未登录 zhixu",
             }
 
@@ -1367,14 +1385,45 @@ class SyncService:
             }
 
         resp = resp if isinstance(resp, dict) else {}
-        rejected = {str(i) for i in (resp.get("rejected") or []) if str(i)}
-        failed_ids = {r.id for r in rows if r.id in rejected or r.record_id in rejected}
-        failed_rows = [r for r in rows if r.id in failed_ids]
-        ok_rows = [r for r in rows if r.id not in failed_ids]
+        # 记录级回执（契约 §3.6.1）：**只有服务端明确处理过的行才删 outbox**。
+        # 以前是「HTTP 200 就把这一批全删」，服务端静默丢数据时客户端毫无察觉
+        # （实测某台 zhixu 上 6 张表 0 行，但客户端 outbox 早已清空）。
+        written_map = resp.get("written")
+        skipped_map = resp.get("skipped_ids")
+        if isinstance(written_map, dict):
+            confirmed: set[tuple[str, str]] = set()
+            for table, ids in written_map.items():
+                for rid in ids or []:
+                    confirmed.add((table, str(rid)))
+            if isinstance(skipped_map, dict):
+                # 冲突行：服务端已有更新版本，本地这条已过时 → 也算「处理过」，删掉等 pull 收敛
+                for table, ids in skipped_map.items():
+                    for rid in ids or []:
+                        confirmed.add((table, str(rid)))
+            ok_rows = [r for r in rows if (r.table_name, r.record_id) in confirmed]
+            unconfirmed = [r for r in rows if (r.table_name, r.record_id) not in confirmed]
+        else:
+            # 老服务端没有记录级回执：按 accepted 数量保守判断，宁可重试也别丢数据
+            accepted_raw = resp.get("accepted")
+            if accepted_raw is None:
+                # 既没有 written 也没有 accepted（老桩/畸形响应）：无法校验，按成功处理
+                logger.warning("push 响应既无 written 也无 accepted，按成功处理（无法校验）")
+                ok_rows, unconfirmed = rows, []
+            else:
+                accepted_n = int(accepted_raw or 0)
+                logger.warning(
+                    "push 响应缺少记录级回执（written），按 accepted=%s/%s 保守处理",
+                    accepted_n,
+                    len(rows),
+                )
+                if accepted_n >= len(rows):
+                    ok_rows, unconfirmed = rows, []
+                else:
+                    ok_rows, unconfirmed = [], rows
 
         retry_in = 0.0
-        if failed_rows:
-            retry_in = self._mark_failed(db, failed_rows, "服务器拒绝了这条记录")
+        if unconfirmed:
+            retry_in = self._mark_failed(db, unconfirmed, "服务端未确认写入（未回执）")
         if ok_rows:
             db.query(SyncOutbox).filter(
                 SyncOutbox.id.in_([r.id for r in ok_rows])
@@ -1384,10 +1433,10 @@ class SyncService:
 
         return {
             "pushed": len(ok_rows),
-            "failed": len(failed_rows),
+            "failed": len(unconfirmed),
             "conflicts": list(resp.get("conflicts") or []),
             "pending": db.query(SyncOutbox).count(),
-            **({"retry_in": retry_in} if failed_rows else {}),
+            **({"retry_in": retry_in} if unconfirmed else {}),
         }
 
     def _mark_failed(self, db: Session, rows: list[SyncOutbox], error: Any) -> float:
@@ -1476,6 +1525,18 @@ class SyncService:
         # （server_ts 13:16:37，但游标被推到 13:19:52）。
         # 重复拉是安全的：所有 handler 都按 id upsert。
         cursor = server_time - _CURSOR_SLACK
+        # 再兜一层：游标**不能超前于本机当前时间**。服务端/数据库时区配错（naive 列
+        # 里塞了本地时间）或客户端时钟跑快时，游标会被推到未来 → 之后所有
+        # `server_ts > since` 都查不到东西，同步**静默死亡且没有任何报错**。
+        # 钳到 now() 最多多拉一轮（handler 幂等），换的是不会永久漏数据。
+        now_local = _now()
+        if cursor > now_local:
+            logger.warning(
+                "pull 游标超前（server_time=%s > now=%s），已钳到当前时间",
+                _iso_z(server_time),
+                _iso_z(now_local),
+            )
+            cursor = now_local
         for table_name in wanted:
             self._state(db, table_name).last_pull_at = cursor
         db.commit()
@@ -1499,8 +1560,10 @@ class SyncService:
         的记录」永久漏掉 —— 实测 daily_tasks 就是这样丢的（server_ts 13:16:33
         比其它表的 last_pull_at 13:16:37 早 4 秒，再也不会被拉下来）。
 
-        代价是首次/新增表后会多拉一次全量，但 pull 本身按表计数，
-        重复拉不会写重复数据（handler 都是按 id upsert）。
+        **本地表为空也返回 None（全量）**：游标是「表级水位线」，一旦推进，
+        比它更早的云端记录就再也进不来。实测笔记本 `global_questions` 是 0 条、
+        游标已过 → 平板推上去的 19 道题永远拉不到。空表全量拉的代价只是多查一次，
+        而 handler 都是按 id upsert，重复拉不会写重复数据。
         """
         states = (
             db.query(SyncState).filter(SyncState.table_name.in_(list(tables))).all()
@@ -1512,10 +1575,24 @@ class SyncService:
             if state is None or state.last_pull_at is None:
                 # 有表没拉过 → 全量，别拿别表的游标去裁它
                 return None
+            if self._is_local_table_empty(db, name):
+                logger.info("pull：%s 本地为空，本轮全量拉（不受游标限制）", name)
+                return None
             times.append(state.last_pull_at)
         if not times:
             return None
         return _iso_z(min(times, key=_epoch))
+
+    @staticmethod
+    def _is_local_table_empty(db: Session, table_name: str) -> bool:
+        """本地这张表有没有行（判断不了就当「不空」，不影响正常增量）。"""
+        model = _TABLE_MODELS.get(table_name)
+        if model is None:
+            return False
+        try:
+            return db.query(model).first() is None
+        except Exception:  # noqa: BLE001 - 查不动就当不空，走增量
+            return False
 
     # ---- 向量同步（多端复用，换设备不用重算）----
 
@@ -1657,9 +1734,16 @@ class SyncService:
     ) -> dict:
         """把本地数据全部入队。
 
-        ``only_never_pushed=True`` 时只处理「从没 push 过」的表 ——
+        ``only_never_pushed=True``（默认，日常用）时只处理「从没 push 过」的表 ——
         这是登录/启动时自动补推历史数据用的：升级前创建的数据（目标、
         聊天、笔记、资料…）当时没有 enqueue 代码，永远推不上去。
+
+        ``only_never_pushed=False``（修复用，见 :meth:`repush`）时**忽略表级水位线**，
+        把全部本地行重新入队。为什么需要它：``last_push_at`` 是**表级**水位线，
+        一旦推进，历史上「没推成功 / 服务端静默丢了」的行就永远不会再试 ——
+        实测某台设备 32 条数据（19 道题、5 条笔记…）只存在本地、云端一行没有，
+        换设备永远看不到。全量重推是幂等 upsert（服务端按 client_ts 后写胜出），
+        不会产生重复行，所以可以安全地兜这个底。
         """
         wanted = [t for t in (tables or SYNC_TABLES) if t in _TABLE_MODELS]
         counts: dict[str, int] = {}
@@ -1701,6 +1785,53 @@ class SyncService:
         db = SessionLocal()
         try:
             return self.enqueue_all(db)
+        finally:
+            db.close()
+
+    # ---- 一次性修复：把历史孤儿全量重推 ----
+
+    #: sync_state 里的一次性哨兵（不是真表名，status() 会过滤掉）
+    REPUSH_ONCE_KEY = "__repush_once__"
+
+    def repush(self, db: Session, tables: list[str] | None = None) -> dict:
+        """**忽略表级水位线**，把全部本地行重新入队（契约 §3.6.2）。
+
+        幂等：服务端按 ``client_ts`` 后写胜出，重推不会产生重复行。
+        返回 ``{table: 入队行数}``。
+        """
+        return self.enqueue_all(db, tables, only_never_pushed=False)
+
+    def repush_once(self, db: Session) -> dict:
+        """启动时**一次性**全量重推，做完在 ``sync_state`` 留哨兵。
+
+        目的：升级上来的客户端自动把「历史上没推成功 / 服务端静默丢了」的行补上，
+        不用用户手动点。只跑一次，之后靠日常 enqueue + 防抖 push 维持。
+
+        **未登录 zhixu 直接跳过**：没有云端可推，全量入队只会把几千行塞进 outbox
+        白占空间（实测未登录实例被塞了 9517 条），而且哨兵一旦置位就再也不补了
+        —— 所以必须在真正登录后才跑。
+        """
+        if _access_token(db) is None:
+            logger.info("未登录 zhixu，跳过一次性全量重推")
+            return {}
+        state = db.get(SyncState, self.REPUSH_ONCE_KEY)
+        if state is not None:
+            return {}
+        counts = self.repush(db)
+        # 哨兵：复用 sync_state 表（last_push_at 记时间），status() 里会过滤掉
+        marker = SyncState(table_name=self.REPUSH_ONCE_KEY, last_push_at=_now())
+        db.add(marker)
+        db.commit()
+        logger.warning("一次性全量重推已入队（升级修复）：%s", counts)
+        return counts
+
+    def repush_once_detached(self) -> dict:
+        """在线程里跑 :meth:`repush_once`（启动时调，别阻塞事件循环）。"""
+        from ..core.database import SessionLocal
+
+        db = SessionLocal()
+        try:
+            return self.repush_once(db)
         finally:
             db.close()
 
@@ -1786,7 +1917,10 @@ class SyncService:
         """给前端/调试看的同步状态。"""
         pending = db.query(SyncOutbox).count()
         failed = db.query(SyncOutbox).filter(SyncOutbox.attempts > 0).count()
-        states = db.query(SyncState).all()
+        # 过滤掉内部哨兵行（__repush_once__ 不是真表）
+        states = [
+            s for s in db.query(SyncState).all() if not s.table_name.startswith("__")
+        ]
         pull_times = [s.last_pull_at for s in states if s.last_pull_at is not None]
         push_times = [s.last_push_at for s in states if s.last_push_at is not None]
         last_pull = max(pull_times, key=_epoch) if pull_times else None
@@ -1798,6 +1932,7 @@ class SyncService:
             "last_push_at": _iso_z(last_push),
             "logged_in": _access_token(db) is not None,
             "base_url": _base_url(),
+            "repush_done": db.get(SyncState, self.REPUSH_ONCE_KEY) is not None,
             "tables": {
                 s.table_name: {
                     "last_pull_at": _iso_z(s.last_pull_at),

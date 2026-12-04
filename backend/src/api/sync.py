@@ -19,13 +19,26 @@ router = APIRouter(prefix="/api/v1/sync", tags=["sync"])
 
 
 def _raise_if_error(result: dict) -> dict:
-    """服务层不抛异常（离线优先），由 API 层翻译成 HTTP 错误。"""
+    """服务层不抛异常（离线优先），由 API 层翻译成 HTTP 错误。
+
+    **「未登录 zhixu」不算错误**：这个分支上数据共享必须登录云端，但
+    「没登录 / 刚登出 / token 过期」是正常状态，不是客户端把请求发错了。
+    以前这里翻译成 400，导致前端每次切页面拉一次 pull 都在控制台/平板 logcat
+    里留一条 `Failed to load resource: 400`（功能没坏，纯噪音 + 白跑一趟）。
+    现在原样返回 200，让调用方自己看 ``skipped`` / ``error``。
+    """
     error = result.get("error")
     if not error:
         return result
-    # 未登录是「配置/账号问题」（400），网络/服务器问题算上游失败（502）
-    status = 400 if "未登录" in str(error) else 502
-    raise AppError(str(error), status_code=status)
+    if "未登录" in str(error):
+        # 200 + 说明。注意 `pull` 的结果里本来就有 `skipped`（未写回的表名列表，
+        # 类型是 list），**不能**拿它放原因，另开一个 `reason` 键。
+        payload = {k: v for k, v in result.items() if k != "error"}
+        payload["reason"] = str(error)
+        payload["logged_in"] = False
+        return payload
+    # 网络/服务器问题算上游失败（502）
+    raise AppError(str(error), status_code=502)
 
 
 @router.post("/push")
@@ -59,10 +72,13 @@ async def run(db: Session = Depends(get_db)):
         for r in (result.get("push", {}), result.get("pull", {}))
         if r.get("error")
     ]
+    # 未登录是正常状态（见 _raise_if_error），不当失败
+    not_logged_in = [e for e in errors if "未登录" in e]
+    if not_logged_in:
+        return {**result, "reason": not_logged_in[0], "logged_in": False}
     if errors:
         # 任何一半失败都算这轮同步没完成（离线优先：本地数据不动，下次再来）
-        first = errors[0]
-        raise AppError(first, status_code=400 if "未登录" in first else 502)
+        raise AppError(errors[0], status_code=502)
     return result
 
 
@@ -70,6 +86,29 @@ async def run(db: Session = Depends(get_db)):
 def status(db: Session = Depends(get_db)):
     """同步状态：待发条数 / 失败条数 / 上次同步时间 / 是否已登录 zhixu。"""
     return sync_service.status(db)
+
+
+@router.post("/repush")
+async def repush(
+    tables: Optional[str] = Query(
+        None, description="逗号分隔的表名；不传=全部同步表"
+    ),
+    push_now: bool = Query(True, description="入队后立刻推一轮"),
+    db: Session = Depends(get_db),
+):
+    """**全量重推**：忽略表级水位线，把本地全部行重新入队（契约 §3.6.2）。
+
+    用来修复「本地有、云端没有」的历史孤儿数据（服务端曾经静默丢过数据、
+    或推送时表级水位线已推进导致永不再试）。幂等：服务端按 client_ts 后写胜出，
+    重推不会产生重复行。
+    """
+    names = [t.strip() for t in (tables or "").split(",") if t.strip()] or None
+    counts = sync_service.repush(db, tables=names)
+    result: dict = {"enqueued": counts, "pending": sync_service.status(db)["pending"]}
+    if push_now:
+        result["push"] = _raise_if_error(await sync_service.push(db))
+        result["pending"] = sync_service.status(db)["pending"]
+    return result
 
 
 @router.post("/pull-vectors")

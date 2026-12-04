@@ -11,6 +11,7 @@ import logging
 import os
 import sys
 import time
+from contextlib import asynccontextmanager
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -54,7 +55,24 @@ logger = logging.getLogger(__name__)
 
 _FRONTEND_DIST = frontend_dist_dir()
 
-app = FastAPI(title="知拾", version="0.1.0")
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    """启动/关闭钩子。
+
+    用 lifespan 而不是 ``@app.on_event("startup")``：后者在 FastAPI 0.165 已标
+    废弃（会打 DeprecationWarning），下个大版本会直接删掉。两个启动步骤的顺序
+    保持原样：先同步初始化（建库 / 恢复账号库 / 收口分区 / 续跑解析），再起后台轮询。
+
+    ``_on_startup`` / ``_start_task_poll`` 定义在文件后面：Python 在**调用时**才
+    解析名字，所以这里提前引用没问题。
+    """
+    _on_startup()
+    await _start_task_poll()
+    yield
+
+
+app = FastAPI(title="知拾", version="0.1.0", lifespan=_lifespan)
 
 # 插件接口必须在开始服务前挂上（内置插件是纯 Python 注册，毫秒级；
 # MCP 走 warmup_async 在后台连，不拖慢启动）
@@ -171,8 +189,8 @@ def health() -> dict:
     }
 
 
-@app.on_event("startup")
 def _on_startup() -> None:
+    """同步启动逻辑（由 :func:`_lifespan` 调用）。"""
     config.ensure_dirs()
     # 多用户：先把匿名库建好（迁移要读它的表），再按 active_user.json 切回上次
     # 登录的账号库；升级上来的老单用户库（匿名库里还挂着 zhixu 账号）在第一次
@@ -249,6 +267,15 @@ async def _poll_sync() -> None:
     finally:
         db.close()
 
+    # 一次性全量重推（契约 §3.6.2）：把「历史上没推成功 / 服务端静默丢了」的
+    # 孤儿行补上。只跑一次（sync_state 留哨兵），重活放线程里别卡事件循环。
+    try:
+        counts = await asyncio.to_thread(sync_service.repush_once_detached)
+        if counts:
+            logger.warning("一次性全量重推入队：%s", counts)
+    except Exception:
+        logger.warning("一次性全量重推失败（不影响同步）", exc_info=True)
+
     while True:
         await asyncio.sleep(300)
         db = SessionLocal()
@@ -265,8 +292,8 @@ async def _poll_sync() -> None:
             db.close()
 
 
-@app.on_event("startup")
 async def _start_task_poll() -> None:
+    """起后台轮询任务（由 :func:`_lifespan` 调用）。"""
     asyncio.create_task(_poll_task_completion())
     asyncio.create_task(_poll_sync())
 

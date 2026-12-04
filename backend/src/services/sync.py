@@ -473,6 +473,20 @@ _QUIZ_ANSWER_FIELDS = (
 
 _DATETIME_FIELDS = frozenset({"created_at", "updated_at", "answered_at"})
 
+#: 模型里是 ``Date``（不是 DateTime）的字段。
+#:
+#: 这些字段从同步 payload 里拿到的是**字符串**（如 ``"2026-12-04"``），必须转成
+#: ``datetime.date`` 再赋给模型，否则 SQLAlchemy 的 SQLite 方言会抛
+#: ``TypeError: SQLite Date type only accepts Python date objects as input``，
+#: 而 pull 的写回是「单条 SAVEPOINT + 失败只跳过这一条」—— 结果就是这条记录
+#: **静默丢掉**，还照样推进游标。
+#:
+#: 实测：`daily_tasks.for_date` 没转换 → 今日任务跨设备同步从来没成功过
+#: （平板/笔记本各自只看得见自己本地生成的，云端 4 条一条都写不进来）。
+_DATE_FIELDS = frozenset(
+    {"for_date", "task_closed_on", "task_refill_round_on", "valid_until"}
+)
+
 
 def _should_overwrite(row: Any, payload: dict) -> bool:
     """服务器数据是否应该覆盖本地行（比较时间戳）。
@@ -509,7 +523,13 @@ def _apply_fields(
         if field not in payload:
             continue
         value = payload[field]
-        if field in _DATETIME_FIELDS:
+        if field in _DATE_FIELDS:
+            # Date 列只吃 datetime.date（字符串/datetime 都会让 SQLite 方言抛 TypeError）
+            parsed = _parse_dt(value)
+            if parsed is None:
+                continue
+            value = parsed.date()
+        elif field in _DATETIME_FIELDS:
             parsed = _parse_dt(value)
             if parsed is None:
                 continue

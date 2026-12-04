@@ -466,6 +466,43 @@ def test_pull_incremental_when_local_has_rows(db, svc, logged_in, monkeypatch):
     assert calls[-1]["params"]["since"].startswith("2026-12-01")  # 增量
 
 
+def test_write_back_daily_task_converts_date(db):
+    """daily_tasks.for_date 是 Date 列：payload 里是字符串，必须转成 date 再落库。
+
+    回归：以前没转换 → SQLite 方言抛 TypeError → 这条记录被静默跳过、游标照样推进，
+    结果「今日任务」跨设备从来没同步成功过。
+    """
+    from src.services.sync import _write_daily_task
+
+    written = _write_daily_task(
+        db,
+        {
+            "id": "task_sync_1",
+            "updated_at": "2026-12-04T12:00:00Z",
+            "payload": {
+                "id": "task_sync_1",
+                "user_id": 1,
+                "for_date": "2026-12-04",
+                "title": "刷行列式基础 5 题",
+                "kind": "quiz",
+                "checker": "quiz_n",
+                "fingerprint": "fp-1",
+                "status": "pending",
+                "created_at": "2026-12-04T11:00:00Z",
+            },
+        },
+    )
+    assert written == 1
+
+    from src.models import DailyTask
+
+    db.flush()  # 写回 handler 不自己 commit，由 pull 统一提交
+    row = db.query(DailyTask).filter(DailyTask.id == "task_sync_1").one_or_none()
+    assert row is not None
+    assert str(row.for_date) == "2026-12-04"
+    assert row.title == "刷行列式基础 5 题"
+
+
 def test_onboarding_status_never_regresses(db, svc):
     """引导状态单调：completed 不能被云端的 in_progress 回退（契约 §3.6.4）。"""
     from src.models import UserProfile

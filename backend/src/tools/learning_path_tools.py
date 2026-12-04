@@ -61,18 +61,39 @@ def clean_key_points(points) -> list[str]:
     return result[:8]
 
 
+#: 模型给章节标题时用过的各种键名（不同模型/不同轮次会变）
+_TITLE_KEYS = (
+    "title",
+    "chapter_title",
+    "chapterTitle",
+    "chapter",
+    "name",
+    "label",
+    "heading",
+    "zh",
+    "raw",
+    "章节",
+    "标题",
+)
+
+
 def norm_title(title) -> str:
-    """兼容 LLM 各种 title 输出形态。"""
+    """兼容 LLM 各种 title 输出形态。
+
+    实测（2026-12-04 平板）：模型把标题放在 ``chapter_title`` 里，``title`` 缺省，
+    结果目录生成成功但**每章标题都是空串** —— 知识库目录直接不可读。这里把常见
+    键名都试一遍，再退化到「任意非空字符串值」。
+    """
     if isinstance(title, str):
-        return title
+        return title.strip()
     if isinstance(title, dict):
-        for key in ("title", "zh", "raw", "name"):
+        for key in _TITLE_KEYS:
             v = title.get(key)
-            if isinstance(v, str) and v:
-                return v
+            if isinstance(v, str) and v.strip():
+                return v.strip()
         for v in title.values():
-            if isinstance(v, str) and v:
-                return v
+            if isinstance(v, str) and v.strip():
+                return v.strip()
     return ""
 
 
@@ -107,7 +128,16 @@ def norm_chapters(chapters) -> list[dict]:
     for item in items:
         if not isinstance(item, dict):
             continue
-        title = norm_title(item.get("title") or item.get("name") or "")
+        title = norm_title(
+            item.get("title")
+            or item.get("chapter_title")
+            or item.get("chapterTitle")
+            or item.get("chapter")
+            or item.get("name")
+            or item.get("章节")
+            or item.get("标题")
+            or ""
+        )
         order = item.get("order")
         try:
             order = int(order)

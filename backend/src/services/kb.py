@@ -1659,6 +1659,17 @@ class KnowledgeBaseService:
         db.delete(doc)
         db.commit()
 
+        # 删除必须入队墓碑（契约 §3.6.5）：否则云端还留着这本资料，
+        # 下次 pull 会把资料（连同目录/题目引用）**复活**。
+        # 只推 documents 一条：分段/题目可能有上千条，逐条推太重；
+        # 资料没了，那些孤儿分段在别的设备上也读不到（无害）。
+        from .sync import sync_service
+
+        try:
+            sync_service.enqueue(db, "documents", doc_id, "delete")
+        except Exception:  # noqa: BLE001 - 入队失败不能影响删除本身
+            logger.warning("资料删除入队失败 doc=%s", doc_id, exc_info=True)
+
         try:
             question_gen_jobs.discard_by_document(doc_id)
         except Exception as je:

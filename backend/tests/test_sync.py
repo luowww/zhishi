@@ -506,6 +506,56 @@ def test_write_back_daily_task_converts_date(db):
     assert row.title == "刷行列式基础 5 题"
 
 
+def test_delete_chat_session_enqueues_tombstones(db):
+    """删除会话必须入队墓碑（契约 §3.6.5）。
+
+    回归：以前 delete_session 只删本地、不入队 → 云端还在 → 下次 pull
+    把整段会话**复活**（真机实测：平板上删掉 21 个会话，一 pull 全回来了）。
+    """
+    from src.models import ChatMessage, ChatSession
+    from src.services.chat import chat_service
+
+    db.add(ChatSession(id="sess_del_1", title="要删的会话", kind="chat"))
+    db.add(ChatMessage(id="msg_del_1", session_id="sess_del_1", role="user", content="hi"))
+    db.add(ChatMessage(id="msg_del_2", session_id="sess_del_1", role="assistant", content="yo"))
+    db.commit()
+
+    chat_service.delete_session(db, "sess_del_1")
+
+    assert db.get(ChatSession, "sess_del_1") is None
+    rows = {(r.table_name, r.record_id): r.op for r in db.query(SyncOutbox).all()}
+    assert rows[("chat_sessions", "sess_del_1")] == "delete"
+    assert rows[("chat_messages", "msg_del_1")] == "delete"
+    assert rows[("chat_messages", "msg_del_2")] == "delete"
+
+
+def test_delete_document_enqueues_tombstone(db):
+    """删除资料必须入队墓碑，否则云端留着、下次 pull 复活。"""
+    from src.models import Document
+    from src.services.kb import kb_service
+
+    db.add(
+        Document(
+            id="doc_del_1",
+            display_name="要删的书",
+            zone="study",
+            content_hash="hash-del-1",
+            file_type="pdf",
+        )
+    )
+    db.commit()
+
+    kb_service.delete_document(db, "doc_del_1")
+
+    assert db.get(Document, "doc_del_1") is None
+    row = (
+        db.query(SyncOutbox)
+        .filter_by(table_name="documents", record_id="doc_del_1")
+        .one_or_none()
+    )
+    assert row is not None and row.op == "delete"
+
+
 def test_onboarding_status_never_regresses(db, svc):
     """引导状态单调：completed 不能被云端的 in_progress 回退（契约 §3.6.4）。"""
     from src.models import UserProfile

@@ -509,9 +509,28 @@ class ChatService:
 
     def delete_session(self, db: Session, session_id: str) -> None:
         self.get_session(db, session_id)
+        # 先把消息 id 记下来：删完就查不到了，而它们也要推墓碑
+        message_ids = [
+            mid
+            for (mid,) in db.query(ChatMessage.id)
+            .filter(ChatMessage.session_id == session_id)
+            .all()
+        ]
         db.query(ChatMessage).filter(ChatMessage.session_id == session_id).delete()
         db.delete(db.get(ChatSession, session_id))
         db.commit()
+
+        # 删除必须入队墓碑（契约 §3.6.5）：只删本地的话云端还在，
+        # 下次 pull 会把整段会话**复活**（实测：平板上删掉 21 个会话，
+        # 一 pull 全回来了）。业务数据已提交，再入队。
+        from .sync import sync_service
+
+        try:
+            for mid in message_ids:
+                sync_service.enqueue(db, "chat_messages", str(mid), "delete")
+            sync_service.enqueue(db, "chat_sessions", session_id, "delete")
+        except Exception:  # noqa: BLE001 - 入队失败不能影响删除本身
+            logger.warning("会话删除入队失败 session=%s", session_id, exc_info=True)
 
     def _save_message(
         self,

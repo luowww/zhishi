@@ -488,6 +488,8 @@ def test_write_back_daily_task_converts_date(db):
                 "checker": "quiz_n",
                 "fingerprint": "fp-1",
                 "status": "pending",
+                # DateTime 列也要转（踩过：due_at/completed_at/expired_at 漏在白名单外）
+                "due_at": "2026-12-04T23:59:59Z",
                 "created_at": "2026-12-04T11:00:00Z",
             },
         },
@@ -500,6 +502,7 @@ def test_write_back_daily_task_converts_date(db):
     row = db.query(DailyTask).filter(DailyTask.id == "task_sync_1").one_or_none()
     assert row is not None
     assert str(row.for_date) == "2026-12-04"
+    assert isinstance(row.due_at, datetime)  # DateTime 列也转好了
     assert row.title == "刷行列式基础 5 题"
 
 

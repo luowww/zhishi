@@ -21,7 +21,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 
-from sqlalchemy import inspect as sa_inspect
+from sqlalchemy import Date, DateTime, inspect as sa_inspect
 from sqlalchemy import or_, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -473,19 +473,36 @@ _QUIZ_ANSWER_FIELDS = (
 
 _DATETIME_FIELDS = frozenset({"created_at", "updated_at", "answered_at"})
 
-#: 模型里是 ``Date``（不是 DateTime）的字段。
+#: 每个模型「哪些字段是 Date / DateTime」的缓存（按类缓存，进程内复用）。
 #:
-#: 这些字段从同步 payload 里拿到的是**字符串**（如 ``"2026-12-04"``），必须转成
-#: ``datetime.date`` 再赋给模型，否则 SQLAlchemy 的 SQLite 方言会抛
-#: ``TypeError: SQLite Date type only accepts Python date objects as input``，
-#: 而 pull 的写回是「单条 SAVEPOINT + 失败只跳过这一条」—— 结果就是这条记录
-#: **静默丢掉**，还照样推进游标。
+#: **不要再手工维护字段名单**：payload 里这些字段都是**字符串**，赋值前必须转成
+#: ``datetime`` / ``date``，否则 SQLAlchemy 的 SQLite 方言会抛
+#: ``TypeError: SQLite Date(Time) type only accepts Python date(time) objects``，
+#: 而 pull 的写回是「单条 SAVEPOINT + 失败只跳过这一条」—— 记录**静默丢掉**，
+#: 游标却照样推进。
 #:
-#: 实测：`daily_tasks.for_date` 没转换 → 今日任务跨设备同步从来没成功过
-#: （平板/笔记本各自只看得见自己本地生成的，云端 4 条一条都写不进来）。
-_DATE_FIELDS = frozenset(
-    {"for_date", "task_closed_on", "task_refill_round_on", "valid_until"}
-)
+#: 实测踩了两次：先是 ``daily_tasks.for_date``（Date），补了名单又漏了
+#: ``due_at`` / ``completed_at`` / ``expired_at``（DateTime）—— 今日任务跨设备
+#: 从来没同步成功过。所以改成按模型的真实列类型判断。
+_COLUMN_KINDS: dict[type, dict[str, str]] = {}
+
+
+def _column_kinds(model: type) -> dict[str, str]:
+    """``{字段名: "date" | "datetime"}``（只含时间类列，其它字段不在表里）。"""
+    cached = _COLUMN_KINDS.get(model)
+    if cached is not None:
+        return cached
+    kinds: dict[str, str] = {}
+    try:
+        for col in model.__table__.columns:  # type: ignore[attr-defined]
+            if isinstance(col.type, DateTime):
+                kinds[col.name] = "datetime"
+            elif isinstance(col.type, Date):
+                kinds[col.name] = "date"
+    except Exception:  # noqa: BLE001 - 非 ORM 对象就退回下面的白名单
+        kinds = {}
+    _COLUMN_KINDS[model] = kinds
+    return kinds
 
 
 def _should_overwrite(row: Any, payload: dict) -> bool:
@@ -519,21 +536,24 @@ def _apply_fields(
     """
     if compare_ts and not _should_overwrite(row, payload):
         return False
+    kinds = _column_kinds(type(row))
     for field in allowed:
         if field not in payload:
             continue
         value = payload[field]
-        if field in _DATE_FIELDS:
-            # Date 列只吃 datetime.date（字符串/datetime 都会让 SQLite 方言抛 TypeError）
+        kind = kinds.get(field)
+        if kind is None:
+            # 非 ORM 对象（或模型里没有这列）时退回手写白名单
+            kind = (
+                "date"
+                if field in {"for_date", "task_closed_on", "task_refill_round_on", "valid_until"}
+                else ("datetime" if field in _DATETIME_FIELDS else None)
+            )
+        if kind in ("date", "datetime"):
             parsed = _parse_dt(value)
             if parsed is None:
                 continue
-            value = parsed.date()
-        elif field in _DATETIME_FIELDS:
-            parsed = _parse_dt(value)
-            if parsed is None:
-                continue
-            value = parsed
+            value = parsed.date() if kind == "date" else parsed
         setattr(row, field, value)
     return True
 

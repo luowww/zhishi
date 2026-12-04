@@ -21,6 +21,7 @@ from ..core.zhixu_client import ZhixuClient, ZhixuError
 from ..models import AuthUser
 from ..schemas import auth as auth_schemas
 from ..services import auth as auth_service
+from ..services import gateway as gateway_service
 from ..services import zhixu_auth as zhixu_accounts
 
 logger = logging.getLogger(__name__)
@@ -300,6 +301,8 @@ def zhixu_status(db: Session = Depends(get_db)):
     """云端账号状态：服务器地址 + 是否已登录（只读本地表，不调网络）。"""
     base_url = config.zhixu_base_url
     account = zhixu_accounts.get_account(db)
+    # 登录时存的是**绝对地址**；用户改了 zhixu.base_url 后要让这里反映当前真正会用的地址
+    llm_base = gateway_service.aligned_llm_base(account)
     return {
         "configured": bool(base_url),
         "base_url": base_url,
@@ -309,10 +312,8 @@ def zhixu_status(db: Session = Depends(get_db)):
         # 换了服务器地址但还没重新登录：前端可以提示「请重新登录云端账号」
         "stale": bool(account is not None and account.base_url != base_url),
         # LLM 网关：登录了 zhixu 就有（api_key + llm_base_url），LLM / OCR 都走它
-        "gateway_ready": bool(
-            account is not None and account.api_key and account.llm_base_url
-        ),
-        "llm_base_url": account.llm_base_url if account is not None else None,
+        "gateway_ready": bool(account is not None and account.api_key and llm_base),
+        "llm_base_url": llm_base if account is not None else None,
         # 只给前缀（sk-zhixu-****abcd），明文不出接口
         "api_key_hint": _mask_key(account.api_key) if account is not None else "",
     }

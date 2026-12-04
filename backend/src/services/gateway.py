@@ -83,13 +83,40 @@ def get_gateway_account(db: Optional[Session] = None) -> Optional[ZhixuAccount]:
             session.close()
 
 
+def aligned_llm_base(account: Optional[ZhixuAccount]) -> str:
+    """把登录时固化的 ``llm_base_url`` 对齐到**当前配置**的 zhixu 地址。
+
+    zhixu 的 ``/auth/token`` 下发的是**绝对地址**（如 ``http://1.2.3.4:8765/v1``），
+    登录时连同 ``base_url`` 一起存进 ``zhixu_accounts``。之后用户把 ``config.yml``
+    的 ``zhixu.base_url`` 换掉（典型场景：先在电脑上用 USB 反代的 ``127.0.0.1``
+    跑通，再改成局域网 ``192.168.x.x`` 给平板用），同步会用新地址，**LLM / OCR
+    却还在打旧地址** —— 症状是「同步正常、聊天全挂」，很难联想到一起。
+
+    这里按「登录时的地址 → 当前配置的地址」重定基，**只在旧地址确实是
+    ``llm_base_url`` 的前缀时**改写（zhixu 下发的就是 ``<base_url>/v1``）。
+    否则原样返回 —— 网关与 API 分属不同主机是 zhixu 的合法配置，不能乱改。
+    """
+    if account is None:
+        return ""
+    stored = str(account.llm_base_url or "").strip().rstrip("/")
+    if not stored:
+        return ""
+    cfg_base = str(config.zhixu_base_url or "").strip().rstrip("/")
+    old_base = str(account.base_url or "").strip().rstrip("/")
+    if not cfg_base or not old_base or cfg_base == old_base:
+        return stored
+    if stored.startswith(old_base):
+        return cfg_base + stored[len(old_base) :]
+    return stored
+
+
 def gateway_credentials(db: Optional[Session] = None) -> Optional[tuple[str, str]]:
     """``(api_key, llm_base_url)``；没登录 / 缺任一项返回 None。"""
     account = get_gateway_account(db)
     if account is None:
         return None
     key = str(account.api_key or "").strip()
-    base = str(account.llm_base_url or "").strip().rstrip("/")
+    base = aligned_llm_base(account)
     if not key or not base:
         return None
     return key, base

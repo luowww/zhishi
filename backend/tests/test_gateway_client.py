@@ -531,3 +531,58 @@ def test_zhixu_status_reports_gateway_ready(api, db):
     assert payload["gateway_ready"] is True
     assert payload["llm_base_url"] == GATEWAY_BASE
     assert GATEWAY_KEY not in payload["api_key_hint"]
+
+
+# ------------------------------------------------- 5. 换了服务器地址后的网关地址
+
+
+def _account_on(db, *, base_url: str, llm_base_url: str) -> ZhixuAccount:
+    account = ZhixuAccount(
+        user_id=1,
+        email="u@example.com",
+        access_token="tok-1",
+        base_url=base_url,
+        api_key=GATEWAY_KEY,
+        llm_base_url=llm_base_url,
+    )
+    db.add(account)
+    db.commit()
+    db.refresh(account)
+    return account
+
+
+def test_llm_base_follows_config_after_zhixu_address_change(db, monkeypatch):
+    """USB 反代（127.0.0.1）登录后改成局域网地址：LLM 必须跟着换，否则「同步正常、聊天全挂」。"""
+    monkeypatch.setitem(config._data, "zhixu", {"base_url": "http://127.0.0.1:8765"})
+    _account_on(db, base_url="http://127.0.0.1:8765", llm_base_url="http://127.0.0.1:8765/v1")
+    assert gateway.gateway_credentials(db)[1] == "http://127.0.0.1:8765/v1"
+
+    monkeypatch.setitem(config._data, "zhixu", {"base_url": "http://192.168.50.203:8765"})
+    assert gateway.gateway_credentials(db)[1] == "http://192.168.50.203:8765/v1"
+
+
+def test_llm_base_kept_when_gateway_is_on_another_host(db, monkeypatch):
+    """网关和 API 分属不同主机是 zhixu 的合法配置，不能被「重定基」改坏。"""
+    monkeypatch.setitem(config._data, "zhixu", {"base_url": "http://192.168.50.203:8765"})
+    _account_on(db, base_url="http://zhixu.test", llm_base_url=GATEWAY_BASE)
+    assert gateway.gateway_credentials(db)[1] == GATEWAY_BASE
+
+
+def test_llm_base_untouched_when_address_unchanged(db, monkeypatch):
+    monkeypatch.setitem(config._data, "zhixu", {"base_url": "http://127.0.0.1:8765"})
+    _account_on(db, base_url="http://127.0.0.1:8765", llm_base_url="http://127.0.0.1:8765/v1")
+    assert gateway.aligned_llm_base(gateway.get_gateway_account(db)) == "http://127.0.0.1:8765/v1"
+
+
+def test_zhixu_status_reports_aligned_llm_base(api, db, monkeypatch):
+    """状态接口要报「现在真正会用的地址」，而不是登录时固化的那个。"""
+    monkeypatch.setitem(config._data, "zhixu", {"base_url": "http://192.168.50.203:8765"})
+    _account_on(db, base_url="http://127.0.0.1:8765", llm_base_url="http://127.0.0.1:8765/v1")
+
+    payload = api.get("/api/v1/auth/zhixu/status").json()
+    assert payload["base_url"] == "http://192.168.50.203:8765"
+    assert payload["account_base_url"] == "http://127.0.0.1:8765"
+    assert payload["stale"] is True  # 仍旧提示需要重新登录
+    assert payload["gateway_ready"] is True
+    assert payload["llm_base_url"] == "http://192.168.50.203:8765/v1"
+

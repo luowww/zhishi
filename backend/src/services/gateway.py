@@ -20,6 +20,7 @@ zhixu 上线网关后，用户**不用再自己配 DeepSeek key / MinerU token**
 from __future__ import annotations
 
 import logging
+import os
 import re
 from typing import Optional
 
@@ -102,7 +103,23 @@ def resolve_llm_config(db: Optional[Session] = None) -> tuple[str, str, str]:
 
     ``db`` 可以不传：``core/llm.py`` 那些调用点手上没有会话，传 None 时这里
     自己开一个短会话读凭据。
+
+    **强制直连**：环境变量 ``ZHISHI_LLM_PROVIDER=tina_env``（或 config.yml
+    的 ``llm_provider``）时，一律走 tina.env，忽略网关凭据。排查「走网关
+    和直连行为不一致」时用它做 A/B 对比。
     """
+    forced = (
+        os.environ.get("ZHISHI_LLM_PROVIDER", "").strip().lower()
+        or str(config._data.get("llm_provider", "") or "").strip().lower()
+    )
+    if forced == "tina_env":
+        data = tina_env.read_env()
+        return (
+            tina_env.llm_key(data),
+            str(data.get("BASE_URL") or "").strip(),
+            str(data.get("MODEL_NAME") or "").strip(),
+        )
+
     creds = gateway_credentials(db)
     if creds is not None:
         return creds[0], creds[1], config.gateway_model

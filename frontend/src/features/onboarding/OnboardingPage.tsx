@@ -138,6 +138,10 @@ export function OnboardingPage() {
   const [messages, setMessages] = useState<Msg[]>([])
   const [input, setInput] = useState("")
   const [busy, setBusy] = useState(false)
+  // busy 的同步镜像：state 要等下一帧才生效，kickoff 刚发出时用户手快发消息，
+  // 闭包里的 busy 还是 false → 会漏过守卫，导致「不带 session_id 又开一个新会话」，
+  // 表现就是第一句用户消息丢失、Tina 又重复一遍开场白。
+  const busyRef = useRef(false)
   const [uploading, setUploading] = useState(false)
   const [goalSaved, setGoalSaved] = useState(false)
   const [completed, setCompleted] = useState(false)
@@ -202,7 +206,12 @@ export function OnboardingPage() {
   const send = useCallback(
     async (text: string, opts?: { kickoff?: boolean; hideUser?: boolean }) => {
       const content = text.trim()
-      if (busy && !opts?.kickoff) return
+      // 用 ref 判忙（state 是异步的，见 busyRef 注释）
+      if (busyRef.current && !opts?.kickoff) return
+      // 非 kickoff 且还没拿到 session_id：说明 kickoff 正在路上，
+      // 这时候发出去会另开一个会话（第一句消息就丢了）→ 直接等它。
+      if (!opts?.kickoff && !sessionIdRef.current) return
+      busyRef.current = true
       setBusy(true)
       if (!opts?.hideUser && !opts?.kickoff && content) {
         setMessages((prev) => [...prev, { id: uid(), kind: "user", text: content }])
@@ -244,11 +253,12 @@ export function OnboardingPage() {
         setMessages((prev) =>
           prev.map((m) => (m.id === assistantId && m.kind === "tina" ? { ...m, streaming: false } : m))
         )
+        busyRef.current = false
         setBusy(false)
         window.setTimeout(() => inputRef.current?.focus(), 40)
       }
     },
-    [applyUi, busy, setNickname]
+    [applyUi, setNickname]
   )
 
   useEffect(() => {

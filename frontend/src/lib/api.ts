@@ -327,37 +327,188 @@ async function requestBlob(path: string): Promise<Blob> {
   return res.blob()
 }
 
-/** 解析 SSE 流，逐条回调 JSON data。
+/** 把 SSE 文本里**已经完整**的那些行切出来逐条回调，返回剩下不完整的尾巴。
  *
- * **Android WebView 的坑**：它的 `fetch` 不支持真正的流式响应 ——
- * `res.body.getReader()` 要么直接不存在，要么能拿到 reader 但永远不吐 chunk
- * （整段响应被缓冲到结束才给）。表现就是「Tina 光标一直闪、但一个字都不出来」。
- *
- * 所以这里带超时降级：第一个 chunk 超过 `FIRST_CHUNK_TIMEOUT_MS` 还没到，
- * 就放弃流式、把整段 body 读回来按 SSE 格式解析（牺牲实时性换可用性）。
+ * 之所以要「留尾巴」：流式读的时候一次 chunk 很可能切在半条 JSON 中间，
+ * 必须等下一次数据拼上再解析，否则会丢掉最后一条（甚至整段）内容。
  */
-const FIRST_CHUNK_TIMEOUT_MS = 4000
+function _drainSseLines(
+  buffer: string,
+  onEvent: (json: Record<string, unknown>) => void
+): string {
+  const lines = buffer.split("\n")
+  const rest = lines.pop() ?? ""
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith("data:")) continue
+    const payload = trimmed.slice(5).trim()
+    if (!payload || payload === "[DONE]") continue
+    try {
+      onEvent(JSON.parse(payload) as Record<string, unknown>)
+    } catch {
+      /* 忽略解析错误 */
+    }
+  }
+  return rest
+}
 
 function _consumeSseText(
   text: string,
   onChunk: ((data: Record<string, unknown>) => void) | undefined,
   emit: (json: Record<string, unknown>) => void
 ): void {
-  for (const line of text.split("\n")) {
-    const trimmed = line.trim()
-    if (!trimmed.startsWith("data:")) continue
-    const payload = trimmed.slice(5).trim()
-    if (!payload || payload === "[DONE]") continue
-    try {
-      const json = JSON.parse(payload) as Record<string, unknown>
-      emit(json)
-      onChunk?.(json)
-    } catch {
-      /* 忽略解析错误 */
-    }
-  }
+  _drainSseLines(text, (json) => {
+    emit(json)
+    onChunk?.(json)
+  })
 }
 
+/** 首块等待上限：超过就认为这个环境不支持流式读取 */
+const FIRST_CHUNK_TIMEOUT_MS = 4000
+/** 整段兜底超时：到点一定失败，绝不让 UI 永远转圈 */
+const SSE_HARD_TIMEOUT_MS = 180_000
+
+/** 给任意 promise 套一个超时；超时返回 "timeout"（不会把原 promise 挂住） */
+function _raceTimeout<T>(p: Promise<T>, ms: number): Promise<T | "timeout"> {
+  return new Promise<T | "timeout">((resolve, reject) => {
+    const timer = setTimeout(() => resolve("timeout"), ms)
+    p.then(
+      (v) => {
+        clearTimeout(timer)
+        resolve(v)
+      },
+      (e) => {
+        clearTimeout(timer)
+        reject(e)
+      }
+    )
+  })
+}
+
+/**
+ * POST 一个 SSE 接口，逐条回调 `data:` 里的 JSON，返回拼起来的正文。
+ *
+ * **为什么用 XHR 而不是 fetch**：Android WebView 的 `fetch` 不支持真正的流式响应
+ * —— `res.body.getReader()` 要么直接不存在，要么能拿到 reader 但永远不吐 chunk
+ * （整段响应被缓冲到结束才给）。表现就是「Tina 光标一直闪、但一个字都不出来」。
+ *
+ * XHR 的 `onprogress` 在 WebView 里是可靠的：真流式就边收边回调；
+ * 就算环境把响应整段缓冲了，`onload` 时也能把整段 responseText 一次性交出来。
+ * 两种情况下内容都不丢，而且 XHR 一定有 `loadend`，不会像 fetch 的 reader 那样挂死。
+ */
+export function postSse(
+  path: string,
+  body: unknown,
+  onChunk?: (data: Record<string, unknown>) => void,
+  timeoutMs: number = SSE_HARD_TIMEOUT_MS
+): Promise<string> {
+  const url = `${getApiBase()}${path}`
+  let fullContent = ""
+  const emit = (json: Record<string, unknown>) => {
+    if (typeof json.content === "string") fullContent += json.content
+    onChunk?.(json)
+  }
+
+  // 没有 XMLHttpRequest 的极端环境（SSR / 单测）：退回 fetch 整段读
+  if (typeof XMLHttpRequest === "undefined") {
+    return fetch(url, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      body: JSON.stringify(body),
+    }).then(async (res) => {
+      const text = await res.text()
+      if (!res.ok) throw new Error(text || `请求失败（HTTP ${res.status}）`)
+      _consumeSseText(text, onChunk, emit)
+      return fullContent
+    })
+  }
+
+  return new Promise<string>((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    let seen = 0
+    let tail = ""
+    let settled = false
+    let watchdog: ReturnType<typeof setTimeout> | undefined
+
+    const finish = (err?: Error) => {
+      if (settled) return
+      settled = true
+      if (watchdog) clearTimeout(watchdog)
+      if (err) reject(err)
+      else resolve(fullContent)
+    }
+
+    /** 把 responseText 里新增的部分切出来解析（可以重复调用） */
+    const pump = () => {
+      let text = ""
+      try {
+        text = xhr.responseText || ""
+      } catch {
+        return
+      }
+      if (text.length <= seen) return
+      tail += text.slice(seen)
+      seen = text.length
+      tail = _drainSseLines(tail, emit)
+    }
+
+    xhr.onprogress = pump
+    xhr.onload = () => {
+      // 整段缓冲的环境里 onprogress 可能一次都没触发，这里补最后一次
+      pump()
+      if (xhr.status >= 200 && xhr.status < 300) {
+        if (seen === 0) {
+          // 一个字节都没收到才可疑：方便在平板上用 logcat 看到底卡在哪一步
+          // （MainActivity 会把前端 console 打到 logcat）
+          console.warn("[sse] 响应体是空的", { path, status: xhr.status })
+        }
+        finish()
+        return
+      }
+      let detail = ""
+      try {
+        detail = xhr.responseText || ""
+      } catch {
+        /* ignore */
+      }
+      finish(new Error(detail || `请求失败（HTTP ${xhr.status}）`))
+    }
+    xhr.onerror = () => finish(new Error("连不上服务器，请检查网络或服务器地址后重试"))
+    xhr.ontimeout = () => finish(new Error("等 Tina 回话超时了，请重试"))
+    xhr.onabort = () => finish(new Error("请求被中断，请重试"))
+
+    xhr.open("POST", url, true)
+    xhr.withCredentials = true
+    xhr.timeout = timeoutMs
+    xhr.setRequestHeader("Content-Type", "application/json")
+    xhr.setRequestHeader("Accept", "text/event-stream")
+
+    // XHR 自己的 timeout 之外再加一道保险：个别 WebView 里 timeout 不生效
+    watchdog = setTimeout(() => {
+      try {
+        xhr.abort()
+      } catch {
+        /* ignore */
+      }
+      finish(new Error("等 Tina 回话超时了，请重试"))
+    }, timeoutMs + 5000)
+
+    try {
+      xhr.send(JSON.stringify(body))
+    } catch {
+      finish(new Error("请求发送失败，请检查服务器地址"))
+    }
+  })
+}
+
+/**
+ * 从 fetch 的 Response 里读 SSE —— 只保留给旧调用方/单测。
+ *
+ * 新代码请用 `postSse`：fetch 的 reader 在 Android WebView 里会被整段缓冲，
+ * 表现就是「光标一直闪但不出字」。这里的每个 await 都有超时兜底：
+ * 宁可返回半截内容或抛错，也绝不挂住（挂住会让 UI 的 streaming 永远不复位）。
+ */
 export async function readSseStream(
   res: Response,
   onChunk?: (data: Record<string, unknown>) => void
@@ -380,23 +531,14 @@ export async function readSseStream(
   let buffer = ""
 
   while (true) {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const timeout = new Promise<"timeout">((resolve) => {
-      timer = setTimeout(() => resolve("timeout"), FIRST_CHUNK_TIMEOUT_MS)
-    })
-
-    const chunk = await Promise.race([reader.read(), timeout])
-    if (timer) clearTimeout(timer)
+    const chunk = await _raceTimeout(reader.read(), FIRST_CHUNK_TIMEOUT_MS)
 
     if (chunk === "timeout") {
-      // 首块超时 → WebView 把响应缓冲了，放弃流式，整段读
-      try {
-        await reader.cancel()
-      } catch {
-        /* ignore */
-      }
-      const rest = await res.text()
-      _consumeSseText(buffer + rest, onChunk, emit)
+      // 首块超时 → 这个环境把响应缓冲了（reader 永远不吐 chunk）。
+      // 这里**不能**再 `reader.cancel()` + `res.text()`：body 已经被 lock，
+      // 这两步在 WebView 里会一直挂着，之前就是死在这儿 ——
+      // 于是 sendStream 永不 settle，UI 的 streaming/busy 也永远不复位。
+      if (!fullContent) throw new Error("流式响应超时，请重试")
       return fullContent
     }
 
@@ -404,19 +546,10 @@ export async function readSseStream(
     if (done) break
 
     buffer += decoder.decode(value, { stream: true })
-    const lines = buffer.split("\n")
-    buffer = lines.pop() || ""
-
-    for (const line of lines) {
-      if (!line.startsWith("data: ")) continue
-      try {
-        const json = JSON.parse(line.slice(6)) as Record<string, unknown>
-        emit(json)
-        onChunk?.(json)
-      } catch {
-        /* 忽略解析错误 */
-      }
-    }
+    buffer = _drainSseLines(buffer, (json) => {
+      emit(json)
+      onChunk?.(json)
+    })
   }
 
   return fullContent
@@ -498,13 +631,10 @@ export const chatApi = {
 
   async sendStream(options: ChatStreamOptions): Promise<string> {
     const { content, session_id, collection_id, crisis, remaining_pages, kickoff, attachments, onChunk } = options
-    const res = await fetch(`${getApiBase()}/api/v1/chat`, {
-      method: "POST",
-      credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
+    // 走 XHR：Android WebView 的 fetch 会把 SSE 整段缓冲，读不到逐字流（见 postSse 注释）
+    return postSse(
+      "/api/v1/chat",
+      {
         content,
         session_id,
         collection_id,
@@ -513,15 +643,9 @@ export const chatApi = {
         kickoff: Boolean(kickoff),
         attachments: attachments ?? undefined,
         stream: true,
-      }),
-    })
-
-    if (!res.ok) {
-      const err = await res.text()
-      throw new Error(err)
-    }
-
-    return readSseStream(res, onChunk)
+      },
+      onChunk
+    )
   },
 
   getHistory(sessionId: string) {
@@ -946,38 +1070,12 @@ export const questionsApi = {
     page_numbers: number[]
     questions_per_page?: number
   }, onChunk: (chunk: { event: string; content?: string; questions?: any[] }) => void): Promise<void> {
-    return fetch(`${getApiBase()}/api/v1/questions/generate-stream`, {
-      method: "POST",
-      credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(data),
-    }).then(async (res) => {
-      if (!res.ok) {
-        const err = await res.text()
-        throw new Error(err)
-      }
-      const reader = res.body?.getReader()
-      if (!reader) return
-      const decoder = new TextDecoder()
-      let buffer = ""
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split("\n")
-        buffer = lines.pop() || ""
-        for (const line of lines) {
-          if (line.startsWith("data: ")) {
-            try {
-              const chunk = JSON.parse(line.slice(6))
-              onChunk(chunk)
-            } catch { /* ignore parse errors */ }
-          }
-        }
-      }
-    })
+    // 同样走 XHR：WebView 里 fetch 的 reader 读不到流
+    return postSse(
+      "/api/v1/questions/generate-stream",
+      data,
+      onChunk as (chunk: Record<string, unknown>) => void
+    ).then(() => undefined)
   },
 
   get(questionId: string) {
@@ -1203,13 +1301,11 @@ export const tutorApi = {
     onChunk?: (data: Record<string, unknown>) => void,
     attachments?: string[]
   ): Promise<string> {
-    const res = await tutorApi.sendMessage(sessionId, content, true, attachments)
-    if (!(res instanceof Response)) throw new Error("流式请求失败")
-    if (!res.ok) {
-      const err = await res.text()
-      throw new Error(err)
-    }
-    return readSseStream(res, onChunk)
+    return postSse(
+      `/api/v1/tutor/sessions/${sessionId}/messages`,
+      { content, stream: true, attachments: attachments ?? [] },
+      onChunk
+    )
   },
 }
 
@@ -1732,13 +1828,11 @@ export const trainingApi = {
     content: string,
     onChunk?: (data: Record<string, unknown>) => void
   ): Promise<string> {
-    const res = await trainingApi.sendTutorMessage(agentSessionId, content, true)
-    if (!(res instanceof Response)) throw new Error("流式请求失败")
-    if (!res.ok) {
-      const err = await res.text()
-      throw new Error(err)
-    }
-    return readSseStream(res, onChunk)
+    return postSse(
+      `/api/v1/training/targeted/tutor/${agentSessionId}`,
+      { content, stream: true },
+      onChunk
+    )
   },
 }
 
@@ -1761,26 +1855,16 @@ export const companionApi = {
     onChunk?: (data: Record<string, unknown>) => void
   }): Promise<string> {
     const { document_id, content, page_number, page_content, onChunk } = options
-    const res = await fetch(`${getApiBase()}/api/v1/companion/chat`, {
-      method: "POST",
-      credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
+    return postSse(
+      "/api/v1/companion/chat",
+      {
         document_id,
         content,
         page_number: page_number ?? null,
         page_content: page_content ?? "",
-      }),
-    })
-
-    if (!res.ok) {
-      const err = await res.text()
-      throw new Error(err)
-    }
-
-    return readSseStream(res, onChunk)
+      },
+      onChunk
+    )
   },
 
   /** 获取某本书的伴学对话历史 */

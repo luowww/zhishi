@@ -124,6 +124,21 @@ async def _auth_guard(request: Request, call_next):
     return await call_next(request)
 
 
+@app.middleware("http")
+async def _sse_no_buffering(request: Request, call_next):
+    """给所有 SSE 响应打上「别缓冲、别压缩」的头。
+
+    流式回复必须边生成边到达客户端，否则前端只能等整段结束才看到字
+    （平板上表现为「光标一直闪、一个字都不出来」）。
+    `no-transform` 挡压缩型反代，`X-Accel-Buffering` 挡 nginx 一类缓冲。
+    """
+    response = await call_next(request)
+    if response.headers.get("content-type", "").startswith("text/event-stream"):
+        response.headers["Cache-Control"] = "no-cache, no-transform"
+        response.headers["X-Accel-Buffering"] = "no"
+    return response
+
+
 app.include_router(auth_router)
 app.include_router(kb_router)
 app.include_router(questions_router)
@@ -185,6 +200,9 @@ def _on_startup() -> None:
             merge_collections_into_study(db)
         except Exception:
             logger.warning("分区合并失败，跳过", exc_info=True)
+            # 合并中途失败会把 session 留成 pending-rollback 状态，
+            # 不 rollback 的话后面任何查询都会抛 PendingRollbackError，整个启动就挂了。
+            db.rollback()
         requeued, failed = resume_interrupted_parses(db)
         if requeued or failed:
             logger.warning(
@@ -236,7 +254,8 @@ async def _poll_sync() -> None:
         db = SessionLocal()
         try:
             # 每次定时也检查一遍「有没有从没推过的表」（比如升级后新加的表）
-            sync_service.enqueue_all(db)
+            # enqueue_all 是同步重活，放线程里跑，别卡住事件循环（见 enqueue_all_detached）
+            await asyncio.to_thread(sync_service.enqueue_all_detached)
             result = await sync_service.push(db)
             if result.get("pushed"):
                 logger.info("定时同步：推送 %s 条", result.get("pushed"))

@@ -1686,6 +1686,24 @@ class SyncService:
             logger.warning("全量补推入队：%s", counts)  # 用 warning 保证能进日志
         return counts
 
+    def enqueue_all_detached(self) -> dict:
+        """在线程里跑 :meth:`enqueue_all`（同步重活）。
+
+        为什么要单独一个方法：``enqueue_all`` 会逐表全量遍历、逐条 ``enqueue``
+        且每条都 commit，outbox 上万条时是分钟级的活。直接在事件循环线程里跑会
+        把整个服务卡死 —— 端口已经 listen，但所有请求都得不到响应，
+        表现就是「后端起来了但连不上」（``/health`` 一直超时）。
+
+        自己开 Session 是因为 Session 不能跨线程用。
+        """
+        from ..core.database import SessionLocal
+
+        db = SessionLocal()
+        try:
+            return self.enqueue_all(db)
+        finally:
+            db.close()
+
     async def bootstrap(self, db: Session) -> dict:
         """登录 zhixu 后 / 启动时：拉云端 + 补推本地历史数据。
 
@@ -1702,7 +1720,8 @@ class SyncService:
             enqueued = 0
             logger.info("bootstrap：全新设备，以云端为准（不补推本地默认值）")
         else:
-            enqueued = self.enqueue_all(db)
+            # 全量补推是同步重活，必须挪出事件循环（见 enqueue_all_detached）
+            enqueued = await asyncio.to_thread(self.enqueue_all_detached)
         pushed = await self.push(db) if enqueued else {"pushed": 0, "failed": 0}
         logger.info(
             "bootstrap：拉取 %s 条，补推入队 %s，推送 %s",

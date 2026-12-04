@@ -610,6 +610,13 @@ def merge_collections_into_study(db: Session) -> dict:
 
     study = db.get(KBCollection, DEFAULT_STUDY_COLLECTION_ID)
     if study is None:
+        # 老库里可能已经有一个同名「学习区」（老版本用随机 UUID 建的默认分区）。
+        # 这时直接插 default-study 会撞 UNIQUE(user_id, name) —— 先把老分区改个名让出位置，
+        # 下面的合并会把它的资料重新指到 default-study，最后再把它删掉。
+        legacy = db.query(KBCollection).filter(KBCollection.name == "学习区").first()
+        if legacy is not None:
+            legacy.name = f"学习区（旧-{str(legacy.id)[:8]}）"
+            db.flush()
         study = KBCollection(
             id=DEFAULT_STUDY_COLLECTION_ID, name="学习区", zone="study", is_default=True
         )

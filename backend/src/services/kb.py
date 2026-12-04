@@ -1058,6 +1058,12 @@ class KnowledgeBaseService:
 
         doc.updated_at = datetime.now(timezone.utc)
         db.commit()
+        # 多端同步：资料元数据 + 全部分段。
+        # 后台解析（PDF）在 `_background_parse` 里入队；**同步解析这条路（md / txt /
+        # docx 等）以前漏了文档这一条** —— 结果云端只有分段、没有 documents 行，
+        # 另一台设备拉下来就是一堆指向不存在文档的孤儿分段（2026-12-04 平板上实测）。
+        _enqueue_document(db, doc)
+        _enqueue_segments(db, doc.id)
         return doc
 
     def reparse_document(

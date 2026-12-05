@@ -22,7 +22,7 @@ import uuid
 import zipfile
 from pathlib import Path
 from shutil import which
-from typing import Optional
+from typing import Iterator, Optional
 
 import requests
 
@@ -112,24 +112,61 @@ def _extract_pdf_pages(content: bytes, start: int, end: int) -> bytes:
     return buf.getvalue()
 
 
-def _split_pdf(
+def _iter_split_pdf(
     content: bytes, *, max_pages: int, max_bytes: int
-) -> list[tuple[int, int, bytes]]:
-    """按「页数 + 体积」上限把 PDF 切成多段，返回 (起始页, 结束页, bytes)，1-based 闭区间。"""
+) -> Iterator[tuple[int, int, bytes]]:
+    """**惰性**切分 PDF：一次只在内存里留一段，避免整本书的分段同时驻留。
+
+    实测教训：600+ 页的书一次性把 3 段（每段 200 页）都切出来，平板上
+    Python 内存直接顶到 OOM，App 被系统杀掉（第 4 段请求 499）。
+    改成生成器后，调用方处理完一段就能把它释放掉。
+    """
     n = _pdf_page_count(content)
     if n <= 0:
         raise AppError("PDF 没有可解析的页面")
     if n <= max_pages and len(content) <= max_bytes:
-        return [(1, n, content)]
+        yield (1, n, content)
+        return
 
-    chunks: list[tuple[int, int, bytes]] = []
+    # 整本只解析一次；pypdf 的 Reader 复用，避免每段都重新解析一遍文件
+    reader = None
+    extractor = None
+    try:
+        import fitz  # type: ignore
 
-    def emit(s0: int, e0: int) -> None:
+        doc = fitz.open(stream=content, filetype="pdf")
+
+        def extractor(s0: int, e0: int) -> bytes:  # type: ignore[misc]
+            part = fitz.open()
+            try:
+                part.insert_pdf(doc, from_page=s0, to_page=e0 - 1)
+                return part.tobytes(deflate=True, garbage=3)
+            finally:
+                part.close()
+
+    except Exception:  # noqa: BLE001 - Android 上没有 fitz，走 pypdf
+        from pypdf import PdfReader, PdfWriter
+
+        reader = PdfReader(io.BytesIO(content))
+
+        def extractor(s0: int, e0: int) -> bytes:  # type: ignore[misc]
+            writer = PdfWriter()
+            for i in range(s0, e0):
+                writer.add_page(reader.pages[i])
+            buf = io.BytesIO()
+            writer.write(buf)
+            return buf.getvalue()
+
+    emitted = 0
+
+    def emit(s0: int, e0: int):
+        nonlocal emitted
         if e0 <= s0:
             return
-        data = _extract_pdf_pages(content, s0, e0)
+        data = extractor(s0, e0)
         if (e0 - s0) <= max_pages and len(data) <= max_bytes:
-            chunks.append((s0 + 1, e0, data))
+            emitted += 1
+            yield (s0 + 1, e0, data)
             return
         if (e0 - s0) <= 1:
             raise AppError(
@@ -137,15 +174,32 @@ def _split_pdf(
                 "请压缩扫描件后重试，或改用本地 MinerU"
             )
         mid = (s0 + e0) // 2
-        emit(s0, mid)
-        emit(mid, e0)
+        yield from emit(s0, mid)
+        yield from emit(mid, e0)
 
-    for s0 in range(0, n, max_pages):
-        emit(s0, min(n, s0 + max_pages))
+    try:
+        for s0 in range(0, n, max_pages):
+            yield from emit(s0, min(n, s0 + max_pages))
+    finally:
+        if reader is not None:
+            try:
+                reader.close()
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            doc.close()  # type: ignore[name-defined]
+        except Exception:  # noqa: BLE001
+            pass
 
-    if not chunks:
+    if not emitted:
         raise AppError("PDF 拆分后没有可上传的分段")
-    return chunks
+
+
+def _split_pdf(
+    content: bytes, *, max_pages: int, max_bytes: int
+) -> list[tuple[int, int, bytes]]:
+    """一次性拿走所有分段（mineru.net 链路用；那條路会重试，需要多次访问）。"""
+    return list(_iter_split_pdf(content, max_pages=max_pages, max_bytes=max_bytes))
 
 
 
@@ -447,12 +501,14 @@ class MineruService:
                 api_key, llm_base_url, content, filename
             )
 
-        chunks = _split_pdf(
-            content, max_pages=_GATEWAY_CHUNK_PAGES, max_bytes=_CLOUD_MAX_BYTES
-        )
-        logger.info("网关 OCR 分 %d 段提交（共 %d 页）", len(chunks), pages)
+        # 用**惰性**生成器：一次只在内存里留一段 PDF。整本 600 页的书如果先把
+        # 3 段全切出来，平板 Python 内存会直接 OOM（实测第 4 段请求 499、进程被杀）。
+        logger.info("网关 OCR 分页提交（共 %d 页，每段 ≤%d 页）", pages, _GATEWAY_CHUNK_PAGES)
         merged: list[dict] = []
-        for start, end, data in chunks:
+        chunks_done = 0
+        for start, end, data in _iter_split_pdf(
+            content, max_pages=_GATEWAY_CHUNK_PAGES, max_bytes=_CLOUD_MAX_BYTES
+        ):
             try:
                 part = gateway_service.ocr_via_gateway_sync(
                     api_key, llm_base_url, data, filename
@@ -461,6 +517,9 @@ class MineruService:
                 raise AppError(
                     f"第 {start}–{end} 页云端 OCR 失败：{_friendly_error(exc)}"
                 ) from exc
+            finally:
+                # 这一段已经发完，立刻放掉，别和下一段同时驻留
+                del data
             for pm in part.get("page_mds") or []:
                 merged.append(
                     {
@@ -468,6 +527,10 @@ class MineruService:
                         "markdown": pm.get("markdown") or "",
                     }
                 )
+            del part
+            chunks_done += 1
+            logger.info("网关 OCR 进度：%d 页（第 %d–%d 页完成）", len(merged), start, end)
+        logger.info("网关 OCR 分段完成：%d 段，共 %d 页", chunks_done, len(merged))
         if not merged:
             raise AppError("云端 OCR 没有返回任何页面")
         return {"total_pages": len(merged), "page_mds": merged, "images": {}}

@@ -22,7 +22,7 @@ import uuid
 import zipfile
 from pathlib import Path
 from shutil import which
-from typing import Iterator, Optional
+from typing import Callable, Iterator, Optional
 
 import requests
 
@@ -110,6 +110,44 @@ def _extract_pdf_pages(content: bytes, start: int, end: int) -> bytes:
     buf = io.BytesIO()
     writer.write(buf)
     return buf.getvalue()
+
+
+def _chunk_cache_path(cache_dir: Optional[Path], start: int, end: int) -> Optional[Path]:
+    if cache_dir is None:
+        return None
+    return Path(cache_dir) / f"ocr_{start:05d}_{end:05d}.json"
+
+
+def _load_chunk_cache(
+    cache_dir: Optional[Path], start: int, end: int
+) -> Optional[list[dict]]:
+    """读回已完成的分段结果；没有/损坏都当未完成。"""
+    path = _chunk_cache_path(cache_dir, start, end)
+    if path is None or not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        pages = data.get("page_mds")
+        return pages if isinstance(pages, list) and pages else None
+    except Exception:  # noqa: BLE001
+        logger.debug("分段缓存损坏，忽略：%s", path, exc_info=True)
+        return None
+
+
+def _save_chunk_cache(
+    cache_dir: Optional[Path], start: int, end: int, page_mds: list[dict]
+) -> None:
+    """把一段 OCR 结果落盘。写失败不影响主流程（最多是不能续跑）。"""
+    path = _chunk_cache_path(cache_dir, start, end)
+    if path is None or not page_mds:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({"page_mds": page_mds}, ensure_ascii=False), encoding="utf-8"
+        )
+    except Exception:  # noqa: BLE001
+        logger.warning("分段 OCR 结果落盘失败（无法续跑）：%s", path, exc_info=True)
 
 
 def _iter_split_pdf(
@@ -436,11 +474,18 @@ class MineruService:
         formula_enable: bool = True,
         parse_method: str = "auto",
         filename: str = "document.pdf",
+        progress: Optional[Callable[[int, int], None]] = None,
+        cache_dir: Optional[Path] = None,
     ) -> dict:
         """提交 PDF 解析，返回 {total_pages, page_mds, images}。
 
         parse_method（本地 mineru-api）：auto=自动 / txt=只用文本层 / ocr=强制渲染+OCR。
         文本型但公式丢失的 PDF 应传 "ocr"，否则会沿用坏掉的文本层。
+
+        ``progress``：``(已完成页数, 总页数)`` 回调，每完成一个 OCR 分段调一次，
+        供调用方把进度写进 DB（前端据此显示「已 OCR x/y 页」）。
+        ``cache_dir``：分段结果缓存目录。OCR 一段要 2 分钟，中途超时/断网后
+        重试能从断点继续，而不是把整本书重跑一遍。
 
         **优先 zhixu 网关**：登录了 zhixu（有 api_key + llm_base_url）且设置页的
         「扫描件用云端 OCR」开着时，先打 ``POST /v1/ocr``；未登录 / 开关关闭 /
@@ -449,7 +494,12 @@ class MineruService:
         """
         gateway_error = ""
         try:
-            via_gateway = self._parse_pdf_via_gateway(content, filename=filename)
+            via_gateway = self._parse_pdf_via_gateway(
+                content,
+                filename=filename,
+                progress=progress,
+                cache_dir=cache_dir,
+            )
             if via_gateway is not None:
                 return via_gateway
         except Exception as exc:  # noqa: BLE001 - 网关挂了不能挡住解析
@@ -471,7 +521,14 @@ class MineruService:
                 ) from exc
             raise
 
-    def _parse_pdf_via_gateway(self, content: bytes, *, filename: str) -> Optional[dict]:
+    def _parse_pdf_via_gateway(
+        self,
+        content: bytes,
+        *,
+        filename: str,
+        progress: Optional[Callable[[int, int], None]] = None,
+        cache_dir: Optional[Path] = None,
+    ) -> Optional[dict]:
         """走 zhixu 网关 OCR；**没启用时返回 None**（不报错，交给调用方走本地）。
 
         返回结构与 MinerU 完全一致（``total_pages`` / ``page_mds`` / ``images``），
@@ -506,31 +563,51 @@ class MineruService:
         logger.info("网关 OCR 分页提交（共 %d 页，每段 ≤%d 页）", pages, _GATEWAY_CHUNK_PAGES)
         merged: list[dict] = []
         chunks_done = 0
+        reused = 0
         for start, end, data in _iter_split_pdf(
             content, max_pages=_GATEWAY_CHUNK_PAGES, max_bytes=_CLOUD_MAX_BYTES
         ):
-            try:
-                part = gateway_service.ocr_via_gateway_sync(
-                    api_key, llm_base_url, data, filename
-                )
-            except Exception as exc:  # noqa: BLE001
-                raise AppError(
-                    f"第 {start}–{end} 页云端 OCR 失败：{_friendly_error(exc)}"
-                ) from exc
-            finally:
-                # 这一段已经发完，立刻放掉，别和下一段同时驻留
-                del data
-            for pm in part.get("page_mds") or []:
+            # 断点续跑：这一段以前成功过就直接复用，不再花额度、不再等 2 分钟
+            cached = _load_chunk_cache(cache_dir, start, end)
+            if cached is not None:
+                page_mds = cached
+                reused += 1
+                logger.info("复用已完成的 OCR 分段 %d–%d（%d 页）", start, end, len(page_mds))
+            else:
+                try:
+                    part = gateway_service.ocr_via_gateway_sync(
+                        api_key, llm_base_url, data, filename
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    raise AppError(
+                        f"第 {start}–{end} 页云端 OCR 失败：{_friendly_error(exc)}"
+                    ) from exc
+                page_mds = part.get("page_mds") or []
+                _save_chunk_cache(cache_dir, start, end, page_mds)
+                del part
+            # 这一段已经发完/复用完毕，立刻放掉，别和下一段同时驻留
+            del data
+            for pm in page_mds:
                 merged.append(
                     {
                         "page": int(pm.get("page") or 1) + start - 1,
                         "markdown": pm.get("markdown") or "",
                     }
                 )
-            del part
+            del page_mds
             chunks_done += 1
             logger.info("网关 OCR 进度：%d 页（第 %d–%d 页完成）", len(merged), start, end)
-        logger.info("网关 OCR 分段完成：%d 段，共 %d 页", chunks_done, len(merged))
+            if progress is not None:
+                try:
+                    progress(len(merged), pages)
+                except Exception:  # noqa: BLE001 - 进度写失败不能影响解析
+                    logger.debug("OCR 进度回调失败", exc_info=True)
+        logger.info(
+            "网关 OCR 分段完成：%d 段（复用 %d 段），共 %d 页",
+            chunks_done,
+            reused,
+            len(merged),
+        )
         if not merged:
             raise AppError("云端 OCR 没有返回任何页面")
         return {"total_pages": len(merged), "page_mds": merged, "images": {}}

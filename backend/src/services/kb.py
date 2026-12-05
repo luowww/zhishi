@@ -10,6 +10,7 @@ import gc
 import json
 import logging
 import re
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -412,6 +413,40 @@ def _page_of(value) -> int | None:
     return page if page > 0 else None
 
 
+def _ocr_progress_path(doc_id: str) -> Path:
+    return storage.document_dir(doc_id) / "ocr_parts" / "progress.json"
+
+
+def _write_ocr_progress(doc_id: str, done_pages: int, total_pages: int) -> None:
+    """把 OCR 进度写成 progress.json，状态接口据此显示「已 OCR x/y 页」。
+
+    不用 DB 列：documents 表没有这两个字段，加列要动迁移；
+    而进度本来就是「解析期间的临时状态」，跟着分段缓存放一起最合适，
+    整本解析成功后会随缓存目录一起删掉。
+    """
+    path = _ocr_progress_path(doc_id)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({"done": int(done_pages), "total": int(total_pages)}),
+            encoding="utf-8",
+        )
+    except Exception:  # noqa: BLE001 - 进度写失败不能影响解析
+        logger.debug("写 OCR 进度失败 doc=%s", doc_id, exc_info=True)
+
+
+def read_ocr_progress(doc_id: str) -> tuple[int, int] | None:
+    """读回 (已完成页数, 总页数)；没有进度返回 None。"""
+    path = _ocr_progress_path(doc_id)
+    try:
+        if not path.is_file():
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return int(data.get("done") or 0), int(data.get("total") or 0)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _background_parse(doc_id: str, filename: str, content: bytes, collection_id: Optional[str], force_scanned: bool) -> None:
     """后台线程执行文档解析（MinerU 可能耗时数分钟）。
 
@@ -423,6 +458,9 @@ def _background_parse(doc_id: str, filename: str, content: bytes, collection_id:
     pre_mineru: dict | None = None
     pre_reason: str | None = None
     blocked_reason: str | None = None
+    # 分段 OCR 结果缓存：一段 200 页约 2 分钟，超时/断网后重试要能从断点继续，
+    # 而不是把整本书重跑一遍（实测重跑一次白烧 200 页额度）。
+    ocr_cache_dir = storage.document_dir(doc_id) / "ocr_parts"
     ext = parser.file_extension(filename)
     try:
         if ext in parser.PDF_EXTENSIONS:
@@ -438,7 +476,11 @@ def _background_parse(doc_id: str, filename: str, content: bytes, collection_id:
                         reason,
                     )
                     pre_mineru = mineru_service.parse_pdf(
-                        content, parse_method=parse_method, filename=filename
+                        content,
+                        parse_method=parse_method,
+                        filename=filename,
+                        progress=lambda done, total: _write_ocr_progress(doc_id, done, total),
+                        cache_dir=ocr_cache_dir,
                     )
                     pre_reason = reason
                 except MineruUnavailable as exc:
@@ -498,6 +540,8 @@ def _background_parse(doc_id: str, filename: str, content: bytes, collection_id:
         # 平板上白白占着内存（实测解析后 PSS 多 189 MB）。
         del content
         gc.collect()
+        # 整本解析成功：分段缓存可以清掉了（它只为「断点续跑」存在）
+        shutil.rmtree(str(ocr_cache_dir), ignore_errors=True)
         doc.indexing_status = "completed"
         doc.pdf_page_count = len(storage.list_pages(doc_id))
         kb.segment_document(db, doc)

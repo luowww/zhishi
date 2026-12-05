@@ -594,6 +594,16 @@ def _iso(value: Optional[datetime]) -> Optional[str]:
     return value.isoformat() if value else None
 
 
+def _answer_sort_key(answer) -> float:
+    """本地 SQLite 的 naive datetime 与云端带时区的时间也能一起排序。"""
+    value = getattr(answer, "answered_at", None)
+    if value is None:
+        value = datetime.now(timezone.utc)
+    elif value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.timestamp()
+
+
 class _ProgressShim:
     """云端进度的轻量包装：字段和 ChapterStudyPlanProgress 同形。"""
 
@@ -624,9 +634,10 @@ class _ProgressShim:
 class _CloudAnswer:
     """云端做题记录的轻量包装（历史页按属性访问，和 ORM 行保持同形）。"""
 
-    __slots__ = ("question_id", "status", "time_spent_seconds", "answered_at", "ai_reason")
+    __slots__ = ("id", "question_id", "status", "time_spent_seconds", "answered_at", "ai_reason")
 
     def __init__(self, item: dict) -> None:
+        self.id = item.get("id")
         self.question_id = item.get("question_id")
         self.status = item.get("status")
         self.time_spent_seconds = item.get("time_spent_seconds")
@@ -662,6 +673,9 @@ def _enqueue_chapter_plan(db: Session, plan: ChapterStudyPlan) -> None:
                 "status": plan.status,
                 "kind": plan.kind,
                 "phase": plan.phase,
+                "model": plan.model,
+                "error": plan.error,
+                "chat_session_id": plan.chat_session_id,
                 "created_at": plan.created_at.isoformat() if plan.created_at else None,
                 "updated_at": plan.updated_at.isoformat() if plan.updated_at else None,
             },
@@ -701,8 +715,11 @@ def _enqueue_progress(db: Session, progress: ChapterStudyPlanProgress) -> None:
                 "queue_json": progress.queue_json,
                 "cleared_json": progress.cleared_json,
                 "attempts_json": progress.attempts_json,
+                "doubts_json": progress.doubts_json,
                 "status": progress.status,
+                "advanced_completed": bool(progress.advanced_completed),
                 "session_id": progress.session_id,
+                "updated_at": progress.updated_at.isoformat() if progress.updated_at else None,
             },
         )
     except Exception:  # noqa: BLE001 - 同步失败不能影响学习
@@ -1678,6 +1695,11 @@ class StudyPlanService:
                     )
                 )
             db.commit()
+            # ready 的编排和初始进度都要上云；否则另一台设备只能看到 generating 缓存，
+            # 或拿到计划后又从空进度重新生成一份。
+            progress = db.get(ChapterStudyPlanProgress, plan.id)
+            _enqueue_chapter_plan(db, plan)
+            _enqueue_progress(db, progress)
             # 编排结果也落进那条会话：Tina 里能翻到「过去生成的编排」（幂等，见方法注释）
             self._sync_plan_message(db, plan, levels)
         finally:
@@ -2124,6 +2146,7 @@ class StudyPlanService:
             if str(q).strip()
         ]
         answers_by_qid: dict[str, list] = {}
+        seen_answer_ids: set[str] = set()
         if qids:
             rows = (
                 db.query(QuizAnswer)
@@ -2132,9 +2155,13 @@ class StudyPlanService:
                 .all()
             )
             for row in rows:
+                answer_id = str(row.id or "").strip()
+                if answer_id:
+                    seen_answer_ids.add(answer_id)
                 answers_by_qid.setdefault(str(row.question_id), []).append(row)
 
         # 云优先：把云端的做题记录合并进来（另一台设备做的题这里也要看到）。
+        # 同一 answer.id 可能同时存在本地缓存和云端，只能统计一次。
         # 云端不可用时保持本地结果，不影响历史页打开。
         try:
             from .cloud_read import list_progress
@@ -2146,9 +2173,15 @@ class StudyPlanService:
                     qid = str(item.get("question_id") or "")
                     if qid not in wanted:
                         continue
-                    answers_by_qid.setdefault(qid, []).append(_CloudAnswer(item))
+                    answer = _CloudAnswer(item)
+                    answer_id = str(answer.id or "").strip()
+                    if answer_id and answer_id in seen_answer_ids:
+                        continue
+                    if answer_id:
+                        seen_answer_ids.add(answer_id)
+                    answers_by_qid.setdefault(qid, []).append(answer)
                 for qid in answers_by_qid:
-                    answers_by_qid[qid].sort(key=lambda a: getattr(a, "answered_at", None) or _now())
+                    answers_by_qid[qid].sort(key=_answer_sort_key)
         except Exception:  # noqa: BLE001 - 云端读失败不能挡住历史页
             logger.warning("历史页合并云端做题记录失败 plan=%s", plan_id, exc_info=True)
 
@@ -2280,6 +2313,7 @@ class StudyPlanService:
         if not levels:
             raise AppError("学习路径还没有关卡")
         progress = db.get(ChapterStudyPlanProgress, plan.id)
+        is_new = progress is None
         if progress is None:
             progress = ChapterStudyPlanProgress(
                 plan_id=plan.id,
@@ -2290,6 +2324,24 @@ class StudyPlanService:
                 status="active",
             )
             db.add(progress)
+
+        # 展示以云端为准，写回也必须从同一份进度开始，否则会用本地旧队列/疑惑
+        # 覆盖另一台设备的新进度。shim 只是 DTO，不能 flush/commit；逐字段复制到
+        # 本地 ORM 行，后续 _save / _append_doubt 仍只处理真正的 ORM 对象。
+        cloud = self._cloud_progress(db, plan.id)
+        if cloud is not None:
+            for field in (
+                "current_level",
+                "queue_json",
+                "cleared_json",
+                "attempts_json",
+                "doubts_json",
+                "status",
+                "advanced_completed",
+                "session_id",
+            ):
+                setattr(progress, field, getattr(cloud, field))
+        if is_new or cloud is not None:
             db.commit()
             db.refresh(progress)
         return plan, progress, self._state(plan, progress)
@@ -2690,6 +2742,7 @@ class StudyPlanService:
         bucket[key] = [*(bucket.get(key) or []), entry][-self.MAX_DOUBT_ROUNDS:]
         progress.doubts_json = json.dumps(doubts, ensure_ascii=False)
         db.commit()
+        _enqueue_progress(db, progress)
         return entry
 
     def record_doubt(

@@ -43,6 +43,7 @@ from ..models import (
     DocumentSegment,
     GlobalQuestion,
     QuestionProvenance,
+    QuestionRef,
     QuizAnswer,
     SyncOutbox,
     SyncState,
@@ -192,7 +193,10 @@ _DEVICE_ID: str | None = None
 def device_id() -> str:
     """本机设备标识（push 时告诉服务器是哪台机器，冲突时「后写胜出」靠它定位）。
 
-    优先 config.zhixu_device_id；否则在 storage 目录落一个 uuid 复用（重启不变）。
+    优先 config.zhixu_device_id；否则在**设备级** storage 目录落一个 uuid 复用
+    （重启、匿名/账号库切换都不变）。旧版本可能把它写在当前账号的
+    ``config.storage_dir``：设备级文件不存在时，只迁移当前这一份旧文件；不枚举、
+    不读取其它账号目录。设备级文件一旦存在就永远是权威值，后登录的账号不能覆盖。
     """
     global _DEVICE_ID
     if _DEVICE_ID:
@@ -202,12 +206,24 @@ def device_id() -> str:
         _DEVICE_ID = configured
         return _DEVICE_ID
     try:
-        path = config.storage_dir / "zhixu_device_id"
-        if path.is_file():
-            existing = path.read_text(encoding="utf-8").strip()
-            if existing:
-                _DEVICE_ID = existing
-                return _DEVICE_ID
+        path = config.device_storage_dir / "zhixu_device_id"
+        legacy_path = config.storage_dir / "zhixu_device_id"
+        candidates = [path] if legacy_path == path else [path, legacy_path]
+        for candidate in candidates:
+            if not candidate.is_file():
+                continue
+            existing = candidate.read_text(encoding="utf-8").strip()
+            if not existing:
+                continue
+            if candidate != path:
+                try:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(existing, encoding="utf-8")
+                except OSError:
+                    # 本次仍沿用旧 ID；下次还会重试迁移，不退化成随机 ID。
+                    logger.warning("无法把设备标识迁移到设备级目录", exc_info=True)
+            _DEVICE_ID = existing
+            return _DEVICE_ID
         generated = uuid.uuid4().hex
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(generated, encoding="utf-8")
@@ -380,6 +396,9 @@ _CHAPTER_PLAN_FIELDS = (
     "status",
     "kind",
     "phase",
+    "model",
+    "error",
+    "chat_session_id",
     "created_at",
     "updated_at",
 )
@@ -1056,7 +1075,14 @@ def _write_question_provenance(db: Session, record: dict) -> int:
     if record.get("deleted"):
         if row is None:
             return 0
+        question_id = row.question_id
+        document_id = row.document_id
         db.delete(row)
+        db.query(QuestionRef).filter_by(
+            question_id=question_id, document_id=document_id
+        ).delete(synchronize_session=False)
+        db.flush()
+        _rebuild_question_refs(db, question_id)
         return 1
     payload = _payload_of(record)
     if not payload:
@@ -1070,6 +1096,8 @@ def _write_question_provenance(db: Session, record: dict) -> int:
         db.add(row)
     if not _apply_fields(row, payload, _QUESTION_PROVENANCE_FIELDS):
         return 0  # 本地更新，保留本地
+    db.flush()
+    _rebuild_question_refs(db, row.question_id)
     return 1
 
 
@@ -1169,6 +1197,52 @@ def _write_chapter_study_plan_progress(db: Session, record: dict) -> int:
     return 1
 
 
+def _rebuild_question_refs(db: Session, question_id: str) -> None:
+    """云端作答写回后重建本地 QuestionRef，供统计/针对训练使用。"""
+    provenance = db.query(QuestionProvenance).filter(
+        QuestionProvenance.question_id == question_id
+    ).all()
+    if not provenance:
+        return
+    answers = (
+        db.query(QuizAnswer)
+        .filter(QuizAnswer.question_id == question_id)
+        .order_by(QuizAnswer.answered_at.asc())
+        .all()
+    )
+    counts = {
+        "correct": sum(a.status == "correct" for a in answers),
+        "wrong": sum(a.status == "wrong" for a in answers),
+        "unknown": sum(a.status == "unknown" for a in answers),
+    }
+    streak = best = 0
+    for answer in answers:
+        streak = streak + 1 if answer.status == "correct" else 0
+        best = max(best, streak)
+    last = answers[-1] if answers else None
+    for prov in provenance:
+        if not prov.document_id:
+            continue
+        ref = db.query(QuestionRef).filter_by(
+            question_id=question_id, document_id=prov.document_id
+        ).first()
+        if ref is None:
+            doc = db.get(Document, prov.document_id)
+            ref = QuestionRef(
+                question_id=question_id,
+                document_id=prov.document_id,
+                collection_id=doc.collection_id if doc else None,
+            )
+            db.add(ref)
+        ref.attempt_count = len(answers)
+        ref.correct_count = counts["correct"]
+        ref.wrong_count = counts["wrong"]
+        ref.unknown_count = counts["unknown"]
+        ref.best_streak = best
+        ref.last_status = last.status if last else None
+        ref.last_answered_at = last.answered_at if last else None
+
+
 def _write_quiz_answer(db: Session, record: dict) -> int:
     """quiz_answers：按 id upsert；同会话同题已有别 id 的行时后写胜出（改那一行）。"""
     rid = _record_id(record)
@@ -1178,7 +1252,10 @@ def _write_quiz_answer(db: Session, record: dict) -> int:
     if record.get("deleted"):
         if row is None:
             return 0
+        question_id = row.question_id
         db.delete(row)
+        db.flush()
+        _rebuild_question_refs(db, question_id)
         return 1
     payload = _payload_of(record)
     if not payload:
@@ -1206,6 +1283,8 @@ def _write_quiz_answer(db: Session, record: dict) -> int:
             db.add(row)
     if not _apply_fields(row, payload, _QUIZ_ANSWER_FIELDS):
         return 0  # 本地更新，保留本地
+    db.flush()
+    _rebuild_question_refs(db, row.question_id)
     return 1
 
 
@@ -1568,6 +1647,8 @@ class SyncService:
         tables: list[str] | None = None,
         limit: int = DEFAULT_PULL_LIMIT,
         since_override: str | None = None,
+        _failed_tables: set[str] | None = None,
+        _write_failures: list[dict[str, str]] | None = None,
     ) -> dict:
         """从上次 server_time 开始拉增量，写回本地表并推进游标。
 
@@ -1575,18 +1656,36 @@ class SyncService:
         「本地某张表为空 → 本轮全量」的规则（防止漏掉比游标更早的行），续拉时
         若重新算游标就会又从头开始，永远拉不到后面的批次 —— 实测笔记本每次都
         返回同一批 21 文档 / 10437 分段，新书和目录永远进不来。
+
+        ``_failed_tables`` / ``_write_failures`` 是同一轮续批共享的内部状态：
+        任一续批有记录写回异常，该表整轮都不推进游标，避免后一批成功又把它推进。
         """
         limit = max(1, int(limit or DEFAULT_PULL_LIMIT))
+        failed_tables = _failed_tables if _failed_tables is not None else set()
+        write_failures = _write_failures if _write_failures is not None else []
         wanted = [str(t).strip() for t in (tables or SYNC_TABLES) if str(t).strip()]
         if not wanted:
-            return {"pulled": 0, "tables": {}, "skipped": []}
+            return {
+                "pulled": 0,
+                "tables": {},
+                "skipped": [],
+                "failed_tables": sorted(failed_tables),
+                "write_failures": list(write_failures),
+            }
         if _PULL_DEPTH[0] == 0:
             _LOCAL_WINS.clear()  # 新一轮 pull：清掉上一轮残留
 
         token = _access_token(db)
         if not token:
             logger.info("未登录 zhixu，跳过 pull")
-            return {"pulled": 0, "tables": {}, "skipped": [], "error": "未登录 zhixu"}
+            return {
+                "pulled": 0,
+                "tables": {},
+                "skipped": [],
+                "failed_tables": sorted(failed_tables),
+                "write_failures": list(write_failures),
+                "error": "未登录 zhixu",
+            }
 
         params: dict[str, Any] = {"limit": limit, "tables": ",".join(wanted)}
         since = since_override if since_override is not None else self._pull_cursor(db, wanted)
@@ -1606,7 +1705,14 @@ class SyncService:
                 except Exception:  # noqa: BLE001
                     logger.warning("标记账号失效失败", exc_info=True)
             logger.warning("pull 失败：%s", exc)
-            return {"pulled": 0, "tables": {}, "skipped": [], "error": str(exc)}
+            return {
+                "pulled": 0,
+                "tables": {},
+                "skipped": [],
+                "failed_tables": sorted(failed_tables),
+                "write_failures": list(write_failures),
+                "error": str(exc),
+            }
 
         resp = resp if isinstance(resp, dict) else {}
         remote = resp.get("tables")
@@ -1635,37 +1741,26 @@ class SyncService:
                 if not isinstance(record, dict):
                     continue
                 try:
-                    # 每条一个 SAVEPOINT：单条写坏（撞唯一约束等）只丢这一条，
-                    # 不回滚本轮已写回的数据，也不让游标白白推进。
+                    # 每条一个 SAVEPOINT：单条写坏只回滚这一条，同批其它记录仍可落库。
+                    # 但该表游标本轮不能再推进，否则失败记录以后再也拉不到。
                     with db.begin_nested():
                         written += handler(db, record)
-                except Exception:
-                    logger.exception("写回 %s 失败，已跳过：%s", table_name, record.get("id"))
+                except Exception as exc:
+                    failed_tables.add(table_name)
+                    failure = {
+                        "table": table_name,
+                        "record_id": str(record.get("id") or ""),
+                        "error": str(exc)[:500],
+                    }
+                    write_failures.append(failure)
+                    logger.exception(
+                        "写回 %s 失败，本表游标不推进：%s", table_name, record.get("id")
+                    )
             counts[table_name] = written
 
-        # 所有请求过的表都推进游标（包括这次没数据的）：
-        # 否则它永远是 None，_pull_cursor 会一直退回全量（每 5 分钟全表重拉）。
-        #
-        # **减一个容错窗口**：zhixu 返回的 server_time 是「这一批的最后一个」，
-        # 可能晚于某些表里实际数据的 server_ts（同一批里别的表先写）。
-        # 直接用它会把这批里更早的行永久跳过——实测 daily_tasks 就是这么丢的
-        # （server_ts 13:16:37，但游标被推到 13:19:52）。
-        # 重复拉是安全的：所有 handler 都按 id upsert。
-        cursor = server_time - _CURSOR_SLACK
-        # 再兜一层：游标**不能超前于本机当前时间**。服务端/数据库时区配错（naive 列
-        # 里塞了本地时间）或客户端时钟跑快时，游标会被推到未来 → 之后所有
-        # `server_ts > since` 都查不到东西，同步**静默死亡且没有任何报错**。
-        # 钳到 now() 最多多拉一轮（handler 幂等），换的是不会永久漏数据。
-        now_local = _now()
-        if cursor > now_local:
-            logger.warning(
-                "pull 游标超前（server_time=%s > now=%s），已钳到当前时间",
-                _iso_z(server_time),
-                _iso_z(now_local),
-            )
-            cursor = now_local
-        for table_name in wanted:
-            self._state(db, table_name).last_pull_at = cursor
+        # 每批先提交成功写回，单表失败不影响其它记录落库。
+        # 游标必须等最外层续批全部结束再写：若某表前一批成功、后一批失败，
+        # 提前推进前一批游标仍会造成整轮水位线前移，可能永久漏掉失败记录。
         db.commit()
         # 分段同步过来了，但解析全文（storage 里的 parsed.md）不在同步范围。
         # 章节识别/正文索引都靠它，所以用分段内容在本地重建一份。
@@ -1686,6 +1781,8 @@ class SyncService:
                     # 这一批的数据全都晚于 cursor，用它续拉会把同样的前 500 条
                     # 反复拉 200 轮（实测 pulled=100497，而服务器只有 1486 条）。
                     since_override=_iso_z(server_time),
+                    _failed_tables=failed_tables,
+                    _write_failures=write_failures,
                 )
             finally:
                 _PULL_DEPTH[0] -= 1
@@ -1695,6 +1792,37 @@ class SyncService:
             server_time = _parse_dt(nxt.get("server_time")) or server_time
             if _PULL_DEPTH[0] == 0:
                 logger.info("pull 连续拉取完成（含续拉批次）：%s", counts)
+
+        # 只有最外层在整轮续批完成后推进游标。这样无论失败发生在第几批，
+        # 失败表都保留本轮开始前的游标；其它成功表推进到最后一批的水位线。
+        if _PULL_DEPTH[0] == 0:
+            # 所有「写回成功」的请求表都推进游标（包括这次没数据的）：
+            # 否则它永远是 None，_pull_cursor 会一直退回全量（每 5 分钟全表重拉）。
+            # 任一记录异常的表不推进，让下一轮从旧游标重拉；其它表不受影响。
+            #
+            # **减一个容错窗口**：zhixu 返回的 server_time 是「这一批的最后一个」，
+            # 可能晚于某些表里实际数据的 server_ts（同一批里别的表先写）。
+            # 直接用它会把这批里更早的行永久跳过——实测 daily_tasks 就是这么丢的
+            # （server_ts 13:16:37，但游标被推到 13:19:52）。
+            # 重复拉是安全的：所有 handler 都按 id upsert。
+            cursor = server_time - _CURSOR_SLACK
+            # 再兜一层：游标**不能超前于本机当前时间**。服务端/数据库时区配错（naive 列
+            # 里塞了本地时间）或客户端时钟跑快时，游标会被推到未来 → 之后所有
+            # `server_ts > since` 都查不到东西，同步**静默死亡且没有任何报错**。
+            # 钳到 now() 最多多拉一轮（handler 幂等），换的是不会永久漏数据。
+            now_local = _now()
+            if cursor > now_local:
+                logger.warning(
+                    "pull 游标超前（server_time=%s > now=%s），已钳到当前时间",
+                    _iso_z(server_time),
+                    _iso_z(now_local),
+                )
+                cursor = now_local
+            for table_name in wanted:
+                if table_name in failed_tables:
+                    continue
+                self._state(db, table_name).last_pull_at = cursor
+            db.commit()
 
         # 对账回推：本轮里「本地更新、云端较旧」的记录，拉完立刻推上去。
         # 只在最外层做一次（续批共用同一个列表），避免每批都触发推送。
@@ -1713,6 +1841,8 @@ class SyncService:
             "pulled": sum(counts.values()),
             "tables": counts,
             "skipped": sorted(set(skipped)),
+            "failed_tables": sorted(failed_tables),
+            "write_failures": list(write_failures),
             "server_time": _iso_z(server_time),
         }
 

@@ -189,6 +189,16 @@ export interface ZhixuSyncStatus {
 
 /** POST /api/v1/sync/run */
 export interface ZhixuSyncResult {
+  push?: {
+    pushed: number
+    failed: number
+    pending: number
+  }
+  pull?: {
+    pulled: number
+    failed?: number
+  }
+  /** 兼容旧版后端的扁平响应 */
   pushed?: number
   pulled?: number
   failed?: number

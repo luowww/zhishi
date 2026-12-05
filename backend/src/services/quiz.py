@@ -148,6 +148,8 @@ def _enqueue_answer(db: Session, answer: QuizAnswer) -> None:
                 "string_match_status": answer.string_match_status,
                 "ai_reason": answer.ai_reason,
                 "time_spent_seconds": answer.time_spent_seconds,
+                "attachments": answer.attachments,
+                "answered_at": answer.answered_at.isoformat() if answer.answered_at else None,
             },
         )
     except Exception:  # noqa: BLE001 - 同步失败不能影响判题

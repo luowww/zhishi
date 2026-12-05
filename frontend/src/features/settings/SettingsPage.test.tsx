@@ -93,7 +93,10 @@ describe("设置页 · 云端同步卡片", () => {
       last_pull_at: "2026-01-02T08:00:00",
       last_push_at: "2026-01-02T09:30:00",
     })
-    zhixuSyncMock.mockResolvedValue({ pushed: 3, pulled: 5, failed: 0 })
+    zhixuSyncMock.mockResolvedValue({
+      push: { pushed: 3, failed: 0, pending: 0 },
+      pull: { pulled: 5 },
+    })
   })
 
   it("显示云端账号、上次同步时间、待同步条数", async () => {
@@ -130,10 +133,15 @@ describe("设置页 · 云端同步卡片", () => {
 
   it("同步有失败条数时用错误 toast 提醒（不假装成功）", async () => {
     const user = userEvent.setup()
-    zhixuSyncMock.mockResolvedValue({ pushed: 1, pulled: 0, failed: 2 })
+    zhixuSyncMock.mockResolvedValue({
+      push: { pushed: 1, failed: 2, pending: 2 },
+      pull: { pulled: 4, failed: 1 },
+    })
     renderSettings()
     await user.click(await screen.findByRole("button", { name: /立即同步/ }))
-    await waitFor(() => expect(toastErrorMock).toHaveBeenCalled())
+    await waitFor(() =>
+      expect(toastErrorMock).toHaveBeenCalledWith("同步完成，但有 3 条没传上去，稍后会自动重试"),
+    )
     expect(toastSuccessMock).not.toHaveBeenCalled()
   })
 

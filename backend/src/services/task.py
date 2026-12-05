@@ -1498,8 +1498,7 @@ def restore_task(db: Session, task_id: str) -> tuple[DailyTask, list[dict[str, s
         newly.append({"id": row.id, "title": row.title})
     db.commit()
     db.refresh(row)
-    if newly:
-        _enqueue_daily_task(db, row)
+    _enqueue_daily_task(db, row)
     if needs_refill(db):
         start_refill_async()
     return row, newly

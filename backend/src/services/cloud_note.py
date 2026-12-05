@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 
 from sqlalchemy.orm import Session
 
@@ -14,19 +15,29 @@ logger = logging.getLogger(__name__)
 
 
 def push_note(db: Session, note_id: str, *, deleted: bool = False) -> None:
+    """后台直推；可靠的离线重试仍由 note service 已写入的 outbox 负责。"""
     try:
-        from .cloud_import import push_notes
-        from .sync import _access_token
+        bind = db.get_bind()
+    except Exception:  # noqa: BLE001
+        return
 
-        token = _access_token(db)
-        if not token:
-            return
-        if deleted:
-            push_notes(db, deleted_ids=[note_id], token=token)
-        else:
-            push_notes(db, note_ids=[note_id], token=token)
-    except Exception:  # noqa: BLE001 - 推送失败不能影响本地保存
-        logger.warning("笔记推送云端失败 note=%s", note_id, exc_info=True)
+    def _run() -> None:
+        try:
+            from .cloud_import import push_notes
+            from .sync import _access_token
+
+            with Session(bind=bind) as fresh:
+                token = _access_token(fresh)
+                if not token:
+                    return
+                if deleted:
+                    push_notes(fresh, deleted_ids=[note_id], token=token)
+                else:
+                    push_notes(fresh, note_ids=[note_id], token=token)
+        except Exception:  # noqa: BLE001 - outbox 已保留，失败不影响本地保存
+            logger.warning("笔记推送云端失败 note=%s", note_id, exc_info=True)
+
+    threading.Thread(target=_run, daemon=True, name=f"zhishi-note-sync-{note_id[:8]}").start()
 
 
 def update_note_cloud(db: Session, note_id: str, fields: dict) -> dict | None:
@@ -58,6 +69,9 @@ def update_note_cloud(db: Session, note_id: str, fields: dict) -> dict | None:
             "content_md": merged.get("content_md") or "",
             "note_type": merged.get("note_type") or "manual",
             "document_id": merged.get("document_id"),
+            "question_id": merged.get("question_id"),
+            "folder": merged.get("folder"),
+            "is_draft": bool(merged.get("is_draft", False)),
             "tags": merged.get("tags") or [],
             "page_number": merged.get("page_number"),
             "created_at": merged.get("created_at"),

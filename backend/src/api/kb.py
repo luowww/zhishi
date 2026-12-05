@@ -122,7 +122,13 @@ def list_documents(
     from ..services import cloud_read
 
     cloud = cloud_read.list_documents(
-        db, page=page, limit=limit, collection_id=collection_id
+        db,
+        page=page,
+        limit=limit,
+        collection_id=collection_id,
+        group_id=group_id,
+        ungrouped_only=ungrouped_only,
+        zone=zone,
     )
     if cloud is not None:
         return cloud

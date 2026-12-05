@@ -55,10 +55,15 @@ def list_questions(
     from ..services import cloud_read
 
     cloud = cloud_read.list_questions(
-        db, document_id=document_id, collection_id=collection_id
+        db,
+        document_id=document_id,
+        collection_id=collection_id,
+        group_id=group_id,
+        keyword=keyword,
+        chapter_id=chapter_id,
     )
     if cloud is not None:
-        return cloud
+        return _apply_question_extensions(cloud)
 
     data = question_service.list_questions(
         db,
@@ -190,6 +195,12 @@ async def job_stream(websocket: WebSocket, job_id: str):
 
 @router.get("/{question_id}")
 def get_question(question_id: str, db: Session = Depends(get_db)):
+    if db.get(GlobalQuestion, question_id) is None:
+        from ..services import cloud_read
+
+        cloud = cloud_read.get_question(db, question_id)
+        if cloud is not None:
+            return _apply_question_extensions(cloud)
     return _apply_question_extensions(question_service.get_question(db, question_id))
 
 

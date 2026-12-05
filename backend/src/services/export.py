@@ -457,6 +457,21 @@ class ExportService:
             doc.question_gen_status = "completed"
         db.commit()
 
+        # 书本包导入与手工上传走同一套资料同步，避免只同步题目、不同步书本。
+        from .kb import _enqueue_document, _enqueue_segments
+
+        _enqueue_document(db, doc)
+        _enqueue_segments(db, doc.id)
+        try:
+            from .cloud_import import push_thumbnail, upload_document
+            from .sync import _access_token
+
+            token = _access_token(db)
+            upload_document(db, doc.id, token)
+            push_thumbnail(db, doc.id, token)
+        except Exception:  # noqa: BLE001 - outbox 已保留，网络恢复后可补推
+            logger.warning("书本包资料上传云端失败 doc=%s", doc.id, exc_info=True)
+
         cleanup()
         return {
             "status": "ok",

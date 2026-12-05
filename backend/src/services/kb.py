@@ -979,6 +979,7 @@ class KnowledgeBaseService:
         db.add(col)
         db.commit()
         db.refresh(col)
+        _enqueue_collection(db, col)
         return col
 
     def update_collection(self, db: Session, collection_id: str, name: Optional[str], description: Optional[str]) -> KBCollection:
@@ -991,6 +992,7 @@ class KnowledgeBaseService:
             col.description = description
         db.commit()
         db.refresh(col)
+        _enqueue_collection(db, col)
         return col
 
     # ---- 文档上传 ----
@@ -1065,6 +1067,9 @@ class KnowledgeBaseService:
 
         doc.indexing_status = "completed"
         db.commit()
+        # 解析工坊 / md.zip 与普通上传共用同一条多端同步出口。
+        _enqueue_document(db, doc)
+        _enqueue_segments(db, doc.id)
         return doc
 
     def ingest_upload(

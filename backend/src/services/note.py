@@ -477,6 +477,7 @@ class NoteService:
         )
         db.add(note)
         db.commit()
+        _enqueue_note(db, note)
         db.refresh(note)
         return note
 

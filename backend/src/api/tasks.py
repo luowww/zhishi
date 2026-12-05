@@ -102,6 +102,14 @@ def get_today(db: Session = Depends(get_db)):
 
 @router.post("/tasks/today/ensure", response_model=TodayTasksOut)
 def ensure_today(db: Session = Depends(get_db)):
+    # 首页 ensure 也必须先采用云端当天任务，不能每端各自生成一套。
+    from datetime import date as _date
+
+    from ..services import cloud_read
+
+    cloud_tasks = cloud_read.list_tasks(db, _date.today().isoformat())
+    if cloud_tasks:
+        return get_today(db)
     evaluate(db)
     ensure_today_tasks(db)
     # 任务由客户端生成 → 生成完推到云端，另一台设备才能看到
@@ -117,7 +125,41 @@ def ensure_today(db: Session = Depends(get_db)):
 
 @router.get("/tasks/history", response_model=TaskHistoryOut)
 def get_history(days: int = Query(60, ge=1, le=180), db: Session = Depends(get_db)):
-    return history_bundle(db, days=days)
+    from datetime import date as _date, timedelta
+
+    from ..services import cloud_read
+
+    cloud_tasks = cloud_read.list_tasks(db)
+    if cloud_tasks is None:
+        return history_bundle(db, days=days)
+    cutoff = _date.today() - timedelta(days=days - 1)
+    items = []
+    for t in cloud_tasks:
+        raw_date = str(t.get("for_date") or "")[:10]
+        try:
+            task_date = _date.fromisoformat(raw_date)
+        except ValueError:
+            continue
+        if task_date < cutoff:
+            continue
+        items.append({
+            "id": t.get("id"),
+            "goal_id": t.get("goal_id"),
+            "for_date": task_date,
+            "title": t.get("title") or "",
+            "description": t.get("description"),
+            "kind": t.get("kind") or "learn",
+            "payload": t.get("payload") or {},
+            "checker": t.get("checker") or "",
+            "status": t.get("status") or "pending",
+            "href": t.get("href"),
+            "action": t.get("action") or "去完成",
+            "due_at": t.get("due_at"),
+            "completed_at": t.get("completed_at"),
+            "expired_at": t.get("expired_at"),
+        })
+    items.sort(key=lambda item: item["for_date"], reverse=True)
+    return {"tasks": items, "completed_tasks": None}
 
 
 @router.post("/tasks/{task_id}/restore", response_model=RestoreTaskOut)

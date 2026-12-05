@@ -272,6 +272,9 @@ def push_notes(
                 "note_type": row.note_type or "manual",
                 "collection_id": getattr(row, "collection_id", None),
                 "document_id": getattr(row, "document_id", None),
+                "question_id": getattr(row, "question_id", None),
+                "folder": getattr(row, "folder", None),
+                "is_draft": bool(getattr(row, "is_draft", False)),
                 "tags": json.loads(row.user_tags) if getattr(row, "user_tags", None) else [],
                 "source": None,
                 "page_number": getattr(row, "page_number", None),
@@ -311,6 +314,16 @@ def upload_questions(db: Session, doc_id: str, token: str | None) -> dict[str, A
     if not qids:
         return {"ok": True, "created": 0, "updated": 0, "skipped": True}
     rows = db.query(GlobalQuestion).filter(GlobalQuestion.id.in_(qids)).all()
+    provenance_by_q: dict[str, list[dict]] = {}
+    for p in provs:
+        provenance_by_q.setdefault(p.question_id, []).append({
+            "id": p.id,
+            "document_id": p.document_id,
+            "segment_id": p.segment_id,
+            "excerpt": p.excerpt,
+            "page_number": p.page_number,
+            "chapter_id": p.chapter_id,
+        })
     questions = []
     for q in rows:
         options = None
@@ -328,6 +341,7 @@ def upload_questions(db: Session, doc_id: str, token: str | None) -> dict[str, A
         questions.append(
             {
                 "id": q.id,
+                "content_hash": q.content_hash,
                 "stem": q.stem or "",
                 "question_type": q.question_type or "single_choice",
                 "options": options,
@@ -336,6 +350,12 @@ def upload_questions(db: Session, doc_id: str, token: str | None) -> dict[str, A
                 "tags": tags,
                 "source_type": q.source_type or "client",
                 "difficulty": q.difficulty,
+                "html_content": q.html_content,
+                "answer_params": q.answer_params,
+                "material_id": q.material_id,
+                "sub_index": q.sub_index,
+                "created_at": q.created_at.isoformat() if q.created_at else None,
+                "provenance": provenance_by_q.get(q.id) or [],
             }
         )
     if not questions:

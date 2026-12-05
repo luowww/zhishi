@@ -83,9 +83,11 @@ export function SettingsPage() {
     setSyncing(true)
     try {
       const res = await authApi.zhixuSync()
-      const pushed = res.pushed ?? 0
-      const pulled = res.pulled ?? 0
-      const failed = res.failed ?? 0
+      const pushed = res.push?.pushed ?? res.pushed ?? 0
+      const pulled = res.pull?.pulled ?? res.pulled ?? 0
+      const failed = res.push || res.pull
+        ? (res.push?.failed ?? 0) + (res.pull?.failed ?? 0)
+        : res.failed ?? 0
       if (failed > 0) toast.error(`同步完成，但有 ${failed} 条没传上去，稍后会自动重试`)
       else toast.success(`同步完成：上传 ${pushed} 条，拉取 ${pulled} 条`)
       await loadSyncInfo()

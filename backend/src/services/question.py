@@ -257,6 +257,16 @@ def _enqueue_question(db: Session, gq: GlobalQuestion) -> None:
         )
 
 
+def _enqueue_provenance_delete(db: Session, provenance_id: str) -> None:
+    """删除溯源的云端墓碑；否则云优先题目列表会在刷新后复活。"""
+    try:
+        from .sync import sync_service
+
+        sync_service.enqueue(db, "question_provenance", provenance_id, "delete")
+    except Exception:  # noqa: BLE001 - 本地删除不被同步故障打断
+        logger.warning("enqueue question_provenance 删除失败 id=%s", provenance_id, exc_info=True)
+
+
 class QuestionService:
     """题库领域服务。"""
 
@@ -609,11 +619,14 @@ class QuestionService:
 
     def delete_by_document(self, db: Session, document_id: str) -> int:
         provs = db.query(QuestionProvenance).filter_by(document_id=document_id).all()
+        provenance_ids = [p.id for p in provs]
         question_ids = {p.question_id for p in provs}
         db.query(QuestionProvenance).filter_by(document_id=document_id).delete()
         db.query(QuestionRef).filter_by(document_id=document_id).delete()
         db.query(QuestionMaterial).filter_by(document_id=document_id).delete()
         db.commit()
+        for provenance_id in provenance_ids:
+            _enqueue_provenance_delete(db, provenance_id)
         return len(question_ids)
 
     def delete_bulk(

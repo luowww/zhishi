@@ -594,6 +594,24 @@ def _iso(value: Optional[datetime]) -> Optional[str]:
     return value.isoformat() if value else None
 
 
+class _CloudAnswer:
+    """云端做题记录的轻量包装（历史页按属性访问，和 ORM 行保持同形）。"""
+
+    __slots__ = ("question_id", "status", "time_spent_seconds", "answered_at", "ai_reason")
+
+    def __init__(self, item: dict) -> None:
+        self.question_id = item.get("question_id")
+        self.status = item.get("status")
+        self.time_spent_seconds = item.get("time_spent_seconds")
+        self.ai_reason = item.get("ai_reason")
+        raw = item.get("answered_at")
+        self.answered_at = None
+        if raw:
+            try:
+                self.answered_at = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+            except ValueError:
+                self.answered_at = None
+
 def _enqueue_chapter_plan(db: Session, plan: ChapterStudyPlan) -> None:
     """把关卡编排（学习计划）投进同步 outbox。
 
@@ -2071,6 +2089,24 @@ class StudyPlanService:
             )
             for row in rows:
                 answers_by_qid.setdefault(str(row.question_id), []).append(row)
+
+        # 云优先：把云端的做题记录合并进来（另一台设备做的题这里也要看到）。
+        # 云端不可用时保持本地结果，不影响历史页打开。
+        try:
+            from .cloud_read import list_progress
+
+            cloud = list_progress(db)
+            if cloud:
+                wanted = set(qids)
+                for item in cloud.get("quiz_answers") or []:
+                    qid = str(item.get("question_id") or "")
+                    if qid not in wanted:
+                        continue
+                    answers_by_qid.setdefault(qid, []).append(_CloudAnswer(item))
+                for qid in answers_by_qid:
+                    answers_by_qid[qid].sort(key=lambda a: getattr(a, "answered_at", None) or _now())
+        except Exception:  # noqa: BLE001 - 云端读失败不能挡住历史页
+            logger.warning("历史页合并云端做题记录失败 plan=%s", plan_id, exc_info=True)
 
         # 题目详情（题干 + 难度）
         gq_map = {}

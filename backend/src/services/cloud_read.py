@@ -205,6 +205,21 @@ def list_tasks(db: Session, task_date: str | None = None) -> list[dict] | None:
     return [t for t in items if isinstance(t, dict)]
 
 
+def list_progress(
+    db: Session, *, document_id: str | None = None, plan_id: str | None = None
+) -> dict | None:
+    """云端做题记录 / 学习计划 / 计划进度（B 方案：这三类数据以云端为准）。"""
+    params: dict[str, Any] = {}
+    if document_id:
+        params["document_id"] = document_id
+    if plan_id:
+        params["plan_id"] = plan_id
+    data = _get(db, "/client-progress", params)
+    if not isinstance(data, dict):
+        return None
+    return data
+
+
 def get_goal(db: Session) -> dict | None:
     """云端活跃目标（映射成知拾 GoalOut）；没有/不可用返回 None。"""
     data = _get(db, "/client-goal")

@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import shutil
 import threading
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -28,6 +29,7 @@ from sqlalchemy.orm import Session
 
 from ..core.config import config
 from ..core.database import SessionLocal
+from ..core.storage import storage
 from ..models import (
     ChapterStudyPlan,
     DailyTask,
@@ -98,9 +100,11 @@ PUSH_PATH = "/api/v1/sync/push"
 PULL_PATH = "/api/v1/sync/pull"
 
 # pull 游标的容错窗口：服务器返回的 server_time 是「这一批的最后一个」，
-# 可能晚于同批里别的表实际写入的 server_ts（实测差了 3 分 15 秒）。
-# 减一个窗口避免永久跳过；重复拉是安全的（handler 都按 id upsert）。
-_CURSOR_SLACK = timedelta(minutes=10)
+# 可能晚于同批里别的表实际写入的 server_ts。留一个窗口避免永久跳过；
+# 重复拉是安全的（handler 都按 id upsert），但窗口越大越浪费：
+# 原来是 10 分钟，导致每次 pull 都把最近 10 分钟的记录重新拉一遍
+# （实测：稳定重复 497 条）。收到 60 秒，足够覆盖同批写入的时间差。
+_CURSOR_SLACK = timedelta(seconds=60)
 
 
 # ---------------------------------------------------------------- 小工具
@@ -1037,10 +1041,21 @@ def _write_document(db: Session, record: dict) -> int:
         return 0
     row = db.get(Document, rid)
     if record.get("deleted"):
-        if row is None:
-            return 0
-        db.delete(row)
-        return 1
+        # 用户在某一端删除是**权威操作**：云端墓碑必须把本地这份连同它的分段、
+        # 解析稿一起清掉。否则会出现「删了又回来」——分段还在，界面照着分段
+        # 把资料又列出来（实测：删掉的书在重启后被同步拉回）。
+        db.query(DocumentSegment).filter(DocumentSegment.document_id == rid).delete(
+            synchronize_session=False
+        )
+        deleted = 0
+        if row is not None:
+            db.delete(row)
+            deleted = 1
+        try:
+            shutil.rmtree(str(storage.document_dir(rid)), ignore_errors=True)
+        except Exception:  # noqa: BLE001 - 清存储失败不能挡住同步
+            logger.debug("删除墓碑清理存储失败 doc=%s", rid, exc_info=True)
+        return deleted
     payload = _payload_of(record)
     if not payload:
         return 0

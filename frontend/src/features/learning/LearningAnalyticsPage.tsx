@@ -28,6 +28,7 @@ import { Button } from "@/components/ui/button"
 import { ProgressMeter } from "@/components/blocks/ProgressMeter"
 import { MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
 import { analyticsApi, reportsApi, achievementsApi } from "@/lib/api"
+import { onPageSynced, usePageSync } from "@/hooks/usePageSync"
 import { formatAccuracy, splitTagLabels } from "@/lib/utils"
 import type { Achievement, LearningReport, LearningStats, TagStatsResult } from "@/types"
 import { AchievementCard } from "@/features/achievements/AchievementsPage"
@@ -63,6 +64,10 @@ function sessionStatusLabel(status: string) {
 
 export function LearningAnalyticsPage() {
   const navigate = useNavigate()
+  // 云端拉一次做题记录/计划进度（否则只显示本机视角）
+  const [syncTick, setSyncTick] = useState(0)
+  usePageSync(["quiz_answers", "chapter_study_plans", "chapter_study_plan_progress"])
+  useEffect(() => onPageSynced(() => setSyncTick((n) => n + 1)), [])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [stats, setStats] = useState<LearningStats | null>(null)
@@ -96,7 +101,7 @@ export function LearningAnalyticsPage() {
       .finally(() => setLoading(false))
     loadReports()
     achievementsApi.list().then((res) => setAchievements(res.achievements || [])).catch(() => setAchievements([]))
-  }, [])
+  }, [syncTick])
 
   const handleGenerateReport = async () => {
     setGeneratingReport(true)

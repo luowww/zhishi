@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from "react"
+import { useEffect, useState } from "react"
 import { useNavigate, useParams } from "react-router-dom"
 import { CheckCircle2, ChevronLeft, Clock, Loader2, XCircle } from "lucide-react"
 import { AppShell } from "@/components/layout/AppShell"
@@ -7,6 +7,7 @@ import { Card } from "@/components/ui/card"
 import { MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
 import { studyPlanApi, type StudyPlanHistory } from "@/lib/api"
 import { cn } from "@/lib/utils"
+import { onPageSynced, usePageSync } from "@/hooks/usePageSync"
 
 /** 秒 → 「2 分 30 秒」 */
 function formatSpent(seconds: number): string {
@@ -38,6 +39,10 @@ export function StudyHistoryPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
+  usePageSync(["quiz_answers", "chapter_study_plan_progress"])
+  const [syncTick, setSyncTick] = useState(0)
+  useEffect(() => onPageSynced(() => setSyncTick((n) => n + 1)), [])
+
   useEffect(() => {
     if (!planId) return
     let cancelled = false
@@ -56,7 +61,7 @@ export function StudyHistoryPage() {
     return () => {
       cancelled = true
     }
-  }, [planId])
+  }, [planId, syncTick])
 
   return (
     <AppShell>

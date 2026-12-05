@@ -10,6 +10,7 @@ import { EmptyState } from "@/components/ui/empty-state"
 import { useKbDocuments } from "@/hooks/useKbDocuments"
 import { studyPlanApi } from "@/lib/api"
 import { QuizBookCard } from "@/features/quiz/QuizBookCard"
+import { onPageSynced, usePageSync } from "@/hooks/usePageSync"
 import { planMetaLine, planStage, planTitle, STAGE_LABEL } from "./studyPlanDisplay"
 import type { StudyPlanListItem } from "./types"
 
@@ -61,6 +62,10 @@ export function StudyHomePage() {
     setOngoingFolded(next)
     writeOngoingFolded(next)
   }, [ongoingFolded])
+
+  // 切到学习页先拉云端（计划/进度本机视角看不到别人做的）
+  usePageSync(["chapter_study_plans", "chapter_study_plan_progress", "quiz_answers"])
+  useEffect(() => onPageSynced(() => setReloadKey((n) => n + 1)), [])
 
   const fetchPlans = useCallback(async () => {
     setLoading(true)

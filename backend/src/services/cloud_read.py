@@ -223,6 +223,26 @@ def get_goal(db: Session) -> dict | None:
     }
 
 
+def fetch_thumbnail(db: Session, doc_id: str) -> bytes | None:
+    """从云端取封面缩略图字节（客户端导入的资料只有云端有一份）。"""
+    token = _token(db)
+    base = (config.zhixu_base_url or "").rstrip("/")
+    if not token or not base:
+        return None
+    try:
+        with httpx.Client(timeout=_TIMEOUT, follow_redirects=True) as client:
+            resp = client.get(
+                f"{base}{KB}/documents/{doc_id}/thumbnail",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        if resp.status_code >= 400 or not resp.content:
+            return None
+        return resp.content
+    except Exception:  # noqa: BLE001
+        logger.info("云端封面读取失败 doc=%s", doc_id, exc_info=True)
+        return None
+
+
 def list_notes(db: Session, *, limit: int = 200) -> dict | None:
     """云端笔记列表；未登录/不可用返回 None（调用方回退本地）。
 

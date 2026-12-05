@@ -321,15 +321,27 @@ def fetch_document_file(doc_id: str, db: Session = Depends(get_db)):
 
 @router.get("/documents/{doc_id}/thumbnail")
 def fetch_thumbnail(doc_id: str, db: Session = Depends(get_db)):
-    doc = kb_service.get_document(db, doc_id)
-    cached = storage.read_thumbnail(doc.id)
-    if cached:
-        return Response(content=cached, media_type="image/png")
-    content = storage.read_original(doc.id)
-    if content and doc.file_type == "pdf":
-        png = thumb_service.ensure_thumbnail(doc.id, content)
-        if png:
-            return Response(content=png, media_type="image/png")
+    # 不强制本地存在：云端专属的资料本机没有副本，也要能出封面
+    doc = db.query(Document).filter(Document.id == doc_id).first()
+    if doc is not None:
+        cached = storage.read_thumbnail(doc.id)
+        if cached:
+            return Response(content=cached, media_type="image/png")
+        content = storage.read_original(doc.id)
+        if content and doc.file_type == "pdf":
+            png = thumb_service.ensure_thumbnail(doc.id, content)
+            if png:
+                return Response(content=png, media_type="image/png")
+    # 本地没有 → 回源云端（客户端导入的资料封面只存在云端），拿到就缓存
+    from ..services import cloud_read
+
+    cloud = cloud_read.fetch_thumbnail(db, doc_id)
+    if cloud:
+        try:
+            storage.save_thumbnail(doc_id, cloud)
+        except Exception:  # noqa: BLE001 - 缓存失败不影响返回
+            pass
+        return Response(content=cloud, media_type="image/png")
     return Response(status_code=404)
 
 

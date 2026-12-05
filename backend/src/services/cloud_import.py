@@ -268,6 +268,40 @@ def upload_questions(db: Session, doc_id: str, token: str | None) -> dict[str, A
     return {"ok": True, **resp.json()}
 
 
+THUMBNAIL_PATH = "/api/v1/kb/documents/{doc_id}/thumbnail"
+
+
+def push_thumbnail(db: Session, doc_id: str, token: str | None) -> dict[str, Any]:
+    """把本机生成的封面缩略图传到云端。
+
+    客户端导入的资料没有 global_documents，服务端生成不了封面；
+    不上传的话，其他端打开资料列表只有灰底占位图。
+    """
+    if not token:
+        return {"ok": False, "error": "未登录 zhixu"}
+    try:
+        from ..core import storage as storage_mod
+
+        data = storage_mod.storage.read_thumbnail(doc_id)
+    except Exception:  # noqa: BLE001
+        data = None
+    if not data:
+        return {"ok": False, "error": "本地没有缩略图"}
+    base = (config.zhixu_base_url or "").rstrip("/")
+    with httpx.Client(timeout=_TIMEOUT, follow_redirects=True) as client:
+        resp = client.post(
+            base + THUMBNAIL_PATH.format(doc_id=doc_id),
+            content=data,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "image/png",
+            },
+        )
+    if resp.status_code >= 400:
+        raise RuntimeError(f"thumbnail HTTP {resp.status_code}: {resp.text[:200]}")
+    return {"ok": True, "bytes": len(data)}
+
+
 def delete_document_cloud(db: Session, doc_id: str, token: str | None) -> dict[str, Any]:
     """删除云端资料（读侧走远端后，本地删了云端必须跟着删，否则刷新又回来）。"""
     if not token:

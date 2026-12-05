@@ -589,12 +589,29 @@ def _background_parse(doc_id: str, filename: str, content: bytes, collection_id:
         # 读侧走远端之后，解析结果必须尽快出现在云端：解析完成即上传
         # （幂等；失败只记日志，下一轮同步会再次上传）
         try:
-            from .cloud_import import upload_document
+            from .cloud_import import push_thumbnail, upload_document
             from .sync import _access_token
 
-            uploaded = upload_document(db, doc_id, _access_token(db))
+            token = _access_token(db)
+            uploaded = upload_document(db, doc_id, token)
             if not uploaded.get("ok"):
                 logger.info("解析结果未上传（%s）doc=%s", uploaded.get("error"), doc_id)
+            else:
+                # 封面也一起传：其他端没有本机缩略图，不上传就只能显示占位图。
+                # 缩略图是懒生成的（以前只在前端请求时才生成），这里先主动生成。
+                try:
+                    from .thumbnail import thumb_service
+
+                    original = storage.read_original(doc_id)
+                    if original and (doc.file_type or "").lower() == "pdf":
+                        thumb_service.ensure_thumbnail(doc_id, original)
+                    thumb = push_thumbnail(db, doc_id, token)
+                    if not thumb.get("ok"):
+                        logger.info(
+                            "封面未上传（%s）doc=%s", thumb.get("error"), doc_id
+                        )
+                except Exception:  # noqa: BLE001
+                    logger.warning("封面上传失败 doc=%s", doc_id, exc_info=True)
         except Exception:  # noqa: BLE001 - 上传失败不能影响本地解析结果
             logger.warning("解析结果上传失败 doc=%s", doc_id, exc_info=True)
         parsed_text = storage.read_parsed(doc_id) or ""

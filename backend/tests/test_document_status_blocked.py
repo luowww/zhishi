@@ -53,3 +53,36 @@ def test_completed_status_has_no_error_message(db):
     assert out.status == "completed"
     assert out.error_message is None
     assert out.parse_reason == "扫描件（命中 OCR 策略）"
+
+
+def test_processing_scanned_pdf_exposes_ocr_progress(db, tmp_path, monkeypatch):
+    """解析中要能显示「已 OCR x/y 页」。
+
+    回归：这里曾经调用 kb_service.read_ocr_progress（实例没有这个方法）→ 500，
+    整个状态接口挂掉，前端连轮询都做不了。
+    """
+    from src.core.storage import storage
+    from src.services import kb as kb_mod
+
+    monkeypatch.setattr(storage, "document_dir", lambda doc_id: tmp_path / doc_id)
+    doc = _make_doc(db, "processing", None)
+    kb_mod._write_ocr_progress(doc.id, 400, 800)
+
+    out = document_status(doc.id, db)
+
+    assert out.status == "processing"
+    assert out.ocr_status == "processing"
+    assert out.ocr_current_page == 400
+    assert out.ocr_total_pages == 800
+
+
+def test_processing_without_progress_returns_none(db, tmp_path, monkeypatch):
+    from src.core.storage import storage
+
+    monkeypatch.setattr(storage, "document_dir", lambda doc_id: tmp_path / doc_id)
+    doc = _make_doc(db, "processing", None)
+
+    out = document_status(doc.id, db)
+
+    assert out.ocr_status == "processing"
+    assert out.ocr_current_page is None

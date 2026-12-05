@@ -163,10 +163,12 @@ def document_status(doc_id: str, db: Session = Depends(get_db)):
     else:
         ocr_status = None
     from ..services.task import evaluate
+    from ..services.kb import read_ocr_progress
+
     completed = evaluate(db) if doc.indexing_status == "completed" else []
     # OCR 进度：解析期间写进 documents 目录下的 progress.json，这里读出来给前端。
     # 之前界面只能显示「OCR 识别中…」，用户不知道还要等多久（实测 800 页要 10 分钟）。
-    progress = kb_service.read_ocr_progress(doc.id) if ocr_status == "processing" else None
+    progress = read_ocr_progress(doc.id) if ocr_status == "processing" else None
     # blocked / failed 都是终态：必须把原因带出去，否则前端只能显示
     # 「正在索引 0/0」一直转圈（实测踩过：扫描件超过云端 OCR 上限就卡在这里）。
     terminal = doc.indexing_status in {"blocked", "failed", "error"}

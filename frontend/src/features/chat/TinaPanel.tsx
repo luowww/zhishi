@@ -13,7 +13,7 @@ import { History, Plus, X } from "lucide-react"
 import { useNavigate } from "react-router-dom"
 import { useKeyboardInset } from "@/hooks/useKeyboardInset"
 import { ChatCitationSidebar } from "@/components/blocks/ChatCitationSidebar"
-import { chatApi, kbApi, normalizeChatHistory } from "@/lib/api"
+import { authApi, chatApi, kbApi, normalizeChatHistory } from "@/lib/api"
 import { onPageSynced, usePageSync } from "@/hooks/usePageSync"
 import type { ChatQuestionWidget } from "@/features/chat/ChatQuestionCard"
 import type { ChatTipPayload } from "@/features/chat/ChatTipCard"
@@ -406,7 +406,6 @@ export function TinaPanel({
 
   // 切到 Tina 页时拉一次云端会话/消息，拉完刷新会话列表
   usePageSync(["chat_sessions", "chat_messages"])
-  useEffect(() => onPageSynced(() => void loadSessions()), [])
 
   useEffect(() => {
     kbApi
@@ -483,10 +482,52 @@ export function TinaPanel({
     [active, commitSessionId, escaping],
   )
 
+  // 云端拉完必须**重新加载当前对话**，只刷会话列表是不够的：
+  // 页面先渲染本地旧记录，pull 写回新消息后对话区不重绘，刷新几次都还是旧的。
+  useEffect(
+    () =>
+      onPageSynced((detail) => {
+        const tables: string[] = detail?.tables || []
+        if (!tables.some((t) => t.startsWith("chat"))) return
+        void loadSessions()
+        if (activeSessionId && !streamingRef.current) {
+          void applySession(activeSessionId)
+        }
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeSessionId],
+  )
+
   const handleSelectSession = (s: TinaSessionItem) => {
     if (s.id === activeSessionId) return
     void applySession(s.id)
   }
+
+  // 对话页开着时自动拉云端增量：
+  // usePageSync 只在挂载时拉一次（30 秒节流），另一端说了话这边看不到，
+  // 必须切页面才刷新。这里补上「窗口获得焦点 + 每 20 秒」两种触发。
+  useEffect(() => {
+    const refresh = async () => {
+      if (!activeSessionId || streamingRef.current) return
+      try {
+        await authApi.zhixuPull(["chat_sessions", "chat_messages"])
+      } catch {
+        return
+      }
+      // 拉取期间用户可能刚开始发消息，别把正在生成的对话刷掉
+      if (streamingRef.current) return
+      if (activeSessionId) await applySession(activeSessionId)
+      void loadSessions()
+    }
+    const onFocus = () => void refresh()
+    window.addEventListener("focus", onFocus)
+    const timer = window.setInterval(() => void refresh(), 20_000)
+    return () => {
+      window.removeEventListener("focus", onFocus)
+      window.clearInterval(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSessionId])
 
   // 进入 Tina：受控就按外部给的会话，非受控按 initialSessionId > 上次 > 最近一条
   useEffect(() => {

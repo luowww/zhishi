@@ -1648,7 +1648,24 @@ class KnowledgeBaseService:
 
     def delete_document(self, db: Session, doc_id: str) -> None:
         """删除资料及其全部关联：分段/图片、题库引用、刷题会话、伴学、Tip、学习路径、文件与向量。"""
-        doc = self.get_document(db, doc_id)
+        local = db.query(Document).filter(Document.id == doc_id).first()
+        if local is None:
+            # 读侧走远端后，很多资料本地根本没有副本（云端专属）。
+            # 这时只需要删云端，别再抛「文档不存在」。
+            try:
+                from .cloud_import import delete_document_cloud
+                from .sync import _access_token
+
+                cloud = delete_document_cloud(db, doc_id, _access_token(db))
+                if not cloud.get("ok"):
+                    raise NotFoundError("文档不存在")
+                return
+            except NotFoundError:
+                raise
+            except Exception:  # noqa: BLE001
+                logger.warning("云端删除失败 doc=%s", doc_id, exc_info=True)
+                raise NotFoundError("文档不存在")
+        doc = local
 
         # 先叫停后台解析线程：不然删了它还在继续 OCR，白烧云端额度
         # （实测：删掉一本 800 页的书后，线程又跑了 4 段 200 页）。

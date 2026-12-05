@@ -2005,17 +2005,42 @@ class SyncService:
         if fresh:
             enqueued = 0
             logger.info("bootstrap：全新设备，以云端为准（不补推本地默认值）")
+            # 全新设备的数据全部来自云端，没有「历史上没推成功的行」可补。
+            # 必须在这里写掉 repush 标记：否则下一次启动会触发全量补推，
+            # 把刚拉下来的几千行又塞回 outbox（实测新实例启动后积压 887 条）。
+            try:
+                if db.get(SyncState, self.REPUSH_ONCE_KEY) is None:
+                    db.add(SyncState(table_name=self.REPUSH_ONCE_KEY, last_push_at=_now()))
+                    db.commit()
+            except Exception:  # noqa: BLE001 - 写标记失败不影响本次同步
+                db.rollback()
+                logger.warning("写 repush 标记失败（不影响本次 bootstrap）", exc_info=True)
         else:
             # 全量补推是同步重活，必须挪出事件循环（见 enqueue_all_detached）
             enqueued = await asyncio.to_thread(self.enqueue_all_detached)
-        pushed = await self.push(db) if enqueued else {"pushed": 0, "failed": 0}
+        # 登录后把积压排空：单次 push 上限 100 条，积压几百条时若只推一批，
+        # 剩下的要等 5 分钟一轮的定时推送（实测 887 条要 40 多分钟才推完，
+        # 期间另一台设备一直看不到）。
+        pushed = await self.drain_outbox(db)
         logger.info(
-            "bootstrap：拉取 %s 条，补推入队 %s，推送 %s",
+            "bootstrap：拉取 %s 条，补推入队 %s，推送 %s（剩余 %s）",
             pulled.get("pulled"),
             enqueued,
             pushed.get("pushed"),
+            pushed.get("pending"),
         )
         return {"pull": pulled, "enqueued": enqueued, "push": pushed, "fresh": fresh}
+
+    async def drain_outbox(self, db: Session, *, max_batches: int = 50) -> dict:
+        """循环 push 直到 outbox 排空（或失败/达到批次上限）。"""
+        total = 0
+        for _ in range(max(1, int(max_batches))):
+            result = await self.push(db)
+            total += int(result.get("pushed") or 0)
+            # 没有推出去、或本批有失败（正在退避）就停下，交给定时任务
+            if not result.get("pushed") or result.get("failed"):
+                break
+        return {"pushed": total, "pending": db.query(SyncOutbox).count()}
 
     def _is_fresh_install(self, db: Session) -> bool:
         """本地是不是「全新设备」（除了出厂默认值什么都没有）。

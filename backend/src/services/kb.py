@@ -1788,6 +1788,17 @@ class KnowledgeBaseService:
         except Exception as ie:
             logger.warning("删除向量索引失败 doc=%s: %s", doc_id, ie)
 
+        # 读侧已经走远端：云端也必须删掉，否则下一次读列表它又回来了
+        try:
+            from .cloud_import import delete_document_cloud
+            from .sync import _access_token
+
+            cloud = delete_document_cloud(db, doc_id, _access_token(db))
+            if not cloud.get("ok"):
+                logger.info("云端删除未完成 doc=%s：%s", doc_id, cloud.get("error"))
+        except Exception:  # noqa: BLE001 - 云端删失败不能挡住本地删除
+            logger.warning("云端删除异常 doc=%s", doc_id, exc_info=True)
+
 
 # 模块级单例：调用方仍用 kb_service.xxx()
 kb_service = KnowledgeBaseService()

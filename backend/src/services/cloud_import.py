@@ -21,6 +21,7 @@ from ..models import Document, DocumentLearningPath, DocumentSegment
 logger = logging.getLogger(__name__)
 
 IMPORT_PATH = "/api/v1/kb/import-parsed"
+KB = "/api/v1/kb"
 _TIMEOUT = 120.0
 
 
@@ -92,6 +93,27 @@ def build_payload(db: Session, doc_id: str) -> dict[str, Any] | None:
         "segments": segments,
         "toc": toc,
     }
+
+
+def delete_document_cloud(db: Session, doc_id: str, token: str | None) -> dict[str, Any]:
+    """删除云端资料（读侧走远端后，本地删了云端必须跟着删，否则刷新又回来）。"""
+    if not token:
+        return {"ok": False, "error": "未登录 zhixu"}
+    base = (config.zhixu_base_url or "").rstrip("/")
+    if not base:
+        return {"ok": False, "error": "未配置 zhixu.base_url"}
+    try:
+        with httpx.Client(timeout=_TIMEOUT, follow_redirects=True) as client:
+            resp = client.delete(
+                f"{base}{KB}/documents/{doc_id}",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        if resp.status_code >= 400 and resp.status_code != 404:
+            return {"ok": False, "error": f"HTTP {resp.status_code}"}
+        return {"ok": True, "status": resp.status_code}
+    except Exception as exc:  # noqa: BLE001 - 云端删失败不能挡住本地删除
+        logger.warning("云端删除失败 doc=%s", doc_id, exc_info=True)
+        return {"ok": False, "error": str(exc)}
 
 
 def upload_document(db: Session, doc_id: str, token: str | None) -> dict[str, Any]:

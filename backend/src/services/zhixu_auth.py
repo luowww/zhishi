@@ -62,6 +62,39 @@ def get_account(db: Session, user_id: int = LOCAL_USER_ID) -> Optional[ZhixuAcco
     )
 
 
+def mark_revoked(
+    db: Session, user_id: int = LOCAL_USER_ID, *, reason: str = ""
+) -> None:
+    """标记「账号被云端踢下线」：某次请求吃到 401/403 时调用。
+
+    只写本地标记，不改 token（重新登录会覆盖）。界面读 /zhixu/status
+    看到 revoked 就提示「你已经在其他地方登录了」。
+    """
+    account = get_account(db, user_id)
+    if account is None:
+        return
+    if account.revoked_at is not None:
+        return
+    account.revoked_at = _utcnow_naive()
+    try:
+        db.commit()
+    except Exception:  # noqa: BLE001 - 标记失败不影响调用方
+        db.rollback()
+    logger.info("账号已被踢下线（%s）user=%s", reason or "401", user_id)
+
+
+def clear_revoked(db: Session, user_id: int = LOCAL_USER_ID) -> None:
+    """重新登录成功后清掉踢下线标记。"""
+    account = get_account(db, user_id)
+    if account is None or account.revoked_at is None:
+        return
+    account.revoked_at = None
+    try:
+        db.commit()
+    except Exception:  # noqa: BLE001
+        db.rollback()
+
+
 def current_token(db: Session, user_id: int = LOCAL_USER_ID) -> Optional[str]:
     """当前 zhixu JWT（Agent A 同步时用）。"""
     account = get_account(db, user_id)

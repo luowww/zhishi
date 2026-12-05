@@ -159,6 +159,10 @@ export interface ZhixuStatus {
   logged_in: boolean
   /** 已登录的 zhixu 账号邮箱 */
   email: string | null
+  /** 账号在别处登录被踢下线（云端 token 已失效） */
+  revoked?: boolean
+  /** 被踢下线时的提示文案 */
+  revoked_message?: string | null
 }
 
 /** POST /api/v1/auth/zhixu/login（成功后后端会建立本地会话，前端 refreshAuth 即可） */

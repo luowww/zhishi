@@ -1,5 +1,9 @@
 import type { ReactNode } from "react"
-import { useLocation } from "react-router-dom"
+import { useEffect } from "react"
+import { useLocation, useNavigate } from "react-router-dom"
+import { toast } from "sonner"
+
+import { authApi } from "@/lib/api"
 import { Sidebar } from "./Sidebar"
 import { Topbar } from "./Topbar"
 import { StatusRail } from "./StatusRail"
@@ -8,8 +12,10 @@ import { useUI } from "@/context/UIContext"
 import { useOverflowDebug } from "@/lib/overflowDebug"
 import { cn } from "@/lib/utils"
 
-interface AppShellProps {
-  children: ReactNode
+/** 「已被踢下线」提示只弹一次（轮询/双挂载都不重复打扰） */
+let revokedNotified = false
+
+interface AppShellProps {  children: ReactNode
   /** 主内容区最大宽度 px，null 表示全宽 */
   maxWidth?: number | null
   /** 是否禁用横向内边距（如全宽对话页） */
@@ -26,6 +32,36 @@ export function AppShell({ children, maxWidth = 1180, noPadding = false }: AppSh
   const { pathname, search } = useLocation()
   // 地址带 ?overflow=1 时启用「谁把页面顶宽了」探测（描红 + 控制台列表）
   useOverflowDebug(new URLSearchParams(search).has("overflow"), pathname)
+
+  // 账号在别处登录被踢：云端 token 失效时后端会置 revoked，
+  // 这里提示「你已经在其他地方登录了」并回登录页（否则用户只看到旧缓存，莫名其妙）
+  const navigate = useNavigate()
+  useEffect(() => {
+    let cancelled = false
+    const check = async () => {
+      try {
+        const status = await authApi.zhixuStatus()
+        if (cancelled) return
+        const revoked = Boolean((status as { revoked?: boolean })?.revoked)
+        if (revoked && !revokedNotified) {
+          revokedNotified = true
+          const message =
+            (status as { revoked_message?: string })?.revoked_message ||
+            "你已经在其他地方登录了，请重新登录"
+          toast.error(message)
+          navigate("/login")
+        }
+      } catch {
+        // 服务端不可达：不打扰用户
+      }
+    }
+    void check()
+    const timer = window.setInterval(check, 60_000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [navigate])
 
   return (
     <div className="relative flex h-dvh overflow-hidden bg-paper">

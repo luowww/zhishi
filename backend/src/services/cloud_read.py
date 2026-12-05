@@ -21,6 +21,16 @@ _TIMEOUT = 30.0
 KB = "/api/v1/kb"
 
 
+def _mark_revoked(db: Session, reason: str) -> None:
+    """401/403：账号被踢下线，写标记让界面提示重新登录。"""
+    try:
+        from .zhixu_auth import mark_revoked
+
+        mark_revoked(db, reason=reason)
+    except Exception:  # noqa: BLE001 - 标记失败不影响读路径
+        logger.warning("标记账号失效失败", exc_info=True)
+
+
 def _token(db: Session) -> str | None:
     try:
         from .sync import _access_token
@@ -43,7 +53,11 @@ def _get(db: Session, path: str, params: dict[str, Any] | None = None) -> Any | 
                 headers={"Authorization": f"Bearer {token}"},
             )
         if resp.status_code >= 400:
-            logger.info("云端读失败 %s HTTP %s", path, resp.status_code)
+            # 401/403 = 账号在别处登录被踢；必须让界面知道，别静默回退本地
+            if resp.status_code in (401, 403):
+                _mark_revoked(db, f"read {path} HTTP {resp.status_code}")
+            else:
+                logger.info("云端读失败 %s HTTP %s", path, resp.status_code)
             return None
         return resp.json()
     except Exception:  # noqa: BLE001 - 云端不可用就回退本地
@@ -284,7 +298,11 @@ def _get_absolute(db: Session, path: str, params: dict[str, Any] | None = None) 
                 headers={"Authorization": f"Bearer {token}"},
             )
         if resp.status_code >= 400:
-            logger.info("云端读失败 %s HTTP %s", path, resp.status_code)
+            # 401/403 = 账号在别处登录被踢；必须让界面知道，别静默回退本地
+            if resp.status_code in (401, 403):
+                _mark_revoked(db, f"read {path} HTTP {resp.status_code}")
+            else:
+                logger.info("云端读失败 %s HTTP %s", path, resp.status_code)
             return None
         return resp.json()
     except Exception:  # noqa: BLE001

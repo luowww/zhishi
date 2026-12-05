@@ -231,6 +231,13 @@ async def zhixu_login(
         api_key=gateway_key,
         llm_base_url=gateway_base,
     )
+    # 重新登录成功：清掉「被踢下线」标记
+    try:
+        from ..services.zhixu_auth import clear_revoked
+
+        clear_revoked(db)
+    except Exception:  # noqa: BLE001
+        pass
     user = _ensure_local_user(db, username, body.password)
     session_token = auth_service.create_session(db, user)
     auth_service.clear_login_failures(key)
@@ -306,12 +313,17 @@ def zhixu_status(db: Session = Depends(get_db)):
     account = zhixu_accounts.get_account(db)
     # 登录时存的是**绝对地址**；用户改了 zhixu.base_url 后要让这里反映当前真正会用的地址
     llm_base = gateway_service.aligned_llm_base(account)
+    revoked = bool(account is not None and getattr(account, "revoked_at", None))
     return {
         "configured": bool(base_url),
         "base_url": base_url,
-        "logged_in": account is not None,
+        # 被踢下线 = 云端 token 已失效，界面上等同「未登录」，但文案不一样
+        "logged_in": account is not None and not revoked,
         "email": account.email if account is not None else None,
         "account_base_url": account.base_url if account is not None else None,
+        # 账号在别处登录被踢：前端提示「你已经在其他地方登录了，请重新登录」
+        "revoked": revoked,
+        "revoked_message": "你已经在其他地方登录了，请重新登录" if revoked else None,
         # 换了服务器地址但还没重新登录：前端可以提示「请重新登录云端账号」
         "stale": bool(account is not None and account.base_url != base_url),
         # LLM 网关：登录了 zhixu 就有（api_key + llm_base_url），LLM / OCR 都走它

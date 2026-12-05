@@ -81,3 +81,6 @@ class ZhixuAccount(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=_utcnow_naive, onupdate=_utcnow_naive
     )
+    # 被云端踢下线的标记：某次请求拿到 401/403 就写上，表示「你在其他设备登录了」。
+    # 界面据此提示重新登录；重新登录成功后清空。
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

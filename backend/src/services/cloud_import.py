@@ -98,6 +98,58 @@ def build_payload(db: Session, doc_id: str) -> dict[str, Any] | None:
 QUESTIONS_PATH = "/api/v1/kb/import-questions"
 
 
+NOTES_PATH = "/api/v1/kb/import-notes"
+
+
+def push_notes(
+    db: Session,
+    *,
+    note_ids: list[str] | None = None,
+    deleted_ids: list[str] | None = None,
+    token: str | None = None,
+) -> dict[str, Any]:
+    """把笔记推到云端（按 id 覆盖，幂等）。"""
+    if not token:
+        return {"ok": False, "error": "未登录 zhixu"}
+    from ..models import UserNote
+
+    notes: list[dict[str, Any]] = []
+    for note_id in note_ids or []:
+        row = db.query(UserNote).filter(UserNote.id == note_id).first()
+        if row is None:
+            continue
+        notes.append(
+            {
+                "id": row.id,
+                "title": row.title or "",
+                "content_md": row.content_md or "",
+                "note_type": row.note_type or "manual",
+                "collection_id": getattr(row, "collection_id", None),
+                "document_id": getattr(row, "document_id", None),
+                "tags": json.loads(row.user_tags) if getattr(row, "user_tags", None) else [],
+                "source": None,
+                "page_number": getattr(row, "page_number", None),
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+                "updated_at": row.updated_at.isoformat() if getattr(row, "updated_at", None) else None,
+            }
+        )
+    if not notes and not deleted_ids:
+        return {"ok": True, "created": 0, "updated": 0}
+
+    base = (config.zhixu_base_url or "").rstrip("/")
+    if not base:
+        return {"ok": False, "error": "未配置 zhixu.base_url"}
+    with httpx.Client(timeout=_TIMEOUT, follow_redirects=True) as client:
+        resp = client.post(
+            base + NOTES_PATH,
+            json={"notes": notes, "deleted_ids": deleted_ids or []},
+            headers=_zhixu_headers(token),
+        )
+    if resp.status_code >= 400:
+        raise RuntimeError(f"import-notes HTTP {resp.status_code}: {resp.text[:300]}")
+    return {"ok": True, **resp.json()}
+
+
 def upload_questions(db: Session, doc_id: str, token: str | None) -> dict[str, Any]:
     """把某本书的本地题目推到云端（幂等）。"""
     if not token:

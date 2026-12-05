@@ -75,6 +75,10 @@ def create_note(body: ai_schemas.NoteCreate, db: Session = Depends(get_db)):
         tags=body.tags,
         is_draft=body.is_draft,
     )
+    # 写侧上云：读侧走远端，不上传另一台设备就看不到这条笔记
+    from ..services.cloud_note import push_note
+
+    push_note(db, note.id)
     return note_service.note_to_item(db, note)
 
 
@@ -86,6 +90,18 @@ def list_notes(
     limit: int = 100,
     db: Session = Depends(get_db),
 ):
+    # 读侧走远端：笔记以云端为准（未登录/不可用自动回退本地）
+    from ..services import cloud_read
+
+    cloud = cloud_read.list_notes(db, limit=limit)
+    if cloud is not None:
+        notes = cloud["notes"]
+        if document_id:
+            notes = [n for n in notes if n.get("document_id") == document_id]
+        if note_type:
+            notes = [n for n in notes if n.get("note_type") == note_type]
+        return {"notes": notes[:limit], "total": len(notes)}
+
     return note_service.list_notes(
         db, document_id=document_id, note_type=note_type, folder=folder, limit=limit
     )
@@ -129,14 +145,47 @@ def update_note(note_id: str, body: ai_schemas.NoteUpdate, db: Session = Depends
         is_draft=body.is_draft,
     )
     if not note:
-        raise HTTPException(status_code=404, detail="笔记不存在")
+        # 本地没有（另一台设备刚建的笔记）→ 直接改云端
+        from ..services.cloud_note import update_note_cloud
+
+        merged = update_note_cloud(
+            db,
+            note_id,
+            {
+                "title": body.title,
+                "content_md": body.content_md,
+                "document_id": body.document_id,
+                "page_number": body.page_number,
+                "tags": body.tags,
+            },
+        )
+        if merged is None:
+            raise HTTPException(status_code=404, detail="笔记不存在")
+        return merged
+    from ..services.cloud_note import push_note
+
+    push_note(db, note.id)
     return note_service.note_to_item(db, note)
 
 
 @router.delete("/notes/{note_id}")
 def delete_note(note_id: str, db: Session = Depends(get_db)):
-    if not note_service.delete_note(db, note_id):
+    from ..services import cloud_read
+    from ..services.cloud_import import push_notes
+    from ..services.cloud_note import push_note
+    from ..services.sync import _access_token
+
+    if note_service.delete_note(db, note_id):
+        push_note(db, note_id, deleted=True)
+        return {"ok": True}
+
+    # 本地没有（另一台设备建的笔记）→ 只删云端
+    if cloud_read.get_note(db, note_id) is None:
         raise HTTPException(status_code=404, detail="笔记不存在")
+    token = _access_token(db)
+    if not token:
+        raise HTTPException(status_code=404, detail="笔记不存在")
+    push_notes(db, deleted_ids=[note_id], token=token)
     return {"ok": True}
 
 

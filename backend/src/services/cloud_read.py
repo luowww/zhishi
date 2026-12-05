@@ -179,6 +179,89 @@ def list_questions(
     return result
 
 
+def list_notes(db: Session, *, limit: int = 200) -> dict | None:
+    """云端笔记列表；未登录/不可用返回 None（调用方回退本地）。
+
+    zhixu `GET /notes` 返回 NoteResponse[]（id/title/content_md/note_type/
+    document_id/tags/page_number/revision/created_at/updated_at），
+    映射成知拾的 NoteItem 结构。
+    """
+    data = _get_absolute(db, "/api/v1/notes")
+    if data is None:
+        return None
+    items = data if isinstance(data, list) else (data.get("notes") or [])
+    if not isinstance(items, list):
+        return None
+    notes = []
+    for n in items:
+        if not isinstance(n, dict):
+            continue
+        notes.append(
+            {
+                "id": n.get("id"),
+                "title": n.get("title"),
+                "content_md": n.get("content_md"),
+                "note_type": n.get("note_type") or "manual",
+                "folder": None,
+                "document_id": n.get("document_id"),
+                "document_name": None,
+                "question_id": None,
+                "page_number": n.get("page_number"),
+                "tags": n.get("tags") or [],
+                "is_draft": False,
+                "created_at": n.get("created_at"),
+                "updated_at": n.get("updated_at"),
+            }
+        )
+        if len(notes) >= limit:
+            break
+    return {"notes": notes, "total": len(notes)}
+
+
+def get_note(db: Session, note_id: str) -> dict | None:
+    """云端单条笔记（映射成 NoteItem 形状）；不存在/不可用返回 None。"""
+    data = _get_absolute(db, f"/api/v1/notes/{note_id}")
+    if not isinstance(data, dict) or not data.get("id"):
+        return None
+    return {
+        "id": data.get("id"),
+        "title": data.get("title"),
+        "content_md": data.get("content_md"),
+        "note_type": data.get("note_type") or "manual",
+        "folder": None,
+        "document_id": data.get("document_id"),
+        "document_name": None,
+        "question_id": None,
+        "page_number": data.get("page_number"),
+        "tags": data.get("tags") or [],
+        "is_draft": False,
+        "created_at": data.get("created_at"),
+        "updated_at": data.get("updated_at"),
+    }
+
+
+def _get_absolute(db: Session, path: str, params: dict[str, Any] | None = None) -> Any | None:
+    """GET 一个不在 /kb 下的 zhixu 路径（如 /api/v1/questions、/api/v1/notes）。"""
+    token = _token(db)
+    base = (config.zhixu_base_url or "").rstrip("/")
+    if not token or not base:
+        return None
+    try:
+        with httpx.Client(timeout=_TIMEOUT, follow_redirects=True) as client:
+            resp = client.get(
+                base + path,
+                params=params or {},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        if resp.status_code >= 400:
+            logger.info("云端读失败 %s HTTP %s", path, resp.status_code)
+            return None
+        return resp.json()
+    except Exception:  # noqa: BLE001
+        logger.info("云端读异常 %s（回退本地）", path, exc_info=True)
+        return None
+
+
 def get_learning_path(db: Session, doc_id: str) -> dict | None:
     """云端目录（document_tocs）→ 知拾 LearningPathResult 结构。"""
     data = _get(db, f"/documents/{doc_id}/toc")

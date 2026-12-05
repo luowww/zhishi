@@ -232,8 +232,20 @@ export const authApi = {
   zhixuLogin(data: { username: string; password: string }) {
     return request<ZhixuLoginResult>("POST", "/api/v1/auth/zhixu/login", data)
   },
-  /** 注册 zhixu 账号（需要邮箱验证码） */
-  zhixuRegister(data: { email: string; password: string; verification_code: string }) {
+  /** 注册 zhixu 账号（需要邮箱验证码）
+   *
+   * zhixu 服务端**硬性要求** `confirmed_adult === true`（协议 V1.6 §1.3：
+   * 「未勾选不能完成注册」，没有降级分支），缺了直接 422 ADULT_CONFIRM_REQUIRED。
+   * 这里把三个同意字段显式列出来，避免调用方漏传。
+   */
+  zhixuRegister(data: {
+    email: string
+    password: string
+    verification_code: string
+    confirmed_adult: boolean
+    agreed_terms?: boolean
+    agreed_privacy?: boolean
+  }) {
     return request<ZhixuRegisterResult>("POST", "/api/v1/auth/zhixu/register", data)
   },
   /** 发邮箱验证码 */

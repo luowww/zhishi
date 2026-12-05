@@ -49,18 +49,22 @@ function renderRegister() {
   )
 }
 
-/** 填完四个输入框（不含验证码请求） */
+/** 填完四个输入框 + 勾选成年确认（不含验证码请求） */
 async function fillForm(opts: {
   email?: string
   code?: string
   password?: string
   confirm?: string
+  adult?: boolean
 }) {
   const user = userEvent.setup()
   await user.type(screen.getByPlaceholderText("邮箱"), opts.email ?? "a@b.com")
   await user.type(screen.getByPlaceholderText("验证码"), opts.code ?? "123456")
   await user.type(screen.getByPlaceholderText("密码"), opts.password ?? "secret123")
   await user.type(screen.getByPlaceholderText("确认密码"), opts.confirm ?? "secret123")
+  if (opts.adult !== false) {
+    await user.click(screen.getByRole("checkbox", { name: /18 周岁/ }))
+  }
   return user
 }
 
@@ -135,11 +139,24 @@ describe("注册页（云端账号）", () => {
         email: "a@b.com",
         password: "secret123",
         verification_code: "123456",
+        // zhixu 硬性要求，缺了就是 422 ADULT_CONFIRM_REQUIRED
+        confirmed_adult: true,
+        agreed_terms: true,
+        agreed_privacy: true,
       }),
     )
     expect(zhixuLoginMock).toHaveBeenCalledWith({ username: "a@b.com", password: "secret123" })
     expect(refreshAuthMock).toHaveBeenCalled()
     expect(await screen.findByText("首页")).toBeInTheDocument()
+  })
+
+  it("没勾「已满 18 周岁」：就地报错，不发注册请求", async () => {
+    renderRegister()
+    const user = await fillForm({ adult: false })
+    await user.click(screen.getByRole("button", { name: "注册" }))
+
+    expect(await screen.findByText("请先确认已年满 18 周岁")).toBeInTheDocument()
+    expect(registerMock).not.toHaveBeenCalled()
   })
 
   it("注册成功但自动登录失败：不提示「注册失败」，退回登录页", async () => {

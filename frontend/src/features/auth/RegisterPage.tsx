@@ -24,6 +24,8 @@ export function RegisterPage() {
   const [code, setCode] = useState("")
   const [password, setPassword] = useState("")
   const [confirm, setConfirm] = useState("")
+  /** 年满 18 周岁确认：zhixu 服务端硬性要求（协议 V1.6 §1.3），不勾不能注册 */
+  const [adult, setAdult] = useState(false)
   const [busy, setBusy] = useState(false)
   const [sending, setSending] = useState(false)
   /** 距离下次可发验证码还剩几秒；0 = 可以发 */
@@ -74,6 +76,8 @@ export function RegisterPage() {
     if (!EMAIL_RE.test(mail)) return setError("邮箱格式不对")
     if (password.length < 6) return setError("密码至少 6 位")
     if (password !== confirm) return setError("两次输入的密码不一致")
+    // 服务端会以 422 ADULT_CONFIRM_REQUIRED 拒绝，前端先拦一次，省一次请求
+    if (!adult) return setError("请先确认已年满 18 周岁")
 
     setBusy(true)
     try {
@@ -81,6 +85,9 @@ export function RegisterPage() {
         email: mail,
         password,
         verification_code: verificationCode,
+        confirmed_adult: true,
+        agreed_terms: true,
+        agreed_privacy: true,
       })
     } catch (err) {
       setError(err instanceof Error ? err.message : "注册失败，请检查验证码")
@@ -199,6 +206,20 @@ export function RegisterPage() {
             placeholder="确认密码"
             className={AUTH_INPUT_CLASS}
           />
+
+          <label className="flex items-start gap-2.5 text-small text-ink-soft leading-relaxed cursor-pointer">
+            <input
+              type="checkbox"
+              name="confirmed-adult"
+              checked={adult}
+              onChange={(e) => setAdult(e.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-[#1F5C5A]"
+            />
+            <span>
+              我已年满 <strong className="text-ink">18 周岁</strong>，并同意《用户协议》与《隐私政策》。
+              知拾只保存与学习相关的数据。
+            </span>
+          </label>
 
           {notice && !error && (
             <div className="text-small px-3 py-2.5 rounded-[4px] border bg-sea-subtle border-sea/20 text-sea">

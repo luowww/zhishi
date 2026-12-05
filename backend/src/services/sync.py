@@ -106,6 +106,11 @@ PULL_PATH = "/api/v1/sync/pull"
 # （实测：稳定重复 497 条）。收到 60 秒，足够覆盖同批写入的时间差。
 _CURSOR_SLACK = timedelta(seconds=60)
 
+#: 服务器一批撑满（has_more）时最多续拉几次。20 批 × 500 条 = 1 万条，
+#: 足够覆盖单次上万的首次全量同步；再多就让下一轮 sync 继续。
+_MAX_PULL_BATCHES = 20
+_PULL_DEPTH: list[int] = [0]
+
 
 # ---------------------------------------------------------------- 小工具
 
@@ -1606,10 +1611,26 @@ class SyncService:
         if counts.get("document_segments"):
             self._rebuild_parsed_from_segments(db)
 
+        # 这一批被撑满（has_more）：必须接着拉下一批。
+        # 服务器一批最多 limit 条，早期实现只拉一批就收工 —— 分段 497 条把 500 的
+        # 配额占满后，文档表/墓碑永远轮不到（实测：笔记本少了两本书，删除也进不来）。
+        if resp.get("has_more") and _PULL_DEPTH[0] < _MAX_PULL_BATCHES:
+            _PULL_DEPTH[0] += 1
+            try:
+                nxt = await self.pull(db, tables=wanted, limit=limit)
+            finally:
+                _PULL_DEPTH[0] -= 1
+            for name, value in (nxt.get("tables") or {}).items():
+                counts[name] = counts.get(name, 0) + int(value or 0)
+            skipped.extend(nxt.get("skipped") or [])
+            server_time = _parse_dt(nxt.get("server_time")) or server_time
+            if _PULL_DEPTH[0] == 0:
+                logger.info("pull 连续拉取完成（含续拉批次）：%s", counts)
+
         return {
             "pulled": sum(counts.values()),
             "tables": counts,
-            "skipped": skipped,
+            "skipped": sorted(set(skipped)),
             "server_time": _iso_z(server_time),
         }
 

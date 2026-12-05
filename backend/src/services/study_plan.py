@@ -627,6 +627,13 @@ def _enqueue_chapter_plan(db: Session, plan: ChapterStudyPlan) -> None:
             getattr(plan, "id", "?"),
             exc_info=True,
         )
+    # B 方案：学习计划直接写云端
+    try:
+        from .cloud_progress import push_progress_safe
+
+        push_progress_safe(db)
+    except Exception:  # noqa: BLE001
+        logger.warning("学习计划上云失败", exc_info=True)
 
 
 def _enqueue_progress(db: Session, progress: ChapterStudyPlanProgress) -> None:
@@ -659,6 +666,13 @@ def _enqueue_progress(db: Session, progress: ChapterStudyPlanProgress) -> None:
             getattr(progress, "plan_id", "?"),
             exc_info=True,
         )
+    # B 方案：学习进度直接写云端
+    try:
+        from .cloud_progress import push_progress_safe
+
+        push_progress_safe(db)
+    except Exception:  # noqa: BLE001
+        logger.warning("学习进度上云失败", exc_info=True)
 
 
 class StudyPlanService:

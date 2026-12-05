@@ -162,6 +162,91 @@ def push_goal(
     return {"ok": True, **resp.json()}
 
 
+PROGRESS_PATH = "/api/v1/kb/import-progress"
+
+
+def push_progress(db: Session, token: str | None) -> dict[str, Any]:
+    """把做题记录 / 学习计划 / 计划进度推到云端（B 方案：云端是唯一数据源）。
+
+    这三类数据以前只走通用快照 + 本地副本，换设备要等拉完；现在写入即上云。
+    """
+    if not token:
+        return {"ok": False, "error": "未登录 zhixu"}
+    from ..models import ChapterStudyPlan, ChapterStudyPlanProgress, QuizAnswer
+
+    answers = (
+        db.query(QuizAnswer).order_by(QuizAnswer.answered_at.desc()).limit(500).all()
+    )
+    plans = db.query(ChapterStudyPlan).order_by(ChapterStudyPlan.updated_at.desc()).limit(300).all()
+    progress = (
+        db.query(ChapterStudyPlanProgress)
+        .order_by(ChapterStudyPlanProgress.updated_at.desc())
+        .limit(300)
+        .all()
+    )
+    if not answers and not plans and not progress:
+        return {"ok": True, "skipped": True, "quiz_answers": 0, "study_plans": 0, "progress": 0}
+
+    payload = {
+        "quiz_answers": [
+            {
+                "id": a.id,
+                "session_id": a.session_id,
+                "question_id": a.question_id,
+                "user_answer": a.user_answer,
+                "status": a.status,
+                "grade_method": getattr(a, "grade_method", None),
+                "string_match_status": getattr(a, "string_match_status", None),
+                "ai_reason": getattr(a, "ai_reason", None),
+                "time_spent_seconds": getattr(a, "time_spent_seconds", None),
+                "attachments": getattr(a, "attachments", None),
+                "answered_at": a.answered_at.isoformat() if a.answered_at else None,
+            }
+            for a in answers
+        ],
+        "study_plans": [
+            {
+                "id": p.id,
+                "document_id": p.document_id,
+                "chapter_id": p.chapter_id,
+                "chapter_title": getattr(p, "chapter_title", None),
+                "plan_json": getattr(p, "plan_json", None),
+                "status": getattr(p, "status", None),
+                "kind": getattr(p, "kind", None),
+                "phase": getattr(p, "phase", None),
+                "model": getattr(p, "model", None),
+                "error": getattr(p, "error", None),
+                "chat_session_id": getattr(p, "chat_session_id", None),
+                "created_at": p.created_at.isoformat() if getattr(p, "created_at", None) else None,
+                "updated_at": p.updated_at.isoformat() if getattr(p, "updated_at", None) else None,
+            }
+            for p in plans
+        ],
+        "progress": [
+            {
+                "plan_id": g.plan_id,
+                "current_level": int(getattr(g, "current_level", 0) or 0),
+                "queue_json": getattr(g, "queue_json", None),
+                "cleared_json": getattr(g, "cleared_json", None),
+                "attempts_json": getattr(g, "attempts_json", None),
+                "doubts_json": getattr(g, "doubts_json", None),
+                "status": getattr(g, "status", None),
+                "advanced_completed": bool(getattr(g, "advanced_completed", False)),
+                "session_id": getattr(g, "session_id", None),
+                "updated_at": g.updated_at.isoformat() if getattr(g, "updated_at", None) else None,
+            }
+            for g in progress
+        ],
+    }
+
+    base = (config.zhixu_base_url or "").rstrip("/")
+    with httpx.Client(timeout=_TIMEOUT, follow_redirects=True) as client:
+        resp = client.post(base + PROGRESS_PATH, json=payload, headers=_zhixu_headers(token))
+    if resp.status_code >= 400:
+        raise RuntimeError(f"import-progress HTTP {resp.status_code}: {resp.text[:200]}")
+    return {"ok": True, **resp.json()}
+
+
 def push_notes(
     db: Session,
     *,

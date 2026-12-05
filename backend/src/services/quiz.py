@@ -154,6 +154,13 @@ def _enqueue_answer(db: Session, answer: QuizAnswer) -> None:
         logger.warning(
             "enqueue quiz_answers 失败 id=%s", getattr(answer, "id", "?"), exc_info=True
         )
+    # B 方案：做题记录直接写云端（失败不影响判题）
+    try:
+        from .cloud_progress import push_progress_safe
+
+        push_progress_safe(db)
+    except Exception:  # noqa: BLE001
+        logger.warning("做题记录上云失败", exc_info=True)
 
 
 class QuizService:

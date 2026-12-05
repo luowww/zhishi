@@ -187,9 +187,39 @@ export function UploadPage() {
           )
           return
         }
-        if (status === "error") {
+        if (status === "error" || status === "failed") {
           setTasks((prev) =>
             prev.map((t) => (t.id === task.id ? { ...t, status: "error", errorMessage: res.error_message || "索引失败" } : t))
+          )
+          return
+        }
+        // blocked = 终态：需要 OCR 但当前不可用（文件超过云端上限 / 本机没装 MinerU）。
+        // 以前这里落到下面的「still indexing」分支，界面就会永远显示「正在索引 0/0」，
+        // 看起来像卡死。必须把原因显出来并停止轮询。
+        if (status === "blocked") {
+          setTasks((prev) =>
+            prev.map((t) =>
+              t.id === task.id
+                ? {
+                    ...t,
+                    status: "error",
+                    errorMessage:
+                      res.error_message || res.parse_reason || "需要 OCR，但当前不可用（可换小一点的 PDF 或先在设置里装 MinerU）",
+                  }
+                : t
+            )
+          )
+          return
+        }
+        // 只有这些状态才算「还在处理」；其余未知/终态一律停下并报出来，
+        // 避免任何没预料到的状态把界面永远卡在「正在索引 0/0」。
+        if (status !== "processing" && status !== "pending" && status !== "queued") {
+          setTasks((prev) =>
+            prev.map((t) =>
+              t.id === task.id
+                ? { ...t, status: "error", errorMessage: res.error_message || res.parse_reason || `文档状态：${status}` }
+                : t
+            )
           )
           return
         }

@@ -164,10 +164,14 @@ def document_status(doc_id: str, db: Session = Depends(get_db)):
         ocr_status = None
     from ..services.task import evaluate
     completed = evaluate(db) if doc.indexing_status == "completed" else []
+    # blocked / failed 都是终态：必须把原因带出去，否则前端只能显示
+    # 「正在索引 0/0」一直转圈（实测踩过：扫描件超过云端 OCR 上限就卡在这里）。
+    terminal = doc.indexing_status in {"blocked", "failed", "error"}
     return kb_schemas.DocumentStatus(
         batch_id=doc.id,
         status=doc.indexing_status,
-        error_message=None,
+        error_message=doc.parse_reason if terminal else None,
+        parse_reason=doc.parse_reason,
         completed_segments=None,
         total_segments=None,
         ocr_status=ocr_status,

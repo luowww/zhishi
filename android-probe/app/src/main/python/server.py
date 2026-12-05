@@ -28,6 +28,24 @@ PORT = int(os.environ.get("ZHISHI_ANDROID_PORT") or 17777)
 _STARTED_AT = time.time()
 
 
+def _default_zhixu_base() -> str:
+    """构建时注入的云端地址（CI 写 ``_build_config.py``），没有就用本机默认。
+
+    探测包要在**任何设备**上装完即用，而云端地址只存在 config.yml 里、
+    App 内又没有入口可改（``/setup`` 改的是本地后端地址）。所以让 CI 在打包时
+    把测试服务器地址写进 ``_build_config.py``，首启生成的 config.yml 就带上它。
+    """
+    try:
+        from _build_config import ZHIXU_BASE_URL  # type: ignore
+
+        value = str(ZHIXU_BASE_URL or "").strip()
+        if value:
+            return value
+    except Exception:  # noqa: BLE001 — 没有这个模块是正常情况
+        pass
+    return "http://127.0.0.1:8765"
+
+
 def _prepare_env() -> Path:
     """在 import 真后端之前把路径和环境变量准备好。返回可写数据目录。"""
     # Chaquopy 会把这个环境变量设成 /data/data/<pkg>/files
@@ -47,6 +65,9 @@ def _prepare_env() -> Path:
                     f"image_base_dir: {(data_dir / 'storage' / 'images').as_posix()}",
                     "max_concurrency: 1",
                     "pdf_parse_policy: scanned_only",  # Android 上不走 MinerU
+                    "zhixu:",
+                    f"  base_url: {_default_zhixu_base()}",
+                    "  timeout_seconds: 30",
                     "",
                 ]
             ),

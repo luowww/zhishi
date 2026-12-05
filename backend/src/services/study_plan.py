@@ -594,6 +594,33 @@ def _iso(value: Optional[datetime]) -> Optional[str]:
     return value.isoformat() if value else None
 
 
+class _ProgressShim:
+    """云端进度的轻量包装：字段和 ChapterStudyPlanProgress 同形。"""
+
+    __slots__ = (
+        "plan_id",
+        "current_level",
+        "queue_json",
+        "cleared_json",
+        "attempts_json",
+        "doubts_json",
+        "status",
+        "advanced_completed",
+        "session_id",
+    )
+
+    def __init__(self, item: dict) -> None:
+        self.plan_id = item.get("plan_id")
+        self.current_level = int(item.get("current_level") or 0)
+        self.queue_json = item.get("queue_json")
+        self.cleared_json = item.get("cleared_json")
+        self.attempts_json = item.get("attempts_json")
+        self.doubts_json = item.get("doubts_json")
+        self.status = item.get("status") or "active"
+        self.advanced_completed = bool(item.get("advanced_completed"))
+        self.session_id = item.get("session_id")
+
+
 class _CloudAnswer:
     """云端做题记录的轻量包装（历史页按属性访问，和 ORM 行保持同形）。"""
 
@@ -1971,10 +1998,25 @@ class StudyPlanService:
         question_service.attach_materials(db, [item])
         return item
 
+    def _cloud_progress(self, db: Session, plan_id: str):
+        """云端进度（B 方案：以云端为准）；拿不到就用本地行。"""
+        try:
+            from .cloud_read import list_progress
+
+            cloud = list_progress(db, plan_id=plan_id)
+            rows = (cloud or {}).get("progress") or []
+            if rows:
+                return _ProgressShim(rows[0])
+        except Exception:  # noqa: BLE001 - 云端不可用就用本地
+            logger.info("读云端进度失败 plan=%s", plan_id, exc_info=True)
+        return None
+
     def plan_out(self, db: Session, plan: ChapterStudyPlan) -> dict:
         """计划 + 进度 + 当前关卡 + 当前该做的题（前端一个请求就能渲染）。"""
         levels = self._levels(plan)
-        progress = db.get(ChapterStudyPlanProgress, plan.id)
+        progress = self._cloud_progress(db, plan.id) or db.get(
+            ChapterStudyPlanProgress, plan.id
+        )
         state = self._state(plan, progress)
         out = {
             "id": plan.id,
@@ -2001,7 +2043,9 @@ class StudyPlanService:
         completed = state["status"] == "completed"
         out["completed"] = completed
         # 进阶挑战是否也过了：过了就在「已学完」胶囊尾巴上点一笔橙黄
-        prog = db.get(ChapterStudyPlanProgress, plan.id)
+        prog = self._cloud_progress(db, plan.id) or db.get(
+            ChapterStudyPlanProgress, plan.id
+        )
         out["advanced_completed"] = bool(getattr(prog, "advanced_completed", False))
         out["progress"] = self._progress_out(state)
         if not completed and 0 <= state["current_level"] < len(levels):

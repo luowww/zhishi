@@ -57,6 +57,7 @@ import { ChapterMindMap } from "@/components/blocks/ChapterMindMap"
 import { QuestionGenJobsBanner } from "./QuestionGenJobsBanner"
 import { QuizStartDialog } from "./QuizStartDialog"
 import { questionsApi, quizApi, analyticsApi, kbApi, getThumbnailUrl, studyPlanApi, authApi } from "@/lib/api"
+import { onPageSynced, usePageSync } from "@/hooks/usePageSync"
 import { accuracyPercent, formatAccuracy, splitTagLabels } from "@/lib/utils"
 import { useKbDocuments } from "@/hooks/useKbDocuments"
 import type { KnowledgeDoc, LearningPathChapter, LearningPathResult, Question, QuestionGenJob, QuestionListResult, QuizSession, TagStatsResult } from "@/types"
@@ -294,6 +295,27 @@ export function QuizDocDetailPage() {
       stopPathPoll()
     }
   }, [docId])
+
+  // 打开书本目录页先和云端对一次账：拉 documents / 目录 / 分段。
+  // 云端更新 → 写回本地并刷新；本地更新 → 后端把本地版本反向入队推上去。
+  // 节流 30 秒（同一组表来回切页面不会打爆接口）。
+  usePageSync(["documents", "document_learning_paths", "document_segments"])
+  useEffect(
+    () =>
+      onPageSynced(({ tables }) => {
+        if (!docId) return
+        if (
+          tables.includes("document_learning_paths") ||
+          tables.includes("documents")
+        ) {
+          kbApi
+            .getLearningPath(docId)
+            .then((res) => setLearningPath(res))
+            .catch(() => {})
+        }
+      }),
+    [docId],
+  )
 
   useEffect(() => {
     const pending = generatingPath || learningPath?.status === "pending"

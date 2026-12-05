@@ -112,6 +112,11 @@ _CURSOR_SLACK = timedelta(seconds=60)
 _MAX_PULL_BATCHES = 200
 _PULL_DEPTH: list[int] = [0]
 
+#: 本轮 pull 中「本地更新、云端较旧」的记录：拉完要反向推上去。
+#: 用户要的语义是「打开页面先对账，谁新用谁」——本地新就必须把云端补上，
+#: 否则另一台设备永远看到旧数据（原来只保护本地，从不回推）。
+_LOCAL_WINS: list[tuple[str, str, dict]] = []
+
 
 # ---------------------------------------------------------------- 小工具
 
@@ -842,10 +847,13 @@ def _write_learning_path(db: Session, record: dict) -> int:
         _apply_fields(row, payload, _LEARNING_PATH_FIELDS, compare_ts=False)
         return 1
     if incoming_chapters < local_chapters:
-        return 0  # 本地的更全，保留本地（别被对方的退步覆盖）
+        # 本地的更全：保留本地，但要把云端补上（否则另一台设备永远看到旧目录）
+        _LOCAL_WINS.append(("document_learning_paths", str(row.id), _row_payload(row)))
+        return 0
 
     if not _apply_fields(row, payload, _LEARNING_PATH_FIELDS):
-        return 0  # 本地更新，保留本地
+        _LOCAL_WINS.append(("document_learning_paths", str(row.id), _row_payload(row)))
+        return 0  # 本地更新，保留本地（同样要回推）
     return 1
 
 
@@ -1563,6 +1571,8 @@ class SyncService:
         wanted = [str(t).strip() for t in (tables or SYNC_TABLES) if str(t).strip()]
         if not wanted:
             return {"pulled": 0, "tables": {}, "skipped": []}
+        if _PULL_DEPTH[0] == 0:
+            _LOCAL_WINS.clear()  # 新一轮 pull：清掉上一轮残留
 
         token = _access_token(db)
         if not token:
@@ -1667,6 +1677,19 @@ class SyncService:
             server_time = _parse_dt(nxt.get("server_time")) or server_time
             if _PULL_DEPTH[0] == 0:
                 logger.info("pull 连续拉取完成（含续拉批次）：%s", counts)
+
+        # 对账回推：本轮里「本地更新、云端较旧」的记录，拉完立刻推上去。
+        # 只在最外层做一次（续批共用同一个列表），避免每批都触发推送。
+        if _PULL_DEPTH[0] == 0 and _LOCAL_WINS:
+            pending = list(_LOCAL_WINS)
+            _LOCAL_WINS.clear()
+            for table_name, rid, payload in pending:
+                try:
+                    self.enqueue(db, table_name, rid, "upsert", payload)
+                except Exception:  # noqa: BLE001 - 回推失败不影响本轮拉取
+                    logger.warning("对账回推入队失败 %s/%s", table_name, rid, exc_info=True)
+            if pending:
+                logger.info("对账回推：%d 条本地较新的记录", len(pending))
 
         return {
             "pulled": sum(counts.values()),

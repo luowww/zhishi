@@ -68,6 +68,22 @@ def _detail_from_body(resp: httpx.Response) -> str:
     return fallback
 
 
+def _current_platform() -> str:
+    """当前端类型：android / web / desktop。
+
+    优先读环境变量 `ZHISHI_DEVICE_PLATFORM`（APK 构建、桌面壳会预设）；
+    没有就按运行环境猜：Android 上有 ANDROID_ROOT，其余算 desktop。
+    """
+    import os
+
+    explicit = (os.getenv("ZHISHI_DEVICE_PLATFORM") or "").strip().lower()
+    if explicit in ("android", "web", "desktop"):
+        return explicit
+    if os.getenv("ANDROID_ROOT") or os.getenv("ANDROID_BOOTLOGO"):
+        return "android"
+    return "desktop"
+
+
 class ZhixuClient:
     """调 zhixu 服务器的 HTTP 客户端（httpx.AsyncClient）。"""
 
@@ -153,7 +169,19 @@ class ZhixuClient:
         """POST {base}/api/v1/auth/token（**form-data**，OAuth2 password）。
 
         返回 ``{"access_token": str, "token_type": "bearer"}``。
+
+        同时上报设备信息：zhixu 按平台限额（安卓 2 / Web 1 / 安装版 1），
+        超了就踢掉该平台最旧的那台。``device_id`` 复用同步用的安装 ID。
         """
+        try:
+            from ..services.sync import device_id as _device_id
+
+            headers = {
+                "X-Device-Id": _device_id(),
+                "X-Device-Platform": _current_platform(),
+            }
+        except Exception:  # noqa: BLE001 - 取不到设备信息也不影响登录
+            headers = {}
         return await self.request(
             "POST",
             "/auth/token",
@@ -162,6 +190,7 @@ class ZhixuClient:
                 "password": password,
                 "grant_type": "password",
             },
+            headers=headers,
         )
 
     async def register(

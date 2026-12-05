@@ -99,6 +99,32 @@ QUESTIONS_PATH = "/api/v1/kb/import-questions"
 
 
 NOTES_PATH = "/api/v1/kb/import-notes"
+GOAL_PATH = "/api/v1/kb/import-goal"
+
+
+def push_goal(
+    db: Session,
+    *,
+    text: str,
+    attributes: dict | None = None,
+    valid_until: Any = None,
+    token: str | None = None,
+) -> dict[str, Any]:
+    """把活跃目标推到云端（按 user 覆盖，不需要 id 映射）。"""
+    if not token:
+        return {"ok": False, "error": "未登录 zhixu"}
+    base = (config.zhixu_base_url or "").rstrip("/")
+    payload = {
+        "text": text or "",
+        "attributes": attributes or {},
+        "valid_until": valid_until.isoformat() if valid_until else None,
+        "status": "active",
+    }
+    with httpx.Client(timeout=_TIMEOUT, follow_redirects=True) as client:
+        resp = client.post(base + GOAL_PATH, json=payload, headers=_zhixu_headers(token))
+    if resp.status_code >= 400:
+        raise RuntimeError(f"import-goal HTTP {resp.status_code}: {resp.text[:200]}")
+    return {"ok": True, **resp.json()}
 
 
 def push_notes(

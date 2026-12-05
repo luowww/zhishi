@@ -179,6 +179,24 @@ def list_questions(
     return result
 
 
+def get_goal(db: Session) -> dict | None:
+    """云端活跃目标（映射成知拾 GoalOut）；没有/不可用返回 None。"""
+    data = _get(db, "/client-goal")
+    if not isinstance(data, dict):
+        return None
+    goal = data.get("goal")
+    if not isinstance(goal, dict) or not goal.get("text"):
+        return None
+    return {
+        "id": goal.get("id") or "cloud-goal",
+        "text": goal.get("text"),
+        "attributes": goal.get("attributes") or {},
+        "valid_until": goal.get("valid_until"),
+        "status": goal.get("status") or "active",
+        "created_at": None,
+    }
+
+
 def list_notes(db: Session, *, limit: int = 200) -> dict | None:
     """云端笔记列表；未登录/不可用返回 None（调用方回退本地）。
 

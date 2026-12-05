@@ -516,6 +516,17 @@ async def import_doc(
     return kb_schemas.ImportPackageResult(status=job["status"], job_id=job["id"])
 
 
+def _as_optional_page(value) -> int | None:
+    """把目录里的页码收成正整数；None / 非法值一律 None（宁可不填，也不瞎填）。"""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        page = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return page if page > 0 else None
+
+
 def _learning_path_out(doc_id: str, rec: DocumentLearningPath | None) -> kb_schemas.LearningPathResult:
     if rec is None:
         return kb_schemas.LearningPathResult(document_id=doc_id, status="missing")
@@ -544,6 +555,11 @@ def _learning_path_out(doc_id: str, rec: DocumentLearningPath | None) -> kb_sche
             order=order,
             key_points=clean_key_points(ch.get("key_points") or []),
             learned=bool(ch.get("learned")),
+            # 页码一定要透出：库里/目录 Agent 已经算好的 start_page、end_page，
+            # 之前这里漏传，schema 默认 None —— 前端永远拿不到页码，表现为
+            # 「目录没有页码」，而数据库里其实是有值的。
+            start_page=_as_optional_page(ch.get("start_page")),
+            end_page=_as_optional_page(ch.get("end_page")),
         ))
     chapters.sort(key=lambda c: c.order)
     return kb_schemas.LearningPathResult(

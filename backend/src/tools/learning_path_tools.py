@@ -353,7 +353,20 @@ def fill_chapter_pages(document_id: str, path: dict) -> int:
             needle = key[:_MATCH_PREFIX]
             if needle and needle in flat:
                 hits_by_page.setdefault(page_no, set()).add(idx)
-    toc_pages = {no for no, idxs in hits_by_page.items() if len(idxs) >= 3}
+    # 目录页两种认法：
+    # 1) 一页命中 ≥3 章（章多的书）；
+    # 2) 一页里有 ≥3 行「……页码」点线（章少时也能认出来 —— 曾经因为只认第 1 种，
+    #    2 章的书把目录页当成正文起点，start_page=1、span 撑满全书，最后被
+    #    sanitize_chapter_pages 整条丢掉，用户看到的就是「页码全空」）。
+    toc_pages = {
+        no
+        for no, idxs in hits_by_page.items()
+        if len(idxs) >= 3
+    } | {
+        no
+        for no, text in pages
+        if len(_DOT_LEADER.findall(text or "")) >= 3
+    }
 
     # ② 每章取正文里第一次出现的页
     starts: dict[int, int] = {}
@@ -398,7 +411,9 @@ def title_key(title: str) -> str:
     chapter_id，老题全挂在旧 id 上变成孤儿 —— 表现为「这一章还没有题目」。
     """
     text = re.sub(r"[\s\u3000]+", "", str(title or ""))
-    return re.sub(r"[：:·・,，、;；.。\-—_()（）\[\]【】]+", "", text)
+    # 连 markdown 标记一起去掉：分页正文是 "# 第1章 …" / "## 第一篇 … ## 零基础"，
+    # 不剥 '#' 的话「第一篇高等数学零基础」会被 '##' 隔开，字面匹配永远落空。
+    return re.sub(r"[：:·・,，、;；.。\-—_()（）\[\]【】#*_>~|]+", "", text)
 
 
 # 旧名保留：模块内还有引用
@@ -511,6 +526,15 @@ def get_generated_path(document_id: str) -> dict | None:
     return _path_store.get(document_id)
 
 
+#: 工具组名。tina 会给工具名加 ``<组名>_`` 前缀（见 tina/agent/core/tools.py:
+#: ``logic_name = f"{self.instance_name}_{original_name}"``），模型实际看到的是
+#: ``learning_path_search_document_pages`` —— **提示词里必须写全名**，否则模型
+#: 会去调一个不存在的工具，然后退回 chroma 语义检索（那个不带页码）。
+TOOL_GROUP = "learning_path"
+SEARCH_TOOL_NAME = f"{TOOL_GROUP}_search_document_pages"
+SUBMIT_TOOL_NAME = f"{TOOL_GROUP}_submit_learning_path"
+
+
 def build_learning_path_tools(document_id: str):
     """构建学习路径 Agent 的工具集（工具隔离）。
 
@@ -520,7 +544,7 @@ def build_learning_path_tools(document_id: str):
     """
     from ..services.rag import chroma_store
 
-    tools = Tools(name="learning_path")
+    tools = Tools(name=TOOL_GROUP)
     tools += chroma_store.get_tools()
 
     @tools.register(

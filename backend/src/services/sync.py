@@ -106,9 +106,10 @@ PULL_PATH = "/api/v1/sync/pull"
 # （实测：稳定重复 497 条）。收到 60 秒，足够覆盖同批写入的时间差。
 _CURSOR_SLACK = timedelta(seconds=60)
 
-#: 服务器一批撑满（has_more）时最多续拉几次。20 批 × 500 条 = 1 万条，
-#: 足够覆盖单次上万的首次全量同步；再多就让下一轮 sync 继续。
-_MAX_PULL_BATCHES = 20
+#: 服务器一批撑满（has_more）时最多续拉几次。200 批 × 500 条 = 10 万条：
+#: 首次全量（实测 1 万条分段）必须能在一轮里拉完，否则下一轮又从头发起、
+#: 永远追不上新数据（曾经设 20 批，10497 条要 21 批，结果差最后一批卡死）。
+_MAX_PULL_BATCHES = 200
 _PULL_DEPTH: list[int] = [0]
 
 
@@ -1549,8 +1550,15 @@ class SyncService:
         *,
         tables: list[str] | None = None,
         limit: int = DEFAULT_PULL_LIMIT,
+        since_override: str | None = None,
     ) -> dict:
-        """从上次 server_time 开始拉增量，写回本地表并推进游标。"""
+        """从上次 server_time 开始拉增量，写回本地表并推进游标。
+
+        ``since_override``：**连续拉取的续批必须用它**。``_pull_cursor`` 有一条
+        「本地某张表为空 → 本轮全量」的规则（防止漏掉比游标更早的行），续拉时
+        若重新算游标就会又从头开始，永远拉不到后面的批次 —— 实测笔记本每次都
+        返回同一批 21 文档 / 10437 分段，新书和目录永远进不来。
+        """
         limit = max(1, int(limit or DEFAULT_PULL_LIMIT))
         wanted = [str(t).strip() for t in (tables or SYNC_TABLES) if str(t).strip()]
         if not wanted:
@@ -1562,7 +1570,7 @@ class SyncService:
             return {"pulled": 0, "tables": {}, "skipped": [], "error": "未登录 zhixu"}
 
         params: dict[str, Any] = {"limit": limit, "tables": ",".join(wanted)}
-        since = self._pull_cursor(db, wanted)
+        since = since_override if since_override is not None else self._pull_cursor(db, wanted)
         if since is not None:
             params["since"] = since
 
@@ -1642,7 +1650,15 @@ class SyncService:
         if resp.get("has_more") and _PULL_DEPTH[0] < _MAX_PULL_BATCHES:
             _PULL_DEPTH[0] += 1
             try:
-                nxt = await self.pull(db, tables=wanted, limit=limit)
+                nxt = await self.pull(
+                    db,
+                    tables=wanted,
+                    limit=limit,
+                    # **必须用精确的 server_time**，不能用减去容错窗口后的 cursor：
+                    # 这一批的数据全都晚于 cursor，用它续拉会把同样的前 500 条
+                    # 反复拉 200 轮（实测 pulled=100497，而服务器只有 1486 条）。
+                    since_override=_iso_z(server_time),
+                )
             finally:
                 _PULL_DEPTH[0] -= 1
             for name, value in (nxt.get("tables") or {}).items():

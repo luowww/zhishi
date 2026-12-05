@@ -121,6 +121,64 @@ def list_segments(db: Session, doc_id: str) -> dict | None:
     return {"document_id": doc_id, "segment_status": None, "segments": segments, "total": len(segments)}
 
 
+def list_questions(
+    db: Session,
+    *,
+    document_id: str | None = None,
+    collection_id: str | None = None,
+) -> dict | None:
+    """云端题目列表；未登录/不可用返回 None（调用方回退本地）。
+
+    题目接口不在 /kb 下面（是 /api/v1/questions），所以单独拼路径。
+    zhixu 的 QuestionOut 与知拾 Question 字段基本一一对应，直接透传。
+    """
+    token = _token(db)
+    base = (config.zhixu_base_url or "").rstrip("/")
+    if not token or not base:
+        return None
+    params: dict[str, Any] = {}
+    if document_id:
+        params["document_id"] = document_id
+    if collection_id:
+        params["collection_id"] = collection_id
+    try:
+        with httpx.Client(timeout=_TIMEOUT, follow_redirects=True) as client:
+            resp = client.get(
+                base + "/api/v1/questions",
+                params=params,
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        if resp.status_code >= 400:
+            logger.info("云端题目读失败 HTTP %s", resp.status_code)
+            return None
+        data = resp.json()
+    except Exception:  # noqa: BLE001
+        logger.info("云端题目读异常（回退本地）", exc_info=True)
+        return None
+
+    items = data.get("questions") if isinstance(data, dict) else data
+    if not isinstance(items, list):
+        return None
+    questions = [q for q in items if isinstance(q, dict)]
+    result: dict[str, Any] = {
+        "questions": questions,
+        "total": int((data.get("total") if isinstance(data, dict) else 0) or len(questions)),
+        "document_id": document_id,
+        "collection_id": collection_id,
+    }
+    if isinstance(data, dict):
+        for key in (
+            "answered_count",
+            "correct_count",
+            "wrong_count",
+            "unknown_count",
+            "best_streak",
+        ):
+            if key in data:
+                result[key] = data[key]
+    return result
+
+
 def get_learning_path(db: Session, doc_id: str) -> dict | None:
     """云端目录（document_tocs）→ 知拾 LearningPathResult 结构。"""
     data = _get(db, f"/documents/{doc_id}/toc")

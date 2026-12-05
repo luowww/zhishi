@@ -51,6 +51,15 @@ def list_questions(
     chapter_id: Optional[str] = None,
     db: Session = Depends(get_db),
 ):
+    # 读侧走远端：题目以云端为准（未登录/不可用自动回退本地）
+    from ..services import cloud_read
+
+    cloud = cloud_read.list_questions(
+        db, document_id=document_id, collection_id=collection_id
+    )
+    if cloud is not None:
+        return cloud
+
     data = question_service.list_questions(
         db,
         document_id=document_id,

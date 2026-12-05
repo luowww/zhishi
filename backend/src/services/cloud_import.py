@@ -95,6 +95,66 @@ def build_payload(db: Session, doc_id: str) -> dict[str, Any] | None:
     }
 
 
+QUESTIONS_PATH = "/api/v1/kb/import-questions"
+
+
+def upload_questions(db: Session, doc_id: str, token: str | None) -> dict[str, Any]:
+    """把某本书的本地题目推到云端（幂等）。"""
+    if not token:
+        return {"ok": False, "error": "未登录 zhixu"}
+    from ..models import GlobalQuestion, QuestionProvenance
+
+    provs = (
+        db.query(QuestionProvenance)
+        .filter(QuestionProvenance.document_id == doc_id)
+        .all()
+    )
+    qids = {p.question_id for p in provs}
+    if not qids:
+        return {"ok": True, "created": 0, "updated": 0, "skipped": True}
+    rows = db.query(GlobalQuestion).filter(GlobalQuestion.id.in_(qids)).all()
+    questions = []
+    for q in rows:
+        options = None
+        if q.options:
+            try:
+                options = json.loads(q.options)
+            except (TypeError, ValueError):
+                options = None
+        tags = []
+        if q.tags:
+            try:
+                tags = json.loads(q.tags) or []
+            except (TypeError, ValueError):
+                tags = []
+        questions.append(
+            {
+                "id": q.id,
+                "stem": q.stem or "",
+                "question_type": q.question_type or "single_choice",
+                "options": options,
+                "answer": q.answer or "",
+                "explanation": q.explanation,
+                "tags": tags,
+                "source_type": q.source_type or "client",
+                "difficulty": q.difficulty,
+            }
+        )
+    if not questions:
+        return {"ok": True, "created": 0, "updated": 0}
+
+    base = (config.zhixu_base_url or "").rstrip("/")
+    with httpx.Client(timeout=_TIMEOUT, follow_redirects=True) as client:
+        resp = client.post(
+            base + QUESTIONS_PATH,
+            json={"document_id": doc_id, "questions": questions},
+            headers=_zhixu_headers(token),
+        )
+    if resp.status_code >= 400:
+        raise RuntimeError(f"import-questions HTTP {resp.status_code}: {resp.text[:300]}")
+    return {"ok": True, **resp.json()}
+
+
 def delete_document_cloud(db: Session, doc_id: str, token: str | None) -> dict[str, Any]:
     """删除云端资料（读侧走远端后，本地删了云端必须跟着删，否则刷新又回来）。"""
     if not token:

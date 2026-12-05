@@ -28,6 +28,31 @@ import type { DocumentGroupItem, KbCollection } from "@/types"
 const SUPPORTED_EXTENSIONS = [".txt", ".md", ".csv", ".json", ".html", ".htm", ".pdf", ".docx"]
 const SUPPORTED_LABEL = "TXT, MD, CSV, JSON, HTML, PDF, DOCX"
 
+/**
+ * 把「文档状态」翻译成任务提示：返回非 null 表示**终态**，轮询应当停止。
+ *
+ * 背景（实测踩过）：扫描件上传后后端会给文档打 `blocked`（需要 OCR 但云端不可用，
+ * 例如超过大小上限、或当日 OCR 页数额度用完）。早期实现只认 completed/error，
+ * 其余一律当「还在索引」，界面于是永远显示「正在索引 0/0」，用户以为卡死。
+ * 收敛成纯函数，顺便让未知状态也不再无限转圈。
+ */
+export function terminalErrorMessage(
+  res: { status?: string; error_message?: string; parse_reason?: string } | null | undefined,
+  status: string,
+): string | null {
+  const reason = res?.error_message || res?.parse_reason || ""
+  if (status === "blocked") {
+    return reason || "需要 OCR，但当前不可用（可换小一点的 PDF，或先在设置里装 MinerU）"
+  }
+  if (status === "error" || status === "failed") {
+    return reason || "索引失败"
+  }
+  if (status !== "processing" && status !== "pending" && status !== "queued") {
+    return reason || `文档状态：${status}`
+  }
+  return null
+}
+
 interface UploadTask {
   id: string // batch_id
   documentId: string
@@ -187,39 +212,13 @@ export function UploadPage() {
           )
           return
         }
-        if (status === "error" || status === "failed") {
+        // 终态（error / failed / blocked / 未知状态）：立刻停下轮询并显示原因。
+        // blocked 是实测最容易踩的：扫描件超过云端 OCR 大小上限或当日页数额度时，
+        // 后端会停在这个状态；早期版本把它当「还在索引」，界面永远显示「正在索引 0/0」。
+        const terminal = terminalErrorMessage(res, status)
+        if (terminal !== null) {
           setTasks((prev) =>
-            prev.map((t) => (t.id === task.id ? { ...t, status: "error", errorMessage: res.error_message || "索引失败" } : t))
-          )
-          return
-        }
-        // blocked = 终态：需要 OCR 但当前不可用（文件超过云端上限 / 本机没装 MinerU）。
-        // 以前这里落到下面的「still indexing」分支，界面就会永远显示「正在索引 0/0」，
-        // 看起来像卡死。必须把原因显出来并停止轮询。
-        if (status === "blocked") {
-          setTasks((prev) =>
-            prev.map((t) =>
-              t.id === task.id
-                ? {
-                    ...t,
-                    status: "error",
-                    errorMessage:
-                      res.error_message || res.parse_reason || "需要 OCR，但当前不可用（可换小一点的 PDF 或先在设置里装 MinerU）",
-                  }
-                : t
-            )
-          )
-          return
-        }
-        // 只有这些状态才算「还在处理」；其余未知/终态一律停下并报出来，
-        // 避免任何没预料到的状态把界面永远卡在「正在索引 0/0」。
-        if (status !== "processing" && status !== "pending" && status !== "queued") {
-          setTasks((prev) =>
-            prev.map((t) =>
-              t.id === task.id
-                ? { ...t, status: "error", errorMessage: res.error_message || res.parse_reason || `文档状态：${status}` }
-                : t
-            )
+            prev.map((t) => (t.id === task.id ? { ...t, status: "error", errorMessage: terminal } : t))
           )
           return
         }

@@ -170,3 +170,8 @@ android-probe/app/src/main/assets/models/
 data/users/
 data/active_user.json
 data/*.db.pre-multiuser.bak
+
+# Ë½Ô¿¾ø²»Èë¿â
+docs/ssh_key/
+*.pem
+

@@ -603,3 +603,21 @@ def test_pull_all_resets_cursor_to_full(db, svc, logged_in, monkeypatch):
 
     asyncio.run(svc.pull_all(db))
     assert "since" not in calls[-1]["params"]  # 全量
+
+
+def test_timeout_reads_config_zhixu_timeout(monkeypatch):
+    """config.yml 的 zhixu.timeout_seconds 要真的生效。
+
+    历史 bug：这里读的是 ``config.zhixu_timeout_seconds``，而属性实际叫
+    ``zhixu_timeout`` —— getattr 每次都拿默认值，平板把 timeout 调到 20 秒也没用。
+    """
+    from src.core.config import config
+
+    monkeypatch.setitem(config._data, "zhixu", {"timeout_seconds": 42})
+    assert sync_module._timeout() == 42.0
+
+    monkeypatch.setitem(config._data, "zhixu", {"timeout_seconds": 0})
+    assert sync_module._timeout() == 15.0  # 非法值回默认
+
+    monkeypatch.setitem(config._data, "zhixu", {})
+    assert sync_module._timeout() == 15.0

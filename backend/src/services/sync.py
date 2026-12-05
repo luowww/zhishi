@@ -158,7 +158,13 @@ def _base_url() -> str:
 
 
 def _timeout() -> float:
-    raw = getattr(config, "zhixu_timeout_seconds", 15.0) or 15.0
+    """调 zhixu 的超时秒数（config.yml 的 ``zhixu.timeout_seconds``，默认 15）。
+
+    属性名是 ``zhixu_timeout``（见 ``core/config.py``）。这里以前写成
+    ``zhixu_timeout_seconds`` —— 属性不存在，``getattr`` 永远拿默认值，配置里
+    写多少都不生效（平板把 timeout 调到 20 秒也没用）。
+    """
+    raw = getattr(config, "zhixu_timeout", 15.0) or 15.0
     try:
         return max(1.0, float(raw))
     except (TypeError, ValueError):

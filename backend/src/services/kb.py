@@ -159,6 +159,8 @@ def _resolve_pdf_parse(
 
     返回 (use_mineru, parse_method, reason, inspection)。
     - 扫描件（无文本层）→ MinerU，parse_method=auto；
+    - **图多字少**（有文本层但大部分页只剩页眉）→ MinerU，parse_method=ocr；
+      这类 PDF 的文本层是假的，不 OCR 出来就是「目录页 + 一堆图片引用」；
     - 有文本层但公式/结构缺失（可疑）或策略=all → MinerU，parse_method=ocr；
     - 否则 → PyMuPDF。
     """
@@ -172,6 +174,10 @@ def _resolve_pdf_parse(
         )
     if inspection.is_scanned:
         return True, "auto", "扫描件（无文本层）", inspection
+    # 「图多字少」跟策略无关：scanned_only 的意图是「纯文本书别浪费 OCR 额度」，
+    # 而这类 PDF 本来就不是能用的纯文本 PDF。
+    if inspection.sparse_text:
+        return True, "ocr", inspection.sparse_reason, inspection
     policy = config.pdf_parse_policy
     if policy == "all":
         return True, "ocr", "策略：全部 PDF 走 MinerU", inspection

@@ -200,7 +200,15 @@ _DRAWING_MIN = 50  # 矢量图绝对下限，避免把表格线/背景误判为�
 class PdfInspection:
     """一次开文档得到的 PDF 检查结果。"""
 
-    __slots__ = ("text", "pages", "is_scanned", "needs_mineru", "reason")
+    __slots__ = (
+        "text",
+        "pages",
+        "is_scanned",
+        "needs_mineru",
+        "reason",
+        "sparse_text",
+        "sparse_reason",
+    )
 
     def __init__(
         self,
@@ -209,12 +217,45 @@ class PdfInspection:
         is_scanned: bool,
         needs_mineru: bool,
         reason: str,
+        sparse_text: bool = False,
+        sparse_reason: str = "",
     ) -> None:
         self.text = text
         self.pages = pages
         self.is_scanned = is_scanned
         self.needs_mineru = needs_mineru
         self.reason = reason
+        #: 「图多字少」：有文本层，但大部分页面只剩页眉/页码级别的残留。
+        #: 这类 PDF 的文本层是**假**的（正文是整页图片），必须走 OCR 才有内容。
+        self.sparse_text = sparse_text
+        self.sparse_reason = sparse_reason
+
+
+#: 单页可提取字符少于这个数，视为「这页其实没有文本」（页眉/页码级别）
+SPARSE_PAGE_CHARS = 80
+#: 这种「空页」的占比达到阈值 → 整本判为图多字少
+SPARSE_PAGE_RATIO = 0.5
+#: 少于这么多页时样本太小，不做判断
+SPARSE_MIN_PAGES = 2
+
+
+def detect_sparse_text(pages: list[str]) -> tuple[bool, str]:
+    """判断「图多字少」：大部分页面几乎取不到文字。
+
+    为什么不能只看全书平均字数：实测一本 12 页的刷题本，前 3 页是目录（3807/4121/1032
+    字），后 9 页每页只有 61 字的页眉 —— 平均下来 792 字/页，像本正常书；但正文其实
+    全是扫描图片。只有看**逐页分布**才能识别出这种「文本层是假的」。
+    """
+    total = len(pages or [])
+    if total < SPARSE_MIN_PAGES:
+        return False, ""
+    sparse = sum(1 for p in pages if len((p or "").strip()) < SPARSE_PAGE_CHARS)
+    ratio = sparse / total
+    if ratio >= SPARSE_PAGE_RATIO:
+        return True, (
+            f"图多字少：{sparse}/{total} 页几乎无文本（每页 < {SPARSE_PAGE_CHARS} 字）"
+        )
+    return False, ""
 
 
 def _font_is_math(basefont: str) -> bool:
@@ -254,10 +295,12 @@ def inspect_pdf(content: bytes) -> PdfInspection:
 
     if is_android():
         # Android：pdfminer 只做文本提取，不检测矢量图形/公式（那需要 PyMuPDF 的
-        # page.get_drawings()）。MinerU 在平板上也没法装，所以直接判「不需要」。
+        # page.get_drawings()）。但「图多字少」只看逐页字数，这里能算 —— 而且
+        # 现在有 zhixu 的 ``POST /v1/ocr`` 转发，平板不需要本地装 MinerU 也能 OCR。
         text, pages = _parse_pdf_text_pdfminer(content)
         is_scanned = len(text) < 20
-        return PdfInspection(text, pages, is_scanned, False, "")
+        sparse, sparse_reason = (False, "") if is_scanned else detect_sparse_text(pages)
+        return PdfInspection(text, pages, is_scanned, False, "", sparse, sparse_reason)
 
     import fitz
 
@@ -266,10 +309,15 @@ def inspect_pdf(content: bytes) -> PdfInspection:
         pages = [page.get_text("text") for page in doc]
         combined = "\n".join(pages).strip()
         is_scanned = len(combined) < 20
-        needs, reason = (False, "") if is_scanned else _detect_needs_mineru(doc)
+        if is_scanned:
+            needs, reason = False, ""
+            sparse, sparse_reason = False, ""
+        else:
+            needs, reason = _detect_needs_mineru(doc)
+            sparse, sparse_reason = detect_sparse_text(pages)
     finally:
         doc.close()
-    return PdfInspection(combined, pages, is_scanned, needs, reason)
+    return PdfInspection(combined, pages, is_scanned, needs, reason, sparse, sparse_reason)
 
 
 def extract_pdf_images(content: bytes, *, min_size: int = 32) -> dict[int, list[dict]]:

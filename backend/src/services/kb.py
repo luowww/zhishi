@@ -11,6 +11,7 @@ import json
 import logging
 import re
 import shutil
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -41,7 +42,7 @@ from ..models import (
 )
 from ..utils import image_file_name, sha256_hex
 from . import parser
-from .mineru import MineruUnavailable, mineru_service
+from .mineru import MineruUnavailable, ParseCancelled, mineru_service
 from .question_gen_jobs import question_gen_jobs
 from .rag import chroma_store
 
@@ -417,6 +418,28 @@ def _ocr_progress_path(doc_id: str) -> Path:
     return storage.document_dir(doc_id) / "ocr_parts" / "progress.json"
 
 
+#: 已请求取消解析的 doc_id。后台线程在每段 OCR 之间检查一次，
+#: 发现命中就立刻退出 —— 删掉文档后不能再继续烧云端 OCR 额度。
+_CANCELLED_PARSE: set[str] = set()
+_CANCEL_LOCK = threading.Lock()
+
+
+def _cancel_parse(doc_id: str) -> None:
+    """请求取消某文档的后台解析（解析线程会在下一个分片边界退出）。"""
+    with _CANCEL_LOCK:
+        _CANCELLED_PARSE.add(doc_id)
+
+
+def _parse_cancelled(doc_id: str) -> bool:
+    with _CANCEL_LOCK:
+        return doc_id in _CANCELLED_PARSE
+
+
+def _clear_cancel(doc_id: str) -> None:
+    with _CANCEL_LOCK:
+        _CANCELLED_PARSE.discard(doc_id)
+
+
 def _write_ocr_progress(doc_id: str, done_pages: int, total_pages: int) -> None:
     """把 OCR 进度写成 progress.json，状态接口据此显示「已 OCR x/y 页」。
 
@@ -454,6 +477,9 @@ def _background_parse(doc_id: str, filename: str, content: bytes, collection_id:
     """
     from ..core.database import SessionLocal
 
+    # 新的一轮解析开始：清掉上一轮可能残留的取消标记
+    _clear_cancel(doc_id)
+
     # 重活先在无 Session 下做：扫描 PDF 的 MinerU 可能长达数十分钟
     pre_mineru: dict | None = None
     pre_reason: str | None = None
@@ -464,6 +490,9 @@ def _background_parse(doc_id: str, filename: str, content: bytes, collection_id:
     ext = parser.file_extension(filename)
     try:
         if ext in parser.PDF_EXTENSIONS:
+            if _parse_cancelled(doc_id):
+                logger.info("解析已取消（文档已删除）doc=%s", doc_id)
+                return
             use_mineru, parse_method, reason, _insp = _resolve_pdf_parse(
                 content, force_scanned=force_scanned
             )
@@ -481,8 +510,13 @@ def _background_parse(doc_id: str, filename: str, content: bytes, collection_id:
                         filename=filename,
                         progress=lambda done, total: _write_ocr_progress(doc_id, done, total),
                         cache_dir=ocr_cache_dir,
+                        should_cancel=lambda: _parse_cancelled(doc_id),
                     )
                     pre_reason = reason
+                except ParseCancelled:
+                    logger.info("解析被取消（文档已删除）doc=%s", doc_id)
+                    shutil.rmtree(str(ocr_cache_dir), ignore_errors=True)
+                    return
                 except MineruUnavailable as exc:
                     # 需要 OCR 但本机不可用：排队等待，不算失败
                     blocked_reason = f"{reason}（等待 OCR：{exc.message}）"
@@ -1603,6 +1637,10 @@ class KnowledgeBaseService:
     def delete_document(self, db: Session, doc_id: str) -> None:
         """删除资料及其全部关联：分段/图片、题库引用、刷题会话、伴学、Tip、学习路径、文件与向量。"""
         doc = self.get_document(db, doc_id)
+
+        # 先叫停后台解析线程：不然删了它还在继续 OCR，白烧云端额度
+        # （实测：删掉一本 800 页的书后，线程又跑了 4 段 200 页）。
+        _cancel_parse(doc_id)
 
         # 刷题会话 → 答题 / 会话题目
         session_ids = [

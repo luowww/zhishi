@@ -36,6 +36,14 @@ class MineruUnavailable(AppError):
     """本机 MinerU 未安装/未就绪（需要 OCR 但当前不可用）。"""
 
 
+class ParseCancelled(Exception):
+    """解析被主动取消（文档被删除）。
+
+    只在分片边界检查，已经发出去的那一段会跑完；但下一段不会再发，
+    也不会再花额度 —— 删了文档之后后台线程必须停下来。
+    """
+
+
 def _friendly_error(exc: BaseException) -> str:
     """网关 OCR 失败的说明（AppError 有 ``message``，其它用类型名兜底）。"""
     message = getattr(exc, "message", None)
@@ -476,6 +484,7 @@ class MineruService:
         filename: str = "document.pdf",
         progress: Optional[Callable[[int, int], None]] = None,
         cache_dir: Optional[Path] = None,
+        should_cancel: Optional[Callable[[], bool]] = None,
     ) -> dict:
         """提交 PDF 解析，返回 {total_pages, page_mds, images}。
 
@@ -499,6 +508,7 @@ class MineruService:
                 filename=filename,
                 progress=progress,
                 cache_dir=cache_dir,
+                should_cancel=should_cancel,
             )
             if via_gateway is not None:
                 return via_gateway
@@ -528,6 +538,7 @@ class MineruService:
         filename: str,
         progress: Optional[Callable[[int, int], None]] = None,
         cache_dir: Optional[Path] = None,
+        should_cancel: Optional[Callable[[], bool]] = None,
     ) -> Optional[dict]:
         """走 zhixu 网关 OCR；**没启用时返回 None**（不报错，交给调用方走本地）。
 
@@ -567,6 +578,9 @@ class MineruService:
         for start, end, data in _iter_split_pdf(
             content, max_pages=_GATEWAY_CHUNK_PAGES, max_bytes=_CLOUD_MAX_BYTES
         ):
+            # 分片边界检查取消：删了文档之后不能继续烧 OCR 额度
+            if should_cancel is not None and should_cancel():
+                raise ParseCancelled(f"解析已取消（已完成 {len(merged)} 页）")
             # 断点续跑：这一段以前成功过就直接复用，不再花额度、不再等 2 分钟
             cached = _load_chunk_cache(cache_dir, start, end)
             if cached is not None:

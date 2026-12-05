@@ -772,6 +772,18 @@ def _write_chapter_plan(db: Session, record: dict) -> int:
     return 1
 
 
+def _chapter_count(path_json: str | None) -> int:
+    """目录里有多少章（解析失败按 0 章算）。"""
+    if not path_json:
+        return 0
+    try:
+        data = json.loads(path_json)
+    except (TypeError, ValueError):
+        return 0
+    chapters = data.get("chapters") if isinstance(data, dict) else None
+    return len(chapters) if isinstance(chapters, list) else 0
+
+
 def _write_learning_path(db: Session, record: dict) -> int:
     """document_learning_paths：按 id upsert（书本目录结构）。
 
@@ -818,6 +830,19 @@ def _write_learning_path(db: Session, record: dict) -> int:
     if _is_degraded_path(row.path_json):
         _apply_fields(row, payload, _LEARNING_PATH_FIELDS, compare_ts=False)
         return 1
+
+    # **章节更全的一方赢**。两台设备各自生成过目录时：平板出 2 章、笔记本出 36 章，
+    # 按 updated_at 比大小会被设备时钟差异左右（实测平板时钟更快 → 2 章的旧结果
+    # 永远压住 36 章的新结果，两端长期不一致）。目录是结构化数据，「章多」就是
+    # 信息更全，直接以它为准；两边章数一样才回到时间比较。
+    incoming_chapters = _chapter_count(server_path)
+    local_chapters = _chapter_count(row.path_json)
+    if incoming_chapters > local_chapters:
+        _apply_fields(row, payload, _LEARNING_PATH_FIELDS, compare_ts=False)
+        return 1
+    if incoming_chapters < local_chapters:
+        return 0  # 本地的更全，保留本地（别被对方的退步覆盖）
+
     if not _apply_fields(row, payload, _LEARNING_PATH_FIELDS):
         return 0  # 本地更新，保留本地
     return 1

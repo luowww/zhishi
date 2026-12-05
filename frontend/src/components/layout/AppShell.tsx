@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from "react-router-dom"
 import { toast } from "sonner"
 
 import { authApi } from "@/lib/api"
+import { useAuth } from "@/context/AuthContext"
 import { Sidebar } from "./Sidebar"
 import { Topbar } from "./Topbar"
 import { StatusRail } from "./StatusRail"
@@ -36,6 +37,7 @@ export function AppShell({ children, maxWidth = 1180, noPadding = false }: AppSh
   // 账号在别处登录被踢：云端 token 失效时后端会置 revoked，
   // 这里提示「你已经在其他地方登录了」并回登录页（否则用户只看到旧缓存，莫名其妙）
   const navigate = useNavigate()
+  const { logout } = useAuth()
   useEffect(() => {
     let cancelled = false
     const check = async () => {
@@ -43,12 +45,19 @@ export function AppShell({ children, maxWidth = 1180, noPadding = false }: AppSh
         const status = await authApi.zhixuStatus()
         if (cancelled) return
         const revoked = Boolean((status as { revoked?: boolean })?.revoked)
-        if (revoked && !revokedNotified) {
+        if (!revoked) {
+          // 重新登录成功后重置，下一次被踢还能提示
+          revokedNotified = false
+          return
+        }
+        if (!revokedNotified) {
           revokedNotified = true
           const message =
             (status as { revoked_message?: string })?.revoked_message ||
             "你已经在其他地方登录了，请重新登录"
           toast.error(message)
+          // 只跳转不登出的话，本地会话仍然有效，登录页又会被送回首页 → 反复提示
+          await logout()
           navigate("/login")
         }
       } catch {
@@ -61,7 +70,7 @@ export function AppShell({ children, maxWidth = 1180, noPadding = false }: AppSh
       cancelled = true
       window.clearInterval(timer)
     }
-  }, [navigate])
+  }, [logout, navigate])
 
   return (
     <div className="relative flex h-dvh overflow-hidden bg-paper">

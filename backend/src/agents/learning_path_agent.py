@@ -30,6 +30,9 @@ from ..tools.learning_path_tools import (
 
 logger = logging.getLogger(__name__)
 
+#: 喂给模型的页数上限（目录区 + 封面，见 pick_front_pages）
+_FRONT_PAGE_LIMIT = 8
+
 PROMPT = """你是知识整理专家。给定一本书/文档的前几页内容和检索工具，找出这本书的目录结构和学习顺序。
 
 请分析文档的开头部分（通常是目录/前言），梳理出：
@@ -77,10 +80,31 @@ async def generate_learning_path(document_id: str) -> dict:
         db.close()
 
     from ..core.storage import storage
+    from ..tools.learning_path_tools import pick_front_pages, printed_page_span
 
-    front_pages = ""
-    for _num, p in storage.list_pages(document_id)[:8]:
-        front_pages += p.read_text(encoding="utf-8") + "\n\n"
+    page_texts: list[tuple[int, str]] = []
+    for num, page_path in storage.list_pages(document_id):
+        try:
+            page_texts.append((int(num), page_path.read_text(encoding="utf-8")))
+        except OSError:
+            continue
+
+    # 喂「目录页 + 封面」而不是死磕前 8 页：完整教材的目录常在 3~15 页，
+    # 前面还夹着封面/版权/序言，固定 [:8] 容易把目录切掉，模型只能列前几章。
+    picked = set(pick_front_pages(page_texts, limit=_FRONT_PAGE_LIMIT))
+    front_pages = "\n\n".join(text for num, text in page_texts if num in picked)
+
+    # 摘录识别：目录点线里的印刷页码远大于实际页数 → 这只是整本书的节选。
+    printed_max = printed_page_span(page_texts)
+    total_pages = len(page_texts)
+    excerpt_hint = ""
+    if printed_max and total_pages and printed_max > total_pages * 1.5:
+        excerpt_hint = (
+            f"\n\n注意：这份 PDF 只有 {total_pages} 页，但目录里的页码最大到印刷页 "
+            f"{printed_max} —— 说明它是整本书的**摘录/节选**。这种文档：\n"
+            "- chapters 只列摘录里**真实出现**的章节，不要照抄全书目录；\n"
+            "- start_page / end_page **一律留空**（印刷页码跟 PDF 页码对不上，填了会错）。"
+        )
 
     tools = build_learning_path_tools(document_id)
     agent = create_agent(
@@ -92,6 +116,7 @@ async def generate_learning_path(document_id: str) -> dict:
     instruction = (
         f"文档ID: {document_id}\n以下是文档开头内容（前几页）：\n\n"
         f"{front_pages or '（无可提供的前几页，请用检索工具了解内容）'}"
+        f"{excerpt_hint}"
     )
 
     produced = {"ok": False}

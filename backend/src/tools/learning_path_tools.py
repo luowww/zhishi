@@ -30,6 +30,100 @@ def _expand_key_point(raw: str) -> list[str]:
     return [part.strip() for part in _KP_SPLIT.split(normalized) if part.strip()]
 
 
+# ---------------------------------------------------------------- 目录页识别
+
+#: 目录行里「第N章 / 第N讲」这类章节标题
+_CHAPTER_LINE = re.compile(r"第\s*[0-9一二三四五六七八九十百零两]+\s*[章讲节]")
+#: 目录行的点线 + 页码：「第1章 函数极限.... 7」
+#: 必须带 ``re.M``：整页文本要按行匹配，否则 ``$`` 只认整个字符串的末尾。
+_DOT_LEADER = re.compile(r"[.．·…]{3,}\s*(\d{1,4})\s*$", re.M)
+
+
+def toc_score(text: str) -> int:
+    """给一页打「像不像目录页」的分。
+
+    = 章节标题行数 + 点线行数。目录页两者都多，正文页基本为 0。
+    """
+    if not text:
+        return 0
+    chapter_lines = 0
+    dotted = 0
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if _CHAPTER_LINE.search(line):
+            chapter_lines += 1
+        if _DOT_LEADER.search(line):
+            dotted += 1
+    return chapter_lines + dotted
+
+
+def printed_page_span(pages: list[tuple[int, str]]) -> int:
+    """目录点线行里出现的**最大印刷页码**（没有点线行就是 0）。
+
+    用来识别「摘录」：PDF 只有 12 页，但目录点线写着「第9章 .... 125」，
+    说明这是整本书的节选，印刷页码跟 PDF 页码对不上，页码只能留空。
+    """
+    biggest = 0
+    for _num, text in pages or []:
+        for match in _DOT_LEADER.finditer(text or ""):
+            try:
+                biggest = max(biggest, int(match.group(1)))
+            except (TypeError, ValueError):
+                continue
+    return biggest
+
+
+def pick_front_pages(
+    pages: list[tuple[int, str]], *, limit: int = 8, toc_threshold: int = 3
+) -> list[int]:
+    """挑要喂给模型的页：**目录区** + 最前面两页（封面/前言），而不是死磕前 8 页。
+
+    为什么：完整教材的目录常在 3~15 页，前面还可能有封面、版权、序言；固定
+    ``[:8]`` 很容易把目录尾部（甚至整个目录）切掉，模型就只能列出前几章。
+    实测一本 476 页的刷题本，目录横跨多页，前 8 页只覆盖到第 10 章。
+    """
+    ordered = [(int(no), txt or "") for no, txt in (pages or [])]
+    if not ordered:
+        return []
+    ordered.sort(key=lambda item: item[0])
+
+    scores = {no: toc_score(txt) for no, txt in ordered}
+    best_no, best_score = max(scores.items(), key=lambda kv: kv[1])
+
+    chosen: set[int] = set()
+    toc_range: list[int] = []
+    if best_score >= toc_threshold:
+        # 目录可能连续好几页：把最高分那页和左右各一页都要上
+        toc_range = [n for n in (best_no - 1, best_no, best_no + 1) if n in scores]
+        chosen.update(toc_range)
+    # 封面/前言：最前面两页
+    chosen.update(no for no, _ in ordered[:2])
+    # 还不够就按目录区往后顺延（目录往往连着好几页）
+    cursor = (max(toc_range) + 1) if toc_range else 1
+    while len(chosen) < limit and cursor in scores:
+        chosen.add(cursor)
+        cursor += 1
+    # 还不够就从头补
+    for no, _ in ordered:
+        if len(chosen) >= limit:
+            break
+        chosen.add(no)
+
+    picked = sorted(chosen)
+    if len(picked) > limit:
+        # 超了就优先留目录区，其次留封面
+        keep = [n for n in picked if n in toc_range][:limit]
+        for n in picked:
+            if len(keep) >= limit:
+                break
+            if n not in keep:
+                keep.append(n)
+        picked = sorted(keep)
+    return picked
+
+
 def clean_key_points(points) -> list[str]:
     """把模型输出的要点整理成短标签：拆并列、去章号、去页码/题型等噪声。
 
@@ -249,14 +343,14 @@ def fill_chapter_pages(document_id: str, path: dict) -> int:
     pages.sort(key=lambda item: item[0])
     total = pages[-1][0]
 
-    keys = [title_key(ch.get("title") or "") for ch in chapters]
+    keys = [_match_key(ch.get("title") or "") for ch in chapters]
 
     # ① 先算每页命中了哪几章 —— 用来识别目录页
     hits_by_page: dict[int, set[int]] = {}
     for page_no, text in pages:
         flat = title_key(text)
         for idx, key in enumerate(keys):
-            needle = key[:12]
+            needle = key[:_MATCH_PREFIX]
             if needle and needle in flat:
                 hits_by_page.setdefault(page_no, set()).add(idx)
     toc_pages = {no for no, idxs in hits_by_page.items() if len(idxs) >= 3}
@@ -264,7 +358,7 @@ def fill_chapter_pages(document_id: str, path: dict) -> int:
     # ② 每章取正文里第一次出现的页
     starts: dict[int, int] = {}
     for idx, key in enumerate(keys):
-        needle = key[:12]
+        needle = key[:_MATCH_PREFIX]
         if not needle:
             continue
         for page_no, text in pages:
@@ -309,6 +403,22 @@ def title_key(title: str) -> str:
 
 # 旧名保留：模块内还有引用
 _title_key = title_key
+
+
+def _match_key(title: str) -> str:
+    """用于「标题 → 正文页」字面匹配的 key。
+
+    在 :func:`title_key` 基础上**去掉括号里的限定语**：模型给的章节标题常带
+    「（基础篇）」「（第一册）」这类后缀，而正文页眉只写半个标题，不去掉就永远
+    匹配不上（实测：`第1章 函数极限与连续（基础篇）` 在正文里只出现
+    `第1章 函数极限与连续`）。
+    """
+    text = re.sub(r"[（(][^（()）]*[）)]", "", str(title or ""))
+    return title_key(text)
+
+
+# 匹配用前缀长度：太短易误命中，太长又会被标题细节差异卡住
+_MATCH_PREFIX = 12
 
 
 def ensure_chapter_ids(path: dict | None, previous: dict | None = None) -> bool:

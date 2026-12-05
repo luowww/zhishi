@@ -179,6 +179,18 @@ def list_questions(
     return result
 
 
+def list_tasks(db: Session, task_date: str | None = None) -> list[dict] | None:
+    """云端任务（客户端生成后上传的）；未登录/不可用返回 None。"""
+    params = {"task_date": task_date} if task_date else {}
+    data = _get(db, "/client-tasks", params)
+    if not isinstance(data, dict):
+        return None
+    items = data.get("tasks")
+    if not isinstance(items, list):
+        return None
+    return [t for t in items if isinstance(t, dict)]
+
+
 def get_goal(db: Session) -> dict | None:
     """云端活跃目标（映射成知拾 GoalOut）；没有/不可用返回 None。"""
     data = _get(db, "/client-goal")

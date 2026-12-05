@@ -61,6 +61,42 @@ def put_goal(body: GoalUpdate, db: Session = Depends(get_db)):
 
 @router.get("/tasks/today", response_model=TodayTasksOut)
 def get_today(db: Session = Depends(get_db)):
+    # 读侧走远端：任务以云端为准（客户端生成后上传的那份）
+    from datetime import date as _date
+
+    from ..services import cloud_read
+
+    cloud_tasks = cloud_read.list_tasks(db, _date.today().isoformat())
+    if cloud_tasks is not None:
+        goal = cloud_read.get_goal(db)
+        pending = [t for t in cloud_tasks if t.get("status") == "pending"]
+        items = [
+            {
+                "id": t.get("id"),
+                "goal_id": goal["id"] if goal else None,
+                "for_date": t.get("for_date"),
+                "title": t.get("title") or "",
+                "description": t.get("description"),
+                "kind": t.get("kind") or "learn",
+                "status": t.get("status") or "pending",
+                "href": t.get("href"),
+                "payload_json": "{}",
+                "checker": "",
+                "fingerprint": t.get("id"),
+                "completed_at": t.get("completed_at"),
+            }
+            for t in cloud_tasks
+        ]
+        return {
+            "goal": goal,
+            "tasks": items,
+            "pending_count": len(pending),
+            "expired_count": len([t for t in cloud_tasks if t.get("status") == "expired"]),
+            "day_complete": bool(cloud_tasks) and not pending,
+            "refill_pending": False,
+            "completed_tasks": None,
+        }
+
     return today_bundle(db)
 
 
@@ -68,6 +104,14 @@ def get_today(db: Session = Depends(get_db)):
 def ensure_today(db: Session = Depends(get_db)):
     evaluate(db)
     ensure_today_tasks(db)
+    # 任务由客户端生成 → 生成完推到云端，另一台设备才能看到
+    try:
+        from ..services.cloud_import import push_tasks
+        from ..services.sync import _access_token
+
+        push_tasks(db, _access_token(db))
+    except Exception:  # noqa: BLE001 - 推送失败不影响本地生成
+        pass
     return today_bundle(db)
 
 

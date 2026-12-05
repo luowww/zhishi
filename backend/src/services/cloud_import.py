@@ -102,6 +102,41 @@ NOTES_PATH = "/api/v1/kb/import-notes"
 GOAL_PATH = "/api/v1/kb/import-goal"
 
 
+TASKS_PATH = "/api/v1/kb/import-tasks"
+
+
+def push_tasks(db: Session, token: str | None) -> dict[str, Any]:
+    """把本地任务推到云端（client_id 幂等）。任务归属：客户端生成、云端存。"""
+    if not token:
+        return {"ok": False, "error": "未登录 zhixu"}
+    from ..models import DailyTask
+
+    rows = db.query(DailyTask).all()
+    tasks = [
+        {
+            "id": r.id,
+            "for_date": r.for_date.isoformat(),
+            "title": r.title,
+            "description": getattr(r, "description", None),
+            "kind": r.kind,
+            "status": r.status,
+            "href": getattr(r, "href", None),
+            "completed_at": r.completed_at.isoformat() if getattr(r, "completed_at", None) else None,
+        }
+        for r in rows
+    ]
+    base = (config.zhixu_base_url or "").rstrip("/")
+    with httpx.Client(timeout=_TIMEOUT, follow_redirects=True) as client:
+        resp = client.post(
+            base + TASKS_PATH,
+            json={"tasks": tasks, "deleted_ids": []},
+            headers=_zhixu_headers(token),
+        )
+    if resp.status_code >= 400:
+        raise RuntimeError(f"import-tasks HTTP {resp.status_code}: {resp.text[:200]}")
+    return {"ok": True, **resp.json()}
+
+
 def push_goal(
     db: Session,
     *,

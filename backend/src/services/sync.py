@@ -1596,6 +1596,15 @@ class SyncService:
         try:
             resp = await _zhixu_request("GET", PULL_PATH, token=token, params=params)
         except Exception as exc:
+            # 401/403 = 账号在别处登录被踢：标记失效，界面才会提示重新登录。
+            # 不标记的话，页面照旧显示本地旧数据，用户刷新多少次都一样。
+            if getattr(exc, "status_code", 0) in (401, 403):
+                try:
+                    from .zhixu_auth import mark_revoked
+
+                    mark_revoked(db, reason=f"pull HTTP {exc.status_code}")
+                except Exception:  # noqa: BLE001
+                    logger.warning("标记账号失效失败", exc_info=True)
             logger.warning("pull 失败：%s", exc)
             return {"pulled": 0, "tables": {}, "skipped": [], "error": str(exc)}
 

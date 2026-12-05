@@ -422,9 +422,22 @@ def test_zhixu_status_reports_account(api, db, monkeypatch):
     assert payload["base_url"]  # 默认 http://127.0.0.1:8765
 
     def handler(request: httpx.Request) -> httpx.Response:
+        # 登录后的 bootstrap 会先 pull：返回空结果，别让 401 触发「被踢」标记
+        # （pull 现在也会在 401 时标记账号失效）
+        if "/sync/pull" in str(request.url):
+            return httpx.Response(
+                200, json={"server_time": "2026-01-01T00:00:00Z", "tables": {}}
+            )
         return httpx.Response(200, json={"access_token": "tok-1"})
 
     _use_transport(monkeypatch, handler)
+    # 同步服务自己也建客户端，登录后的 bootstrap 会 pull → 一并 mock 掉
+    from src.services import sync as sync_mod
+
+    monkeypatch.setattr(
+        sync_mod, "_make_client", lambda: _client(handler, base_url="http://zhixu.test"),
+        raising=False,
+    )
     assert (
         api.post(
             "/api/v1/auth/zhixu/login",

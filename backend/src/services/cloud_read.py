@@ -1,0 +1,156 @@
+"""云端读取（读侧切远端）。
+
+知拾把解析结果上传 zhixu 之后，**读**就走远端：本机只保留缓存。
+这里把 zhixu 的返回映射成知拾原有的响应结构，前端一行都不用改。
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime
+from typing import Any, Optional
+
+import httpx
+from sqlalchemy.orm import Session
+
+from ..core.config import config
+
+logger = logging.getLogger(__name__)
+
+_TIMEOUT = 30.0
+KB = "/api/v1/kb"
+
+
+def _token(db: Session) -> str | None:
+    try:
+        from .sync import _access_token
+
+        return _access_token(db)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _get(db: Session, path: str, params: dict[str, Any] | None = None) -> Any | None:
+    token = _token(db)
+    base = (config.zhixu_base_url or "").rstrip("/")
+    if not token or not base:
+        return None
+    try:
+        with httpx.Client(timeout=_TIMEOUT, follow_redirects=True) as client:
+            resp = client.get(
+                base + KB + path,
+                params=params or {},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        if resp.status_code >= 400:
+            logger.info("云端读失败 %s HTTP %s", path, resp.status_code)
+            return None
+        return resp.json()
+    except Exception:  # noqa: BLE001 - 云端不可用就回退本地
+        logger.info("云端读异常 %s（回退本地）", path, exc_info=True)
+        return None
+
+
+def _to_doc(item: dict) -> dict:
+    """zhixu DocumentOut → 知拾 KnowledgeDoc。"""
+    created = item.get("created_at") or item.get("updated_at")
+    updated: Optional[datetime] = None
+    if isinstance(created, str):
+        try:
+            updated = datetime.fromisoformat(created.replace("Z", "+00:00"))
+        except ValueError:
+            updated = None
+    return {
+        "id": item.get("id"),
+        "name": item.get("name") or "",
+        "type": item.get("file_type") or "pdf",
+        "tags": [],
+        "status": item.get("indexing_status") or "pending",
+        "segment_status": item.get("segment_status"),
+        "question_gen_status": item.get("question_gen_status"),
+        "ocr_status": item.get("ocr_status"),
+        "ocr_current_page": item.get("ocr_current_page"),
+        "ocr_total_pages": item.get("ocr_total_pages"),
+        "parse_reason": None,
+        "pdf_page_count": item.get("pdf_page_count"),
+        "warning": None,
+        "questionCount": item.get("question_count") or 0,
+        "zone": item.get("zone"),
+        "group_id": None,
+        "wordCount": 0,
+        "updatedAt": updated,
+    }
+
+
+def list_documents(
+    db: Session, *, page: int, limit: int, collection_id: str | None = None
+) -> dict | None:
+    """云端资料列表；未登录/不可用返回 None（调用方回退本地）。"""
+    data = _get(
+        db,
+        "/documents",
+        {"page": page, "limit": limit, **({"collection_id": collection_id} if collection_id else {})},
+    )
+    if not isinstance(data, dict):
+        return None
+    items = data.get("documents") or data.get("items") or []
+    return {
+        "documents": [_to_doc(d) for d in items if isinstance(d, dict)],
+        "total": int(data.get("total") or len(items)),
+    }
+
+
+def list_segments(db: Session, doc_id: str) -> dict | None:
+    data = _get(db, f"/documents/{doc_id}/segments")
+    if data is None:
+        return None
+    items = data if isinstance(data, list) else (data.get("segments") or [])
+    segments = [
+        {
+            "id": s.get("id"),
+            "document_id": doc_id,
+            "order_index": s.get("order_index"),
+            "title": s.get("title"),
+            "content": s.get("content") or "",
+            "page_start": s.get("page_start"),
+            "page_end": s.get("page_end"),
+        }
+        for s in items
+        if isinstance(s, dict)
+    ]
+    return {"document_id": doc_id, "segment_status": None, "segments": segments, "total": len(segments)}
+
+
+def get_learning_path(db: Session, doc_id: str) -> dict | None:
+    """云端目录（document_tocs）→ 知拾 LearningPathResult 结构。"""
+    data = _get(db, f"/documents/{doc_id}/toc")
+    if data is None:
+        return None
+    items = data if isinstance(data, list) else (data.get("toc") or data.get("items") or [])
+    chapters = []
+    for i, c in enumerate(items):
+        if not isinstance(c, dict):
+            continue
+        start = c.get("page_start")
+        end = c.get("page_end")
+        chapters.append(
+            {
+                "id": c.get("id") or f"c{i}",
+                "title": c.get("title") or "",
+                "order": int(c.get("order_index") or i + 1),
+                "key_points": [],
+                "learned": False,
+                # 0 表示「客户端没给页码」，按空处理，别伪造成第 1 页
+                "start_page": start or None,
+                "end_page": end or None,
+            }
+        )
+    if not chapters:
+        return None
+    chapters.sort(key=lambda c: c["order"])
+    return {
+        "document_id": doc_id,
+        "status": "generated",
+        "title": None,
+        "chapters": chapters,
+    }

@@ -232,6 +232,21 @@ async def generate_learning_path(document_id: str) -> dict:
                     except Exception:  # noqa: BLE001
                         logger.warning("enqueue document_learning_paths 失败", exc_info=True)
 
+                    # 目录变了，云端那份也要跟着更新（读侧走远端）
+                    try:
+                        from ..services.cloud_import import upload_document
+                        from ..services.sync import _access_token
+
+                        uploaded = upload_document(db, document_id, _access_token(db))
+                        if uploaded.get("ok"):
+                            logger.info(
+                                "目录已同步到云端 doc=%s chapters=%s",
+                                document_id,
+                                uploaded.get("toc_chapters"),
+                            )
+                    except Exception:  # noqa: BLE001 - 上传失败不影响本地目录
+                        logger.warning("目录上传云端失败 doc=%s", document_id, exc_info=True)
+
                     # 题目 chapter_id 迁移到新目录（不迁的话老题全变孤儿）
                     try:
                         from ..services.kb import migrate_question_chapters

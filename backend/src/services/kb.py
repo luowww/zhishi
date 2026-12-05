@@ -585,6 +585,18 @@ def _background_parse(doc_id: str, filename: str, content: bytes, collection_id:
         # 多端同步：资料元数据 + 全部分段（笔记本端没有原文件也能看目录/正文）
         _enqueue_document(db, doc)
         _enqueue_segments(db, doc_id)
+
+        # 读侧走远端之后，解析结果必须尽快出现在云端：解析完成即上传
+        # （幂等；失败只记日志，下一轮同步会再次上传）
+        try:
+            from .cloud_import import upload_document
+            from .sync import _access_token
+
+            uploaded = upload_document(db, doc_id, _access_token(db))
+            if not uploaded.get("ok"):
+                logger.info("解析结果未上传（%s）doc=%s", uploaded.get("error"), doc_id)
+        except Exception:  # noqa: BLE001 - 上传失败不能影响本地解析结果
+            logger.warning("解析结果上传失败 doc=%s", doc_id, exc_info=True)
         parsed_text = storage.read_parsed(doc_id) or ""
         # 插件钩子：document.parsed（已 commit，插件另开连接能看到 completed）
         _emit_document_parsed(doc, text_len=len(parsed_text))

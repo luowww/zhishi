@@ -118,6 +118,15 @@ def list_documents(
     zone: Optional[str] = None,
     db: Session = Depends(get_db),
 ):
+    # 读侧走远端：解析结果已经在云端，列表以云端为准（不可用时自动回退本地）
+    from ..services import cloud_read
+
+    cloud = cloud_read.list_documents(
+        db, page=page, limit=limit, collection_id=collection_id
+    )
+    if cloud is not None:
+        return cloud
+
     data = kb_service.list_documents(
         db,
         page=page,
@@ -361,6 +370,12 @@ def fetch_image(doc_id: str, filename: str, db: Session = Depends(get_db)):
 
 @router.get("/documents/{doc_id}/segments", response_model=kb_schemas.DocumentSegmentList)
 def document_segments(doc_id: str, db: Session = Depends(get_db)):
+    # 读侧走远端（云端有就再也不依赖本地副本）
+    from ..services import cloud_read
+
+    cloud = cloud_read.list_segments(db, doc_id)
+    if cloud is not None:
+        return cloud
     kb_service.get_document(db, doc_id)
     segs = db.query(DocumentSegment).filter(DocumentSegment.document_id == doc_id).order_by(DocumentSegment.order_index).all()
     return kb_schemas.DocumentSegmentList(
@@ -583,6 +598,12 @@ def _learning_path_out(doc_id: str, rec: DocumentLearningPath | None) -> kb_sche
 
 @router.get("/documents/{doc_id}/learning-path", response_model=kb_schemas.LearningPathResult)
 def get_learning_path(doc_id: str, db: Session = Depends(get_db)):
+    # 读侧走远端：目录以云端 document_tocs 为准
+    from ..services import cloud_read
+
+    cloud = cloud_read.get_learning_path(db, doc_id)
+    if cloud is not None:
+        return cloud
     kb_service.get_document(db, doc_id)
     rec = db.query(DocumentLearningPath).filter_by(document_id=doc_id).first()
     return _learning_path_out(doc_id, rec)

@@ -1,0 +1,120 @@
+"""解析结果上传云端（`POST /kb/import-parsed`）。
+
+知拾在本机解析 / OCR / 生成目录，完成后把结果整体推到 zhixu；之后所有端的读都走远端。
+上传是**幂等**的：document_id 由本机生成，重复上传覆盖分段与目录、向量按 chunk 增量。
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import logging
+from typing import Any
+
+import httpx
+from sqlalchemy.orm import Session
+
+from ..core import storage as storage_mod
+from ..core.config import config
+from ..models import Document, DocumentLearningPath, DocumentSegment
+
+logger = logging.getLogger(__name__)
+
+IMPORT_PATH = "/api/v1/kb/import-parsed"
+_TIMEOUT = 120.0
+
+
+def _zhixu_headers(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+
+
+def build_payload(db: Session, doc_id: str) -> dict[str, Any] | None:
+    """把本地解析结果组装成 import-parsed 的请求体；没有分段就返回 None。"""
+    doc = db.query(Document).filter(Document.id == doc_id).first()
+    if doc is None:
+        return None
+
+    rows = (
+        db.query(DocumentSegment)
+        .filter(DocumentSegment.document_id == doc_id)
+        .order_by(DocumentSegment.order_index)
+        .all()
+    )
+    if not rows:
+        return None
+
+    segments = [
+        {
+            # order_index 必须**唯一且连续**：本地表允许重复（多次解析残留），
+            # 云端有 (document_id, order_index) 唯一约束，直接沿用会撞约束。
+            "order_index": idx,
+            "title": (r.title or "")[:255],
+            "content": r.content or "",
+            "page_start": getattr(r, "page_start", None),
+            "page_end": getattr(r, "page_end", None),
+        }
+        for idx, r in enumerate(r for r in rows if (r.content or "").strip())
+    ]
+    if not segments:
+        return None
+
+    toc = None
+    lp = (
+        db.query(DocumentLearningPath)
+        .filter(DocumentLearningPath.document_id == doc_id)
+        .first()
+    )
+    if lp is not None and lp.path_json and lp.status == "generated":
+        try:
+            path = json.loads(lp.path_json)
+        except json.JSONDecodeError:
+            path = {}
+        chapters = [
+            {
+                "title": str(c.get("title") or "")[:255],
+                "order": int(c.get("order") or i + 1),
+                "start_page": c.get("start_page"),
+                "end_page": c.get("end_page"),
+                "key_points": [str(k) for k in (c.get("key_points") or [])][:12],
+            }
+            for i, c in enumerate(path.get("chapters") or [])
+            if isinstance(c, dict) and c.get("title")
+        ]
+        if chapters:
+            toc = {"title": str(path.get("title") or doc.display_name), "chapters": chapters}
+
+    return {
+        "document_id": doc.id,
+        "display_name": doc.display_name,
+        "content_hash": doc.content_hash or doc.id,
+        "zone": doc.zone or "study",
+        "page_count": getattr(doc, "pdf_page_count", None),
+        "segments": segments,
+        "toc": toc,
+    }
+
+
+def upload_document(db: Session, doc_id: str, token: str | None) -> dict[str, Any]:
+    """把一本书的解析结果推到云端。返回 {ok, ...}；失败抛异常由调用方决定重试。"""
+    if not token:
+        return {"ok": False, "error": "未登录 zhixu，跳过上传"}
+    payload = build_payload(db, doc_id)
+    if payload is None:
+        return {"ok": False, "error": "本地没有可上传的分段"}
+
+    base = (config.zhixu_base_url or "").rstrip("/")
+    if not base:
+        return {"ok": False, "error": "未配置 zhixu.base_url"}
+
+    with httpx.Client(timeout=_TIMEOUT, follow_redirects=True) as client:
+        resp = client.post(base + IMPORT_PATH, json=payload, headers=_zhixu_headers(token))
+        if resp.status_code >= 400:
+            raise RuntimeError(f"import-parsed HTTP {resp.status_code}: {resp.text[:300]}")
+        data = resp.json()
+    logger.info(
+        "解析结果已上传 doc=%s segments=%s toc=%s",
+        doc_id,
+        data.get("segments"),
+        data.get("toc_chapters"),
+    )
+    return {"ok": True, **data}

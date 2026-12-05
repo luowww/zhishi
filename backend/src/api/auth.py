@@ -277,7 +277,10 @@ async def zhixu_register(body: auth_schemas.ZhixuRegisterIn):
     email = (body.email or "").strip()
     try:
         data = await client.register(
-            email, body.password, (body.verification_code or "").strip()
+            email,
+            body.password,
+            (body.verification_code or "").strip(),
+            confirmed_adult=bool(body.confirmed_adult),
         )
     except ZhixuError as exc:
         raise _as_app_error(exc) from exc

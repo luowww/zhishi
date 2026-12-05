@@ -170,6 +170,7 @@ class ZhixuClient:
         password: str,
         verification_code: str,
         *,
+        confirmed_adult: bool = True,
         agreed_terms: bool = True,
         agreed_privacy: bool = True,
     ) -> dict:
@@ -177,12 +178,18 @@ class ZhixuClient:
 
         ``agreed_terms`` / ``agreed_privacy`` 在 zhixu 侧是可选字段；前端点「注册」
         即视为已同意（登录页没有勾选框），所以默认传 True，需要时也可显式关掉。
+
+        ``confirmed_adult`` **不是**可选的：zhixu 在注册第一步就校验
+        ``confirmed_adult is True``，否则 422 ``ADULT_CONFIRM_REQUIRED``
+        （协议 V1.6 §1.3「未勾选不能完成注册」，没有降级分支）。
         """
         payload: dict = {
             "email": (email or "").strip(),
             "password": password,
             "verification_code": (verification_code or "").strip(),
         }
+        if confirmed_adult:
+            payload["confirmed_adult"] = True
         if agreed_terms:
             payload["agreed_terms"] = True
         if agreed_privacy:

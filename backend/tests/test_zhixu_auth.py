@@ -121,6 +121,20 @@ def test_register_and_send_code_use_json():
     assert payload["email"] == "a@b.com"
     assert payload["password"] == "pw123456"
     assert payload["verification_code"] == "123456"
+    # zhixu 注册第一步就校验成年确认，缺了就 422 ADULT_CONFIRM_REQUIRED
+    assert payload["confirmed_adult"] is True
+
+
+def test_register_respects_confirmed_adult_false():
+    """调用方明确传 False 时不能替用户默认同意。"""
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content.decode()))
+        return httpx.Response(200, json={"ok": True})
+
+    _run(_client(handler).register("a@b.com", "pw123456", "123456", confirmed_adult=False))
+    assert "confirmed_adult" not in seen[0]
 
 
 def test_me_sends_bearer_token():

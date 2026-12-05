@@ -175,11 +175,27 @@ class ZhixuClient:
         """
         try:
             from ..services.sync import device_id as _device_id
+            from .device_info import app_version as _app_version
+            from .device_info import device_model as _device_model
+            from .device_info import os_version as _os_version
 
             headers = {
                 "X-Device-Id": _device_id(),
                 "X-Device-Platform": _current_platform(),
             }
+            # 设备指纹（机型 / 系统 / 应用版本）：zhixu 记进 auth_sessions，
+            # 用于设备管理和排查「哪台设备把我踢了」。
+            for key, getter in (
+                ("X-Device-Model", _device_model),
+                ("X-Device-Os", _os_version),
+                ("X-App-Version", _app_version),
+            ):
+                try:
+                    value = getter()
+                    if value:
+                        headers[key] = str(value)
+                except Exception:  # noqa: BLE001 - 单个字段失败不影响登录
+                    pass
         except Exception:  # noqa: BLE001 - 取不到设备信息也不影响登录
             headers = {}
         return await self.request(

@@ -1473,6 +1473,15 @@ class SyncService:
         try:
             resp = await _zhixu_request("POST", PUSH_PATH, token=token, json=body)
         except Exception as exc:
+            # 401/403 = 账号在别处登录被踢：立刻标记，界面才能提示重新登录。
+            # 否则用户会一直往本地写、推送静默失败（实测桌面端聊天就是这样丢的）。
+            if getattr(exc, "status_code", 0) in (401, 403):
+                try:
+                    from .zhixu_auth import mark_revoked
+
+                    mark_revoked(db, reason=f"push HTTP {exc.status_code}")
+                except Exception:  # noqa: BLE001
+                    logger.warning("标记账号失效失败", exc_info=True)
             wait = self._mark_failed(db, rows, exc)
             db.commit()
             logger.warning("push 失败（%s 条，%.0f 秒后重试）：%s", len(rows), wait, exc)

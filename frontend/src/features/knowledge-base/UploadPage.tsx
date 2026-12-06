@@ -586,7 +586,7 @@ export function UploadPage() {
                   className={cn(
                     "w-10 h-10 rounded-full flex items-center justify-center transition-colors",
                     step.done
-                      ? "bg-success text-white"
+                      ? "bg-success text-primary-foreground"
                       : step.active
                         ? "bg-primary text-primary-foreground"
                         : "bg-surface-soft text-ink-tertiary border border-line-soft"

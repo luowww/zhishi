@@ -459,7 +459,7 @@ export function SettingsPage() {
                     onChange={(e) => setGoalText(e.target.value)}
                     rows={3}
                     placeholder="写清楚你想达成什么，任务会按这个排"
-                    className="w-full resize-none rounded-md bg-paper border border-line px-3.5 py-2.5 text-body text-ink placeholder:text-ink-disabled focus:outline-none focus:border-sea focus:ring-1 focus:ring-sea-subtle"
+                    className="w-full resize-none rounded-sm bg-surface border border-line px-3.5 py-2.5 text-body text-ink placeholder:text-ink-disabled shadow-xs focus:outline-none focus:border-sea-bright/60 focus:ring-2 focus:ring-sea-bright/15"
                   />
                 </Field>
                 <div className="flex justify-end">

@@ -386,7 +386,7 @@ export function OnboardingPage() {
                   return (
                     <div
                       key={m.id}
-                      className="self-end bg-sea text-white rounded-2xl px-4 py-2.5 text-body leading-relaxed max-w-[80%]"
+                      className="self-end bg-action text-action-foreground dark:bg-paper-2 dark:text-ink dark:border dark:border-line rounded-lg rounded-br-xs px-4 py-2.5 text-body leading-relaxed max-w-[80%] shadow-xs"
                     >
                       {m.text}
                     </div>
@@ -434,7 +434,7 @@ export function OnboardingPage() {
                             })
                             void send("我确认这个目标，就是这个。")
                           }}
-                          className="h-8 px-3 rounded-full bg-sea text-white text-caption disabled:opacity-40"
+                          className="h-8 px-3 rounded-full bg-action text-action-foreground text-caption font-medium disabled:opacity-40"
                         >
                           确认，就是这个
                         </button>
@@ -508,7 +508,7 @@ export function OnboardingPage() {
                       key={m.id}
                       type="button"
                       onClick={goHome}
-                      className="inline-flex h-8 px-4 rounded-full bg-sea text-white text-caption items-center w-fit"
+                      className="inline-flex h-8 px-4 rounded-full bg-action text-action-foreground text-caption font-medium items-center w-fit"
                     >
                       去首页
                       <ArrowRight className="w-3.5 h-3.5 ml-1" />
@@ -551,7 +551,7 @@ export function OnboardingPage() {
                   <button
                     type="submit"
                     disabled={busy || !input.trim()}
-                    className="w-9 h-9 rounded-full bg-sea text-white flex items-center justify-center shrink-0 mb-0.5 disabled:opacity-40"
+                    className="w-9 h-9 rounded-full bg-action text-action-foreground flex items-center justify-center shrink-0 mb-0.5 disabled:opacity-40"
                   >
                     <ArrowRight className="w-4 h-4" />
                   </button>

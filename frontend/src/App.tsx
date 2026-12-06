@@ -3,7 +3,7 @@ import { useEffect } from "react"
 import { ThemeProvider, useTheme } from "next-themes"
 import { toast } from "sonner"
 import { UIProvider } from "@/context/UIContext"
-import { AuthProvider } from "@/context/AuthContext"
+import { AuthProvider, useAuth } from "@/context/AuthContext"
 import { TinaCrisisProvider } from "@/context/TinaCrisisContext"
 import { AppRoutes } from "@/routes"
 import { Toaster } from "@/components/ui/sonner"
@@ -79,9 +79,21 @@ function AchievementWatcher() {
   return null
 }
 
-function App() {
-  useActiveTime()
+/** 仅在已登录态激活后台轮询与活跃时长埋点，避免未登录页刷 401 */
+export function AuthenticatedWatchers() {
+  const { authPhase } = useAuth()
+  const authed = authPhase === "authed"
+  useActiveTime(authed)
+  if (!authed) return null
+  return (
+    <>
+      <AchievementWatcher />
+      <TaskWatcher />
+    </>
+  )
+}
 
+function App() {
   return (
     <ThemeProvider
       attribute="class"
@@ -103,8 +115,7 @@ function App() {
               <TinaCrisisLock />
               <AppRoutes />
               <GlobalTipCapture />
-              <AchievementWatcher />
-              <TaskWatcher />
+              <AuthenticatedWatchers />
               <Toaster closeButton />
               <TinaEscapeOverlay />
             </TinaCrisisProvider>

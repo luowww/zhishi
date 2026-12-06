@@ -13,8 +13,8 @@
 
     /* ============ 文字层级 ============ */
     --ink: #11181C;
-    --ink-soft: #526069;
-    --ink-disabled: #8896A0;
+    --ink-soft: #47555F;
+    --ink-disabled: #5F6E78;
 
     /* ============ L0 画布 & L2 内嵌次级面 ============ */
     --paper: #F4F6F7;
@@ -40,8 +40,8 @@
     --action-fg: #FFFFFF;
 
     /* ============ 点缀与柔和分隔 ============ */
-    --ember: #D97706;
-    --ember-subtle: rgba(217, 119, 6, 0.10);
+    --ember: #B45309;
+    --ember-subtle: rgba(180, 83, 9, 0.09);
     --mist: #C6D0D6;
 
     /* ============ 描边 ============ */
@@ -50,10 +50,10 @@
     --line-strong: rgba(17, 24, 28, 0.20);
 
     /* ============ 语义色 ============ */
-    --success: #16A34A;
-    --success-soft: rgba(22, 163, 74, 0.10);
-    --warning: #D97706;
-    --warning-soft: rgba(217, 119, 6, 0.10);
+    --success: #15803D;
+    --success-soft: rgba(21, 128, 61, 0.09);
+    --warning: #B45309;
+    --warning-soft: rgba(180, 83, 9, 0.09);
     --danger: #D71019;
     --danger-soft: rgba(215, 16, 25, 0.08);
     --info: #0891B2;
@@ -76,8 +76,8 @@
 
     /* ============ RGB 通道（供 Tailwind /xx 透明度修饰符使用） ============ */
     --ink-rgb: 17 24 28;
-    --ink-soft-rgb: 82 96 105;
-    --ink-disabled-rgb: 136 150 160;
+    --ink-soft-rgb: 71 85 95;
+    --ink-disabled-rgb: 95 110 120;
     --paper-rgb: 244 246 247;
     --paper-2-rgb: 238 241 243;
     --paper-deep-rgb: 228 233 236;
@@ -91,11 +91,11 @@
     --action-bg-rgb: 20 25 29;
     --action-hover-rgb: 27 65 45;
     --action-fg-rgb: 255 255 255;
-    --ember-rgb: 217 119 6;
+    --ember-rgb: 180 83 9;
     --mist-rgb: 198 208 214;
     --input-rgb: 199 208 214;
-    --success-rgb: 22 163 74;
-    --warning-rgb: 217 119 6;
+    --success-rgb: 21 128 61;
+    --warning-rgb: 180 83 9;
     --danger-rgb: 215 16 25;
     --info-rgb: 8 145 178;
 
@@ -140,8 +140,8 @@
 
     /* ============ 文字层级（Dark） ============ */
     --ink: #F3F5F6;
-    --ink-soft: #9BA6AE;
-    --ink-disabled: #68737A;
+    --ink-soft: #A5B0B8;
+    --ink-disabled: #828E96;
 
     /* ============ L0 极黑画布 & L2 深炭次级面 ============ */
     --paper: #080808;
@@ -181,8 +181,8 @@
     --success-soft: rgba(71, 200, 109, 0.15);
     --warning: #F5A524;
     --warning-soft: rgba(245, 165, 36, 0.15);
-    --danger: #F25C66;
-    --danger-soft: rgba(242, 92, 102, 0.16);
+    --danger: #FF6B73;
+    --danger-soft: rgba(255, 107, 115, 0.16);
     --info: #38BDF8;
     --info-soft: rgba(56, 189, 248, 0.15);
 
@@ -201,8 +201,8 @@
 
     /* ============ RGB 通道（Dark） ============ */
     --ink-rgb: 243 245 246;
-    --ink-soft-rgb: 155 166 174;
-    --ink-disabled-rgb: 104 115 122;
+    --ink-soft-rgb: 165 176 184;
+    --ink-disabled-rgb: 130 142 150;
     --paper-rgb: 8 8 8;
     --paper-2-rgb: 27 30 33;
     --paper-deep-rgb: 36 40 44;
@@ -221,7 +221,7 @@
     --input-rgb: 58 64 70;
     --success-rgb: 71 200 109;
     --warning-rgb: 245 165 36;
-    --danger-rgb: 242 92 102;
+    --danger-rgb: 255 107 115;
     --info-rgb: 56 189 248;
   }
 }

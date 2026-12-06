@@ -1376,7 +1376,7 @@ export function TinaPanel({
       {showHistory && mobileHistoryOpen && (
         <div className="lg:hidden fixed inset-0 z-[75]">
           <div
-            className="absolute inset-0 bg-ink/40 backdrop-blur-[2px]"
+            className="absolute inset-0 bg-black/45 backdrop-blur-[2px]"
             onClick={() => setMobileHistoryOpen(false)}
           />
           <div className="absolute inset-y-0 left-0 w-[82%] max-w-[320px] bg-paper border-r border-line shadow-xl flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">

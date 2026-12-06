@@ -97,7 +97,7 @@ function ImagePreview({ src, onClose }: { src: string; onClose: () => void }) {
   // 会为 position:fixed 建立包含块，预览层就会被限制在气泡大小里（只剩 860×228）。
   return createPortal(
     <div
-      className="fixed inset-0 z-[100] bg-ink/70 flex items-center justify-center p-6"
+      className="fixed inset-0 z-[100] bg-black/75 backdrop-blur-[2px] flex items-center justify-center p-6"
       onClick={onClose}
       role="dialog"
       aria-modal="true"

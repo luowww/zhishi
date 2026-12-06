@@ -14,8 +14,8 @@ interface TimelineStepProps {
 }
 
 const statusConfig: Record<TimelineStatus, { dot: string; icon: typeof Check }> = {
-  success: { dot: "bg-success text-white", icon: Check },
-  warning: { dot: "bg-warning text-white", icon: X },
+  success: { dot: "bg-success text-primary-foreground", icon: Check },
+  warning: { dot: "bg-warning text-primary-foreground", icon: X },
   error: { dot: "bg-danger text-white", icon: X },
   loading: { dot: "bg-primary text-primary-foreground", icon: Loader2 },
   neutral: { dot: "bg-surface-soft text-ink-tertiary border border-line", icon: Check },

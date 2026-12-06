@@ -348,7 +348,7 @@ export function PlansPage() {
                       className={cn(
                         "w-5 h-5 rounded-full border flex items-center justify-center shrink-0 transition-colors",
                         t.done
-                          ? "bg-sea border-sea text-white"
+                          ? "bg-sea border-sea text-primary-foreground"
                           : "border-line text-transparent hover:border-sea"
                       )}
                     >

@@ -147,7 +147,7 @@ export function PromptsPage() {
                             className={cn(
                               "w-full rounded-sm px-2 py-1.5 text-left text-small transition-colors",
                               isActive
-                                ? "bg-primary-soft font-medium text-primary"
+                                ? "bg-black/[0.06] dark:bg-white/[0.08] font-medium text-ink"
                                 : "text-ink-soft hover:bg-paper-2 hover:text-ink-primary",
                             )}
                           >

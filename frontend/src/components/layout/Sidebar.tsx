@@ -95,11 +95,16 @@ function SidebarNavItem({
 }
 
 export function Sidebar() {
-  const { sidebarCollapsed, toggleSidebar, setMobileMenuOpen } = useUI()
+  const { sidebarCollapsed, toggleSidebar, setSidebarCollapsed, setMobileMenuOpen } = useUI()
   const { resolvedTheme, setTheme } = useTheme()
   const navigate = useNavigate()
   const { active: crisis, deleted, hideControl, startEscape } = useTinaCrisis()
-  const handleNavClick = () => setMobileMenuOpen(false)
+  const handleNavClick = () => {
+    setMobileMenuOpen(false)
+    if (typeof window !== "undefined" && window.innerWidth >= 768 && window.innerWidth < 1200) {
+      setSidebarCollapsed(true)
+    }
+  }
 
   // 手机抽屉始终展示完整文字（不因平板窄轨态被折叠成图标）
   const isDark = resolvedTheme === "dark"
@@ -123,7 +128,9 @@ export function Sidebar() {
     <aside
       data-no-tip
       className={cn(
-        "relative z-30 flex flex-col shrink-0 h-dvh max-h-dvh rounded-r-workspace bg-sidebar transition-[width,background-color] duration-200 ease-ease-out-expo select-none",
+        "relative z-30 flex flex-col shrink-0 h-dvh max-h-dvh rounded-none bg-sidebar transition-[width,background-color] duration-200 ease-ease-out-expo select-none",
+        "md:max-lg:absolute md:max-lg:left-0 md:max-lg:top-0 md:max-lg:rounded-r-[16px] md:max-lg:shadow-lg",
+        "lg:rounded-r-workspace lg:shadow-none",
         "pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]",
         "w-64",
         sidebarCollapsed ? "md:w-[72px]" : "md:w-64",

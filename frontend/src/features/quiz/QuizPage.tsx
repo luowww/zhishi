@@ -1013,7 +1013,7 @@ export function QuizPage() {
                   onClick={() => setMobilePane(key)}
                   className={cn(
                     "flex-1 h-8 rounded-full text-caption font-medium transition-fine focus-ring",
-                    mobilePane === key ? "bg-surface text-primary shadow-sm" : "text-ink-soft",
+                    mobilePane === key ? "bg-black/[0.06] dark:bg-white/[0.08] text-ink shadow-none" : "text-ink-soft",
                   )}
                 >
                   {label}

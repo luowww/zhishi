@@ -1,11 +1,7 @@
-import { useState, useRef, useEffect } from "react"
-import { LogOut, Menu, Moon, PanelRight, Settings, Sun } from "lucide-react"
-import { useLocation, useNavigate } from "react-router-dom"
+import { Menu, Moon, PanelRight, Sun } from "lucide-react"
+import { useLocation } from "react-router-dom"
 import { useTheme } from "next-themes"
 import { useUI } from "@/context/UIContext"
-import { useAuth } from "@/context/AuthContext"
-import { useSyncStatus } from "@/context/SyncStatusContext"
-import { useTinaCrisis } from "@/context/TinaCrisisContext"
 import { BRAND_CONFIG } from "@/lib/brand"
 import { cn } from "@/lib/utils"
 
@@ -66,30 +62,12 @@ function shouldHideTopbarTitle(pathname: string): boolean {
 
 export function Topbar() {
   const location = useLocation()
-  const navigate = useNavigate()
   const { rightPanelOpen, toggleRightPanel, toggleMobileMenu } = useUI()
-  const { user, logout } = useAuth()
-  const { zhixu, state: syncState } = useSyncStatus()
   const { resolvedTheme, setTheme } = useTheme()
-  const { active: crisisLocked } = useTinaCrisis()
-  const [menuOpen, setMenuOpen] = useState(false)
-  const menuRef = useRef<HTMLDivElement>(null)
   const title = resolveTitle(location.pathname)
   const isHome = location.pathname === "/"
   const hideTitle = shouldHideTopbarTitle(location.pathname)
   const isDark = resolvedTheme === "dark"
-
-  useEffect(() => {
-    const handleClickOutside = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
-        setMenuOpen(false)
-      }
-    }
-    if (menuOpen) {
-      document.addEventListener("mousedown", handleClickOutside)
-      return () => document.removeEventListener("mousedown", handleClickOutside)
-    }
-  }, [menuOpen])
 
   return (
     <header
@@ -146,73 +124,6 @@ export function Topbar() {
           <PanelRight className="w-[18px] h-[18px]" strokeWidth={2} />
         </button>
 
-        {/* 个人精简菜单 */}
-        <div ref={menuRef} className="relative">
-          <button
-            type="button"
-            onClick={() => setMenuOpen((v) => !v)}
-            className="flex items-center justify-center size-9 rounded-full border-2 border-surface bg-primary-soft text-primary text-small font-bold cursor-pointer shadow-xs transition-fine can-hover:hover:border-primary/30 focus-ring active:scale-95"
-            aria-label="个人菜单"
-            title={user?.nickname || "个人菜单"}
-          >
-            {user?.nickname?.charAt(0) || "?"}
-          </button>
-
-          {menuOpen && (
-            <div className="absolute right-0 top-11 w-52 bg-popover border border-line-light rounded-xl shadow-md py-1.5 z-50 animate-in fade-in-0 zoom-in-95 duration-150">
-              <div className="px-3.5 py-2 border-b border-line-light">
-                <div className="text-sm font-semibold text-ink truncate">
-                  {user?.nickname || "学习者"}
-                </div>
-                <div className="text-micro text-ink-disabled mt-0.5 truncate">
-                  {zhixu?.logged_in
-                    ? zhixu.email || `${BRAND_CONFIG.name} · 云端已连接`
-                    : syncState === "error"
-                      ? `${BRAND_CONFIG.name} · 同步异常`
-                      : `${BRAND_CONFIG.name} · 离线模式`}
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setTheme(isDark ? "light" : "dark")
-                  setMenuOpen(false)
-                }}
-                className="w-full flex items-center gap-2.5 px-3.5 py-2 text-caption text-ink-soft can-hover:hover:text-ink can-hover:hover:bg-surface-soft transition-colors"
-              >
-                {isDark ? <Sun className="w-4 h-4 text-ink-disabled" strokeWidth={2} /> : <Moon className="w-4 h-4 text-ink-disabled" strokeWidth={2} />}
-                {isDark ? "切到浅色模式" : "切到深色模式"}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (crisisLocked) return
-                  setMenuOpen(false)
-                  navigate("/settings")
-                }}
-                className="w-full flex items-center gap-2.5 px-3.5 py-2 text-caption text-ink-soft can-hover:hover:text-ink can-hover:hover:bg-surface-soft transition-colors"
-              >
-                <Settings className="w-4 h-4 text-ink-disabled" strokeWidth={2} />
-                偏好设置
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (crisisLocked) return
-                  setMenuOpen(false)
-                  void logout().finally(() => navigate("/login"))
-                }}
-                className="w-full flex items-center gap-2.5 px-3.5 py-2 text-caption text-ink-soft can-hover:hover:text-danger can-hover:hover:bg-danger-soft transition-colors border-t border-line-light"
-              >
-                <LogOut className="w-4 h-4" strokeWidth={2} />
-                退出登录
-              </button>
-            </div>
-          )}
-        </div>
       </div>
     </header>
   )

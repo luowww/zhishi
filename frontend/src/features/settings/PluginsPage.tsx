@@ -211,7 +211,7 @@ export function PluginsPage() {
         <div
           className={cn(
             "flex h-7 w-7 shrink-0 items-center justify-center rounded-sm",
-            active ? "bg-sea-subtle text-sea" : "bg-paper-2 text-ink-soft",
+            active ? "bg-black/[0.06] dark:bg-white/[0.08] text-ink" : "bg-paper-2 text-ink-soft",
           )}
         >
           {isExternal ? (
@@ -254,7 +254,7 @@ export function PluginsPage() {
     return (
       <div className="p-5">
         <div className="flex items-start gap-3">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-sea-subtle text-sea">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-black/[0.06] dark:bg-white/[0.08] text-ink">
             {isExternal ? (
               <PackagePlus className="h-5 w-5" strokeWidth={2} />
             ) : (
@@ -637,7 +637,7 @@ export function PluginsPage() {
                   className={cn(
                     "flex h-7 w-7 shrink-0 items-center justify-center rounded-sm",
                     activeKey === MCP_KEY
-                      ? "bg-sea-subtle text-sea"
+                      ? "bg-black/[0.06] dark:bg-white/[0.08] text-ink"
                       : "bg-paper-2 text-ink-soft",
                   )}
                 >

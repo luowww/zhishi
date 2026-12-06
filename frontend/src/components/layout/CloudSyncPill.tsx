@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { Cloud, CloudOff, Loader2, RefreshCw, Settings } from "lucide-react"
+import { Cloud, CloudOff, Loader2, LogOut, RefreshCw, Settings } from "lucide-react"
 import { useAuth } from "@/context/AuthContext"
 import { useSyncStatus, type CloudSyncVisualState } from "@/context/SyncStatusContext"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -34,7 +34,7 @@ export function CloudSyncPill({
   onNavigate?: () => void
 }) {
   const navigate = useNavigate()
-  const { user } = useAuth()
+  const { user, logout } = useAuth()
   const { zhixu, syncStatus, syncing, lastError, state, lastSyncLabel, triggerSync } =
     useSyncStatus()
   const [open, setOpen] = useState(false)
@@ -162,6 +162,20 @@ export function CloudSyncPill({
             <Settings className="w-3.5 h-3.5" strokeWidth={2} />
           </Button>
         </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="w-full justify-start text-ink-soft hover:text-danger"
+          onClick={() => {
+            setOpen(false)
+            onNavigate?.()
+            void logout().finally(() => navigate("/login"))
+          }}
+        >
+          <LogOut className="w-3.5 h-3.5" strokeWidth={2} />
+          退出登录
+        </Button>
       </PopoverContent>
     </Popover>
   )

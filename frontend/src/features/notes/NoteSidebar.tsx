@@ -363,7 +363,7 @@ export function NoteSidebar({ documentId, onInsert }: NoteSidebarProps) {
                     className={cn(
                       "h-6 px-2 rounded-full border font-medium",
                       tipStyle === s.key
-                        ? "bg-sea text-paper border-sea"
+                        ? "bg-black/[0.06] dark:bg-white/[0.08] text-ink border-line-light"
                         : "border-line text-ink-soft hover:border-sea/40",
                     )}
                   >
@@ -379,7 +379,7 @@ export function NoteSidebar({ documentId, onInsert }: NoteSidebarProps) {
                     className={cn(
                       "h-6 px-2 rounded-full border text-[11px] font-medium",
                       tagFilter.length === 0
-                        ? "bg-sea text-paper border-sea"
+                        ? "bg-black/[0.06] dark:bg-white/[0.08] text-ink border-line-light"
                         : "border-line text-ink-soft hover:border-sea/40",
                     )}
                   >
@@ -395,7 +395,7 @@ export function NoteSidebar({ documentId, onInsert }: NoteSidebarProps) {
                         className={cn(
                           "h-6 px-2 rounded-full border text-[11px] font-medium",
                           on
-                            ? "bg-sea text-paper border-sea"
+                            ? "bg-black/[0.06] dark:bg-white/[0.08] text-ink border-line-light"
                             : "border-line text-ink-soft hover:border-sea/40",
                         )}
                       >
@@ -417,7 +417,7 @@ export function NoteSidebar({ documentId, onInsert }: NoteSidebarProps) {
                   className={cn(
                     "h-6 px-2 rounded-full border text-[11px] font-medium",
                     statusFilter === s.key
-                      ? "bg-sea text-paper border-sea"
+                      ? "bg-black/[0.06] dark:bg-white/[0.08] text-ink border-line-light"
                       : "border-line text-ink-soft hover:border-sea/40",
                   )}
                 >

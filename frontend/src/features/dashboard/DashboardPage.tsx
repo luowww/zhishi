@@ -206,12 +206,12 @@ export function DashboardPage() {
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-line-soft/60 pt-3 sm:shrink-0 sm:justify-end sm:border-0 sm:pt-0">
+                <div className="flex flex-col gap-2.5 border-t border-line-soft/60 pt-3 sm:shrink-0 sm:flex-row sm:items-center sm:justify-end sm:border-0 sm:pt-0">
                   {answeredTotal > 0 && accStr !== "—" ? (
                     <Link
                       to="/analytics"
                       aria-label={`累计正确率 ${accStr}，前往进度`}
-                      className="inline-flex items-baseline gap-2 rounded-xl px-2 py-1 transition-fine can-hover:hover:bg-paper focus-ring sm:flex-col sm:items-end sm:gap-0 sm:px-2.5 sm:text-right"
+                      className="inline-flex self-start items-baseline gap-2 rounded-xl px-1 py-0.5 transition-fine can-hover:hover:bg-paper focus-ring sm:self-auto sm:flex-col sm:items-end sm:gap-0 sm:px-2.5 sm:py-1 sm:text-right"
                     >
                       <span className="text-overline text-ink-disabled">正确率</span>
                       <span className="text-lg font-bold leading-tight tabular-nums text-primary sm:text-xl">
@@ -222,31 +222,33 @@ export function DashboardPage() {
                     <Link
                       to="/analytics"
                       aria-label="学情进度待诊断，前往进度"
-                      className="inline-flex items-center gap-1.5 rounded-full bg-paper-2 px-3 py-1.5 text-micro text-ink-soft transition-fine can-hover:hover:bg-primary-soft can-hover:hover:text-primary focus-ring"
+                      className="inline-flex self-start items-center gap-1.5 rounded-full bg-paper-2 px-3 py-1.5 text-micro text-ink-soft transition-fine can-hover:hover:bg-primary-soft can-hover:hover:text-primary focus-ring sm:self-auto"
                     >
                       <span>学情</span>
                       <span className="font-semibold text-ink">待诊断</span>
                     </Link>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setGoalDraft(goalText)
-                      setEditingGoal(true)
-                    }}
-                    className="inline-flex h-9 items-center gap-1 rounded-full border border-line-soft bg-paper px-3.5 text-xs font-medium text-ink-soft transition-fine can-hover:hover:border-primary/40 can-hover:hover:text-primary focus-ring"
-                  >
-                    <Pencil className="size-3" strokeWidth={2} aria-hidden="true" />
-                    编辑目标
-                  </button>
+                  <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center sm:gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setGoalDraft(goalText)
+                        setEditingGoal(true)
+                      }}
+                      className="inline-flex h-9 items-center justify-center gap-1 rounded-full border border-line-soft bg-paper px-3.5 text-xs font-medium text-ink-soft transition-fine can-hover:hover:border-primary/40 can-hover:hover:text-primary focus-ring"
+                    >
+                      <Pencil className="size-3 shrink-0" strokeWidth={2} aria-hidden="true" />
+                      编辑目标
+                    </button>
 
-                  <Link
-                    to={chatHref}
-                    className="inline-flex h-9 items-center rounded-full border border-line-soft bg-paper px-3.5 text-xs font-medium text-ink-soft transition-fine can-hover:hover:border-primary/40 can-hover:hover:text-primary focus-ring"
-                  >
-                    和 Tina 调整目标
-                  </Link>
+                    <Link
+                      to={chatHref}
+                      className="inline-flex h-9 items-center justify-center rounded-full border border-line-soft bg-paper px-3.5 text-xs font-medium text-ink-soft transition-fine can-hover:hover:border-primary/40 can-hover:hover:text-primary focus-ring"
+                    >
+                      和 Tina 调整目标
+                    </Link>
+                  </div>
                 </div>
               </div>
 

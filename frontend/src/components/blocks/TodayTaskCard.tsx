@@ -156,17 +156,22 @@ export function TodayTaskCard({
         </div>
       </div>
 
-      {/* 1:1 外部端：右侧雾青黑字全胶囊主按钮 / 已完成胶囊 */}
-      <div className="flex shrink-0 items-center justify-end gap-2 border-t border-line-soft/60 pt-2.5 sm:border-0 sm:pt-0">
+      {/* 移动端：底部通栏全胶囊行动钮（消除左侧大片空白）；桌面端：保持右侧紧凑胶囊 */}
+      <div
+        className={cn(
+          "flex shrink-0 items-center gap-2",
+          done ? "pl-11 sm:pl-0 sm:justify-end" : "w-full sm:w-auto sm:justify-end",
+        )}
+      >
         {done ? (
-          <span className="shrink-0 rounded-full bg-surface-soft px-3.5 py-2 text-xs font-medium text-ink-disabled">
+          <span className="shrink-0 rounded-full bg-surface-soft px-3.5 py-1.5 text-xs font-medium text-ink-disabled sm:py-2">
             已完成
           </span>
         ) : expired && onRestore ? (
           <Button
             size="sm"
             variant="outline"
-            className="border-danger/40 text-danger can-hover:hover:border-danger can-hover:hover:text-danger"
+            className="w-full sm:w-auto border-danger/40 text-danger can-hover:hover:border-danger can-hover:hover:text-danger"
             disabled={restoring}
             onClick={onRestore}
           >
@@ -176,7 +181,7 @@ export function TodayTaskCard({
           <button
             type="button"
             onClick={onGo}
-            className="min-h-10 min-w-11 shrink-0 rounded-full bg-action px-4 py-2 text-xs font-medium text-action-foreground transition-fine can-hover:hover:bg-action-hover active:scale-[0.97] motion-reduce:active:scale-100 focus-ring sm:min-h-11"
+            className="min-h-10 w-full shrink-0 rounded-full bg-action px-4 py-2 text-xs font-medium text-action-foreground transition-fine can-hover:hover:bg-action-hover active:scale-[0.97] motion-reduce:active:scale-100 focus-ring sm:min-h-11 sm:w-auto sm:min-w-11"
           >
             {expired ? "去看看" : task.action || "去完成"}
           </button>

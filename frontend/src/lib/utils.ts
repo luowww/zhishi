@@ -21,6 +21,8 @@ const customTwMerge = extendTailwindMerge({
             "body",
             "caption",
             "small",
+            "micro",
+            "overline",
           ],
         },
       ],

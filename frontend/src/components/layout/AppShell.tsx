@@ -36,7 +36,7 @@ function isImmersiveMobileRoute(pathname: string): boolean {
  * - 平板（768~1199px）：默认常驻 68px 窄图标轨，可按需展开
  * - 手机（<768px）：底部 5 项 TabBar（沉浸页与键盘弹起时自动隐藏）+ 侧滑抽屉
  */
-export function AppShell({ children, maxWidth = 1140, noPadding = false }: AppShellProps) {
+export function AppShell({ children, maxWidth = 1180, noPadding = false }: AppShellProps) {
   const { mobileMenuOpen, setMobileMenuOpen } = useUI()
   const { pathname, search } = useLocation()
   const keyboardInset = useKeyboardInset()
@@ -49,17 +49,17 @@ export function AppShell({ children, maxWidth = 1140, noPadding = false }: AppSh
       {/* 手机端：侧边栏抽屉遮罩（高于 Topbar z-[45]，低于抽屉 z-[48] 与 Dialog z-50） */}
       {mobileMenuOpen && (
         <div
-          className="fixed inset-0 bg-black/45 backdrop-blur-[2px] z-[46] md:hidden animate-in fade-in-0 duration-150"
+          className="fixed inset-0 bg-ink/30 z-[46] md:hidden animate-in fade-in-0 duration-150"
           onClick={() => setMobileMenuOpen(false)}
         />
       )}
 
-      {/* 桌面 & 平板：static 侧栏/窄轨；手机：fixed 抽屉（z-[48] 高于 Topbar z-[45]，低于 Dialog z-50） */}
+      {/* 桌面 & 平板：1:1 外部端无边框右侧圆角侧栏；手机：fixed 抽屉（z-[48] 高于 Topbar z-[45]，低于 Dialog z-50） */}
       <div
         className={cn(
-          "shrink-0 flex flex-col border-r border-line-light bg-sidebar transition-all duration-200 z-[48] h-dvh",
+          "shrink-0 flex flex-col rounded-r-workspace bg-sidebar transition-all duration-200 z-[48] h-dvh",
           "fixed left-0 top-0 bottom-0 md:static md:z-auto",
-          mobileMenuOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0",
+          mobileMenuOpen ? "translate-x-0 shadow-lg md:shadow-none" : "-translate-x-full md:translate-x-0",
         )}
       >
         <Sidebar />
@@ -69,14 +69,14 @@ export function AppShell({ children, maxWidth = 1140, noPadding = false }: AppSh
         <Topbar />
         <main
           className={cn(
-            "flex-1 min-h-0",
+            "flex-1 min-h-0 bg-paper",
             noPadding
               ? "overflow-hidden"
-              : "overflow-y-auto scroll-thin p-4 md:p-5 lg:p-6 short:md:p-4 short:lg:p-5",
+              : "overflow-y-auto overscroll-contain scroll-thin px-4 pt-5 pb-6 sm:px-6 lg:px-8 lg:pt-6 lg:pb-8",
             hideBottomTab &&
               (noPadding
                 ? "pb-[env(safe-area-inset-bottom)]"
-                : "pb-[max(1rem,env(safe-area-inset-bottom))]"),
+                : "pb-[max(1.5rem,env(safe-area-inset-bottom))]"),
           )}
           style={keyboardInset > 80 ? { paddingBottom: `${keyboardInset}px` } : undefined}
         >

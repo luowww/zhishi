@@ -20,13 +20,13 @@ export function RailOverlay({
         "fixed left-0 right-0 bottom-0 z-50 transition-[visibility] duration-200",
         open ? "visible" : "invisible pointer-events-none",
       )}
-      style={{ top: "calc(3.25rem + env(safe-area-inset-top, 0px))" }}
+      style={{ top: "calc(4rem + env(safe-area-inset-top, 0px))" }}
       aria-hidden={!open}
     >
       <button
         type="button"
         className={cn(
-          "absolute inset-0 bg-black/25 backdrop-blur-[1px] transition-opacity duration-200",
+          "absolute inset-0 bg-ink/25 transition-opacity duration-200",
           open ? "opacity-100" : "opacity-0",
         )}
         aria-label="关闭侧栏"
@@ -34,17 +34,17 @@ export function RailOverlay({
       />
       <aside
         className={cn(
-          "absolute top-0 right-0 bottom-0 w-[20.5rem] max-w-[92vw] bg-paper border-l border-line flex flex-col",
-          "shadow-float transition-transform duration-220 ease-ease-out-expo",
+          "absolute top-0 right-0 bottom-0 w-[20.5rem] max-w-[92vw] rounded-l-workspace bg-paper border-l border-line-light flex flex-col",
+          "shadow-lg transition-transform duration-220 ease-ease-out-expo",
           open ? "translate-x-0" : "translate-x-full",
         )}
       >
-        <div className="h-12 px-5 flex items-center justify-between border-b border-line-light shrink-0">
-          <h2 className="text-[15px] font-semibold text-ink">{title}</h2>
+        <div className="h-14 px-5 flex items-center justify-between border-b border-line-light shrink-0">
+          <h2 className="text-card-title font-semibold text-ink">{title}</h2>
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-sm flex items-center justify-center text-ink-disabled can-hover:hover:bg-paper-2 can-hover:hover:text-ink transition-colors"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-ink-disabled can-hover:hover:bg-surface-soft can-hover:hover:text-ink transition-fine focus-ring"
             aria-label="关闭"
           >
             <X className="w-4 h-4" strokeWidth={2} />

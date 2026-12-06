@@ -23,9 +23,10 @@ export function MobileTabBar() {
   return (
     <nav
       data-no-tip
-      className="md:hidden shrink-0 border-t border-line-light bg-surface/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)] select-none"
+      aria-label="移动端主导航"
+      className="md:hidden shrink-0 mx-3 mb-[max(0.5rem,env(safe-area-inset-bottom))] rounded-xl border border-line-light bg-surface px-1.5 py-1.5 shadow-md select-none"
     >
-      <div className="flex">
+      <div className="grid grid-cols-5 gap-1">
         {TABS.map((tab) => {
           const blocked = locked && tab.to !== "/chat"
           return (
@@ -38,16 +39,18 @@ export function MobileTabBar() {
               }}
               className={({ isActive }) =>
                 cn(
-                  "flex-1 min-h-[52px] flex flex-col items-center justify-center gap-1 py-1.5 transition-colors active:scale-95",
+                  "min-h-[48px] flex flex-col items-center justify-center gap-1 rounded-xl px-1 py-1 text-micro font-medium transition-fine focus-ring active:scale-95",
                   blocked && "opacity-40",
-                  isActive ? "text-sea" : "text-ink-disabled",
+                  isActive
+                    ? "bg-surface text-primary shadow-sm ring-1 ring-line-light"
+                    : "text-ink-disabled",
                 )
               }
             >
               {({ isActive }) => (
                 <>
-                  <tab.icon className="w-[21px] h-[21px]" strokeWidth={isActive ? 2.2 : 1.85} />
-                  <span className={cn("text-[11px] leading-none", isActive && "font-semibold")}>
+                  <tab.icon className="w-5 h-5" strokeWidth={isActive ? 2.1 : 1.9} />
+                  <span className="truncate-1 max-w-full leading-none">
                     {tab.label}
                   </span>
                 </>

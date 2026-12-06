@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react"
-import { LogOut, Menu, Moon, PanelLeft, PanelRight, Settings, Sun } from "lucide-react"
+import { LogOut, Menu, Moon, PanelRight, Settings, Sun } from "lucide-react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { useTheme } from "next-themes"
 import { useUI } from "@/context/UIContext"
@@ -46,7 +46,7 @@ function resolveTitle(pathname: string): string {
 export function Topbar() {
   const location = useLocation()
   const navigate = useNavigate()
-  const { rightPanelOpen, toggleRightPanel, toggleMobileMenu, toggleSidebar } = useUI()
+  const { rightPanelOpen, toggleRightPanel, toggleMobileMenu } = useUI()
   const { user, logout } = useAuth()
   const { zhixu, state: syncState } = useSyncStatus()
   const { resolvedTheme, setTheme } = useTheme()
@@ -54,6 +54,7 @@ export function Topbar() {
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
   const title = resolveTitle(location.pathname)
+  const isHome = location.pathname === "/"
   const isDark = resolvedTheme === "dark"
 
   useEffect(() => {
@@ -71,64 +72,56 @@ export function Topbar() {
   return (
     <header
       data-no-tip
-      className="relative z-[45] shrink-0 border-b border-line-light bg-header-glass flex items-center gap-2.5 px-3.5 md:px-5 h-[calc(3.25rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] select-none"
+      className="relative z-[45] shrink-0 bg-paper flex items-center gap-2 px-3 sm:gap-4 sm:px-6 lg:px-8 h-[calc(4rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] select-none"
     >
-      {/* 手机端：打开完整侧栏抽屉（承接任务/英语卷子/进度/插件/设置） */}
+      {/* 手机端：打开完整侧栏抽屉 */}
       <button
         type="button"
         onClick={toggleMobileMenu}
-        className="md:hidden inline-flex items-center justify-center w-11 h-11 rounded-sm text-ink-soft can-hover:hover:bg-paper-2 can-hover:hover:text-ink transition-colors -ml-1.5 active:scale-95"
+        className="md:hidden inline-flex items-center justify-center h-11 w-11 rounded-xl text-ink-soft transition-fine can-hover:hover:bg-surface-hover can-hover:hover:text-ink focus-ring -ml-1 active:scale-95"
         aria-label="打开导航菜单"
       >
-        <Menu className="w-5 h-5" strokeWidth={1.9} />
+        <Menu className="w-5 h-5" strokeWidth={2} />
       </button>
 
-      {/* 桌面 & 平板：折叠/展开左侧栏 */}
-      <button
-        type="button"
-        onClick={toggleSidebar}
-        className="hidden md:inline-flex items-center justify-center w-9 h-9 rounded-sm text-ink-soft can-hover:hover:bg-paper-2 can-hover:hover:text-ink transition-colors -ml-1 active:scale-95"
-        aria-label="切换侧边栏"
-        title="切换侧边栏"
-      >
-        <PanelLeft className="w-[18px] h-[18px]" strokeWidth={1.85} />
-      </button>
-
-      {/* 当前页标题 */}
-      <div className="flex items-center min-w-0">
-        <span className="text-[15px] font-semibold tracking-tight text-ink truncate">{title}</span>
+      {/* 左侧：首页退为轻面包屑（避免与页面 28px h1 重复），其余页显示页面名 */}
+      <div className="min-w-0 flex-1 shrink-0 md:w-[160px] md:flex-none lg:w-[200px]">
+        {isHome ? (
+          <span className="truncate-1 text-small font-medium text-ink-soft">{title}</span>
+        ) : (
+          <div className="truncate-1 text-lg font-semibold text-ink">{title}</div>
+        )}
       </div>
 
       <div className="flex-1" />
 
-      {/* 右侧精简客户端操作（去 Web 化：无 WiFi / 服务器设置 / 浏览器全屏） */}
-      <div className="flex items-center gap-1.5 shrink-0">
-        {/* 手机端快捷明暗切换（桌面/平板已在侧栏底部常驻） */}
+      {/* 右侧：1:1 外部端极简图标操作区 */}
+      <div className="flex items-center gap-2 shrink-0">
+        {/* 手机端快捷明暗切换 */}
         <button
           type="button"
           onClick={() => setTheme(isDark ? "light" : "dark")}
-          className="md:hidden inline-flex items-center justify-center w-11 h-11 rounded-sm text-ink-soft can-hover:hover:bg-paper-2 can-hover:hover:text-ink transition-colors active:scale-95"
+          className="md:hidden inline-flex items-center justify-center h-11 w-11 rounded-xl text-ink-soft transition-fine can-hover:hover:bg-surface-hover can-hover:hover:text-ink focus-ring active:scale-95"
           aria-label={isDark ? "切换到浅色模式" : "切换到深色模式"}
         >
-          {isDark ? <Sun className="w-[18px] h-[18px]" strokeWidth={1.9} /> : <Moon className="w-[18px] h-[18px]" strokeWidth={1.9} />}
+          {isDark ? <Sun className="w-[18px] h-[18px]" strokeWidth={2} /> : <Moon className="w-[18px] h-[18px]" strokeWidth={2} />}
         </button>
 
-        {/* 桌面 & 平板：今日状态抽屉开关 */}
+        {/* 桌面 & 平板：今日状态抽屉图标按钮（1:1 外部端 PanelRight 图标按钮） */}
         <button
           type="button"
           onClick={toggleRightPanel}
           className={cn(
-            "hidden md:inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-sm border text-caption font-medium transition-all duration-150 active:scale-[0.98]",
+            "hidden md:inline-flex items-center justify-center h-10 w-10 rounded-xl transition-fine focus-ring active:scale-95",
             rightPanelOpen
-              ? "bg-action text-action-foreground border-transparent shadow-xs"
-              : "bg-surface text-ink-soft border-line shadow-xs can-hover:hover:border-line-strong can-hover:hover:text-ink",
+              ? "text-primary bg-primary-soft"
+              : "text-ink-soft can-hover:hover:bg-primary-soft can-hover:hover:text-primary",
           )}
           aria-label="今日状态"
           aria-expanded={rightPanelOpen}
           title={rightPanelOpen ? "关闭今日状态" : "打开今日状态"}
         >
-          <PanelRight className="w-3.5 h-3.5" strokeWidth={2} />
-          <span>今日状态</span>
+          <PanelRight className="w-[18px] h-[18px]" strokeWidth={2} />
         </button>
 
         {/* 个人精简菜单 */}
@@ -136,7 +129,7 @@ export function Topbar() {
           <button
             type="button"
             onClick={() => setMenuOpen((v) => !v)}
-            className="flex items-center justify-center w-10 h-10 md:w-8 md:h-8 rounded-full bg-sea-subtle text-sea text-small font-semibold cursor-pointer ring-1 ring-sea/15 transition-all can-hover:hover:ring-sea/40 active:scale-95"
+            className="flex items-center justify-center size-9 rounded-full border-2 border-surface bg-primary-soft text-primary text-small font-bold cursor-pointer shadow-xs transition-fine can-hover:hover:border-primary/30 focus-ring active:scale-95"
             aria-label="个人菜单"
             title={user?.nickname || "个人菜单"}
           >
@@ -144,12 +137,12 @@ export function Topbar() {
           </button>
 
           {menuOpen && (
-            <div className="absolute right-0 top-10 w-48 bg-popover border border-line rounded-lg shadow-float py-1 z-50 animate-in fade-in-0 zoom-in-95 duration-150">
-              <div className="px-3 py-2 border-b border-line-light">
-                <div className="text-[13.5px] font-semibold text-ink truncate">
+            <div className="absolute right-0 top-11 w-52 bg-popover border border-line-light rounded-xl shadow-md py-1.5 z-50 animate-in fade-in-0 zoom-in-95 duration-150">
+              <div className="px-3.5 py-2 border-b border-line-light">
+                <div className="text-sm font-semibold text-ink truncate">
                   {user?.nickname || "学习者"}
                 </div>
-                <div className="text-[11px] text-ink-soft mt-0.5 truncate">
+                <div className="text-micro text-ink-disabled mt-0.5 truncate">
                   {zhixu?.logged_in
                     ? zhixu.email || `${BRAND_CONFIG.name} · 云端已连接`
                     : syncState === "error"
@@ -164,9 +157,9 @@ export function Topbar() {
                   setTheme(isDark ? "light" : "dark")
                   setMenuOpen(false)
                 }}
-                className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] text-ink-soft can-hover:hover:text-ink can-hover:hover:bg-paper-2 transition-colors"
+                className="w-full flex items-center gap-2.5 px-3.5 py-2 text-caption text-ink-soft can-hover:hover:text-ink can-hover:hover:bg-surface-soft transition-colors"
               >
-                {isDark ? <Sun className="w-4 h-4 text-ink-disabled" strokeWidth={1.9} /> : <Moon className="w-4 h-4 text-ink-disabled" strokeWidth={1.9} />}
+                {isDark ? <Sun className="w-4 h-4 text-ink-disabled" strokeWidth={2} /> : <Moon className="w-4 h-4 text-ink-disabled" strokeWidth={2} />}
                 {isDark ? "切到浅色模式" : "切到深色模式"}
               </button>
 
@@ -177,9 +170,9 @@ export function Topbar() {
                   setMenuOpen(false)
                   navigate("/settings")
                 }}
-                className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] text-ink-soft can-hover:hover:text-ink can-hover:hover:bg-paper-2 transition-colors"
+                className="w-full flex items-center gap-2.5 px-3.5 py-2 text-caption text-ink-soft can-hover:hover:text-ink can-hover:hover:bg-surface-soft transition-colors"
               >
-                <Settings className="w-4 h-4 text-ink-disabled" strokeWidth={1.9} />
+                <Settings className="w-4 h-4 text-ink-disabled" strokeWidth={2} />
                 偏好设置
               </button>
 
@@ -190,9 +183,9 @@ export function Topbar() {
                   setMenuOpen(false)
                   void logout().finally(() => navigate("/login"))
                 }}
-                className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] text-ink-soft can-hover:hover:text-danger can-hover:hover:bg-danger-soft transition-colors border-t border-line-light"
+                className="w-full flex items-center gap-2.5 px-3.5 py-2 text-caption text-ink-soft can-hover:hover:text-danger can-hover:hover:bg-danger-soft transition-colors border-t border-line-light"
               >
-                <LogOut className="w-4 h-4" strokeWidth={1.9} />
+                <LogOut className="w-4 h-4" strokeWidth={2} />
                 退出登录
               </button>
             </div>

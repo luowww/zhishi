@@ -57,7 +57,7 @@ export function StatusRail() {
       title="今日状态"
       onClose={() => setRightPanelOpen(false)}
     >
-      <section className="rounded-lg border border-line-light bg-surface shadow-card mb-5 p-4">
+      <section className="rounded-2xl border border-line-light bg-surface shadow-sm mb-5 p-4">
         <h3 className="text-[11px] font-semibold tracking-wider text-ink-disabled uppercase mb-3">
           学习时间
         </h3>

@@ -1,6 +1,6 @@
 import { useState, type MouseEvent } from "react"
 import { NavLink, useNavigate } from "react-router-dom"
-import { Moon, Sun, Trash2 } from "lucide-react"
+import { Moon, PanelLeftClose, PanelLeftOpen, Sun, Trash2 } from "lucide-react"
 import { useTheme } from "next-themes"
 import { navGroups, remainingCrisisPages } from "@/data/nav"
 import { useUI } from "@/context/UIContext"
@@ -38,7 +38,7 @@ function SidebarNavItem({
   }
 
   return (
-    <div className={cn("flex items-center gap-0.5", collapsed && "md:flex-col")}>
+    <div className={cn("flex items-center gap-1", collapsed && "md:flex-col")}>
       <NavLink
         to={item.to}
         end={item.end ?? item.to === "/"}
@@ -62,15 +62,14 @@ function SidebarNavItem({
         }}
         className={({ isActive }) =>
           cn(
-            "group relative flex items-center gap-2.5 rounded-sm text-[13.5px] transition-all duration-150 ease-ease-out-expo min-w-0 select-none active:scale-[0.98]",
-            "flex-1 h-10 px-2.5 md:h-9",
-            collapsed && "md:flex-none md:justify-center md:w-11 md:h-11 md:px-0",
+            "group relative flex min-h-11 min-w-11 items-center rounded-xl text-sm font-medium transition-fine focus-ring select-none active:scale-[0.97] motion-reduce:active:scale-100",
+            collapsed ? "md:w-11 md:justify-center md:px-0 px-3 py-2 flex-1 gap-3 md:flex-none" : "flex-1 gap-3 px-3 py-2",
             locked && "cursor-not-allowed opacity-45",
             isTina && isActive
-              ? "bg-danger-soft text-danger font-medium"
+              ? "bg-danger-soft text-danger shadow-sm"
               : isActive
-                ? "bg-sidebar-accent text-ink font-semibold"
-                : "text-ink-soft can-hover:hover:bg-paper-2 can-hover:hover:text-ink",
+                ? "bg-surface text-ink shadow-sm"
+                : "text-ink-soft can-hover:hover:bg-surface can-hover:hover:text-ink",
           )
         }
         title={collapsed ? item.label : undefined}
@@ -79,14 +78,14 @@ function SidebarNavItem({
           <>
             <item.icon
               className={cn(
-                "w-[17px] h-[17px] shrink-0 transition-colors duration-150",
+                "h-5 w-5 shrink-0 transition-colors duration-150",
                 isTina && isActive
                   ? "text-danger"
                   : isActive
-                    ? "text-sea-bright"
-                    : "text-ink-disabled group-hover:text-ink",
+                    ? "text-ink"
+                    : "text-ink-soft group-hover:text-ink",
               )}
-              strokeWidth={isActive ? 2.1 : 1.85}
+              strokeWidth={2}
             />
             <span className={cn("truncate-1", collapsed && "md:hidden", isTina && isActive && "text-danger")}>
               {item.label}
@@ -103,7 +102,7 @@ function SidebarNavItem({
             onDelete()
           }}
           className={cn(
-            "shrink-0 rounded-sm flex items-center justify-center text-danger can-hover:hover:bg-danger-soft transition-colors",
+            "shrink-0 rounded-full flex items-center justify-center text-danger can-hover:hover:bg-danger-soft transition-colors",
             collapsed ? "w-8 h-6" : "w-8 h-9",
           )}
           title={`删除${item.label}`}
@@ -118,7 +117,7 @@ function SidebarNavItem({
 }
 
 export function Sidebar() {
-  const { sidebarCollapsed, setMobileMenuOpen } = useUI()
+  const { sidebarCollapsed, toggleSidebar, setMobileMenuOpen } = useUI()
   const { resolvedTheme, setTheme } = useTheme()
   const navigate = useNavigate()
   const { active: crisis, deleted, hideControl, startEscape } = useTinaCrisis()
@@ -146,17 +145,19 @@ export function Sidebar() {
     <aside
       data-no-tip
       className={cn(
-        "bg-sidebar flex flex-col shrink-0 h-dvh max-h-dvh transition-[width] duration-200 ease-ease-out-expo select-none",
+        "relative z-30 flex flex-col shrink-0 h-dvh max-h-dvh rounded-r-workspace bg-sidebar transition-[width,background-color] duration-200 ease-ease-out-expo select-none",
         "pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]",
-        "w-[232px]",
-        sidebarCollapsed ? "md:w-[68px]" : "md:w-[232px]",
+        "w-64",
+        sidebarCollapsed ? "md:w-[72px]" : "md:w-64",
       )}
     >
-      {/* 品牌头 */}
+      {/* 1:1 外部端品牌头 + 侧栏内置圆形折叠钮（零底边框） */}
       <div
         className={cn(
-          "h-[3.25rem] flex items-center shrink-0 px-4 border-b border-line-light/70",
-          sidebarCollapsed && "md:px-0 md:justify-center",
+          "flex shrink-0",
+          sidebarCollapsed
+            ? "items-center gap-3 p-5 md:flex-col md:items-center md:gap-3 md:px-3 md:py-5"
+            : "items-center gap-3 p-5",
         )}
       >
         <button
@@ -166,67 +167,86 @@ export function Sidebar() {
             navigate("/")
           }}
           className={cn(
-            "flex items-center gap-2.5 min-w-0 text-left outline-none",
+            "flex items-center gap-3 min-w-0 text-left outline-none focus-ring rounded-xl",
             sidebarCollapsed && "md:justify-center",
           )}
         >
-          <AppLogo size="sm" />
+          <AppLogo size="md" className="h-8 w-8 rounded-lg ring-0" />
           <div className={cn("min-w-0", sidebarCollapsed && "md:hidden")}>
-            <div className="text-[15px] font-semibold tracking-tight text-ink leading-tight">
+            <div className="text-lg font-bold leading-tight text-ink">
               {BRAND_CONFIG.name}
             </div>
-            <div className="text-[10px] font-medium tracking-[0.08em] text-ink-disabled uppercase leading-tight mt-0.5">
-              {BRAND_CONFIG.englishName}
+            <div className="text-overline leading-tight text-ink-disabled">
+              AI知识工作台
             </div>
           </div>
         </button>
+
+        <button
+          type="button"
+          onClick={toggleSidebar}
+          className={cn(
+            "hidden md:flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-line-light bg-paper-2 text-ink-soft transition-fine can-hover:hover:border-primary/30 can-hover:hover:bg-surface can-hover:hover:text-ink focus-ring",
+            !sidebarCollapsed && "ml-auto",
+          )}
+          aria-label={sidebarCollapsed ? "展开侧边栏" : "折叠侧边栏"}
+          title={sidebarCollapsed ? "展开侧边栏" : "折叠侧边栏"}
+        >
+          {sidebarCollapsed ? (
+            <PanelLeftOpen className="h-4 w-4" strokeWidth={2} />
+          ) : (
+            <PanelLeftClose className="h-4 w-4" strokeWidth={2} />
+          )}
+        </button>
       </div>
 
-      {/* 导航分组 */}
+      {/* 导航分组（1:1 外部端留白节奏与纯白悬浮激活态） */}
       <nav
+        aria-label="主导航"
         className={cn(
-          "flex-1 overflow-y-auto scroll-thin px-2.5 py-3 space-y-4 min-h-0",
-          sidebarCollapsed && "md:px-0 md:flex md:flex-col md:items-center",
+          "flex-1 overflow-y-auto scroll-thin py-2 min-h-0",
+          sidebarCollapsed ? "px-4 md:px-2" : "px-4",
         )}
       >
-        {navGroups.map((group, gi) => {
-          const items = group.items.filter((item) => !deleted.has(item.to))
-          if (items.length === 0) return null
-          return (
-            <div key={gi} className={cn("space-y-0.5", sidebarCollapsed && "md:flex md:flex-col md:items-center")}>
-              {group.title && (
-                <div
-                  className={cn(
-                    "px-2.5 pt-1 pb-1 text-[11px] font-medium text-ink-disabled tracking-wide",
-                    sidebarCollapsed && "md:hidden",
-                  )}
-                >
-                  {group.title}
+        <div className="space-y-4">
+          {navGroups.map((group, gi) => {
+            const items = group.items.filter((item) => !deleted.has(item.to))
+            if (items.length === 0) return null
+            return (
+              <div key={gi} className={cn(sidebarCollapsed && gi > 0 && "md:pt-1")}>
+                {group.title && (
+                  <div
+                    className={cn(
+                      "mb-2 px-2 text-overline text-ink-disabled",
+                      sidebarCollapsed && "md:hidden",
+                    )}
+                  >
+                    {group.title}
+                  </div>
+                )}
+                <div className="space-y-1">
+                  {items.map((item) => (
+                    <SidebarNavItem
+                      key={item.to}
+                      item={item}
+                      collapsed={sidebarCollapsed}
+                      onNavigate={handleNavClick}
+                      showTrash={crisis && item.to !== "/chat"}
+                      onDelete={() => hideItem(item)}
+                    />
+                  ))}
                 </div>
-              )}
-              {group.title && sidebarCollapsed && (
-                <div className="hidden md:block w-7 my-1.5 border-t border-line-light" />
-              )}
-              {items.map((item) => (
-                <SidebarNavItem
-                  key={item.to}
-                  item={item}
-                  collapsed={sidebarCollapsed}
-                  onNavigate={handleNavClick}
-                  showTrash={crisis && item.to !== "/chat"}
-                  onDelete={() => hideItem(item)}
-                />
-              ))}
-            </div>
-          )
-        })}
+              </div>
+            )
+          })}
+        </div>
       </nav>
 
-      {/* 底部用户区 + 云同步微胶囊 + 快捷明暗切换 */}
+      {/* 1:1 外部端底部平铺账户与云同步区（零顶边框） */}
       <div
         className={cn(
-          "border-t border-line-light p-2.5 shrink-0 flex items-center gap-1.5",
-          sidebarCollapsed && "md:flex-col md:px-0 md:py-2.5",
+          "shrink-0 flex items-center gap-2",
+          sidebarCollapsed ? "p-4 md:flex-col md:p-2" : "p-4",
         )}
       >
         <CloudSyncPill collapsed={sidebarCollapsed} onNavigate={handleNavClick} />
@@ -234,11 +254,11 @@ export function Sidebar() {
         <button
           type="button"
           onClick={toggleTheme}
-          className="w-8 h-8 rounded-sm flex items-center justify-center text-ink-disabled can-hover:hover:bg-paper-2 can-hover:hover:text-ink transition-colors shrink-0"
+          className="h-9 w-9 rounded-full flex items-center justify-center text-ink-disabled can-hover:hover:bg-surface can-hover:hover:text-ink transition-fine focus-ring shrink-0"
           aria-label={isDark ? "切换到浅色模式" : "切换到深色模式"}
           title={isDark ? "切换到浅色模式" : "切换到深色模式"}
         >
-          {isDark ? <Sun className="w-4 h-4" strokeWidth={1.9} /> : <Moon className="w-4 h-4" strokeWidth={1.9} />}
+          {isDark ? <Sun className="w-4 h-4" strokeWidth={2} /> : <Moon className="w-4 h-4" strokeWidth={2} />}
         </button>
       </div>
     </aside>

@@ -51,12 +51,11 @@ export function CloudSyncPill({
           aria-label={`云同步状态：${pillText}`}
           title={`${user?.nickname || "学习者"} · ${pillText}`}
           className={cn(
-            "flex items-center gap-2.5 rounded-sm p-1.5 text-left transition-colors min-w-0",
-            "can-hover:hover:bg-paper-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-sea-bright/40",
-            collapsed ? "md:justify-center md:p-1" : "flex-1",
+            "group flex min-h-11 min-w-11 items-center gap-3 rounded-xl text-left transition-fine focus-ring min-w-0",
+            collapsed ? "md:w-11 md:justify-center md:px-0 flex-1 px-2 py-1.5" : "flex-1 px-2 py-1.5",
           )}
         >
-          <div className="relative w-8 h-8 rounded-full bg-sea-subtle text-sea flex items-center justify-center text-small font-semibold shrink-0">
+          <div className="relative flex size-9 shrink-0 items-center justify-center rounded-full border-2 border-surface bg-primary-soft text-small font-bold text-primary">
             {user?.nickname?.charAt(0) || "?"}
             <span
               data-sync-dot={collapsed ? state : undefined}
@@ -69,10 +68,10 @@ export function CloudSyncPill({
             />
           </div>
           <div className={cn("min-w-0 flex-1", collapsed && "md:hidden")}>
-            <div className="text-[13px] font-medium text-ink leading-tight truncate-1">
+            <div className="text-small font-bold text-ink leading-tight truncate-1">
               {user?.nickname || "学习者"}
             </div>
-            <div className="inline-flex items-center gap-1.5 text-[11px] text-ink-soft leading-tight mt-0.5">
+            <div className="inline-flex items-center gap-1.5 text-micro text-ink-disabled leading-tight mt-0.5">
               <span
                 data-sync-dot={!collapsed ? state : undefined}
                 className={cn(
@@ -91,7 +90,7 @@ export function CloudSyncPill({
         side="top"
         align="start"
         sideOffset={8}
-        className="w-64 p-3.5 rounded-lg border border-line bg-popover shadow-float space-y-3"
+        className="w-64 p-4 rounded-2xl border border-line-light bg-popover shadow-md space-y-3"
       >
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex items-center gap-2">

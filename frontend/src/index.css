@@ -1,103 +1,125 @@
+@font-face {
+  font-family: "Noto Sans SC";
+  src: url("/fonts/noto-sans-sc/NotoSansSC-Variable.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 /* ============================================================
-   竹渐（Zhujian）客户端 · 现代简约双模设计令牌
-   - Light：融合轻灰竹绿（冷雾灰画布 + 纯白卡片 + 克制森绿/亮绿）
-   - Dark：极黑透白亮绿（#080808 极黑底 + 深炭微边卡 + #47C86D 亮绿）
+   竹渐（Zhujian）客户端 · 1:1 外部端（zhishi-web）雾感学术设计令牌
+   - Light：暖纸画布 #FAF9F8 + 暖灰侧栏 #F6F5F3 + 纯白大圆角卡 + 雾青 #7B9C9A（黑字胶囊主按钮）
+   - Dark：深岩灰画布 #111317 + #17191E 侧栏 + #1C1E22 卡片 + 暗雾绿 #669984（黑字主按钮）
    ============================================================ */
 @layer base {
   :root {
     color-scheme: light;
 
-    /* ============ 文字层级 ============ */
-    --ink: #11181C;
-    --ink-soft: #47555F;
-    --ink-disabled: #5F6E78;
+    /* ============ 文字层级（1:1 zhishi-web foggy） ============ */
+    --ink: #2D2A28;
+    --ink-soft: #66615C;
+    --ink-disabled: #7A7571;
 
-    /* ============ L0 画布 & L2 内嵌次级面 ============ */
-    --paper: #F4F6F7;
-    --paper-2: #EEF1F3;
-    --paper-deep: #E4E9EC;
+    /* ============ L0 画布 & L2 次级面 ============ */
+    --paper: #FAF9F8;
+    --paper-2: #F5F4F1;
+    --paper-deep: #ECEAE7;
 
     /* ============ L1 悬浮卡片 / 抬升面 ============ */
     --surface: #FFFFFF;
-    --surface-soft: #EEF1F3;
+    --surface-soft: #F3F6F5;
+    --surface-hover: #FAF9F7;
     --popover-bg: #FFFFFF;
-    --sidebar-bg: #F8F9FA;
-    --sidebar-active-bg: #E8EEEC;
+    --sidebar-bg: #F6F5F3;
+    --sidebar-active-bg: #FFFFFF;
 
-    /* ============ 品牌森绿 + 亮绿强调 ============ */
-    --sea: #1B412D;
-    --sea-bright: #1FA855;
-    --sea-subtle: rgba(27, 65, 45, 0.08);
-    --primary-fg: #FFFFFF;
+    /* ============ 品牌雾青主色（1:1 zhishi-web foggy） ============ */
+    --sea: #55716F;
+    --sea-bright: #7B9C9A;
+    --sea-subtle: #F3F6F5;
+    --primary-fg: #000000;
 
-    /* ============ 主操作按钮（浅色深炭，悬停微转森绿） ============ */
-    --action-bg: #14191D;
-    --action-hover: #1B412D;
-    --action-fg: #FFFFFF;
+    /* ============ 主操作按钮（雾青实心 + 纯黑字 7.06:1） ============ */
+    --action-bg: #7B9C9A;
+    --action-hover: #6A8987;
+    --action-fg: #000000;
 
-    /* ============ 点缀与柔和分隔 ============ */
-    --ember: #B45309;
-    --ember-subtle: rgba(180, 83, 9, 0.09);
-    --mist: #C6D0D6;
+    /* ============ 点缀暖橙与柔和分隔 ============ */
+    --ember: #DD713C;
+    --ember-subtle: #FAF2EE;
+    --mist: #DFDCD8;
 
-    /* ============ 描边 ============ */
-    --line: rgba(17, 24, 28, 0.11);
-    --line-light: rgba(17, 24, 28, 0.07);
-    --line-strong: rgba(17, 24, 28, 0.20);
+    /* ============ 描边（暖灰实边 / 弱边） ============ */
+    --line: #DFDCD8;
+    --line-light: #ECEAE7;
+    --line-strong: #CBC6C0;
 
     /* ============ 语义色 ============ */
-    --success: #15803D;
-    --success-soft: rgba(21, 128, 61, 0.09);
-    --warning: #B45309;
-    --warning-soft: rgba(180, 83, 9, 0.09);
-    --danger: #D71019;
-    --danger-soft: rgba(215, 16, 25, 0.08);
-    --info: #0891B2;
-    --info-soft: rgba(8, 145, 178, 0.10);
+    --success: #1F7A45;
+    --success-soft: #F2FBF5;
+    --warning: #9B6408;
+    --warning-soft: #FCF6EB;
+    --danger: #B82121;
+    --danger-soft: #FCF2F2;
+    --info: #1569BE;
+    --info-soft: #F0F7FE;
 
-    /* ============ 4 级阴影阶梯（Light） ============ */
-    --shadow-xs: 0 1px 2px rgba(17, 24, 28, 0.04);
-    --shadow-card: 0 1px 3px rgba(17, 24, 28, 0.06), 0 1px 2px -1px rgba(17, 24, 28, 0.04);
-    --shadow-md: 0 6px 18px -4px rgba(17, 24, 28, 0.08), 0 2px 6px -2px rgba(17, 24, 28, 0.04);
-    --shadow-float: 0 16px 40px -10px rgba(17, 24, 28, 0.14), 0 4px 12px -2px rgba(17, 24, 28, 0.05);
-    --shadow-accent: 0 6px 18px -6px rgba(27, 65, 45, 0.20);
+    /* ============ 阴影阶梯（1:1 zhishi-web foggy Light） ============ */
+    --shadow-xs: 0 1px 2px hsl(24 6% 17% / 0.045);
+    --shadow-sm: 0 2px 8px hsl(24 6% 17% / 0.05);
+    --shadow-card: var(--shadow-sm);
+    --shadow-md: 0 4px 20px -2px hsl(24 6% 17% / 0.07);
+    --shadow-lg: 0 16px 48px -12px hsl(24 6% 17% / 0.18);
+    --shadow-float: var(--shadow-lg);
+    --shadow-primary: 0 8px 22px hsl(176 14% 55% / 0.14);
+    --shadow-accent: var(--shadow-primary);
 
-    /* ============ 关键词强调色（双值自动映射） ============ */
-    --emphasis-color-light: #1B6B46;
-    --emphasis-color-dark: #5AD382;
+    /* ============ 圆角刻度（1:1 zhishi-web: 8/12/12/16/20/24/999 + workspace 12） ============ */
+    --radius-xs: 8px;
+    --radius-sm: 12px;
+    --radius-md: 12px;
+    --radius-lg: 16px;
+    --radius-xl: 20px;
+    --radius-2xl: 24px;
+    --radius-full: 999px;
+    --radius-workspace: 12px;
+
+    /* ============ 关键词强调色 ============ */
+    --emphasis-color-light: #55716F;
+    --emphasis-color-dark: #7CA795;
     --emphasis-color: var(--emphasis-color-light);
 
     /* ============ 骨架屏扫光色 ============ */
-    --skeleton-sheen: rgba(17, 24, 28, 0.055);
+    --skeleton-sheen: rgba(45, 42, 40, 0.05);
 
     /* ============ RGB 通道（供 Tailwind /xx 透明度修饰符使用） ============ */
-    --ink-rgb: 17 24 28;
-    --ink-soft-rgb: 71 85 95;
-    --ink-disabled-rgb: 95 110 120;
-    --paper-rgb: 244 246 247;
-    --paper-2-rgb: 238 241 243;
-    --paper-deep-rgb: 228 233 236;
+    --ink-rgb: 45 42 40;
+    --ink-soft-rgb: 102 97 92;
+    --ink-disabled-rgb: 122 117 113;
+    --paper-rgb: 250 249 248;
+    --paper-2-rgb: 245 244 241;
+    --paper-deep-rgb: 236 234 231;
     --surface-rgb: 255 255 255;
-    --surface-soft-rgb: 238 241 243;
+    --surface-soft-rgb: 243 246 245;
     --popover-rgb: 255 255 255;
-    --sidebar-rgb: 248 249 250;
-    --sea-rgb: 27 65 45;
-    --sea-bright-rgb: 31 168 85;
-    --primary-fg-rgb: 255 255 255;
-    --action-bg-rgb: 20 25 29;
-    --action-hover-rgb: 27 65 45;
-    --action-fg-rgb: 255 255 255;
-    --ember-rgb: 180 83 9;
-    --mist-rgb: 198 208 214;
-    --input-rgb: 199 208 214;
-    --success-rgb: 21 128 61;
-    --warning-rgb: 180 83 9;
-    --danger-rgb: 215 16 25;
-    --info-rgb: 8 145 178;
+    --sidebar-rgb: 246 245 243;
+    --sea-rgb: 85 113 111;
+    --sea-bright-rgb: 123 156 154;
+    --primary-fg-rgb: 0 0 0;
+    --action-bg-rgb: 123 156 154;
+    --action-hover-rgb: 106 137 135;
+    --action-fg-rgb: 0 0 0;
+    --ember-rgb: 221 113 60;
+    --mist-rgb: 223 220 216;
+    --input-rgb: 223 220 216;
+    --success-rgb: 31 122 69;
+    --warning-rgb: 155 100 8;
+    --danger-rgb: 184 33 33;
+    --info-rgb: 21 105 190;
 
     /* ============ 兼容 shadcn 既有令牌 ============ */
     --background: var(--paper);
@@ -106,11 +128,11 @@
     --card-foreground: var(--ink);
     --popover: var(--popover-bg);
     --popover-foreground: var(--ink);
-    --primary: var(--sea);
+    --primary: var(--action-bg);
     --primary-foreground: var(--primary-fg);
-    --secondary: var(--paper-2);
+    --secondary: var(--surface-soft);
     --secondary-foreground: var(--ink);
-    --muted: var(--paper-2);
+    --muted: var(--surface-soft);
     --muted-foreground: var(--ink-soft);
     --accent: var(--sea-subtle);
     --accent-foreground: var(--sea);
@@ -119,110 +141,121 @@
     --border: var(--line);
     --input: var(--line);
     --ring: var(--sea-bright);
-    --radius: 0.625rem;
+    --radius: 16px;
 
     --sidebar-background: var(--sidebar-bg);
     --sidebar-foreground: var(--ink-soft);
-    --sidebar-primary: var(--sea);
+    --sidebar-primary: var(--action-bg);
     --sidebar-primary-foreground: var(--primary-fg);
     --sidebar-accent: var(--sidebar-active-bg);
     --sidebar-accent-foreground: var(--ink);
     --sidebar-border: var(--line-light);
     --sidebar-ring: var(--sea-bright);
 
-    /* ============ 现代微动效缓动曲线 ============ */
-    --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+    /* ============ 动效曲线（1:1 zhishi-web） ============ */
+    --ease-standard: cubic-bezier(0.32, 0.72, 0, 1);
+    --ease-out-soft: cubic-bezier(0.23, 1, 0.32, 1);
+    --ease-out-expo: cubic-bezier(0.23, 1, 0.32, 1);
     --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --motion-press: 90ms;
+    --motion-fast: 120ms;
+    --motion-normal: 160ms;
+    --motion-page: 180ms;
+    --motion-panel: 200ms;
   }
 
   .dark {
     color-scheme: dark;
 
-    /* ============ 文字层级（Dark） ============ */
-    --ink: #F3F5F6;
-    --ink-soft: #A5B0B8;
-    --ink-disabled: #828E96;
+    /* ============ 文字层级（1:1 zhishi-web foggy Dark） ============ */
+    --ink: #F4F3F1;
+    --ink-soft: #BBB9B4;
+    --ink-disabled: #99968F;
 
-    /* ============ L0 极黑画布 & L2 深炭次级面 ============ */
-    --paper: #080808;
-    --paper-2: #1B1E21;
-    --paper-deep: #24282C;
+    /* ============ L0 深岩灰画布 & L2 次级面 ============ */
+    --paper: #111317;
+    --paper-2: #17191E;
+    --paper-deep: #232529;
 
     /* ============ L1 悬浮卡片 / 抬升面 ============ */
-    --surface: #131517;
-    --surface-soft: #1B1E21;
-    --popover-bg: #171A1D;
-    --sidebar-bg: #0D0E10;
-    --sidebar-active-bg: rgba(71, 200, 109, 0.13);
+    --surface: #1C1E22;
+    --surface-soft: #232529;
+    --surface-hover: #212429;
+    --popover-bg: #1C1E22;
+    --sidebar-bg: #17191E;
+    --sidebar-active-bg: #1C1E22;
 
-    /* ============ 品牌亮绿（Dark 高辨识克制强调） ============ */
-    --sea: #47C86D;
-    --sea-bright: #5ED681;
-    --sea-subtle: rgba(71, 200, 109, 0.14);
-    --primary-fg: #071A0E;
+    /* ============ 品牌暗雾绿主色（1:1 zhishi-web foggy Dark） ============ */
+    --sea: #7CA795;
+    --sea-bright: #669984;
+    --sea-subtle: #27352F;
+    --primary-fg: #000000;
 
-    /* ============ 主操作按钮（Dark 纯白高对比） ============ */
-    --action-bg: #F3F5F6;
-    --action-hover: #DCE2E6;
-    --action-fg: #080808;
+    /* ============ 主操作按钮（暗雾绿 + 纯黑字） ============ */
+    --action-bg: #669984;
+    --action-hover: #73A590;
+    --action-fg: #000000;
 
     /* ============ 点缀与柔和分隔 ============ */
-    --ember: #F5A524;
-    --ember-subtle: rgba(245, 165, 36, 0.14);
-    --mist: #343B40;
+    --ember: #D6855C;
+    --ember-subtle: #30231D;
+    --mist: #303236;
 
-    /* ============ 透白发丝描边（对齐图 5） ============ */
-    --line: rgba(218, 218, 219, 0.13);
-    --line-light: rgba(218, 218, 219, 0.08);
-    --line-strong: rgba(218, 218, 219, 0.24);
+    /* ============ 描边 ============ */
+    --line: #303236;
+    --line-light: #2C2D30;
+    --line-strong: #42454B;
 
-    /* ============ 语义色（Dark 提亮达标对比度） ============ */
-    --success: #47C86D;
-    --success-soft: rgba(71, 200, 109, 0.15);
-    --warning: #F5A524;
-    --warning-soft: rgba(245, 165, 36, 0.15);
-    --danger: #FF6B73;
-    --danger-soft: rgba(255, 107, 115, 0.16);
-    --info: #38BDF8;
-    --info-soft: rgba(56, 189, 248, 0.15);
+    /* ============ 语义色（Dark） ============ */
+    --success: #40BF75;
+    --success-soft: #1F2E25;
+    --warning: #E89C30;
+    --warning-soft: #31281B;
+    --danger: #EA7A7A;
+    --danger-soft: #2E1F1F;
+    --info: #61A6EC;
+    --info-soft: #1F262E;
 
-    /* ============ 4 级阴影阶梯（Dark：微内高光 + 深邃投影） ============ */
-    --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.42);
-    --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.03), 0 2px 10px rgba(0, 0, 0, 0.48);
-    --shadow-md: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 10px 28px -4px rgba(0, 0, 0, 0.60);
-    --shadow-float: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 20px 50px -8px rgba(0, 0, 0, 0.78);
-    --shadow-accent: 0 8px 24px -6px rgba(71, 200, 109, 0.22);
+    /* ============ 阴影阶梯（1:1 zhishi-web foggy Dark） ============ */
+    --shadow-xs: 0 1px 2px hsl(0 0% 0% / 0.3);
+    --shadow-sm: 0 1px 2px hsl(0 0% 0% / 0.24);
+    --shadow-card: var(--shadow-sm);
+    --shadow-md: 0 14px 34px hsl(0 0% 0% / 0.28), 0 2px 8px hsl(0 0% 0% / 0.18);
+    --shadow-lg: 0 24px 70px hsl(0 0% 0% / 0.36), 0 8px 24px hsl(0 0% 0% / 0.22);
+    --shadow-float: var(--shadow-lg);
+    --shadow-primary: 0 14px 34px hsl(155 20% 50% / 0.16);
+    --shadow-accent: var(--shadow-primary);
 
-    /* ============ 关键词强调色自动切暗色高对比值 ============ */
+    /* ============ 关键词强调色 ============ */
     --emphasis-color: var(--emphasis-color-dark);
 
     /* ============ 骨架屏扫光色 ============ */
     --skeleton-sheen: rgba(255, 255, 255, 0.06);
 
     /* ============ RGB 通道（Dark） ============ */
-    --ink-rgb: 243 245 246;
-    --ink-soft-rgb: 165 176 184;
-    --ink-disabled-rgb: 130 142 150;
-    --paper-rgb: 8 8 8;
-    --paper-2-rgb: 27 30 33;
-    --paper-deep-rgb: 36 40 44;
-    --surface-rgb: 19 21 23;
-    --surface-soft-rgb: 27 30 33;
-    --popover-rgb: 23 26 29;
-    --sidebar-rgb: 13 14 16;
-    --sea-rgb: 71 200 109;
-    --sea-bright-rgb: 94 214 129;
-    --primary-fg-rgb: 7 26 14;
-    --action-bg-rgb: 243 245 246;
-    --action-hover-rgb: 220 226 230;
-    --action-fg-rgb: 8 8 8;
-    --ember-rgb: 245 165 36;
-    --mist-rgb: 52 59 64;
-    --input-rgb: 58 64 70;
-    --success-rgb: 71 200 109;
-    --warning-rgb: 245 165 36;
-    --danger-rgb: 255 107 115;
-    --info-rgb: 56 189 248;
+    --ink-rgb: 244 243 241;
+    --ink-soft-rgb: 187 185 180;
+    --ink-disabled-rgb: 153 150 143;
+    --paper-rgb: 17 19 23;
+    --paper-2-rgb: 23 25 30;
+    --paper-deep-rgb: 35 37 41;
+    --surface-rgb: 28 30 34;
+    --surface-soft-rgb: 35 37 41;
+    --popover-rgb: 28 30 34;
+    --sidebar-rgb: 23 25 30;
+    --sea-rgb: 124 167 149;
+    --sea-bright-rgb: 102 153 132;
+    --primary-fg-rgb: 0 0 0;
+    --action-bg-rgb: 102 153 132;
+    --action-hover-rgb: 115 165 144;
+    --action-fg-rgb: 0 0 0;
+    --ember-rgb: 214 133 92;
+    --mist-rgb: 48 50 54;
+    --input-rgb: 48 50 54;
+    --success-rgb: 64 191 117;
+    --warning-rgb: 232 156 48;
+    --danger-rgb: 234 122 122;
+    --info-rgb: 97 166 236;
   }
 }
 
@@ -248,18 +281,20 @@
 
   body {
     background-color: var(--paper);
+    background-image: none;
     color: var(--ink);
-    font-family: "Inter", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+    font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     font-feature-settings: "cv11", "ss01";
+    text-rendering: optimizeLegibility;
     line-height: 1.6;
     overscroll-behavior: none;
   }
 
-  /* 现代无衬线标题：干净利落，离线零宋体退化 */
+  /* 1:1 外部端无衬线标题 */
   h1, h2, h3, h4 {
-    font-family: "Inter", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+    font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
     font-weight: 600;
     line-height: 1.28;
     letter-spacing: -0.015em;
@@ -322,11 +357,24 @@
     background-color: var(--paper);
   }
 
-  /* 毛玻璃顶栏（双模自适应） */
+  /* 1:1 外部端无缝顶栏（与暖纸画布同色、无毛玻璃） */
   .bg-header-glass {
-    background-color: rgb(var(--paper-rgb) / 0.84);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+    background-color: var(--paper);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .transition-fine {
+    transition-property: color, background-color, border-color, box-shadow, transform, opacity;
+    transition-duration: var(--motion-normal);
+    transition-timing-function: var(--ease-out-soft);
+  }
+
+  .focus-ring {
+    outline: none;
+  }
+  .focus-ring:focus-visible {
+    box-shadow: 0 0 0 3px rgb(var(--sea-bright-rgb) / 0.18);
   }
 
   /* 彻底清除旧纸纹 / 稿纸横线（保留空类以兼容任何残余引用） */
@@ -364,43 +412,43 @@
     background: transparent;
   }
 
-  /* 现代卡片基础类（L1 纯白 / 深炭微边悬浮卡） */
+  /* 1:1 外部端卡片基础类（24px 大圆角 + 弱边 + 安静轻投影） */
   .card-paper {
     background-color: var(--surface);
     border: 1px solid var(--line-light);
-    border-radius: 12px;
-    box-shadow: var(--shadow-card);
+    border-radius: var(--radius-2xl);
+    box-shadow: var(--shadow-sm);
   }
   .card-paper-interactive {
     background-color: var(--surface);
     border: 1px solid var(--line-light);
-    border-radius: 12px;
-    box-shadow: var(--shadow-card);
-    transition: border-color 160ms var(--ease-out-expo),
-      box-shadow 180ms var(--ease-out-expo),
-      background-color 160ms var(--ease-out-expo),
-      transform 140ms var(--ease-out-expo);
+    border-radius: var(--radius-2xl);
+    box-shadow: var(--shadow-sm);
+    transition: border-color var(--motion-normal) var(--ease-out-soft),
+      box-shadow var(--motion-normal) var(--ease-out-soft),
+      background-color var(--motion-normal) var(--ease-out-soft),
+      transform var(--motion-normal) var(--ease-out-soft);
   }
   @media (hover: hover) and (pointer: fine) {
     .card-paper-interactive:hover {
-      border-color: var(--line-strong);
+      border-color: rgb(var(--sea-bright-rgb) / 0.35);
       box-shadow: var(--shadow-md);
+      transform: scale(1.005);
     }
   }
   .card-paper-interactive:active {
-    transform: scale(0.992);
+    transform: scale(0.995);
   }
 
-  /* 现代按钮快捷类（8px 圆角 + 双模高对比） */
+  /* 1:1 外部端全胶囊按钮快捷类 */
   .btn-primary {
     background-color: var(--action-bg);
     color: var(--action-fg);
-    border-radius: 8px;
-    padding: 0.5rem 1.1rem;
+    border-radius: var(--radius-full);
+    padding: 0.5rem 1.15rem;
     font-size: 14px;
-    font-weight: 500;
-    box-shadow: var(--shadow-xs);
-    transition: background-color 150ms var(--ease-out-expo), transform 120ms ease;
+    font-weight: 600;
+    transition: background-color var(--motion-normal) var(--ease-out-soft), transform var(--motion-press) ease;
   }
   @media (hover: hover) and (pointer: fine) {
     .btn-primary:hover {
@@ -408,19 +456,18 @@
     }
   }
   .btn-primary:active {
-    transform: scale(0.98);
+    transform: scale(0.97);
   }
 
   .btn-secondary {
-    background-color: var(--surface);
-    border: 1px solid var(--line);
+    background-color: var(--surface-soft);
+    border: 1px solid var(--line-light);
     color: var(--ink);
-    border-radius: 8px;
-    padding: 0.5rem 1.1rem;
+    border-radius: var(--radius-full);
+    padding: 0.5rem 1.15rem;
     font-size: 14px;
     font-weight: 500;
-    box-shadow: var(--shadow-xs);
-    transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+    transition: border-color var(--motion-normal) ease, background-color var(--motion-normal) ease, color var(--motion-normal) ease;
   }
   @media (hover: hover) and (pointer: fine) {
     .btn-secondary:hover {
@@ -835,7 +882,7 @@
 .zhishi-editor h1,
 .zhishi-editor h2,
 .zhishi-editor h3 {
-  font-family: "Inter", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif;
+  font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
   font-weight: 600;
   line-height: 1.3;
   letter-spacing: -0.015em;

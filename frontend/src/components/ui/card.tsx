@@ -3,36 +3,44 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 
 /**
- * 竹渐卡片 · 4 级纯净表面阶梯（12px 圆角 + 1px 发丝边 + TweakCN 轻弥散阴影）
- * - default   L1 主卡片（浅色纯白 / 深色深炭微边）
- * - soft      L2 内嵌次级块（浅雾灰 / 深炭灰）
- * - elevated  重点抬升卡（中阴影 + 品牌微边）
- * - flat      无阴影纯发丝描边卡
+ * 竹渐卡片 · 1:1 外部端（zhishi-web）规范（24px 大圆角 rounded-2xl + 弱暖描边）
+ * - default   白底 + 弱描边（与外部端 card.tsx 一致）
+ * - soft      嵌套浅雾青底 + 弱描边
+ * - elevated  重点抬升白底 + 明显悬浮阴影
+ * - flat      白底 + 弱描边
  */
 const cardVariants = cva(
-  "rounded-lg flex flex-col text-ink-primary transition-[border-color,box-shadow,background-color] duration-180 ease-ease-out-expo",
+  "rounded-2xl flex flex-col text-ink-primary transition-fine",
   {
     variants: {
       variant: {
-        default: "bg-surface border border-line-light shadow-card",
-        soft: "bg-surface-soft border border-line-light/80",
-        elevated: "bg-surface border border-sea/25 shadow-md",
-        flat: "bg-surface border border-line-light",
+        default: "bg-surface border border-line-soft",
+        soft: "bg-surface-soft border border-line-soft",
+        elevated: "bg-surface border border-line-soft shadow-md",
+        flat: "bg-surface border border-line-soft",
+      },
+      padding: {
+        none: "",
+        sm: "p-4",
+        md: "p-5",
+        lg: "p-6",
+        xl: "p-8",
       },
     },
-    defaultVariants: { variant: "default" },
+    defaultVariants: { variant: "default", padding: "none" },
   }
 )
 
 function Card({
   className,
   variant,
+  padding,
   ...props
 }: React.ComponentProps<"div"> & VariantProps<typeof cardVariants>) {
   return (
     <div
       data-slot="card"
-      className={cn(cardVariants({ variant }), className)}
+      className={cn(cardVariants({ variant, padding }), className)}
       {...props}
     />
   )
@@ -42,7 +50,7 @@ function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="card-header"
-      className={cn("px-5 pt-5 pb-2 flex flex-col gap-1.5", className)}
+      className={cn("px-6 pt-6 pb-2 flex flex-col gap-1.5", className)}
       {...props}
     />
   )
@@ -69,14 +77,14 @@ function CardDescription({ className, ...props }: React.ComponentProps<"div">) {
 }
 
 function CardContent({ className, ...props }: React.ComponentProps<"div">) {
-  return <div data-slot="card-content" className={cn("px-5 pb-5", className)} {...props} />
+  return <div data-slot="card-content" className={cn("px-6 pb-6", className)} {...props} />
 }
 
 function CardFooter({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="card-footer"
-      className={cn("px-5 pb-5 pt-2 flex items-center", className)}
+      className={cn("px-6 pb-6 pt-2 flex items-center", className)}
       {...props}
     />
   )
@@ -86,7 +94,7 @@ function CardAction({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="card-action"
-      className={cn("px-5 pt-5 self-end", className)}
+      className={cn("px-6 pt-6 self-end", className)}
       {...props}
     />
   )

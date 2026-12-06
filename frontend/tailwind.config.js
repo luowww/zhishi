@@ -5,7 +5,7 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        // 竹渐客户端现代双模设计令牌（Light 融合轻灰竹绿 / Dark 极黑透白亮绿）
+        // 竹渐客户端 1:1 外部端（zhishi-web）雾感学术双模设计令牌
         // 所有主色走 rgb(var(--x-rgb) / <alpha-value>)，支持 /xx 透明度修饰符。
         ink: {
           DEFAULT: "rgb(var(--ink-rgb) / <alpha-value>)",
@@ -25,19 +25,20 @@ module.exports = {
         surface: {
           DEFAULT: "rgb(var(--surface-rgb) / <alpha-value>)",
           soft: "rgb(var(--surface-soft-rgb) / <alpha-value>)",
+          hover: "var(--surface-hover)",
         },
-        // 品牌森绿 / 亮绿强调
+        // 品牌雾青（sea 为高对比文字色，sea-bright 为实心主色）
         sea: {
           DEFAULT: "rgb(var(--sea-rgb) / <alpha-value>)",
           bright: "rgb(var(--sea-bright-rgb) / <alpha-value>)",
           subtle: "var(--sea-subtle)",
         },
-        // 点缀暖琥珀
+        // 点缀暖橙
         ember: {
           DEFAULT: "rgb(var(--ember-rgb) / <alpha-value>)",
           subtle: "var(--ember-subtle)",
         },
-        // 主操作按钮（浅色深炭 / 深色纯白，双模高对比）
+        // 主操作按钮（雾青实心 + 纯黑字 7.06:1）
         action: {
           DEFAULT: "rgb(var(--action-bg-rgb) / <alpha-value>)",
           hover: "rgb(var(--action-hover-rgb) / <alpha-value>)",
@@ -80,7 +81,9 @@ module.exports = {
         foreground: "rgb(var(--ink-rgb) / <alpha-value>)",
         bg: "rgb(var(--paper-rgb) / <alpha-value>)",
         primary: {
-          DEFAULT: "rgb(var(--sea-rgb) / <alpha-value>)",
+          DEFAULT: "rgb(var(--action-bg-rgb) / <alpha-value>)",
+          hover: "rgb(var(--action-hover-rgb) / <alpha-value>)",
+          active: "rgb(var(--action-hover-rgb) / <alpha-value>)",
           foreground: "rgb(var(--primary-fg-rgb) / <alpha-value>)",
           soft: "var(--sea-subtle)",
         },
@@ -112,7 +115,7 @@ module.exports = {
         sidebar: {
           DEFAULT: "rgb(var(--sidebar-rgb) / <alpha-value>)",
           foreground: "rgb(var(--ink-soft-rgb) / <alpha-value>)",
-          primary: "rgb(var(--sea-rgb) / <alpha-value>)",
+          primary: "rgb(var(--action-bg-rgb) / <alpha-value>)",
           "primary-foreground": "rgb(var(--primary-fg-rgb) / <alpha-value>)",
           accent: "var(--sidebar-active-bg)",
           "accent-foreground": "rgb(var(--ink-rgb) / <alpha-value>)",
@@ -120,44 +123,55 @@ module.exports = {
           ring: "rgb(var(--sea-bright-rgb) / <alpha-value>)",
         },
       },
-      // 现代克制圆角阶梯（TweakCN + 方案 E 收口：8px 控件 / 10px 内嵌 / 12px 卡片 / 16px 弹窗）
-      borderRadius: {
-        xs: "6px",
-        sm: "8px",
-        md: "10px",
-        lg: "12px",
-        xl: "16px",
-        "2xl": "16px",
-        "3xl": "16px",
-        full: "9999px",
+      // 1:1 zhishi-web：强调文字与实心底色分离，避免浅雾青当文字对比度不足
+      textColor: {
+        primary: {
+          DEFAULT: "rgb(var(--sea-rgb) / <alpha-value>)",
+          hover: "rgb(var(--sea-rgb) / <alpha-value>)",
+          active: "rgb(var(--sea-rgb) / <alpha-value>)",
+        },
       },
-      // 4 级双模语义阴影（走 CSS 变量，浅色轻弥散 / 深色内高光+深投影）
+      // 1:1 外部端（zhishi-web）圆角刻度：8 / 12 / 12 / 16 / 20 / 24 / 999 + workspace 12
+      borderRadius: {
+        workspace: "var(--radius-workspace)",
+        xs: "var(--radius-xs)",
+        sm: "var(--radius-sm)",
+        md: "var(--radius-md)",
+        lg: "var(--radius-lg)",
+        xl: "var(--radius-xl)",
+        "2xl": "var(--radius-2xl)",
+        "3xl": "var(--radius-2xl)",
+        full: "var(--radius-full)",
+      },
+      // 1:1 外部端（zhishi-web）语义阴影阶梯
       boxShadow: {
         xs: "var(--shadow-xs)",
+        sm: "var(--shadow-sm)",
         card: "var(--shadow-card)",
-        sm: "var(--shadow-card)",
         md: "var(--shadow-md)",
-        lg: "var(--shadow-float)",
+        lg: "var(--shadow-lg)",
         float: "var(--shadow-float)",
-        primary: "var(--shadow-card)",
+        primary: "var(--shadow-primary)",
         sea: "var(--shadow-accent)",
       },
       fontSize: {
         "display-xl": ["36px", { lineHeight: "1.12", fontWeight: "700", letterSpacing: "-0.025em" }],
-        "display-l": ["28px", { lineHeight: "1.18", fontWeight: "700", letterSpacing: "-0.02em" }],
-        "display-m": ["20px", { lineHeight: "1.28", fontWeight: "600", letterSpacing: "-0.015em" }],
-        "page-title": ["22px", { lineHeight: "1.3", fontWeight: "600", letterSpacing: "-0.015em" }],
-        "title-s": ["16px", { lineHeight: "1.35", fontWeight: "600", letterSpacing: "-0.01em" }],
-        "card-title": ["15px", { lineHeight: "1.4", fontWeight: "600" }],
-        "section-title": ["13px", { lineHeight: "1.4", fontWeight: "600" }],
-        body: ["15px", { lineHeight: "1.6", fontWeight: "400" }],
-        caption: ["13px", { lineHeight: "1.45", fontWeight: "400" }],
-        small: ["12px", { lineHeight: "1.35", fontWeight: "400" }],
+        "display-l": ["28px", { lineHeight: "36px", fontWeight: "700", letterSpacing: "-0.02em" }],
+        "display-m": ["20px", { lineHeight: "28px", fontWeight: "650", letterSpacing: "-0.015em" }],
+        "page-title": ["28px", { lineHeight: "36px", fontWeight: "700" }],
+        "section-title": ["20px", { lineHeight: "28px", fontWeight: "650" }],
+        "title-s": ["16px", { lineHeight: "24px", fontWeight: "600" }],
+        "card-title": ["16px", { lineHeight: "24px", fontWeight: "600" }],
+        body: ["15px", { lineHeight: "24px", fontWeight: "400" }],
+        caption: ["13px", { lineHeight: "21px", fontWeight: "400" }],
+        small: ["12px", { lineHeight: "18px", fontWeight: "400" }],
+        micro: ["11px", { lineHeight: "16px", fontWeight: "400" }],
+        overline: ["10px", { lineHeight: "14px", letterSpacing: "0.06em", fontWeight: "600" }],
       },
-      // 全站统一现代无衬线（彻底弃用离线退化宋体），配清晰等宽字体
+      // 1:1 外部端字体族：Noto Sans SC 优先
       fontFamily: {
-        display: ['"Inter"', '"PingFang SC"', '"HarmonyOS Sans SC"', '"Microsoft YaHei UI"', '"Noto Sans SC"', 'system-ui', '-apple-system', 'sans-serif'],
-        sans: ['"Inter"', '"PingFang SC"', '"HarmonyOS Sans SC"', '"Microsoft YaHei UI"', '"Noto Sans SC"', 'system-ui', '-apple-system', 'sans-serif'],
+        display: ['"Noto Sans SC"', '"PingFang SC"', '"Microsoft YaHei"', '"Segoe UI"', 'sans-serif'],
+        sans: ['"Noto Sans SC"', '"PingFang SC"', '"Microsoft YaHei"', '"Segoe UI"', 'sans-serif'],
         mono: ['"JetBrains Mono"', 'ui-monospace', '"SFMono-Regular"', 'Menlo', 'Consolas', 'monospace'],
       },
       transitionDuration: {

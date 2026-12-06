@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from "react"
+﻿import { lazy, Suspense, useEffect, useState } from "react"
 import { Routes, Route, Navigate, useParams } from "react-router-dom"
 import { useAuth } from "@/context/AuthContext"
 import { isServerConfigured } from "@/lib/api"
@@ -38,6 +38,14 @@ import { TasksPage } from "@/features/tasks/TasksPage"
 import { EnglishPapersPage } from "@/features/english/EnglishPapersPage"
 import { EnglishPaperPage } from "@/features/english/PaperPage"
 
+const DevStyleLabPage = import.meta.env.DEV
+  ? lazy(() =>
+      import("@/features/style-lab/StyleLabPage").then((m) => ({
+        default: m.StyleLabPage,
+      })),
+    )
+  : null
+
 function RequireServer({ children }: { children: React.ReactElement }) {
   const { checkServer, authPhase } = useAuth()
   const [status, setStatus] = useState<"checking" | "ok" | "fail">("checking")
@@ -54,13 +62,6 @@ function RequireServer({ children }: { children: React.ReactElement }) {
   }, [checkServer])
 
   if (!isServerConfigured()) return <Navigate to="/setup" replace />
-  if (status === "checking" || authPhase === "unknown") {
-    return (
-      <AuthScaffold layout="centered">
-        <div className="text-center text-body text-ink-soft">正在检测服务器连接...</div>
-      </AuthScaffold>
-    )
-  }
   if (status === "fail") {
     return (
       <AuthScaffold layout="centered">
@@ -68,6 +69,13 @@ function RequireServer({ children }: { children: React.ReactElement }) {
           <div className="text-body font-medium text-ink mb-4">无法连接服务器</div>
           <a href="/setup" onClick={(e) => { e.preventDefault(); window.location.href = "/setup" }} className="text-sea underline underline-offset-4">重新配置服务器地址</a>
         </div>
+      </AuthScaffold>
+    )
+  }
+  if (status === "checking" || authPhase === "unknown") {
+    return (
+      <AuthScaffold layout="centered">
+        <div className="text-center text-body text-ink-soft">正在检测服务器连接...</div>
       </AuthScaffold>
     )
   }
@@ -97,6 +105,22 @@ export function AppRoutes() {
       <Route path="/setup" element={<ServerSetupPage />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
+      {DevStyleLabPage ? (
+        <Route
+          path="/dev/style-lab"
+          element={
+            <Suspense
+              fallback={
+                <div className="min-h-dvh flex items-center justify-center text-body text-ink-soft">
+                  正在加载样式对比台...
+                </div>
+              }
+            >
+              <DevStyleLabPage />
+            </Suspense>
+          }
+        />
+      ) : null}
       <Route path="/onboarding" element={<RequireServer><OnboardingPage /></RequireServer>} />
       <Route path="/" element={<RequireServer><DashboardPage /></RequireServer>} />
       <Route path="/chat" element={<RequireServer><ChatPage /></RequireServer>} />

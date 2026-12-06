@@ -146,7 +146,7 @@ POST /api/v1/me/plugins/resolve
 | manifest schema + `api_version` 兼容 | 拒绝 |
 | `plugin_id` 冲突（不同作者抢名） | 拒绝，人工 |
 | 版本号单调递增 | 拒绝 |
-| 包 ≤ 20MB、bundle ≤ 2MB | 拒绝 |
+| 插件包 ≤ 20MB、前端 bundle ≤ 2MB（**书本包是资料，走 200MB 上限**） | 拒绝 |
 | `requires` 里的库是否都在客户端内置清单 | 拒绝（安卓尤其重要） |
 | `sha256` 一致 | 拒绝 |
 | 签名校验 | 拒绝 |

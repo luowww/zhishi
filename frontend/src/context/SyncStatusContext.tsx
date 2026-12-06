@@ -26,6 +26,7 @@ export interface SyncStatusValue {
   lastSyncLabel: string
   refresh: () => Promise<void>
   triggerSync: () => Promise<void>
+  reportSyncError: (msg: string | null) => void
 }
 
 export function formatSyncTimestamp(value?: string | null): string {
@@ -51,6 +52,7 @@ const defaultValue: SyncStatusValue = {
   lastSyncLabel: "",
   refresh: async () => {},
   triggerSync: async () => {},
+  reportSyncError: () => {},
 }
 
 const SyncStatusContext = createContext<SyncStatusValue>(defaultValue)
@@ -97,11 +99,15 @@ export function SyncStatusProvider({ children }: { children: ReactNode }) {
       return
     }
     void refresh()
+    const timer = window.setInterval(() => {
+      void refresh()
+    }, 60_000)
     const onSynced = () => {
       void refresh()
     }
     window.addEventListener(PAGE_SYNC_EVENT, onSynced)
     return () => {
+      window.clearInterval(timer)
       window.removeEventListener(PAGE_SYNC_EVENT, onSynced)
     }
   }, [authPhase, refresh])
@@ -135,14 +141,26 @@ export function SyncStatusProvider({ children }: { children: ReactNode }) {
       setLastError(h.message)
       if (h.action?.to) {
         const dest = h.action.to
-        toast.error(h.message, { action: { label: h.action.label, onClick: () => navigate(dest) } })
+        const isRelogin = h.action.kind === "relogin"
+        toast.error(h.message, {
+          action: {
+            label: h.action.label,
+            onClick: () => {
+              if (isRelogin) {
+                void logout().finally(() => navigate(dest, { replace: true }))
+              } else {
+                navigate(dest)
+              }
+            },
+          },
+        })
       } else {
         toast.error(h.message)
       }
     } finally {
       setSyncing(false)
     }
-  }, [navigate, refresh, syncing])
+  }, [logout, navigate, refresh, syncing])
 
   const state: CloudSyncVisualState = useMemo(() => {
     if (lastError || zhixu?.revoked) return "error"
@@ -163,6 +181,7 @@ export function SyncStatusProvider({ children }: { children: ReactNode }) {
       lastSyncLabel,
       refresh,
       triggerSync,
+      reportSyncError: setLastError,
     }),
     [zhixu, syncStatus, syncing, lastError, state, lastSyncLabel, refresh, triggerSync],
   )

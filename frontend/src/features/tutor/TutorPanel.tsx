@@ -18,7 +18,8 @@ import {
 import { ThinkingLabel, ThinkingPeek } from "@/components/blocks/ThinkingLabel"
 import { StreamingInk } from "@/components/blocks/StreamingInk"
 import { cn } from "@/lib/utils"
-import { humanizeError } from "@/lib/errors"
+import { humanizeError, humanizeStreamErrorText } from "@/lib/errors"
+import { InlineErrorCard } from "@/components/blocks/InlineErrorCard"
 
 const SCROLL_BOTTOM_THRESHOLD = 48
 
@@ -73,6 +74,11 @@ function TutorMessageBody({
             <StreamingInk text={content} />
             <span className="stream-caret" aria-hidden />
           </>
+        ) : role === "assistant" && humanizeStreamErrorText(content) ? (
+          (() => {
+            const err = humanizeStreamErrorText(content)!
+            return <InlineErrorCard message={err.message} action={err.action} compact />
+          })()
         ) : (
           <MarkdownWithMath
             proseClass={role === "user" ? markdownProseInvertClass : markdownProseClass}

@@ -22,7 +22,7 @@ export function SettingsPage() {
   const location = useLocation()
   const { theme, setTheme, resolvedTheme } = useTheme()
   const isDark = resolvedTheme === "dark"
-  const { refresh: refreshGlobalSync } = useSyncStatus()
+  const { refresh: refreshGlobalSync, reportSyncError } = useSyncStatus()
   const [advancedOpen, setAdvancedOpen] = useState(false)
 
   useEffect(() => {
@@ -53,7 +53,7 @@ export function SettingsPage() {
 
   /** 关键词强调色（纯前端偏好，存 localStorage） */
   const [emphasisColor, setEmphasisColor] = useState(() => getEmphasisColor())
-  const { server, setNickname } = useAuth()
+  const { server, setNickname, logout } = useAuth()
   const apiBase = getStoredApiBase()
 
   const [loading, setLoading] = useState(true)
@@ -105,15 +105,34 @@ export function SettingsPage() {
       const failed = res.push || res.pull
         ? (res.push?.failed ?? 0) + (res.pull?.failed ?? 0)
         : res.failed ?? 0
-      if (failed > 0) toast.error(`同步完成，但有 ${failed} 条没传上去，稍后会自动重试`)
-      else toast.success(`同步完成：上传 ${pushed} 条，拉取 ${pulled} 条`)
+      if (failed > 0) {
+        const msg = `同步完成，但有 ${failed} 条没传上去，稍后会自动重试`
+        reportSyncError(msg)
+        toast.error(msg)
+      } else {
+        reportSyncError(null)
+        toast.success(`同步完成：上传 ${pushed} 条，拉取 ${pulled} 条`)
+      }
       await loadSyncInfo()
       void refreshGlobalSync()
     } catch (err) {
       const h = humanizeError(err, { context: "sync" })
+      reportSyncError(h.message)
       if (h.action?.to) {
         const dest = h.action.to
-        toast.error(h.message, { action: { label: h.action.label, onClick: () => navigate(dest) } })
+        const isRelogin = h.action.kind === "relogin"
+        toast.error(h.message, {
+          action: {
+            label: h.action.label,
+            onClick: () => {
+              if (isRelogin && logout) {
+                void logout().finally(() => navigate(dest, { replace: true }))
+              } else {
+                navigate(dest)
+              }
+            },
+          },
+        })
       } else {
         toast.error(h.message)
       }

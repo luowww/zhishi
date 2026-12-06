@@ -63,7 +63,7 @@ export function CloudSyncPill({
               className={cn(
                 "absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-sidebar",
                 DOT_CLASS[state],
-                !collapsed && "md:hidden",
+                collapsed ? "hidden md:block" : "hidden",
                 syncing && "animate-pulse",
               )}
             />

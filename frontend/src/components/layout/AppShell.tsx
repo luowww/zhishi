@@ -1,10 +1,6 @@
 import type { ReactNode } from "react"
-import { useEffect } from "react"
-import { useLocation, useNavigate } from "react-router-dom"
-import { toast } from "sonner"
+import { useLocation } from "react-router-dom"
 
-import { authApi } from "@/lib/api"
-import { useAuth } from "@/context/AuthContext"
 import { Sidebar } from "./Sidebar"
 import { Topbar } from "./Topbar"
 import { StatusRail } from "./StatusRail"
@@ -14,10 +10,8 @@ import { useKeyboardInset } from "@/hooks/useKeyboardInset"
 import { useOverflowDebug } from "@/lib/overflowDebug"
 import { cn } from "@/lib/utils"
 
-/** 「已被踢下线」提示只弹一次（轮询/双挂载都不重复打扰） */
-let revokedNotified = false
-
-interface AppShellProps {  children: ReactNode
+interface AppShellProps {
+  children: ReactNode
   /** 主内容区最大宽度 px，null 表示全宽 */
   maxWidth?: number | null
   /** 是否禁用横向内边距（如全宽对话页） */
@@ -49,44 +43,6 @@ export function AppShell({ children, maxWidth = 1140, noPadding = false }: AppSh
   const hideBottomTab = isImmersiveMobileRoute(pathname) || keyboardInset > 80
 
   useOverflowDebug(new URLSearchParams(search).has("overflow"), pathname)
-
-  // 账号在别处登录被踢：云端 token 失效时后端会置 revoked，
-  // 这里提示「你已经在其他地方登录了」并回登录页（否则用户只看到旧缓存，莫名其妙）
-  const navigate = useNavigate()
-  const { logout } = useAuth()
-  useEffect(() => {
-    let cancelled = false
-    const check = async () => {
-      try {
-        const status = await authApi.zhixuStatus()
-        if (cancelled) return
-        const revoked = Boolean((status as { revoked?: boolean })?.revoked)
-        if (!revoked) {
-          // 重新登录成功后重置，下一次被踢还能提示
-          revokedNotified = false
-          return
-        }
-        if (!revokedNotified) {
-          revokedNotified = true
-          const message =
-            (status as { revoked_message?: string })?.revoked_message ||
-            "你已经在其他地方登录了，请重新登录"
-          toast.error(message)
-          // 只跳转不登出的话，本地会话仍然有效，登录页又会被送回首页 → 反复提示
-          await logout()
-          navigate("/login")
-        }
-      } catch {
-        // 服务端不可达：不打扰用户
-      }
-    }
-    void check()
-    const timer = window.setInterval(check, 60_000)
-    return () => {
-      cancelled = true
-      window.clearInterval(timer)
-    }
-  }, [logout, navigate])
 
   return (
     <div className="relative flex h-dvh overflow-hidden bg-paper text-ink">

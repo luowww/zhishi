@@ -402,8 +402,10 @@
     box-shadow: var(--shadow-xs);
     transition: background-color 150ms var(--ease-out-expo), transform 120ms ease;
   }
-  .btn-primary:hover {
-    background-color: var(--action-hover);
+  @media (hover: hover) and (pointer: fine) {
+    .btn-primary:hover {
+      background-color: var(--action-hover);
+    }
   }
   .btn-primary:active {
     transform: scale(0.98);
@@ -420,9 +422,11 @@
     box-shadow: var(--shadow-xs);
     transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
   }
-  .btn-secondary:hover {
-    border-color: var(--line-strong);
-    background-color: var(--paper-2);
+  @media (hover: hover) and (pointer: fine) {
+    .btn-secondary:hover {
+      border-color: var(--line-strong);
+      background-color: var(--paper-2);
+    }
   }
 }
 

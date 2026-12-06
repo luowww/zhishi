@@ -1,4 +1,4 @@
-export type ErrorActionKind = "open_llm_settings" | "relogin" | "retry"
+export type ErrorActionKind = "open_llm_settings" | "relogin"
 
 export interface ErrorAction {
   kind: ErrorActionKind

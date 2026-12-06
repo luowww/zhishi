@@ -3,7 +3,8 @@ import { Bot, Loader2, Send, StickyNote, X } from "lucide-react"
 import { MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
 import { companionApi, type CompanionMessage } from "@/lib/api"
 import { cn } from "@/lib/utils"
-import { humanizeError } from "@/lib/errors"
+import { humanizeError, humanizeStreamErrorText } from "@/lib/errors"
+import { InlineErrorCard } from "@/components/blocks/InlineErrorCard"
 
 interface CompanionChatSidebarProps {
   docId: string
@@ -189,11 +190,18 @@ export function CompanionChatSidebar({
                       )}
                     >
                       {m.content ? (
-                        <div className="text-body text-ink leading-relaxed">
-                          <MarkdownWithMath className="prose prose-sm max-w-none prose-p:my-1 prose-p:text-inherit prose-headings:text-inherit prose-strong:text-inherit">
-                            {m.content}
-                          </MarkdownWithMath>
-                        </div>
+                        !isStreaming && humanizeStreamErrorText(m.content) ? (
+                          (() => {
+                            const err = humanizeStreamErrorText(m.content)!
+                            return <InlineErrorCard message={err.message} action={err.action} compact />
+                          })()
+                        ) : (
+                          <div className="text-body text-ink leading-relaxed">
+                            <MarkdownWithMath className="prose prose-sm max-w-none prose-p:my-1 prose-p:text-inherit prose-headings:text-inherit prose-strong:text-inherit">
+                              {m.content}
+                            </MarkdownWithMath>
+                          </div>
+                        )
                       ) : isStreaming ? (
                         ""
                       ) : (

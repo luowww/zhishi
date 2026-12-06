@@ -212,7 +212,7 @@ export function QuizQuestionListPage() {
                 value={keyword}
                 onChange={(e) => setKeyword(e.target.value)}
                 placeholder="搜索题干、标签"
-                className="w-full h-9 pl-9 pr-3 rounded-[4px] bg-paper-2 border border-line text-small text-ink placeholder:text-ink-disabled focus:outline-none focus:border-sea"
+                className="w-full h-9 pl-9 pr-3 rounded-sm bg-paper-2 border border-line text-small text-ink placeholder:text-ink-disabled focus:outline-none focus:border-sea"
               />
             </div>
 

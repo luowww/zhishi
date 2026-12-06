@@ -113,7 +113,7 @@ export function PromptsPage() {
             <button
               type="button"
               onClick={() => navigate("/settings")}
-              className="rounded-[4px] p-1 text-ink-tertiary transition-colors hover:bg-paper-2 hover:text-ink-primary"
+              className="rounded-sm p-1 text-ink-tertiary transition-colors hover:bg-paper-2 hover:text-ink-primary"
               aria-label="返回设置"
             >
               <ChevronLeft className="h-4 w-4" strokeWidth={2} />
@@ -145,7 +145,7 @@ export function PromptsPage() {
                               navigate(`/settings/prompts/${item.category}/${item.name}`)
                             }
                             className={cn(
-                              "w-full rounded-[4px] px-2 py-1.5 text-left text-small transition-colors",
+                              "w-full rounded-sm px-2 py-1.5 text-left text-small transition-colors",
                               isActive
                                 ? "bg-primary-soft font-medium text-primary"
                                 : "text-ink-soft hover:bg-paper-2 hover:text-ink-primary",

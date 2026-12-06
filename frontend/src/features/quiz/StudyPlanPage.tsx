@@ -642,7 +642,7 @@ export function StudyPlanPage() {
             {[92, 78, 86, 70, 60].map((w, i) => (
               <div key={i} className="flex items-center gap-2.5">
                 <span
-                  className="skeleton-glow h-6 w-6 shrink-0 rounded-[4px]"
+                  className="skeleton-glow h-6 w-6 shrink-0 rounded-sm"
                   style={{ animationDelay: `${i * 140}ms` }}
                 />
                 <span
@@ -798,7 +798,7 @@ export function StudyPlanPage() {
 
               {/* 做题时也能翻回这一关开头的要点：默认收起，点一下展开 */}
               {level?.knowledge_point ? (
-                <div className="mb-4 rounded-[4px] border border-line-light bg-paper-2/40">
+                <div className="mb-4 rounded-sm border border-line-light bg-paper-2/40">
                   <button
                     type="button"
                     aria-expanded={pointsOpen}
@@ -955,7 +955,7 @@ export function StudyPlanPage() {
 
                   {/* 错满 3 次才出现：选一个原因，下一轮就按这个方向讲 */}
                   {stuckOpen && canAskStuck && (
-                    <div className="rounded-[4px] border border-line-light bg-paper px-4 py-3">
+                    <div className="rounded-sm border border-line-light bg-paper px-4 py-3">
                       <p className="text-small text-ink-soft">
                         卡在哪一步？选一个，就按这个方向讲。
                       </p>

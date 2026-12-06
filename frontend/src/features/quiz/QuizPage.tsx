@@ -2,17 +2,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import {
   AlertCircle,
+  BookOpen,
   Brain,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Clock,
   FileText,
   HelpCircle,
   Loader2,
   Play,
   Search,
   SkipForward,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react"
@@ -1035,10 +1038,10 @@ export function QuizPage() {
                 }}
               />
             </div>
-            {/* 题目状态头 */}
-            <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-line-light shrink-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <Badge variant="neutral">
+            {/* 题目状态头（手机端上下两行防徽章竖向堆叠） */}
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between px-4 sm:px-5 py-3 border-b border-line-light shrink-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <Badge variant="neutral" className="tabular-nums">
                   第 {currentIndex + 1} / {session.total_questions} 题
                 </Badge>
                 <Badge variant="primary" size="sm">
@@ -1051,16 +1054,19 @@ export function QuizPage() {
                   </Badge>
                 ) : null}
                 {currentQuestion.source_type === "textbook" ? (
-                  <Badge variant="success" size="sm">
-                    📖 课本原题
+                  <Badge variant="success" size="sm" className="gap-1">
+                    <BookOpen className="w-3 h-3" strokeWidth={2} />
+                    课本原题
                   </Badge>
                 ) : (
-                  <Badge variant="warning" size="sm">
-                    🤖 AI 出题
+                  <Badge variant="warning" size="sm" className="gap-1">
+                    <Sparkles className="w-3 h-3" strokeWidth={2} />
+                    AI 出题
                   </Badge>
                 )}
-                <Badge variant="neutral" size="sm" title="本题用时">
-                  ⏱ {formatDuration(elapsedSeconds)}
+                <Badge variant="neutral" size="sm" title="本题用时" className="gap-1 tabular-nums">
+                  <Clock className="w-3 h-3" strokeWidth={2} />
+                  {formatDuration(elapsedSeconds)}
                 </Badge>
                 {(session.mode || "instant") === "deferred" ? (
                   <Badge variant="neutral" size="sm" title="答完最后一题才统一判题">
@@ -1068,18 +1074,19 @@ export function QuizPage() {
                   </Badge>
                 ) : null}
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 min-w-0">
                 <Button
                   variant="ghost"
                   size="sm"
                   onClick={handlePrev}
                   disabled={currentIndex <= 0}
                   title="回到上一题"
+                  className="-ml-2 sm:ml-0"
                 >
                   <ChevronLeft className="w-3.5 h-3.5" strokeWidth={2} />
                   上一题
                 </Button>
-                <span className="text-small text-ink-tertiary truncate max-w-[16rem]">
+                <span className="text-small text-ink-tertiary truncate max-w-[14rem] sm:max-w-[16rem]">
                   {selectedDocument?.name || session.title}
                 </span>
               </div>

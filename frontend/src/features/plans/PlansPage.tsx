@@ -180,7 +180,7 @@ export function PlansPage() {
                   if (e.key === "Enter") handleNewPlan()
                 }}
                 placeholder="例如：期末复习计划"
-                className="w-full h-10 px-3 rounded-[4px] bg-paper-2 border border-line text-body text-ink placeholder:text-ink-disabled focus:outline-none focus:border-sea"
+                className="w-full h-10 px-3 rounded-sm bg-paper-2 border border-line text-body text-ink placeholder:text-ink-disabled focus:outline-none focus:border-sea"
               />
             </div>
             <div className="flex-1 min-w-[200px]">
@@ -190,7 +190,7 @@ export function PlansPage() {
                 value={planGoal}
                 onChange={(e) => setPlanGoal(e.target.value)}
                 placeholder="目标描述"
-                className="w-full h-10 px-3 rounded-[4px] bg-paper-2 border border-line text-body text-ink placeholder:text-ink-disabled focus:outline-none focus:border-sea"
+                className="w-full h-10 px-3 rounded-sm bg-paper-2 border border-line text-body text-ink placeholder:text-ink-disabled focus:outline-none focus:border-sea"
               />
             </div>
             <Button variant="primary" size="sm" onClick={handleNewPlan} disabled={saving}>
@@ -231,7 +231,7 @@ export function PlansPage() {
             <button
               onClick={() => moveMonth(-1)}
               aria-label="上个月"
-              className="p-1.5 rounded-[4px] text-ink-soft hover:bg-paper-2 hover:text-ink transition-colors"
+              className="p-1.5 rounded-sm text-ink-soft hover:bg-paper-2 hover:text-ink transition-colors"
             >
               <ChevronLeft className="w-5 h-5" strokeWidth={2} />
             </button>
@@ -241,7 +241,7 @@ export function PlansPage() {
             <button
               onClick={() => moveMonth(1)}
               aria-label="下个月"
-              className="p-1.5 rounded-[4px] text-ink-soft hover:bg-paper-2 hover:text-ink transition-colors"
+              className="p-1.5 rounded-sm text-ink-soft hover:bg-paper-2 hover:text-ink transition-colors"
             >
               <ChevronRight className="w-5 h-5" strokeWidth={2} />
             </button>
@@ -268,7 +268,7 @@ export function PlansPage() {
                   key={key}
                   onClick={() => setSelected(key)}
                   className={cn(
-                    "relative h-11 rounded-[4px] text-body transition-colors",
+                    "relative h-11 rounded-sm text-body transition-colors",
                     isSelected
                       ? "bg-sea-subtle text-ink font-medium ring-1 ring-sea/40"
                       : "hover:bg-paper-2 text-ink-soft",
@@ -303,7 +303,7 @@ export function PlansPage() {
               <select
                 value={taskPlan}
                 onChange={(e) => setTaskPlan(e.target.value)}
-                className="w-full h-10 px-3 rounded-[4px] bg-paper-2 border border-line text-body text-ink focus:outline-none focus:border-sea"
+                className="w-full h-10 px-3 rounded-sm bg-paper-2 border border-line text-body text-ink focus:outline-none focus:border-sea"
               >
                 <option value="">选择计划…</option>
                 {plans.map((p) => (
@@ -320,7 +320,7 @@ export function PlansPage() {
                   if (e.key === "Enter") handleNewTask()
                 }}
                 placeholder="任务内容，回车保存"
-                className="w-full h-10 px-3 rounded-[4px] bg-paper-2 border border-line text-body text-ink placeholder:text-ink-disabled focus:outline-none focus:border-sea"
+                className="w-full h-10 px-3 rounded-sm bg-paper-2 border border-line text-body text-ink placeholder:text-ink-disabled focus:outline-none focus:border-sea"
               />
             </div>
           )}
@@ -340,7 +340,7 @@ export function PlansPage() {
                 {filteredTasks.map((t) => (
                   <li
                     key={t.id}
-                    className="flex items-center gap-2.5 p-2.5 rounded-[4px] bg-paper-2 border border-line-light"
+                    className="flex items-center gap-2.5 p-2.5 rounded-sm bg-paper-2 border border-line-light"
                   >
                     <button
                       onClick={() => handleToggleTask(t)}

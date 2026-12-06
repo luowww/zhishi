@@ -509,7 +509,7 @@ export function LearningAnalyticsPage() {
             title="成就"
             subtitle={`已解锁 ${achievements.filter((a) => a.unlocked).length} / ${achievements.length}`}
           >
-            <Trophy className="w-4 h-4 text-amber-500" strokeWidth={2} />
+            <Trophy className="w-4 h-4 text-warning" strokeWidth={2} />
           </SectionHeader>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
             {achievements.map((a) => (

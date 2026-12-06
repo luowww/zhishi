@@ -916,7 +916,7 @@ export function QuizDocDetailPage() {
                           className="flex-1 min-w-0 px-3 py-2 text-left"
                         >
                           <div className="flex items-center gap-2.5">
-                            <div className="w-6 h-6 rounded-[4px] bg-sea-subtle text-sea flex items-center justify-center shrink-0 text-caption font-semibold">
+                            <div className="w-6 h-6 rounded-sm bg-sea-subtle text-sea flex items-center justify-center shrink-0 text-caption font-semibold">
                               {ch.order || i + 1}
                             </div>
                             <div className="min-w-0 flex-1 text-small font-medium text-ink-primary truncate">

@@ -555,7 +555,7 @@ export function UploadPage() {
             <div>
               <div className="text-small text-ink-tertiary mb-2">可选：加入资料组</div>
               <select
-                className="h-10 px-3 rounded-lg border border-line-soft bg-surface text-body min-w-[220px]"
+                className="h-10 px-3 rounded-sm border border-line bg-surface text-body w-full sm:w-auto sm:min-w-[220px]"
                 value={selectedGroupId}
                 onChange={(e) => setSelectedGroupId(e.target.value)}
               >

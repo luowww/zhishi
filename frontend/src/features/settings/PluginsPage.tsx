@@ -70,8 +70,21 @@ export function PluginsPage() {
     void load()
   }, [load])
 
-  const builtin = status?.builtin ?? []
-  const external = status?.external ?? []
+  const [query, setQuery] = useState("")
+  const needle = query.trim().toLowerCase()
+  const matchesQuery = useCallback(
+    (p: PluginItem) => {
+      if (!needle) return true
+      return (
+        p.name.toLowerCase().includes(needle) ||
+        p.plugin_id.toLowerCase().includes(needle) ||
+        (p.description || "").toLowerCase().includes(needle)
+      )
+    },
+    [needle],
+  )
+  const builtin = useMemo(() => (status?.builtin ?? []).filter(matchesQuery), [status?.builtin, matchesQuery])
+  const external = useMemo(() => (status?.external ?? []).filter(matchesQuery), [status?.external, matchesQuery])
   const mcp = status?.mcp
   const errors = status?.errors ?? []
   const all = useMemo(() => [...builtin, ...external], [builtin, external])
@@ -542,10 +555,14 @@ export function PluginsPage() {
         subtitle="按领域扩展 Tina 的能力：发音、词典、判题器、复习算法……"
       />
 
-      {/* 顶上一行：占位搜索框 + 安装 / 重新加载 */}
+      {/* 顶上一行：插件筛选搜索 + 安装 / 重新加载 */}
       <div className="flex items-center gap-2 pb-3">
-        <div className="flex-1">
-          <SearchInput placeholder="搜索插件（暂未实现）" disabled />
+        <div className="flex-1 min-w-0">
+          <SearchInput
+            placeholder="搜索已安装插件…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
         </div>
         <Button
           variant="secondary"

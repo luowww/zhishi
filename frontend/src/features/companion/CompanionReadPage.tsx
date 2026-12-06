@@ -23,6 +23,7 @@ import {
   toggleMarkedPage,
 } from "@/lib/companionStore"
 import { cn } from "@/lib/utils"
+import { BRAND_CONFIG } from "@/lib/brand"
 import type { DocumentContentMeta, DocumentPage, DocumentPageDetail } from "@/types"
 import { ReadingAssistSidebar, type AssistTab } from "./ReadingAssistSidebar"
 import { ReadingDocumentPane, type ReadingViewMode } from "./ReadingDocumentPane"
@@ -74,7 +75,7 @@ export function CompanionReadPage() {
   useEffect(() => {
     const prev = document.title
     const name = (docName || "阅读").trim()
-    document.title = `${name} · 知拾`
+    document.title = `${name} · ${BRAND_CONFIG.name}`
     const bust = `logo.png?v=3&t=${Date.now()}`
     const ensureIcon = (rel: string, type?: string) => {
       let link = document.querySelector(`link[rel="${rel}"]`) as HTMLLinkElement | null

@@ -33,7 +33,7 @@ export function AchievementsPage() {
         subtitle={`已解锁 ${unlockedCount} / ${achievements.length} 枚徽章，坚持就是胜利`}
       >
         <div className="flex items-center gap-2 text-body text-ink-soft">
-          <Trophy className="w-5 h-5 text-amber-500" strokeWidth={2} />
+          <Trophy className="w-5 h-5 text-warning" strokeWidth={2} />
         </div>
       </PageHeader>
 
@@ -91,7 +91,7 @@ export function AchievementCard({ achievement }: { achievement: Achievement }) {
     >
       <div className="flex items-start gap-3">
         <div
-          className={`w-11 h-11 rounded-[4px] flex items-center justify-center shrink-0 text-xl ${
+          className={`w-11 h-11 rounded-sm flex items-center justify-center shrink-0 text-xl ${
             achievement.unlocked ? "bg-sea-subtle" : "bg-paper-2 grayscale opacity-50"
           }`}
         >

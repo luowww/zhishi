@@ -160,7 +160,7 @@ export function TinaFireworks({ pointer, playing, poke }: TinaFireworksProps) {
   return createPortal(
     <canvas
       ref={canvasRef}
-      className="pointer-events-none fixed inset-0 z-[80] h-screen w-screen"
+      className="pointer-events-none fixed inset-0 z-[80] h-dvh w-dvw"
       aria-hidden
     />,
     document.body,

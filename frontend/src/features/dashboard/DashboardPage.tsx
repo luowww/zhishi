@@ -359,7 +359,32 @@ export function DashboardPage() {
             ) : (
               <div className="rounded-lg border border-dashed border-line bg-surface/70 px-5 py-10 text-center">
                 <CheckCircle2 className="mx-auto mb-2.5 w-7 h-7 text-ink-disabled" strokeWidth={1.6} />
-                <p className="text-body text-ink-soft">今天的任务列表为空，设置目标或稍后刷新查看。</p>
+                <p className="text-body text-ink-soft">
+                  {goalText
+                    ? "今天暂未生成待办任务，可刷新拉取或直接进入学习关卡。"
+                    : "今天的任务列表为空，设置目标后 Tina 会自动为你派发。"}
+                </p>
+                <div className="mt-4 flex items-center justify-center gap-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setTasksLoading(true)
+                      void tasksApi
+                        .ensureToday()
+                        .then((res) => {
+                          setToday(res)
+                          noticeTodayTasks(res)
+                        })
+                        .finally(() => setTasksLoading(false))
+                    }}
+                  >
+                    刷新任务
+                  </Button>
+                  <Button variant="primary" size="sm" onClick={() => navigate("/study")}>
+                    进入学习关卡
+                  </Button>
+                </div>
               </div>
             )
           ) : (

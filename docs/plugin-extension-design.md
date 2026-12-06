@@ -11,17 +11,19 @@
 不是禁止，而是要过**审核 + 签名**，并运行在 sandbox iframe 里。
 安全默认 + 可控例外，不是"永远不给"。
 
-### P2 插入点按「是否影响主流程结果」分五类
+### P2 插入点按「是否影响主流程结果」分六类
 
 | 类别 | 失败时 | 例子 |
 |---|---|---|
-| `hook` 旁路增强/通知 | 吞掉，主流程照常 | `answer.graded`、`document.parsed` |
+| `hook` 旁路通知（**全异步**） | 吞掉，主流程照常 | `answer.graded`、`document.parsed` |
 | `provider` 接管能力 | **必须回退默认实现** | 解析器、判题器 |
-| `ui` 界面声明 | 不渲染该块，其余正常 | 上传入口、页面、行内标注 |
+| `extension` 读时扩展（数据拼接，不跑插件代码） | 该块不显示 | 题目上的单词/听力/卡片 |
+| `ui` 界面声明 | 不渲染该块，其余正常 | 上传入口、页面 |
 | `lifecycle` 生命周期 | 超时降级，不阻塞启停 | `on_startup` / `on_shutdown` |
 | `data` 数据 | 只影响自己命名空间 | `api.data` |
 
-> `hooks.py` 里说的"两类（hook/provider）"只针对**事件侧**。
+> **不提供同步钩子**：请求线程里跑第三方代码，一个慢插件就拖垮接口。
+> 原来 `question.presented` / `paper.presented` 这类"下发前改写"改由 §8.3 的扩展数据机制实现。
 
 ### P3 数据分两级
 
@@ -139,11 +141,21 @@ api.page(id="wordbook", title="单词本", icon="book", group="main",
 主程序提供布局与组件，插件只给数据 → 视觉与原生一致。
 **不支持插件自带任意组件**（那是 C6）。
 
-### C3 实体渲染器（已有）
+### C3 实体扩展数据（已有渲染器，读取机制要改）
 
-`extensions.<plugin_id>` 塞数据，前端按类型渲染：
-`audio` / `words` / `dict` / `paper` / `card` / `chart` / `link`。
-未知键忽略、整块不渲染（`EntityExtensions.tsx:897-908`），所以没装插件的端不会出错。
+前端渲染器不变：`audio` / `words` / `dict` / `paper` / `card` / `chart` / `link`。
+变的是**数据怎么来**：不再下发前跑插件，改为下面两条异步安全路径（§8.3）。
+
+```python
+# 路径 A：预计算（异步事件里算好，读时只拼数据）
+api.extensions.set("question", question_id, {"words": [...], "audio": {...}})
+
+# 路径 B：按需计算（独立接口，批量、可超时、可缓存）
+api.extensions.provider("question", lambda ids: {qid: {...} for qid in ids})
+```
+
+主程序读路径**只做数据拼接**，不执行插件代码；两条路径都失败时该块不显示，页面正常。
+未知键忽略、整块不渲染（`EntityExtensions.tsx:897-908`），没装插件的端不会出错。
 
 ### C4 行内标注（P1）
 
@@ -211,10 +223,12 @@ api.prompt(target="learning_path", slot="output_format", mode="append",
 
 ### D3 业务钩子（部分已有）
 
-已有：`document.uploaded`、`document.parsed`、`answer.graded`、`quiz.completed`（异步）；
-`question.presented`、`paper.presented`（同步，可改写）。
+已有（全异步）：`document.uploaded`、`document.parsed`、`answer.graded`、`quiz.completed`。
 
-需新增：`paper.parsed`、`question.generated`、`learning_path.generated`、`study_plan.completed`。
+需新增：`paper.parsed`、`question.generated`、`learning_path.generated`、`study_plan.completed`、
+`plugin.installed` / `plugin.enabled`（用于回填历史数据）。
+
+删除：`question.presented`、`paper.presented`（原来是同步可改写，改为 §8.3 扩展数据）。
 
 ### D4 插件生命周期（P1）
 
@@ -347,41 +361,82 @@ E1 权限强制 ──► E3 隔离 ──► 开放社区插件
 
 ## 8. 事件表与响应时间预算
 
-### 8.1 投递机制（现状）
+### 8.1 投递机制：**只有异步**
 
-| | 同步 `emit` | 异步 `emit_async` |
-|---|---|---|
-| 执行位置 | 调用方线程内联 | 线程池（2 worker） |
-| 可改写数据 | ✅ | ❌ |
-| 超时 | **没有** | 无强制中断，只有队列上限 256 |
-| 积压 | — | 满了丢弃并告警 |
+| | 异步 `emit_async` |
+|---|---|
+| 执行位置 | 线程池（2 worker），**不在请求线程** |
+| 能否改写主流程数据 | ❌（也不需要：扩展数据走 §8.3） |
+| 超时 | 无强制中断；队列上限 256，满了丢弃并告警 |
+| 失败 | 记 warning，吞掉 |
 
-### 8.2 事件表
+原 `emit`（同步内联）**从插件 API 移除**。它的问题：handler 在主线程跑，一次 HTTP 调用就直接加在接口耗时上。
+现有 `question.presented` / `paper.presented` 两个同步事件删除，改为扩展数据机制（§8.3）。
 
-| 事件 | 类型 | 时机 | payload | 可改写 | 预算 | 超时行为 |
-|---|---|---|---|---|---|---|
-| `plugin.startup` | 生命周期 | 启动 | `{ctx}` | ❌ | 10s | 标"未就绪"，不阻塞 |
-| `plugin.shutdown` | 生命周期 | 退出 | `{ctx}` | ❌ | 3s | 强制放弃 |
-| `document.uploaded` | async | 上传落盘 | `{document_id, name, size}` | ❌ | 30s | 记 overdue |
-| `document.parsed` | async | 解析完成 | `{document_id, segments, pages}` | ❌ | 60s | 同上 |
-| `learning_path.generated` | async | 目录生成完 | `{document_id, title, chapters[]}` | ❌ | 60s | 同上 |
-| `question.generated` | sync | 题目入库前 | `{question}` | ✅ | **50ms** | 记警告、跳过该插件 |
-| `question.presented` | sync | 题目下发前 | `{question}` | ✅ | **50ms** | 同上 |
-| `paper.presented` | sync | 卷子下发前 | `{paper}` | ✅ | **50ms** | 同上 |
-| `paper.parsed` | async | 卷子解析完 | `{paper, questions[], audio[]}` | ❌ | 60s | 记 overdue |
-| `answer.graded` | async | 单题判分 | `{question_id, status, tags, spent_seconds}` | ❌ | 30s | 同上 |
-| `quiz.completed` | async | 整场结束 | `{session_id, stats}` | ❌ | 60s | 同上 |
-| `study_plan.completed` | async | 学完一章 | `{plan_id, document_id}` | ❌ | 30s | 同上 |
+### 8.2 事件表（全部异步）
+
+| 事件 | 时机 | payload | 预算 | 超时行为 |
+|---|---|---|---|---|
+| `plugin.startup` | 启动 | `{ctx}` | 10s | 标"未就绪"，不阻塞 |
+| `plugin.shutdown` | 退出 | `{ctx}` | 3s | 强制放弃 |
+| `document.uploaded` | 上传落盘 | `{document_id, name, size}` | 30s | 记 overdue |
+| `document.parsed` | 解析完成 | `{document_id, segments, pages}` | 60s | 同上 |
+| `learning_path.generated` | 目录生成完 | `{document_id, title, chapters[]}` | 60s | 同上 |
+| `question.generated` | 题目入库后 | `{question}` | 30s | 同上（插件在此预写扩展数据） |
+| `paper.parsed` | 卷子解析完 | `{paper, questions[], audio[]}` | 60s | 同上 |
+| `answer.graded` | 单题判分 | `{question_id, status, tags, spent_seconds}` | 30s | 同上 |
+| `quiz.completed` | 整场结束 | `{session_id, stats}` | 60s | 同上 |
+| `study_plan.completed` | 学完一章 | `{plan_id, document_id}` | 30s | 同上 |
+| `plugin.installed` / `plugin.enabled` | 装好/启用 | `{plugin_id, version}` | 60s | 用于回填历史数据 |
+
+> 没有"同步/可改写"事件了。需要影响展示的内容，走 §8.3。
+
+### 8.3 扩展数据：两条异步安全路径
+
+原来靠 `question.presented` 在请求线程里算，现在改成两种，**都不在业务请求里跑插件**：
+
+**路径 A：预计算（推荐，适合能提前算的）**
+
+```
+异步事件（question.generated / paper.parsed / document.parsed）
+  → 插件 api.extensions.set("question", qid, {...})
+  → 存 plugin_data（namespace = ext:question）
+读请求 → 主程序批量查 plugin_data（一条 SQL + 缓存）→ 拼进 payload
+```
+
+- 请求路径只有数据拼接，没有插件代码
+- 已存在的题目：安装/启用插件时触发 `plugin.installed`，插件在后台回填
+
+**路径 B：按需计算（适合查词这类后装/实时场景）**
+
+```
+GET /api/v1/plugins/extensions?entity=question&ids=q1,q2,q3
+  → 主程序分发给声明了 provider 的插件
+  → 每个插件超时 300ms，失败则该插件结果为空
+  → 结果按 (entity_id, plugin_id, plugin_version) 缓存，TTL 10 分钟
+```
+
+- 独立请求，前端在拿到题目后并发拉；失败只影响扩展块
+- 列表页一次批量，不按条查
+
+**两条路径的选择**
+
+| 场景 | 用哪条 |
+|---|---|
+| 解析/生成时就能算出来（听力绑定、知识点卡片） | A |
+| 依赖外部服务或后装插件、需要实时（查词、发音） | B |
+| 数据量大、计算贵 | A（算一次存起来） |
 
 ### 8.3 预算依据
 
-同步 50ms（直接加在接口响应上）；异步通知 30s；异步重活 60s；startup 10s；shutdown 3s。
+异步通知 30s；异步重活 60s；startup 10s；shutdown 3s；
+扩展数据按需接口单插件 300ms（独立请求，失败只影响该块）。
 
 ### 8.4 落地分阶段
 
 | 阶段 | 能力 |
 |---|---|
-| 1（现在） | 测量 + 告警（超预算记 `plugin_slow`，同步钩子超时跳过后续插件） |
+| 1（现在） | 测量 + 告警（超预算记 `plugin_slow`，后续事件对该插件降级） |
 | 2 | 异步 `future.result(timeout)`，超时标插件"亚健康"，后续事件降级丢弃 |
 | 3 | 子进程隔离，可硬中断 |
 
@@ -389,7 +444,7 @@ E1 权限强制 ──► E3 隔离 ──► 开放社区插件
 
 ### 8.5 给插件作者
 
-1. 同步钩子禁止网络/重 IO
+1. 没有同步钩子可用：影响展示的数据写 `api.extensions`（§8.3），不要指望在下发前计算
 2. 重活放异步事件
 3. 上报类自行重试 + 幂等（事件可能重复投递）
 4. 生命周期钩子不能假设用户已登录

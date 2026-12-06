@@ -10,10 +10,14 @@ import {
   setStoredNickname,
   hasNickname,
 } from "@/lib/api"
-import { BRAND_CONFIG } from "@/lib/brand"
 import { useAuth } from "@/context/AuthContext"
 import { AppLogo } from "@/components/layout/AppLogo"
-import { AUTH_BUTTON_CLASS, AUTH_INPUT_CLASS, AuthScaffold } from "@/components/layout/AuthScaffold"
+import {
+  AUTH_BUTTON_CLASS,
+  AUTH_INPUT_CLASS,
+  AuthMobileHeader,
+  AuthScaffold,
+} from "@/components/layout/AuthScaffold"
 
 type HealthState = "idle" | "checking" | "ok" | "error"
 
@@ -53,22 +57,19 @@ export function ServerSetupPage() {
 
   return (
     <AuthScaffold>
-      <div className="text-center mb-6 sm:mb-8">
-        <AppLogo size="lg" className="mx-auto mb-3.5 shadow-card" />
-        <h1 className="text-[28px] font-semibold tracking-tight text-ink">{BRAND_CONFIG.name}</h1>
-        <p className="text-small text-ink-disabled tracking-[0.14em] uppercase mt-1.5">
-          {BRAND_CONFIG.englishName}
-        </p>
-      </div>
+      <div className="w-full rounded-xl border border-line-soft bg-surface/95 backdrop-blur-sm p-6 shadow-float sm:p-8">
+        <AuthMobileHeader />
 
-      <div className="bg-surface rounded-xl border border-line-light shadow-float p-5 sm:p-7">
-        <div className="flex items-center gap-2 mb-1.5">
-          <Server className="w-[18px] h-[18px] text-sea" strokeWidth={2} />
-          <h2 className="text-[18px] font-semibold text-ink">服务地址配置</h2>
+        <div className="mb-6 flex flex-col items-center text-center">
+          <AppLogo size="lg" className="mb-3.5 shadow-card" />
+          <div className="inline-flex items-center gap-1.5 text-section-title font-semibold text-ink-primary">
+            <Server className="w-[18px] h-[18px] text-sea" strokeWidth={2} />
+            <h2>服务地址配置</h2>
+          </div>
+          <p className="text-caption text-ink-secondary mt-1.5 leading-relaxed">
+            输入本地或自定义后端地址（如 127.0.0.1:7777），保存后自动检测连接状态。
+          </p>
         </div>
-        <p className="text-caption text-ink-soft mb-5 leading-relaxed">
-          输入本地或自定义后端地址（如 127.0.0.1:7777），保存后自动检测连接状态。
-        </p>
 
         <div className="space-y-3.5">
           <input
@@ -175,11 +176,11 @@ export function ServerSetupPage() {
             </p>
           )}
         </div>
-      </div>
 
-      <p className="text-center text-small text-ink-disabled mt-5">
-        连接成功后自动记住该地址
-      </p>
+        <p className="text-center text-small text-ink-disabled mt-5">
+          连接成功后自动记住该地址
+        </p>
+      </div>
     </AuthScaffold>
   )
 }

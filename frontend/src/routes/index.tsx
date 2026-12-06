@@ -56,14 +56,14 @@ function RequireServer({ children }: { children: React.ReactElement }) {
   if (!isServerConfigured()) return <Navigate to="/setup" replace />
   if (status === "checking" || authPhase === "unknown") {
     return (
-      <AuthScaffold>
+      <AuthScaffold layout="centered">
         <div className="text-center text-body text-ink-soft">正在检测服务器连接...</div>
       </AuthScaffold>
     )
   }
   if (status === "fail") {
     return (
-      <AuthScaffold>
+      <AuthScaffold layout="centered">
         <div className="text-center">
           <div className="text-body font-medium text-ink mb-4">无法连接服务器</div>
           <a href="/setup" onClick={(e) => { e.preventDefault(); window.location.href = "/setup" }} className="text-sea underline underline-offset-4">重新配置服务器地址</a>

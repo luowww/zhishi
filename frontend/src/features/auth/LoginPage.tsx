@@ -1,20 +1,23 @@
 import { useEffect, useState, type FormEvent } from "react"
 import { Link, Navigate, useNavigate } from "react-router-dom"
-import { Cloud, Loader2, LogIn } from "lucide-react"
+import { AlertCircle, Loader2, LogIn } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { authApi, isServerConfigured, type ZhixuStatus } from "@/lib/api"
 import { BRAND_CONFIG } from "@/lib/brand"
 import { useAuth } from "@/context/AuthContext"
 import { AppLogo } from "@/components/layout/AppLogo"
-import { AUTH_BUTTON_CLASS, AUTH_INPUT_CLASS, AuthScaffold } from "@/components/layout/AuthScaffold"
+import {
+  AUTH_BUTTON_CLASS,
+  AUTH_INPUT_CLASS,
+  AuthMobileHeader,
+  AuthScaffold,
+} from "@/components/layout/AuthScaffold"
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 /**
- * 登录页：**只用云端（zhixu）账号**。
- *
- * 本地账号不再由用户手动创建——云端登录成功后后端会 `_ensure_local_user`
- * 自动建一条本地账号并建立会话，所以单机功能照样可用。
+ * 登录页：使用云端账号登录。
+ * 登录成功后由本地后端自动建立本地会话并开启多端云同步。
  */
 export function LoginPage() {
   const navigate = useNavigate()
@@ -23,7 +26,6 @@ export function LoginPage() {
   const [password, setPassword] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
-  /** 云端连接状态（服务器地址）；后端没这个接口时为 null */
   const [zhixu, setZhixu] = useState<ZhixuStatus | null>(null)
 
   useEffect(() => {
@@ -53,11 +55,11 @@ export function LoginPage() {
     if (!EMAIL_RE.test(mail)) return setError("邮箱格式不对")
     setBusy(true)
     try {
-      // 后端把 zhixu 的 token 存本地并建立本地会话，所以登录后 refreshAuth 即可
+      // 后端把云端 token 存本地并建立本地会话，登录后 refreshAuth 即可进入应用
       await authApi.zhixuLogin({ username: mail, password })
       const phase = await refreshAuth()
       if (phase === "authed") navigate("/", { replace: true })
-      else setError("云端登录成功，但本地会话没建立，请重试")
+      else setError("云端登录成功，但本地会话未建立，请重试")
     } catch (err) {
       setError(err instanceof Error ? err.message : "登录失败，请检查邮箱和密码")
     } finally {
@@ -67,25 +69,25 @@ export function LoginPage() {
 
   return (
     <AuthScaffold>
-      <div className="text-center mb-6 sm:mb-8">
-        <AppLogo size="lg" className="mx-auto mb-3.5 shadow-card" />
-        <h1 className="text-[28px] font-semibold tracking-tight text-ink">{BRAND_CONFIG.name}</h1>
-        <p className="text-small text-ink-disabled tracking-[0.14em] uppercase mt-1.5">
-          {BRAND_CONFIG.englishName}
-        </p>
-      </div>
+      <div className="w-full rounded-xl border border-line-soft bg-surface/95 backdrop-blur-sm p-6 shadow-float sm:p-8">
+        <AuthMobileHeader />
 
-      <div className="bg-surface rounded-xl border border-line-light shadow-float p-5 sm:p-7">
-        <div className="flex items-center gap-2 mb-1.5">
-          <Cloud className="w-[18px] h-[18px] text-sea" strokeWidth={2} />
-          <h2 className="text-[18px] font-semibold text-ink">登录</h2>
+        <div className="mb-7 flex flex-col items-center text-center">
+          <AppLogo size="lg" className="mb-3.5 shadow-card" />
+          <h2 className="text-section-title font-semibold text-ink-primary">欢迎回来</h2>
+          <p className="text-caption text-ink-secondary mt-1.5 leading-relaxed">
+            登录你的{BRAND_CONFIG.name}账号，学习记录将在多台设备间自动同步
+          </p>
         </div>
 
-        <p className="text-caption text-ink-soft mb-5 leading-relaxed">
-          用云端（zhixu）账号登录，学习记录会在多台设备间同步。
-        </p>
+        {zhixu && !zhixu.configured && (
+          <div className="mb-4 flex items-start gap-2 rounded-sm border border-warning/25 bg-warning-soft px-3 py-2.5 text-small text-warning">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={2} />
+            <span>云端服务暂未配置，请联系管理员或检查本地后端配置文件。</span>
+          </div>
+        )}
 
-        <form className="space-y-3.5" onSubmit={submitCloud} noValidate>
+        <form className="space-y-4" onSubmit={submitCloud} noValidate>
           <input
             type="email"
             name="email"
@@ -111,8 +113,12 @@ export function LoginPage() {
           />
 
           {error && (
-            <div className="text-small px-3 py-2.5 rounded-sm border bg-danger-soft border-danger/25 text-danger">
-              {error}
+            <div
+              role="alert"
+              className="flex items-start gap-2 text-small px-3 py-2.5 rounded-sm border bg-danger-soft border-danger/25 text-danger"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={2} />
+              <span>{error}</span>
             </div>
           )}
 
@@ -136,33 +142,12 @@ export function LoginPage() {
           </button>
         </form>
 
-        <p className="mt-4 text-center text-small text-ink-soft">
+        <p className="mt-5 text-center text-small text-ink-soft">
           还没有账号？
-          <Link to="/register" className="text-sea hover:underline">
+          <Link to="/register" className="ml-1 font-medium text-sea can-hover:hover:underline">
             注册
           </Link>
         </p>
-
-        {/* 服务器地址由后端 config.yml 的 zhixu.base_url 决定，这里只读展示 */}
-        <div className="mt-6 border-t border-line-light pt-4">
-          <label
-            htmlFor="zhixu-base-url"
-            className="block text-caption text-ink-tertiary mb-1.5"
-          >
-            服务器地址
-          </label>
-          <input
-            id="zhixu-base-url"
-            type="text"
-            readOnly
-            value={zhixu?.base_url || ""}
-            placeholder={zhixu ? "未配置" : "未知（后端尚未提供云端状态接口）"}
-            className="w-full h-9 px-3 rounded-[4px] border border-line bg-paper-2 text-caption text-ink-soft placeholder:text-ink-disabled outline-none"
-          />
-          <p className="mt-1.5 text-caption text-ink-disabled">
-            服务器地址由服务器端的配置文件决定（zhixu.base_url）。
-          </p>
-        </div>
       </div>
     </AuthScaffold>
   )

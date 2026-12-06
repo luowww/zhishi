@@ -122,14 +122,8 @@ api.route("/ping", ping, auth="public")               # 公开（需登记 publi
 - `auth="public"`：**禁止访问用户数据**，限流 60 次/分钟
 - handler 就是普通函数，可以直接用 `Depends(get_db)` 等 FastAPI 依赖
 
-```python
-from fastapi import Depends
-from ...core.database import get_db
-from sqlalchemy.orm import Session
-
-def my_route(db: Session = Depends(get_db)):
-    ...
-```
+**关于数据库**：只有官方插件可以用 `Depends(get_db)`。社区插件**拿不到主库连接**，
+只能用 `api.data` / `api.kb.read` 这类受限接口（隔离在子进程里运行）。
 
 ---
 
@@ -365,7 +359,48 @@ api.log.error("外部接口失败：%s", err)
 
 ---
 
-## 17. 检查清单（提交前自查）
+## 17. 依赖：能用哪些库
+
+### 17.1 先查内置清单
+
+客户端能用的库是**固定**的（安卓端无法在运行时安装新库）：
+
+```
+GET /api/v1/plugins/runtime
+→ { "python": "3.11.9", "platform": "android",
+    "native_extensions_allowed": false,
+    "packages": [{ "name": "httpx", "version": "0.27.0", "native": false }, ...] }
+```
+
+也可以在 `docs/bundled-dependencies.md` 里查（随版本发布）。
+
+### 17.2 自带依赖的规则
+
+| 依赖类型 | 能否自带 | 说明 |
+|---|---|---|
+| 纯 Python 库 | ✅ | 放进插件目录，主程序加载时加入 `sys.path` |
+| 原生扩展（`.pyd`/`.so`） | ❌ | 安卓 Chaquopy 不能运行时安装，装了也跑不起来 |
+| 系统命令 / 子进程 | ❌ | 社区插件禁止 |
+
+插件包里的第三方库必须**和 `requires` 声明一致**；带了未声明的库会被拒绝安装。
+
+```json
+"requires": ["httpx>=0.27", "jieba>=0.42"]
+```
+
+### 17.3 安全红线（会被扫描）
+
+以下写法会被标记，轻则人工审核、重则拒绝：
+
+- `eval` / `exec` / `compile` / 动态 `__import__`
+- `subprocess` / `os.system` / `ctypes`
+- 大段 base64 后解码执行
+- 运行时下载代码再执行
+- 访问未在 `network` 里声明的域名
+
+---
+
+## 18. 检查清单（提交前自查）
 
 - [ ] `plugin.json` 的 `id` 与 `PLUGIN["id"]` 一致
 - [ ] 声明了最小权限，没有多余权限
@@ -374,4 +409,6 @@ api.log.error("外部接口失败：%s", err)
 - [ ] 事件 handler 幂等、不阻塞（重活放线程池/后台）
 - [ ] 外部请求超时 + 失败降级
 - [ ] 依赖写清版本区间
+- [ ] 只用内置清单里的库（或自带纯 Python 库并在 `requires` 声明）
+- [ ] 没有 eval/exec/subprocess 等危险调用
 - [ ] 本地跑过 reload，日志无异常

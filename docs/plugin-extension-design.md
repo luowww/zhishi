@@ -793,6 +793,7 @@ user_plugin_dismissals(user_id, plugin_id, device_id, version, dismissed_at)
 | POST | `/api/v1/me/plugins/{id}/device` | 上报本机状态 |
 | GET | `/api/v1/me/plugins/sync?device_id=` | **多端提示** |
 | POST | `/api/v1/me/plugins/resolve` | **安装计划**（依赖闭包 + 连带升级 + 冲突） |
+| GET | `/api/v1/plugins/runtime` | 客户端内置依赖清单（Python/平台/包） |
 | POST | `/api/v1/plugins/{id}/versions` | 发布新版本（进审核） |
 | POST | `/api/v1/admin/plugins/{id}/review` | 审核通过/驳回 |
 
@@ -1090,7 +1091,88 @@ POST /api/v1/me/plugins/resolve   { "install": ["english-ext"], "device_id": "..
 
 ---
 
-## 13. 结论
+## 13. 依赖与供应链安全
+
+### 13.1 对外公布「内置依赖清单」
+
+插件不能安装原生扩展（§9.5），所以开发者必须先知道**客户端里已经有哪些库**，否则写出来的插件在安卓上跑不起来。
+
+```
+GET /api/v1/plugins/runtime
+→ {
+  "python": "3.11.9",
+  "platform": "android",
+  "native_extensions_allowed": false,
+  "packages": [
+    { "name": "httpx", "version": "0.27.0", "native": false },
+    { "name": "pymupdf", "version": "1.24.0", "native": true }
+  ]
+}
+```
+
+- 清单由构建时从 `requirements.txt` + APK 的 Chaquopy 配置生成，随版本发布
+- 同时出一份 `docs/bundled-dependencies.md`（自动生成），开发者可直接查
+- 插件声明 `requires: ["httpx>=0.27"]`，安装时校验：**未内置的库拒绝启用**
+
+### 13.2 威胁模型：四种情况
+
+| 场景 | 举例 | 主要防线 |
+|---|---|---|
+| ① 我们内置的库被投毒 | PyPI 包被劫持、依赖混淆 | 版本锁 + 哈希锁 + SBOM + 漏洞扫描 + 引入评审 |
+| ② 插件自带纯 Python 库有恶意代码 | 插件 zip 里塞一个改过的库 | 安装扫描 + 清单比对 + 子进程隔离 + 网络白名单 |
+| ③ 插件用我们内置的可信库作恶 | 用 httpx 外传数据、直接读主库 | 权限最小化 + **不把 DB 连接交给社区插件** + 出站白名单 |
+| ④ 审核通过后变坏 | 服务端被入侵、开发者换包 | 签名 + 哈希固定 + revoked 下架 + 客户端校验 |
+
+### 13.3 具体措施
+
+**内置依赖（我们负责）**
+
+- `requirements.txt` 全量锁版本；CI 用 `pip-audit` 扫 CVE
+- 构建产物出 SBOM（软件物料清单），记录每个包的来源与哈希
+- 新增第三方库必须走评审（体积、许可、维护活跃度、原生依赖）
+- 手机端只保留必要包，减少攻击面
+
+**插件自带依赖（开发者负责，我们校验）**
+
+- 插件包内出现的 `.py` 与声明清单必须一致；带了未声明的库 → 拒绝
+- 静态扫描危险 API：`eval` / `exec` / `compile` / `__import__` / `subprocess` / `ctypes` / `socket` 裸用
+- 扫描混淆特征：大段 base64、`marshal.loads`、运行时下载代码
+- 网络域名必须在 `network` 声明里，否则拦截
+
+**运行时隔离（根本防线）**
+
+- 社区插件跑**子进程**：受限 `__import__`（禁 `os`/`subprocess`/`socket`）、
+  只能读自己的 `data_dir`、出站走主进程代理 + 域名白名单
+- 官方插件在主进程，但仍只能通过 `api.*` 访问能力
+
+**关键漏洞修正：不把数据库连接给插件**
+
+之前设计里允许插件 route 写 `Depends(get_db)` —— 这等于把整库读写权交给插件。
+修正为：
+
+| 插件类型 | 能否拿 DB Session |
+|---|---|
+| 官方插件 | 可以（但仍建议只用 `api.*`） |
+| 社区插件 | **不可以**，只能 `api.data` / `api.kb.read` 等受限接口 |
+
+社区插件在子进程里跑，本身也没有主进程的 DB 连接。
+
+**事后处置**
+
+- 插件/版本 `revoked` → 客户端下次 sync 强制禁用（§10.4）
+- 已安装的恶意版本：清缓存、提示重装、上报事件
+- 保留审计日志：谁审的、什么时候、什么版本
+
+### 13.4 诚实的边界
+
+静态扫描**拦不住**混淆代码、运行时下载执行、以及"看起来正常但行为恶意"的库。
+真正的防线是：**隔离 + 最小权限 + 出站白名单 + 事后撤销**，扫描只是提高门槛。
+
+不要把"扫描通过"当成"安全"。
+
+---
+
+## 14. 结论
 
 | 诉求 | 需要补的插入点 | 可行性 |
 |---|---|---|

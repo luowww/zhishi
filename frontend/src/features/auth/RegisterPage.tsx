@@ -130,7 +130,7 @@ export function RegisterPage() {
 
   return (
     <AuthScaffold>
-      <div className="w-full rounded-xl border border-line-soft bg-surface/95 backdrop-blur-sm p-6 shadow-float sm:p-8">
+      <div className="w-full rounded-2xl border border-line-soft bg-surface/95 backdrop-blur-sm p-6 shadow-float sm:p-8">
         <AuthMobileHeader />
 
         <div className="mb-6 flex flex-col items-center text-center">

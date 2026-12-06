@@ -49,7 +49,7 @@ export function TargetedTrainingListPage() {
         <PageHeader title="针对训练" subtitle="基于 AI 学习报告生成专属练习">
           <Badge variant="primary" size="md">加载中</Badge>
         </PageHeader>
-        <div className="bg-surface border border-line-soft rounded-lg shadow-xs p-12 flex items-center justify-center">
+        <div className="bg-surface border border-line-light rounded-2xl shadow-card p-12 flex items-center justify-center">
           <div className="w-5 h-5 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
         </div>
       </AppShell>
@@ -103,9 +103,9 @@ export function TargetedTrainingListPage() {
               <button
                 type="button"
                 onClick={() => navigate(`/training/targeted/report/${report.id}`)}
-                className="w-full text-left rounded-lg border border-line-soft bg-surface hover:border-primary/30 hover:bg-surface-soft transition-colors p-4 flex items-center gap-4 group"
+                className="w-full text-left rounded-xl border border-line-light bg-surface shadow-card can-hover:hover:border-primary/30 can-hover:hover:shadow-md transition-all p-4 flex items-center gap-4 group focus-ring"
               >
-                <div className="w-10 h-10 rounded-lg bg-primary-soft flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-full bg-primary-soft flex items-center justify-center shrink-0">
                   <FileText className="w-5 h-5 text-primary" strokeWidth={2} />
                 </div>
                 <div className="min-w-0 flex-1">

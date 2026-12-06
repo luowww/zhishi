@@ -3,7 +3,7 @@ import type { LucideIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 /**
- * 竹渐统计卡片 · 12px 纯白/深炭悬浮卡 + 等宽数字
+ * 竹渐统计卡片 · 24px 纯白/深炭悬浮卡 + 等宽数字
  */
 interface StatCardProps {
   icon: LucideIcon
@@ -25,8 +25,8 @@ const toneMap = {
 
 export function StatCard({ icon: Icon, label, value, hint, className, tone = "neutral" }: StatCardProps) {
   return (
-    <div className={cn("bg-surface border border-line-light rounded-lg p-4 md:p-5 flex items-start gap-3.5 shadow-card", className)}>
-      <div className={cn("w-9 h-9 rounded-sm flex items-center justify-center shrink-0", toneMap[tone])}>
+    <div className={cn("bg-surface border border-line-light rounded-2xl p-4 md:p-5 flex items-start gap-3.5 shadow-card", className)}>
+      <div className={cn("w-9 h-9 rounded-full flex items-center justify-center shrink-0", toneMap[tone])}>
         <Icon className="w-[18px] h-[18px]" strokeWidth={2} />
       </div>
       <div className="min-w-0 flex-1">

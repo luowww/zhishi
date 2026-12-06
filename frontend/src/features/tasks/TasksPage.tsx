@@ -113,7 +113,7 @@ export function TasksPage() {
 
   return (
     <AppShell maxWidth={880}>
-      <section className="relative overflow-hidden rounded-lg border border-line bg-surface mb-8 short:mb-5 px-6 py-6 shadow-card">
+      <section className="relative overflow-hidden rounded-2xl border border-line-light bg-surface mb-8 short:mb-5 px-6 py-6 shadow-card">
         <div className="relative">
           <p className="text-[11px] font-semibold tracking-wide text-primary mb-2">任务记录</p>
           <h1 className="font-display text-[1.75rem] md:text-[2rem] font-semibold leading-tight text-ink mb-2">任务</h1>
@@ -131,8 +131,8 @@ export function TasksPage() {
       {loading ? (
         <div className="py-16 text-center text-caption text-ink-disabled">加载任务记录中…</div>
       ) : !tasks.length ? (
-        <div className="relative overflow-hidden rounded-lg border border-dashed border-line bg-surface/70 px-5 py-12 text-center">
-          <div className="w-11 h-11 rounded-md bg-surface-soft border border-line-light text-ink-tertiary flex items-center justify-center mx-auto mb-3">
+        <div className="relative overflow-hidden rounded-2xl border border-dashed border-line bg-surface/70 px-5 py-12 text-center">
+          <div className="w-11 h-11 rounded-full bg-surface-soft border border-line-light text-ink-tertiary flex items-center justify-center mx-auto mb-3">
             <ListTodo className="w-5 h-5" strokeWidth={1.75} />
           </div>
           <p className="text-body font-medium text-ink-soft">还没有任务记录</p>

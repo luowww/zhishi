@@ -1,4 +1,3 @@
-import { useState, type MouseEvent } from "react"
 import { NavLink, useNavigate } from "react-router-dom"
 import { Moon, PanelLeftClose, PanelLeftOpen, Sun, Trash2 } from "lucide-react"
 import { useTheme } from "next-themes"
@@ -7,7 +6,6 @@ import { useUI } from "@/context/UIContext"
 import { useTinaCrisis } from "@/context/TinaCrisisContext"
 import { BRAND_CONFIG } from "@/lib/brand"
 import { cn } from "@/lib/utils"
-import { TinaFireworks } from "./TinaFireworks"
 import { AppLogo } from "./AppLogo"
 import { CloudSyncPill } from "./CloudSyncPill"
 import type { NavItem } from "@/types"
@@ -28,14 +26,6 @@ function SidebarNavItem({
   const { escaping, active } = useTinaCrisis()
   const isTina = item.to === "/chat"
   const locked = (active || escaping) && !isTina
-  const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null)
-  const [hovering, setHovering] = useState(false)
-  const [poke, setPoke] = useState(0)
-
-  const trackPointer = (e: MouseEvent<HTMLAnchorElement>) => {
-    if (!isTina) return
-    setPointer({ x: e.clientX, y: e.clientY })
-  }
 
   return (
     <div className={cn("flex items-center gap-1", collapsed && "md:flex-col")}>
@@ -48,17 +38,6 @@ function SidebarNavItem({
             return
           }
           onNavigate()
-        }}
-        onMouseEnter={(e) => {
-          if (!isTina) return
-          trackPointer(e)
-          setHovering(true)
-          setPoke((n) => n + 1)
-        }}
-        onMouseMove={trackPointer}
-        onMouseLeave={() => {
-          if (!isTina) return
-          setHovering(false)
         }}
         className={({ isActive }) =>
           cn(
@@ -111,7 +90,6 @@ function SidebarNavItem({
           <Trash2 className="w-3.5 h-3.5" strokeWidth={2} />
         </button>
       )}
-      {isTina && <TinaFireworks pointer={pointer} playing={hovering} poke={poke} />}
     </div>
   )
 }

@@ -316,24 +316,28 @@ export function NoteSidebar({ documentId, onInsert }: NoteSidebarProps) {
   const tabs = documentId ? [...TABS, { key: "outline" as TabKey, label: "目录" }] : TABS
 
   return (
-    <aside className="flex flex-col rounded-2xl border border-line bg-paper min-h-0 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)]">
-      <div className="flex rounded-t-2xl border-b border-line-light bg-paper-2/60 p-0.5 text-[12px] shrink-0">
-        {tabs.map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            onClick={() => {
-              setTab(t.key)
-              setOpenId(null)
-            }}
-            className={cn(
-              "flex-1 px-1.5 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap",
-              tab === t.key ? "bg-sea text-paper" : "text-ink-soft hover:text-sea",
-            )}
-          >
-            {t.label}
-          </button>
-        ))}
+    <aside className="flex flex-col rounded-2xl border border-line-light bg-surface shadow-card min-h-0 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)]">
+      <div className="p-2.5 pb-1.5 shrink-0">
+        <div role="tablist" className="flex items-center gap-0.5 rounded-full border border-line-light bg-paper-2 p-1 text-[12px]">
+          {tabs.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.key}
+              onClick={() => {
+                setTab(t.key)
+                setOpenId(null)
+              }}
+              className={cn(
+                "flex-1 h-7 px-2 rounded-full font-medium transition-fine focus-ring whitespace-nowrap",
+                tab === t.key ? "bg-surface text-primary shadow-sm" : "text-ink-soft can-hover:hover:text-ink",
+              )}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {tab !== "tina" && tab !== "outline" ? (

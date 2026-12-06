@@ -40,10 +40,6 @@ vi.mock("./CloudSyncPill", () => ({
   CloudSyncPill: () => <div data-testid="cloud-sync-pill" />,
 }))
 
-vi.mock("./TinaFireworks", () => ({
-  TinaFireworks: () => null,
-}))
-
 import { Sidebar } from "./Sidebar"
 
 function renderSidebar(route = "/") {
@@ -93,5 +89,14 @@ describe("Sidebar · 1:1 外部端结构与交互", () => {
     expect(toggle.className).toContain("rounded-[10px]")
     await user.click(toggle)
     expect(mocks.setTheme).toHaveBeenCalledWith("dark")
+  })
+
+  it("鼠标悬浮 Tina 导航项时不再渲染烟花画布特效", async () => {
+    const user = userEvent.setup()
+    renderSidebar("/")
+
+    const tinaLink = screen.getByRole("link", { name: "Tina" })
+    await user.hover(tinaLink)
+    expect(document.querySelector("canvas")).toBeNull()
   })
 })

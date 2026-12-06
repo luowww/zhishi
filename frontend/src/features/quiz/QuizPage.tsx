@@ -849,7 +849,7 @@ export function QuizPage() {
 
                 <div className="flex flex-col min-h-0">
                   {!selectedDocument ? (
-                    <div className="bg-surface border border-line-soft rounded-lg shadow-xs flex-1 flex items-center justify-center p-8">
+                    <div className="bg-surface border border-line-light rounded-2xl shadow-card flex-1 flex items-center justify-center p-8">
                       <EmptyState
                         icon={FileText}
                         title="选择一份文档"
@@ -858,7 +858,7 @@ export function QuizPage() {
                       />
                     </div>
                   ) : (
-                    <div className="bg-surface border border-line-soft rounded-lg shadow-xs flex flex-col flex-1 min-h-0 overflow-hidden">
+                    <div className="bg-surface border border-line-light rounded-2xl shadow-card flex flex-col flex-1 min-h-0 overflow-hidden">
                       <div className="px-5 py-4 border-b border-line-soft shrink-0">
                         <div className="text-body font-medium text-ink-primary truncate mb-2">
                           {selectedDocument.name}
@@ -1003,15 +1003,17 @@ export function QuizPage() {
         >
           {/* 手机：题目 / 辅导 二选一，避免「题目 + 420px 辅导」上下堆叠 */}
           {(session.mode || "instant") !== "deferred" && (
-            <div className="lg:hidden flex items-center gap-1 rounded-full border border-line bg-paper p-0.5 shrink-0">
+            <div role="tablist" className="lg:hidden flex items-center gap-1 rounded-full border border-line-light bg-paper-2 p-1 shrink-0">
               {([["question", "题目"], ["tutor", "辅导"]] as const).map(([key, label]) => (
                 <button
                   key={key}
                   type="button"
+                  role="tab"
+                  aria-selected={mobilePane === key}
                   onClick={() => setMobilePane(key)}
                   className={cn(
-                    "flex-1 h-8 rounded-full text-small font-medium transition-colors",
-                    mobilePane === key ? "bg-sea text-paper" : "text-ink-soft",
+                    "flex-1 h-8 rounded-full text-caption font-medium transition-fine focus-ring",
+                    mobilePane === key ? "bg-surface text-primary shadow-sm" : "text-ink-soft",
                   )}
                 >
                   {label}
@@ -1021,7 +1023,7 @@ export function QuizPage() {
           )}
           <div
             className={cn(
-              "bg-surface border border-line-light rounded-lg shadow-card flex-col min-h-0 overflow-hidden",
+              "bg-surface border border-line-light rounded-2xl shadow-card flex-col min-h-0 overflow-hidden",
               mobilePane === "question" ? "flex" : "hidden lg:flex",
             )}
           >
@@ -1266,7 +1268,7 @@ export function QuizPage() {
         </div>
       )}
       {phase === "quiz" && reviewItems.length > 0 && (
-        <div className="mt-4 bg-surface border border-line-soft rounded-lg">
+        <div className="mt-4 bg-surface border border-line-light rounded-2xl shadow-card">
           <button
             type="button"
             onClick={() => setReviewOpen((v) => !v)}
@@ -1296,7 +1298,7 @@ export function QuizPage() {
 
       {phase === "done" && session && (
         <div className="space-y-6">
-          <div className="bg-surface border border-line-soft rounded-lg p-6 text-center">
+          <div className="bg-surface border border-line-light rounded-2xl shadow-card p-6 text-center">
             <CheckCircle2 className="w-12 h-12 text-success mx-auto mb-3" strokeWidth={1.5} />
             <div className="text-card-title font-semibold text-ink-primary mb-2">本轮练习完成</div>
             {resultsSummary && (
@@ -1318,7 +1320,7 @@ export function QuizPage() {
           </div>
 
           {reviewItems.length > 0 && (
-            <div className="bg-surface border border-line-soft rounded-lg p-5">
+            <div className="bg-surface border border-line-light rounded-2xl shadow-card p-5">
               <div className="text-card-title font-semibold text-ink-primary mb-4">错题汇总</div>
               <QuizReviewPanel items={reviewItems} />
             </div>

@@ -49,7 +49,7 @@ export function AppShell({ children, maxWidth = 1180, noPadding = false }: AppSh
       {/* 手机端：侧边栏抽屉遮罩（高于 Topbar z-[45]，低于抽屉 z-[48] 与 Dialog z-50） */}
       {mobileMenuOpen && (
         <div
-          className="fixed inset-0 bg-ink/30 z-[46] md:hidden animate-in fade-in-0 duration-150"
+          className="fixed inset-0 bg-black/45 z-[46] md:hidden animate-in fade-in-0 duration-150"
           onClick={() => setMobileMenuOpen(false)}
         />
       )}
@@ -72,7 +72,7 @@ export function AppShell({ children, maxWidth = 1180, noPadding = false }: AppSh
             "flex-1 min-h-0 bg-paper",
             noPadding
               ? "overflow-hidden"
-              : "overflow-y-auto overscroll-contain scroll-thin px-4 pt-5 pb-6 sm:px-6 lg:px-8 lg:pt-6 lg:pb-8",
+              : "overflow-y-auto overscroll-contain scroll-thin [scrollbar-gutter:stable] px-4 pt-5 pb-6 sm:px-6 lg:px-8 lg:pt-6 lg:pb-8",
             hideBottomTab &&
               (noPadding
                 ? "pb-[env(safe-area-inset-bottom)]"

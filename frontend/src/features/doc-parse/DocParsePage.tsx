@@ -165,8 +165,8 @@ export function DocParsePage() {
   const dirtyCount = pages.filter((p) => p.dirty).length
 
   return (
-    <AppShell>
-      <div className="max-w-[1400px] mx-auto px-4 py-5 md:px-6 md:py-6">
+    <AppShell maxWidth={1400}>
+      <div>
         <PageHeader
           title="扫描件解析"
           subtitle="逐页校对，确认后再导入知识库"
@@ -180,8 +180,8 @@ export function DocParsePage() {
               onDrop={onDrop}
               onClick={() => fileInputRef.current?.click()}
               className={cn(
-                "border-2 border-dashed rounded-lg p-12 text-center transition-all cursor-pointer",
-                "border-line bg-surface hover:border-primary/40 hover:bg-surface-soft/50"
+                "border-2 border-dashed rounded-2xl p-12 text-center transition-all cursor-pointer",
+                "border-line bg-surface can-hover:hover:border-primary/40 can-hover:hover:bg-surface-soft/50"
               )}
             >
               <input
@@ -277,9 +277,9 @@ export function DocParsePage() {
               {pages.map((p) => {
                   const isEdit = !!editing[p.page]
                   return (
-                    <div key={p.page} className="rounded-lg border border-line bg-surface-soft/40">
-                      <div className="flex items-center justify-between px-3 py-2 border-b border-line-soft">
-                        <span className="text-caption font-medium text-ink-primary">第 {p.page} 页</span>
+                    <div key={p.page} className="rounded-2xl border border-line-light bg-surface shadow-card p-4 md:p-5">
+                      <div className="flex items-center justify-between mb-3">
+                        <span className="text-small font-semibold text-ink-primary">第 {p.page} 页</span>
                         <div className="flex items-center gap-1.5">
                           {p.dirty && (
                             <span className="text-caption text-warning flex items-center gap-1">
@@ -299,12 +299,12 @@ export function DocParsePage() {
                           </Button>
                         </div>
                       </div>
-                      <div className="p-3">
+                      <div>
                         {isEdit ? (
                           <textarea
                             value={p.text}
                             onChange={(e) => updatePage(p.page, e.target.value)}
-                            className="w-full min-h-[260px] font-mono text-small bg-surface rounded-md border border-line p-3 focus:outline-none focus:border-sea resize-y leading-relaxed"
+                            className="w-full min-h-[260px] font-mono text-small bg-paper rounded-sm border border-line p-3 focus:outline-none focus:border-sea resize-y leading-relaxed"
                             spellCheck={false}
                           />
                         ) : p.text.trim() ? (

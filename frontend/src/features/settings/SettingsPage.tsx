@@ -439,12 +439,13 @@ export function SettingsPage() {
                   <button
                     key={id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => setTheme(id)}
                     className={cn(
-                      "inline-flex items-center gap-1.5 h-8 px-3 rounded-full text-caption font-medium transition-all duration-150",
+                      "inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full text-caption font-medium transition-fine focus-ring",
                       active
-                        ? "bg-surface text-ink shadow-xs border border-line-light"
-                        : "text-ink-soft border border-transparent can-hover:hover:text-ink",
+                        ? "bg-surface text-primary shadow-sm"
+                        : "text-ink-soft can-hover:hover:text-ink",
                     )}
                   >
                     <Icon className="w-3.5 h-3.5" strokeWidth={2} />
@@ -564,7 +565,7 @@ export function SettingsPage() {
           description="对话里发 /tina 只会影响当前会话（含颜文字本体）；新开对话默认恢复正常语气。这里的选项是偏好备份，不自动套到所有聊天。"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex gap-2">
+            <div className="inline-flex items-center gap-0.5 p-1 rounded-full bg-paper-2 border border-line-light">
               {(
                 [
                   { value: "default" as const, label: "默认" },
@@ -574,13 +575,14 @@ export function SettingsPage() {
                 <button
                   key={opt.value}
                   type="button"
+                  aria-pressed={tinaStyle === opt.value}
                   disabled={loading || saving}
                   onClick={() => setTinaStyle(opt.value)}
                   className={cn(
-                    "h-9 px-4 rounded-full text-small font-medium border transition-colors",
+                    "h-8 px-3.5 rounded-full text-caption font-medium transition-fine focus-ring",
                     tinaStyle === opt.value
-                      ? "bg-sea text-paper border-sea"
-                      : "bg-surface border-line text-ink-soft can-hover:hover:border-sea/40 can-hover:hover:text-sea",
+                      ? "bg-surface text-primary shadow-sm"
+                      : "text-ink-soft can-hover:hover:text-ink",
                   )}
                 >
                   {opt.label}
@@ -848,7 +850,7 @@ export function SettingsPage() {
 
               <div>
                 <div className="text-small text-ink-soft mb-1.5 font-medium">解析方式</div>
-                <div className="flex flex-wrap gap-2">
+                <div className="inline-flex flex-wrap items-center gap-0.5 p-1 rounded-2xl sm:rounded-full bg-paper-2 border border-line-light">
                   {(
                     [
                       { value: "local" as const, label: "本地 mineru-api" },
@@ -858,13 +860,14 @@ export function SettingsPage() {
                     <button
                       key={opt.value}
                       type="button"
+                      aria-pressed={mineruMode === opt.value}
                       disabled={savingMineru}
                       onClick={() => setMineruMode(opt.value)}
                       className={cn(
-                        "h-9 px-4 rounded-full text-small font-medium border transition-colors",
+                        "h-8 px-3.5 rounded-full text-caption font-medium transition-fine focus-ring",
                         mineruMode === opt.value
-                          ? "bg-sea text-paper border-sea"
-                          : "bg-surface border-line text-ink-soft can-hover:hover:border-sea/40 can-hover:hover:text-sea",
+                          ? "bg-surface text-primary shadow-sm"
+                          : "text-ink-soft can-hover:hover:text-ink",
                       )}
                     >
                       {opt.label}
@@ -875,7 +878,7 @@ export function SettingsPage() {
 
               <div>
                 <div className="text-small text-ink-soft mb-1.5 font-medium">PDF 解析策略</div>
-                <div className="flex flex-wrap gap-2">
+                <div className="inline-flex flex-wrap items-center gap-0.5 p-1 rounded-2xl sm:rounded-full bg-paper-2 border border-line-light">
                   {(
                     [
                       { value: "smart" as const, label: "智能（可疑走 MinerU）" },
@@ -886,13 +889,14 @@ export function SettingsPage() {
                     <button
                       key={opt.value}
                       type="button"
+                      aria-pressed={mineruPolicy === opt.value}
                       disabled={savingMineru}
                       onClick={() => setMineruPolicy(opt.value)}
                       className={cn(
-                        "h-9 px-4 rounded-full text-small font-medium border transition-colors",
+                        "h-8 px-3.5 rounded-full text-caption font-medium transition-fine focus-ring",
                         mineruPolicy === opt.value
-                          ? "bg-sea text-paper border-sea"
-                          : "bg-surface border-line text-ink-soft can-hover:hover:border-sea/40 can-hover:hover:text-sea",
+                          ? "bg-surface text-primary shadow-sm"
+                          : "text-ink-soft can-hover:hover:text-ink",
                       )}
                     >
                       {opt.label}
@@ -926,7 +930,7 @@ export function SettingsPage() {
                   </div>
                   <div>
                     <div className="text-small text-ink-soft mb-1.5 font-medium">模型版本</div>
-                    <div className="flex gap-2">
+                    <div className="inline-flex items-center gap-0.5 p-1 rounded-full bg-paper-2 border border-line-light">
                       {(
                         [
                           { value: "vlm" as const, label: "vlm（推荐）" },
@@ -936,13 +940,14 @@ export function SettingsPage() {
                         <button
                           key={opt.value}
                           type="button"
+                          aria-pressed={mineruModel === opt.value}
                           disabled={savingMineru}
                           onClick={() => setMineruModel(opt.value)}
                           className={cn(
-                            "h-9 px-4 rounded-full text-small font-medium border transition-colors",
+                            "h-8 px-3.5 rounded-full text-caption font-medium transition-fine focus-ring",
                             mineruModel === opt.value
-                              ? "bg-sea text-paper border-sea"
-                              : "bg-surface border-line text-ink-soft can-hover:hover:border-sea/40 can-hover:hover:text-sea",
+                              ? "bg-surface text-primary shadow-sm"
+                              : "text-ink-soft can-hover:hover:text-ink",
                           )}
                         >
                           {opt.label}

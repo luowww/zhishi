@@ -175,7 +175,7 @@ export function StudyHomePage() {
                       <button
                         type="button"
                         onClick={() => openPlan(plan)}
-                        className="flex w-full items-center gap-3 rounded-md border border-line bg-surface px-4 py-3 text-left transition-all duration-160 shadow-xs hover:border-primary/45 hover:shadow-card"
+                        className="flex w-full items-center gap-3 rounded-xl border border-line-light bg-surface px-4 py-3 text-left transition-all duration-160 shadow-card can-hover:hover:border-primary/45 can-hover:hover:shadow-md focus-ring"
                       >
                         <Play className="h-4 w-4 shrink-0 text-primary" strokeWidth={2} />
                         <span className="min-w-0 flex-1">

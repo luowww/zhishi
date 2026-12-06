@@ -202,14 +202,16 @@ export function PluginsPage() {
         type="button"
         onClick={() => setSelected(key)}
         className={cn(
-          "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors",
-          active ? "bg-sea-subtle text-sea" : "hover:bg-paper-2",
+          "flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-fine focus-ring",
+          active
+            ? "bg-black/[0.06] dark:bg-white/[0.08] text-ink"
+            : "text-ink-soft can-hover:hover:bg-black/[0.04] dark:can-hover:hover:bg-white/[0.05] can-hover:hover:text-ink",
         )}
       >
         <div
           className={cn(
-            "flex h-7 w-7 shrink-0 items-center justify-center rounded",
-            active ? "bg-sea/15 text-sea" : "bg-paper-2 text-ink-soft",
+            "flex h-7 w-7 shrink-0 items-center justify-center rounded-sm",
+            active ? "bg-sea-subtle text-sea" : "bg-paper-2 text-ink-soft",
           )}
         >
           {isExternal ? (
@@ -599,7 +601,7 @@ export function PluginsPage() {
 
       <div className="flex flex-col md:flex-row md:h-[calc(100dvh-220px)] md:min-h-[460px] gap-3">
         {/* 左：插件列表（窄屏自然顶部折叠排布，桌面/平板固定 252px） */}
-        <aside className="w-full md:w-[252px] shrink-0 max-h-[240px] md:max-h-none overflow-y-auto scroll-thin rounded-lg border border-line-light bg-surface shadow-card p-1.5">
+        <aside className="w-full md:w-[252px] shrink-0 max-h-[240px] md:max-h-none overflow-y-auto scroll-thin rounded-2xl border border-line-light bg-surface shadow-card p-2">
           {loading ? (
             <p className="px-2.5 py-4 text-small text-ink-tertiary">加载中…</p>
           ) : all.length === 0 && !mcp ? (
@@ -625,15 +627,17 @@ export function PluginsPage() {
                 type="button"
                 onClick={() => setSelected(MCP_KEY)}
                 className={cn(
-                  "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors",
-                  activeKey === MCP_KEY ? "bg-sea-subtle text-sea" : "hover:bg-paper-2",
+                  "flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-fine focus-ring",
+                  activeKey === MCP_KEY
+                    ? "bg-black/[0.06] dark:bg-white/[0.08] text-ink"
+                    : "text-ink-soft can-hover:hover:bg-black/[0.04] dark:can-hover:hover:bg-white/[0.05] can-hover:hover:text-ink",
                 )}
               >
                 <div
                   className={cn(
-                    "flex h-7 w-7 shrink-0 items-center justify-center rounded",
+                    "flex h-7 w-7 shrink-0 items-center justify-center rounded-sm",
                     activeKey === MCP_KEY
-                      ? "bg-sea/15 text-sea"
+                      ? "bg-sea-subtle text-sea"
                       : "bg-paper-2 text-ink-soft",
                   )}
                 >
@@ -655,7 +659,7 @@ export function PluginsPage() {
         </aside>
 
         {/* 右：详情 */}
-        <section className="min-w-0 flex-1 min-h-[320px] overflow-y-auto scroll-thin rounded-lg border border-line-light bg-surface shadow-card">
+        <section className="min-w-0 flex-1 min-h-[320px] overflow-y-auto scroll-thin rounded-2xl border border-line-light bg-surface shadow-card">
           {activeKey === MCP_KEY ? (
             mcpDetail()
           ) : current ? (

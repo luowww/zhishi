@@ -43,6 +43,27 @@ function resolveTitle(pathname: string): string {
   return BRAND_CONFIG.name
 }
 
+const HIDE_TOPBAR_TITLE_ROUTES = new Set([
+  "/notes",
+  "/study",
+  "/study/practice",
+  "/quiz",
+  "/tasks",
+  "/english/papers",
+  "/analytics",
+  "/plugins",
+  "/settings",
+  "/doc-parse",
+  "/knowledge/upload",
+])
+
+function shouldHideTopbarTitle(pathname: string): boolean {
+  if (HIDE_TOPBAR_TITLE_ROUTES.has(pathname)) return true
+  if (pathname.startsWith("/study/workspace/")) return true
+  if (pathname.startsWith("/training/targeted")) return true
+  return false
+}
+
 export function Topbar() {
   const location = useLocation()
   const navigate = useNavigate()
@@ -55,7 +76,7 @@ export function Topbar() {
   const menuRef = useRef<HTMLDivElement>(null)
   const title = resolveTitle(location.pathname)
   const isHome = location.pathname === "/"
-  const isSettings = location.pathname === "/settings"
+  const hideTitle = shouldHideTopbarTitle(location.pathname)
   const isDark = resolvedTheme === "dark"
 
   useEffect(() => {
@@ -85,9 +106,9 @@ export function Topbar() {
         <Menu className="w-5 h-5" strokeWidth={2} />
       </button>
 
-      {/* 左侧：设置页不重复显示页面名，首页退为轻面包屑，其余页显示页面名 */}
+      {/* 左侧：自带正文大标题的页面隐藏顶栏重复页名，首页退为轻面包屑，其余页显示页面名 */}
       <div className="min-w-0 flex-1 shrink-0 md:w-[160px] md:flex-none lg:w-[200px]">
-        {isSettings ? null : isHome ? (
+        {hideTitle ? null : isHome ? (
           <span className="truncate-1 text-small font-medium text-ink-soft">{title}</span>
         ) : (
           <div className="truncate-1 text-lg font-semibold text-ink">{title}</div>

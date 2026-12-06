@@ -11,9 +11,9 @@ describe("T3 · ChatMessage 报错人话化与 401 引导按钮", () => {
           message={{
             id: "m1",
             role: "assistant",
+            time: "12:00",
             content:
               "（出错了：APIRequestFailed: Error code: 401 - {'error': {'message': 'Authentication Fails, Your api key: **** is invalid', 'type': 'authentication_error'}}）",
-            created_at: new Date().toISOString(),
           }}
         />
       </MemoryRouter>,
@@ -33,8 +33,8 @@ describe("T3 · ChatMessage 报错人话化与 401 引导按钮", () => {
           message={{
             id: "m2",
             role: "assistant",
+            time: "12:01",
             content: "发送失败：网关凭据无效，请退出后重新登录 zhixu：{'detail': 'expired'}",
-            created_at: new Date().toISOString(),
           }}
         />
       </MemoryRouter>,

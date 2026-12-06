@@ -76,7 +76,7 @@ export function PluginsPage() {
     (p: PluginItem) => {
       if (!needle) return true
       return (
-        p.name.toLowerCase().includes(needle) ||
+        (p.name || "").toLowerCase().includes(needle) ||
         p.plugin_id.toLowerCase().includes(needle) ||
         (p.description || "").toLowerCase().includes(needle)
       )

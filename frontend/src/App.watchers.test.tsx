@@ -1,7 +1,9 @@
 import { render, waitFor } from "@testing-library/react"
 import { describe, expect, it, vi, beforeEach } from "vitest"
-import { readFileSync } from "node:fs"
-import { resolve } from "node:path"
+import imageAttachmentsSrc from "./components/blocks/ImageAttachments.tsx?raw"
+import tinaPanelSrc from "./features/chat/TinaPanel.tsx?raw"
+import citationSidebarSrc from "./components/blocks/ChatCitationSidebar.tsx?raw"
+import tipPanelSrc from "./features/companion/TipPanel.tsx?raw"
 
 const mocks = vi.hoisted(() => ({
   authPhase: "need_login" as "unknown" | "need_setup" | "need_login" | "authed",
@@ -25,7 +27,13 @@ vi.mock("@/lib/api", () => ({
 import { AuthenticatedWatchers } from "./App"
 
 function hexLuminance(hex: string): number {
-  const clean = hex.replace("#", "")
+  let clean = hex.replace("#", "")
+  if (clean.length === 3) {
+    clean = clean
+      .split("")
+      .map((c) => c + c)
+      .join("")
+  }
   const [r, g, b] = [0, 2, 4].map((i) => {
     const v = parseInt(clean.slice(i, i + 2), 16) / 255
     return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
@@ -75,13 +83,21 @@ describe("T1 · AuthenticatedWatchers 未登录守卫", () => {
 })
 
 describe("T1 · 双模对比度令牌与深色遮罩防回归", () => {
-  it("浅色三级字、成功/警告语义色在白底上达到 WCAG AA（≥ 4.5:1），深色危险色在深炭卡片上 ≥ 5:1", () => {
-    const css = readFileSync(resolve(__dirname, "index.css"), "utf8")
-    const lightBlock = css.slice(css.indexOf(":root {"), css.indexOf(".dark {"))
-    const darkBlock = css.slice(css.indexOf(".dark {"))
+  it("浅色三级字、成功/警告语义色在白底上达到 WCAG AA（≥ 4.5:1），深色危险色在深炭卡片上 ≥ 5:1", async () => {
+    const fsSpec = "node:fs"
+    const fsMod = (await import(/* @vite-ignore */ fsSpec)) as {
+      readFileSync: (path: string, encoding: string) => string
+    }
+    const css = fsMod.readFileSync("src/index.css", "utf8")
+    const rootIdx = css.search(/:root\s*\{/)
+    const darkIdx = css.search(/\.dark\s*\{/)
+    expect(rootIdx).toBeGreaterThanOrEqual(0)
+    expect(darkIdx).toBeGreaterThan(rootIdx)
+    const lightBlock = css.slice(rootIdx, darkIdx)
+    const darkBlock = css.slice(darkIdx)
 
     const pick = (block: string, token: string) => {
-      const m = block.match(new RegExp(`${token}:\\s*(#[0-9a-fA-F]{6})`))
+      const m = block.match(new RegExp(`${token}:\\s*(#[0-9a-fA-F]{3,6})`))
       expect(m, `${token} should exist`).toBeTruthy()
       return m![1]
     }
@@ -104,14 +120,13 @@ describe("T1 · 双模对比度令牌与深色遮罩防回归", () => {
   })
 
   it("遮罩层不再使用会在深色反转为白雾的 bg-ink/xx", () => {
-    const files = [
-      "components/blocks/ImageAttachments.tsx",
-      "features/chat/TinaPanel.tsx",
-      "components/blocks/ChatCitationSidebar.tsx",
-      "features/companion/TipPanel.tsx",
+    const files: Array<[string, string]> = [
+      ["components/blocks/ImageAttachments.tsx", imageAttachmentsSrc],
+      ["features/chat/TinaPanel.tsx", tinaPanelSrc],
+      ["components/blocks/ChatCitationSidebar.tsx", citationSidebarSrc],
+      ["features/companion/TipPanel.tsx", tipPanelSrc],
     ]
-    for (const rel of files) {
-      const src = readFileSync(resolve(__dirname, rel), "utf8")
+    for (const [rel, src] of files) {
       expect(src, `${rel} should not use bg-ink/ backdrop`).not.toMatch(/bg-ink\/\d+/)
     }
   })

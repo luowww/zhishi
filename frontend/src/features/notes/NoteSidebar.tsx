@@ -1,5 +1,6 @@
 import { useEffect, useState, type DragEvent, type HTMLAttributes, type ReactNode } from "react"
 import {
+  ArrowUp,
   BookOpen,
   ChevronDown,
   Lightbulb,
@@ -7,7 +8,6 @@ import {
   Loader2,
   MessageSquare,
   Plus,
-  Send,
   Sparkles,
   type LucideIcon,
 } from "lucide-react"
@@ -562,29 +562,36 @@ export function NoteSidebar({ documentId, onInsert }: NoteSidebarProps) {
                 </div>
               ) : null}
             </div>
-            <div className="mt-2 flex items-end gap-2 shrink-0">
-              <textarea
-                value={tinaInput}
-                onChange={(e) => setTinaInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault()
-                    void sendTina()
-                  }
-                }}
-                placeholder="问 Tina…"
-                rows={2}
-                className="flex-1 resize-none rounded-md border border-line-light bg-paper-2/50 px-2 py-1.5 text-caption focus:outline-none focus:border-sea"
-              />
-              <button
-                type="button"
-                onClick={() => void sendTina()}
-                disabled={busy || !tinaInput.trim()}
-                className="h-8 w-8 shrink-0 grid place-items-center rounded-full bg-ink text-paper hover:bg-sea disabled:opacity-40"
-                aria-label="发送"
-              >
-                <Send className="w-3.5 h-3.5" strokeWidth={2} />
-              </button>
+            <div className="mt-2 shrink-0 rounded-[28px] border border-line bg-surface shadow-xs focus-within:border-line-strong focus-within:shadow-card transition-fine">
+              <div className="flex items-end gap-2 pl-3.5 pr-1.5 py-1.5">
+                <textarea
+                  value={tinaInput}
+                  onChange={(e) => setTinaInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault()
+                      void sendTina()
+                    }
+                  }}
+                  placeholder="问 Tina…"
+                  rows={1}
+                  className="flex-1 min-h-[32px] max-h-[110px] resize-none bg-transparent py-1 text-caption text-ink placeholder:text-ink-disabled focus:outline-none leading-5"
+                />
+                <button
+                  type="button"
+                  onClick={() => void sendTina()}
+                  disabled={busy || !tinaInput.trim()}
+                  className={cn(
+                    "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-fine focus-ring active:scale-[0.96]",
+                    !busy && tinaInput.trim()
+                      ? "bg-action text-action-foreground can-hover:hover:bg-action-hover"
+                      : "bg-paper-2/90 text-ink-disabled cursor-not-allowed",
+                  )}
+                  aria-label="发送"
+                >
+                  <ArrowUp className="h-4 w-4" strokeWidth={2} />
+                </button>
+              </div>
             </div>
           </div>
         )}

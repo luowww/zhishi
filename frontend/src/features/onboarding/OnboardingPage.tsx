@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
-import { ArrowRight, Loader2, UploadCloud } from "lucide-react"
+import { ArrowRight, ArrowUp, Loader2, Plus, UploadCloud } from "lucide-react"
 import { AppLogo } from "@/components/layout/AppLogo"
 import { BRAND_CONFIG } from "@/lib/brand"
 import { useAuth } from "@/context/AuthContext"
@@ -560,8 +560,18 @@ export function OnboardingPage() {
                 void send(text)
               }}
             >
-              <div className="rounded-[24px] border border-line bg-paper-2/80">
-                <div className="flex items-end gap-2 pl-4 pr-2 py-2">
+              <div className="rounded-[28px] border border-line bg-surface shadow-xs focus-within:border-line-strong focus-within:shadow-card transition-fine">
+                <div className="flex items-end gap-2.5 p-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => fileRef.current?.click()}
+                    aria-label="添加学习资料"
+                    title="添加学习资料"
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-paper-2 text-ink transition-fine can-hover:hover:bg-paper-deep focus-ring active:scale-[0.96] disabled:opacity-45"
+                  >
+                    <Plus className="h-[18px] w-[18px]" strokeWidth={2} />
+                  </button>
                   <textarea
                     ref={inputRef}
                     rows={1}
@@ -575,14 +585,20 @@ export function OnboardingPage() {
                       }
                     }}
                     placeholder="回复 Tina…"
-                    className="flex-1 py-2 bg-transparent border-0 text-body resize-none focus:outline-none focus:ring-0 placeholder:text-ink-disabled disabled:opacity-50"
+                    className="flex-1 min-h-[36px] max-h-[160px] py-1.5 bg-transparent border-0 text-[15px] leading-6 text-ink resize-none focus:outline-none focus:ring-0 placeholder:text-ink-disabled disabled:opacity-50"
                   />
                   <button
                     type="submit"
                     disabled={busy || !input.trim()}
-                    className="w-9 h-9 rounded-full bg-action text-action-foreground flex items-center justify-center shrink-0 mb-0.5 disabled:opacity-40"
+                    aria-label="发送"
+                    className={cn(
+                      "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-fine focus-ring active:scale-[0.96]",
+                      !busy && input.trim()
+                        ? "bg-action text-action-foreground can-hover:hover:bg-action-hover"
+                        : "bg-paper-2/90 text-ink-disabled cursor-not-allowed",
+                    )}
                   >
-                    <ArrowRight className="w-4 h-4" />
+                    <ArrowUp className="h-[18px] w-[18px]" strokeWidth={2} />
                   </button>
                 </div>
               </div>

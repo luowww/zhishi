@@ -1,12 +1,10 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react"
-import { ChevronDown, ChevronRight, Loader2, Send, X } from "lucide-react"
+import { ArrowUp, ChevronDown, ChevronRight, Loader2, X } from "lucide-react"
 import { tutorApi } from "@/lib/api"
 import type { TutorMessage, TutorSession } from "@/types"
-import { Button } from "@/components/ui/button"
 import {
-  AttachImageButton,
+  AttachMenuButton,
   AttachmentThumbnails,
-  CaptureImageButton,
   MessageImages,
 } from "@/components/blocks/ImageAttachments"
 import { useImageAttachments } from "@/hooks/useImageAttachments"
@@ -350,57 +348,62 @@ export const TutorPanel = forwardRef<TutorPanelHandle, TutorPanelProps>(function
       </div>
 
       <div className="p-3 border-t border-line-soft shrink-0 space-y-2">
-        {attachments.items.length > 0 && (
-          <AttachmentThumbnails items={attachments.items} onRemove={attachments.remove} />
-        )}
         {attachments.error && <div className="text-small text-danger">{attachments.error}</div>}
-        <div className="flex items-end gap-2">
-          <CaptureImageButton
-            onFiles={attachments.addFiles}
-            disabled={loading || !!error || sending || attachments.uploading}
-            className="lg:hidden mb-0.5"
-          />
-          <AttachImageButton
-            onFiles={attachments.addFiles}
-            disabled={loading || !!error || sending || attachments.uploading}
-            className="mb-0.5"
-          />
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onPaste={(e) => {
-              const files = e.clipboardData?.files
-              if (files?.length && Array.from(files).some((f) => f.type.startsWith("image/"))) {
-                e.preventDefault()
-                void attachments.addFiles(files)
+        <div className="rounded-[28px] border border-line bg-surface shadow-xs focus-within:border-line-strong focus-within:shadow-card transition-fine">
+          {attachments.items.length > 0 && (
+            <AttachmentThumbnails items={attachments.items} onRemove={attachments.remove} className="px-4 pt-3" />
+          )}
+          <div className="flex items-end gap-2.5 p-2">
+            <AttachMenuButton
+              onFiles={attachments.addFiles}
+              disabled={loading || !!error || sending || attachments.uploading}
+            />
+            <textarea
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onPaste={(e) => {
+                const files = e.clipboardData?.files
+                if (files?.length && Array.from(files).some((f) => f.type.startsWith("image/"))) {
+                  e.preventDefault()
+                  void attachments.addFiles(files)
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault()
+                  handleSend()
+                }
+              }}
+              placeholder="输入你的疑问…（可粘贴或添加图片）"
+              rows={1}
+              disabled={loading || !!error || sending}
+              className="flex-1 min-h-[36px] max-h-[140px] resize-none bg-transparent py-1.5 text-[15px] text-ink placeholder:text-ink-disabled focus:outline-none leading-6"
+            />
+            <button
+              type="button"
+              onClick={handleSend}
+              disabled={
+                (!input.trim() && attachments.ids.length === 0) ||
+                loading ||
+                !!error ||
+                sending ||
+                attachments.uploading
               }
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault()
-                handleSend()
-              }
-            }}
-            placeholder="输入你的疑问...（可粘贴/上传图片）"
-            rows={2}
-            disabled={loading || !!error || sending}
-            className="flex-1 resize-none rounded-md border border-line bg-surface px-3 py-2 text-body text-ink-primary placeholder:text-ink-tertiary focus:outline-none focus:border-primary/50"
-          />
-          <Button
-            variant="primary"
-            size="icon"
-            onClick={handleSend}
-            disabled={
-              (!input.trim() && attachments.ids.length === 0) ||
-              loading ||
-              !!error ||
-              sending ||
-              attachments.uploading
-            }
-            aria-label="发送"
-          >
-            <Send className="w-4 h-4" strokeWidth={2} />
-          </Button>
+              aria-label="发送"
+              className={cn(
+                "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-fine focus-ring active:scale-[0.96]",
+                (input.trim() || attachments.ids.length > 0) &&
+                  !loading &&
+                  !error &&
+                  !sending &&
+                  !attachments.uploading
+                  ? "bg-action text-action-foreground can-hover:hover:bg-action-hover"
+                  : "bg-paper-2/90 text-ink-disabled cursor-not-allowed",
+              )}
+            >
+              <ArrowUp className="h-[18px] w-[18px]" strokeWidth={2} />
+            </button>
+          </div>
         </div>
       </div>
     </div>

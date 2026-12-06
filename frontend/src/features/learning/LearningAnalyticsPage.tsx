@@ -81,11 +81,11 @@ export function LearningAnalyticsPage() {
   const loadReports = () => {
     reportsApi
       .list()
-      .then((res) => setReports(res.reports || []))
+      .then((res) => setReports(Array.isArray(res?.reports) ? res.reports : []))
       .catch(() => setReports([]))
     reportsApi
       .getLatest()
-      .then(setLatestReport)
+      .then((res) => setLatestReport(res && typeof res === "object" && res.id ? res : null))
       .catch(() => setLatestReport(null))
   }
 
@@ -100,7 +100,10 @@ export function LearningAnalyticsPage() {
       })
       .finally(() => setLoading(false))
     loadReports()
-    achievementsApi.list().then((res) => setAchievements(res.achievements || [])).catch(() => setAchievements([]))
+    achievementsApi
+      .list()
+      .then((res) => setAchievements(Array.isArray(res?.achievements) ? res.achievements : []))
+      .catch(() => setAchievements([]))
   }, [syncTick])
 
   const handleGenerateReport = async () => {
@@ -119,6 +122,12 @@ export function LearningAnalyticsPage() {
 
   const docs = stats?.documents
   const questions = stats?.questions
+  const byTag = Array.isArray(tagStats?.by_tag) ? tagStats.by_tag : []
+  const documentProgress = Array.isArray(stats?.document_progress) ? stats.document_progress : []
+  const recentSessions = Array.isArray(stats?.recent_sessions) ? stats.recent_sessions : []
+  const recentAnswers = Array.isArray(stats?.recent_answers) ? stats.recent_answers : []
+  const validLatestReport = latestReport && latestReport.id ? latestReport : null
+  const latestReportMd = typeof validLatestReport?.content_md === "string" ? validLatestReport.content_md : ""
   const hasDocuments = (docs?.total ?? 0) > 0
   const hasQuestions = (questions?.total ?? 0) > 0
   const hasPractice = (questions?.answered ?? 0) > 0
@@ -195,18 +204,18 @@ export function LearningAnalyticsPage() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <Card className="p-5">
             <h3 className="text-card-title font-semibold text-ink-primary mb-3">最新报告预览</h3>
-            {!latestReport ? (
+            {!validLatestReport ? (
               <p className="text-body text-ink-tertiary py-4">
                 暂无报告，点击「生成学习报告」获取 AI 分析与建议。
               </p>
             ) : (
               <>
                 <p className="text-small text-ink-tertiary mb-3">
-                  {latestReport.title} · {formatDateTime(latestReport.created_at)}
+                  {validLatestReport.title || "学习报告"} · {formatDateTime(validLatestReport.created_at)}
                 </p>
                 <div className="max-h-64 overflow-y-auto scroll-thin text-body text-ink-secondary border border-line-soft rounded-md p-3">
-                  <MarkdownWithMath>{latestReport.content_md.slice(0, 2000)}</MarkdownWithMath>
-                  {latestReport.content_md.length > 2000 && (
+                  <MarkdownWithMath>{latestReportMd.slice(0, 2000)}</MarkdownWithMath>
+                  {latestReportMd.length > 2000 && (
                     <p className="text-caption text-ink-tertiary mt-2">（内容已截断，完整版见笔记）</p>
                   )}
                 </div>
@@ -214,7 +223,7 @@ export function LearningAnalyticsPage() {
                   variant="secondary"
                   size="sm"
                   className="mt-3"
-                  onClick={() => navigate(`/training/targeted/report/${latestReport.id}`)}
+                  onClick={() => navigate(`/training/targeted/report/${validLatestReport.id}`)}
                 >
                   <Target className="w-4 h-4" strokeWidth={2} />
                   针对训练
@@ -298,11 +307,11 @@ export function LearningAnalyticsPage() {
             />
           </div>
 
-          {(tagStats?.by_tag.length ?? 0) > 0 && (
+          {byTag.length > 0 && (
             <div className="mb-8">
               <SectionHeader title="知识点 Tag 统计" subtitle="按 tag 聚合对错次数" />
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {tagStats?.by_tag.slice(0, 9).map((t) => (
+                {byTag.slice(0, 9).map((t) => (
                   <Card key={t.tag} className="p-4">
                     <div className="flex flex-wrap gap-1 mb-1">
                       {splitTagLabels(t.tag).map((label) => (
@@ -352,13 +361,13 @@ export function LearningAnalyticsPage() {
                   size="sm"
                 />
               </Card>
-            ) : stats?.document_progress.length === 0 ? (
+            ) : documentProgress.length === 0 ? (
               <Card className="p-8 text-center text-body text-ink-tertiary">
                 题目已生成，但尚未关联到具体文档
               </Card>
             ) : (
               <div className="space-y-3">
-                {stats?.document_progress.map((doc) => {
+                {documentProgress.map((doc) => {
                   const progressPct =
                     doc.question_total > 0
                       ? Math.round((doc.answered_count / doc.question_total) * 100)
@@ -428,11 +437,11 @@ export function LearningAnalyticsPage() {
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <Card className="p-5">
                   <h3 className="text-card-title font-semibold text-ink-primary mb-4">刷题会话</h3>
-                  {(stats?.recent_sessions.length ?? 0) === 0 ? (
+                  {recentSessions.length === 0 ? (
                     <p className="text-body text-ink-tertiary py-4 text-center">暂无会话记录</p>
                   ) : (
                     <div className="space-y-3">
-                      {stats?.recent_sessions.map((session) => (
+                      {recentSessions.map((session) => (
                         <div
                           key={session.id}
                           className="flex items-center justify-between gap-3 py-2 border-b border-line-soft last:border-0"
@@ -459,11 +468,11 @@ export function LearningAnalyticsPage() {
 
                 <Card className="p-5">
                   <h3 className="text-card-title font-semibold text-ink-primary mb-4">最近作答</h3>
-                  {(stats?.recent_answers.length ?? 0) === 0 ? (
+                  {recentAnswers.length === 0 ? (
                     <p className="text-body text-ink-tertiary py-4 text-center">暂无作答记录</p>
                   ) : (
                     <div className="space-y-3">
-                      {stats?.recent_answers.map((answer) => {
+                      {recentAnswers.map((answer) => {
                         const badge = answerStatusBadge(answer.status)
                         return (
                           <div

@@ -94,20 +94,72 @@ api.data.delete("words", "hello")
 
 ### A3 资料入库（P2，商店类功能依赖）
 
+**必须区分导入类型**：原始文件要走完整解析（慢），已解析的书本包可以跳过解析直接入库（省时间）。
+
 ```python
-doc = api.kb.import(
-    data=file_bytes,            # 或 path=
+# 1) 原始文件：走完整解析流水线
+api.kb.import(
+    source=data_or_path, kind="raw",
     name="王道 数据结构 第3版.pdf",
     meta={"source": "store", "order_id": "..."},
 )
-# 返回 document_id，后续走现有解析流水线（分段 / 目录 / 出题）
+
+# 2) 已解析的书本包：跳过解析，直接落库（商店/出版社推荐）
+api.kb.import(
+    source=bundle_bytes_or_path, kind="parsed_bundle",
+    meta={"source": "store", "order_id": "...", "bundle_id": "wd-ds-3e-zh"},
+)
 ```
 
-主程序：复用现有上传落盘 + `_enqueue_document` + 解析队列，**不绕过流水线**。
-权限：`kb:write`，仅官方插件（可写用户资料库是高权限）。
+#### 书本包格式（`kind="parsed_bundle"`）
 
-**为什么需要它**：商店买到的资料要"直接入库"，插件不应自己拼数据库路径，
-否则解析队列、封面、分段同步都会漏。
+```
+book.zip
+├─ manifest.json     # 必需：书名、作者、页数、parser_version、bundle_version
+├─ segments.jsonl    # 必需：每行 {order_index, text, page_start, page_end, char_start, char_end}
+├─ toc.json          # 可选：章节树
+├─ questions.jsonl   # 可选：预置题目（题干/选项/答案/解析/tag）
+└─ cover.png         # 可选：封面
+```
+
+**manifest 示例**
+
+```json
+{
+  "bundle_version": 1,
+  "parser_version": "2026.12.1",
+  "title": "王道 数据结构 第3版",
+  "author": "王道论坛",
+  "pages": 420,
+  "language": "zh",
+  "sha256": "…"
+}
+```
+
+#### 校验与回退（关键）
+
+| 检查 | 不通过时 |
+|---|---|
+| zip 结构完整、manifest 必需字段齐 | **拒绝导入**，提示包损坏 |
+| `bundle_version` 在支持范围内 | 拒绝，提示升级客户端 |
+| `parser_version` 与当前解析器**主版本**一致 | 允许导入，但标记 `needs_reparse` |
+| `segments.jsonl` 行数与 manifest.pages 匹配度 < 80% | 转 `kind="raw"` 重新解析 |
+| 签名（商店来源） | 拒绝（不信任的包不能直接入库） |
+| `sha256` 一致 | 拒绝 |
+
+> 设计原则：**能跳过解析，但不能跳过校验**。包不可信就退回原始解析，绝不让坏数据进库。
+
+#### 幂等与去重
+
+- `meta.bundle_id` + `order_id` 作为幂等键：同一次购买重复导入不会产生两本书
+- 已存在同 `bundle_id` 的文档 → 直接返回已有 `document_id`
+
+#### 入库后
+
+复用现有流水线：`_enqueue_document` → 分段入库 → 封面生成 → 推送云端（`cloud_import`）→ 可选触发目录/出题。
+`kind="parsed_bundle"` 只是**跳过"文件→分段"这一步**，其余（封面、同步、云推送）完全一致。
+
+**权限**：`kb:write`，仅官方插件。
 
 ### B1 上传源（P1）
 
@@ -650,15 +702,20 @@ draft → reviewing → approved → (revoked)
   ├─ 页面：商品列表 / 详情 / 我的订单        （C2 或 C6）
   ├─ 数据：调 zhixu /store/*                  （服务端权威）
   ├─ 支付：api.ui.open_url(pay_url)（C7）
-  └─ 支付成功：轮询 → 下载（签名 URL）→ api.kb.import（A3）→ 自动解析
+  ├─ 支付成功：下载 → 优先 parsed_bundle（跳解析）/ 否则 raw → api.kb.import（A3）
+  └─ 入库后自动推送云端
 
 zhixu：新增 store 模块（与现有同步 API 平级）
   ├─ products / sku / 价格 / 库存
   ├─ orders / payments（微信、支付宝）+ webhook
   ├─ entitlements（买过什么、哪台设备可用）
   ├─ 下载签名（用户水印、有效期）
+  ├─ **书本包托管**（出版社/我们预解析好的 bundle，带签名与 parser_version）
   └─ shipping（地址、物流单号、售后）
 ```
+
+> 商店优先发**已解析的书本包**：平板解析一本书要几分钟，包直接入库只要几秒，
+> 而且分段/目录/题目结构一致，不会出现"每台设备解析结果不一样"。
 
 ### 11.4 分期
 

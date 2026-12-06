@@ -73,9 +73,19 @@ _VERSION_RE = re.compile(r"^\d+(?:\.\d+){0,3}(?:[-+][0-9A-Za-z.\-]+)?$")
 
 _REQUIRED_FIELDS = ("id", "name", "version", "api_version", "entry")
 
-# 解压上限：插件就是几十个 py 文件，超过这个量级多半是选错文件了
-_MAX_ZIP_BYTES = 200 * 1024 * 1024
+# 解压上限：插件就是几十个 py 文件；20MB 足够，超大包多半是塞了资源或选错文件
+_MAX_ZIP_BYTES = 20 * 1024 * 1024
 _MAX_ZIP_ENTRIES = 5000
+
+# 插件可运行的平台；缺省表示全平台
+ALLOWED_PLATFORMS = frozenset({"android", "desktop"})
+
+# 依赖版本区间：支持 "1.2.3" / "^1.2" / "~1.2.3" / ">=1.0.0 <2.0.0"
+_DEP_VERSION_RE = re.compile(
+    r"^(?:\d+(?:\.\d+){0,3}(?:[-+][0-9A-Za-z.\-]+)?"
+    r"|[\^~]\d+(?:\.\d+){0,2}"
+    r"|(?:[<>]=?\d+(?:\.\d+){0,3}\s*)+)$"
+)
 
 _ledger_lock = threading.Lock()
 
@@ -181,6 +191,126 @@ def _entry_relative(entry: str) -> Path:
     return rel
 
 
+def _normalize_platforms(raw: Any) -> tuple[Optional[list[str]], Optional[str]]:
+    """``platforms``：插件支持哪些端；缺省 = 全平台。"""
+    if raw is None:
+        return None, None
+    if not isinstance(raw, list):
+        return None, "platforms 必须是字符串数组（android / desktop）"
+    out: list[str] = []
+    for item in raw:
+        value = str(item or "").strip().lower()
+        if value not in ALLOWED_PLATFORMS:
+            return None, f"platforms 里有不支持的平台：{item}（只能是 android / desktop）"
+        if value not in out:
+            out.append(value)
+    return out or None, None
+
+
+def _normalize_depends(raw: Any) -> tuple[list[dict], Optional[str]]:
+    """``depends``：依赖的插件与版本区间。硬依赖不满足时插件不可用。"""
+    if raw is None:
+        return [], None
+    if not isinstance(raw, list):
+        return [], "depends 必须是数组"
+    out: list[dict] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            return [], "depends 的每一项必须是对象（{id, version, optional}）"
+        dep_id = str(item.get("id") or "").strip()
+        if not _ID_RE.match(dep_id):
+            return [], f"depends 里的 id 不合法：{dep_id or '(空)'}"
+        if dep_id in seen:
+            return [], f"depends 里的 id 重复：{dep_id}"
+        seen.add(dep_id)
+        spec = str(item.get("version") or "").strip()
+        if spec and spec != "*" and not _DEP_VERSION_RE.match(spec):
+            return [], f"依赖 {dep_id} 的版本区间不合法：{spec}"
+        out.append(
+            {"id": dep_id, "version": spec or "*", "optional": bool(item.get("optional"))}
+        )
+    return out, None
+
+
+def _normalize_pages(raw: Any) -> tuple[list[dict], Optional[str]]:
+    """``pages``：插件声明的页面入口（详细校验在 page.py，这里只做结构检查）。"""
+    if raw is None:
+        return [], None
+    if not isinstance(raw, list):
+        return [], "pages 必须是数组"
+    out: list[dict] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            return [], "pages 的每一项必须是对象"
+        page_id = str(item.get("id") or "").strip()
+        if not _ID_RE.match(page_id):
+            return [], f"pages 里的 id 不合法：{page_id or '(空)'}"
+        out.append(dict(item))
+    return out, None
+
+
+def _normalize_ui(raw: Any) -> tuple[dict, Optional[str]]:
+    """``ui``：C6 前端包声明（bundle 路径必填时才有效）。"""
+    if raw is None:
+        return {}, None
+    if not isinstance(raw, dict):
+        return {}, "ui 必须是对象（{bundle, pages}）"
+    bundle = str(raw.get("bundle") or "").strip()
+    if bundle and (".." in bundle or bundle.startswith("/")):
+        return {}, "ui.bundle 必须是插件目录内的相对路径"
+    return {"bundle": bundle or None}, None
+
+
+def _normalize_data_usage(raw: Any) -> tuple[dict, Optional[str]]:
+    """``data_usage``：声明采集哪些用户数据、做什么用。"""
+    if raw is None:
+        return {}, None
+    if not isinstance(raw, dict):
+        return {}, "data_usage 必须是对象"
+    collects = raw.get("collects")
+    if collects is not None and not isinstance(collects, list):
+        return {}, "data_usage.collects 必须是字符串数组"
+    third = str(raw.get("third_party") or "").strip() or None
+    if third and not (third.startswith("https://") or third.startswith("http://")):
+        return {}, "data_usage.third_party 必须是 http(s) 地址"
+    return (
+        {
+            "collects": [str(x) for x in (collects or [])],
+            "purpose": str(raw.get("purpose") or "").strip(),
+            "retention": str(raw.get("retention") or "").strip() or None,
+            "third_party": third,
+        },
+        None,
+    )
+
+
+def _normalize_security(raw: Any) -> tuple[dict, Optional[str]]:
+    """``security``：离线宽限等安全相关配置。"""
+    if raw is None:
+        return {}, None
+    if not isinstance(raw, dict):
+        return {}, "security 必须是对象"
+    grace = raw.get("offline_grace_hours")
+    if grace is None:
+        return {"offline_grace_hours": None}, None
+    try:
+        value = int(grace)
+    except (TypeError, ValueError):
+        return {}, "security.offline_grace_hours 必须是整数"
+    if not 1 <= value <= 720:
+        return {}, "security.offline_grace_hours 必须在 1~720 之间"
+    return {"offline_grace_hours": value}, None
+
+
+def _normalize_str_list(raw: Any, field: str, *, max_items: int = 100) -> tuple[list[str], Optional[str]]:
+    if raw is None:
+        return [], None
+    if not isinstance(raw, list):
+        return [], f"{field} 必须是字符串数组"
+    return [str(x).strip() for x in raw if str(x).strip()][:max_items], None
+
+
 def validate_manifest(raw: Any) -> tuple[Optional[dict], Optional[str]]:
     """校验清单，返回 ``(规范化后的清单, 错误说明)``。
 
@@ -232,6 +362,42 @@ def validate_manifest(raw: Any) -> tuple[Optional[dict], Optional[str]]:
     if settings_err:
         return None, settings_err
 
+    platforms, platforms_err = _normalize_platforms(raw.get("platforms"))
+    if platforms_err:
+        return None, platforms_err
+
+    depends, depends_err = _normalize_depends(raw.get("depends"))
+    if depends_err:
+        return None, depends_err
+
+    pages, pages_err = _normalize_pages(raw.get("pages"))
+    if pages_err:
+        return None, pages_err
+
+    ui, ui_err = _normalize_ui(raw.get("ui"))
+    if ui_err:
+        return None, ui_err
+
+    data_usage, usage_err = _normalize_data_usage(raw.get("data_usage"))
+    if usage_err:
+        return None, usage_err
+
+    security, security_err = _normalize_security(raw.get("security"))
+    if security_err:
+        return None, security_err
+
+    public_routes, routes_err = _normalize_str_list(raw.get("public_routes"), "public_routes")
+    if routes_err:
+        return None, routes_err
+
+    requires, requires_err = _normalize_str_list(raw.get("requires"), "requires", max_items=50)
+    if requires_err:
+        return None, requires_err
+
+    entities = raw.get("entities")
+    if entities is not None and not isinstance(entities, list):
+        return None, "entities 必须是数组"
+
     manifest = {
         "id": plugin_id,
         "name": str(raw["name"]).strip(),
@@ -248,6 +414,16 @@ def validate_manifest(raw: Any) -> tuple[Optional[dict], Optional[str]]:
         "official": bool(raw.get("official") or False),
         "min_app_version": min_app or None,
         "permissions": [str(p) for p in (permissions or [])],
+        # 插件系统扩展字段（P1）：不认识的字段仍然忽略，但这几个会被保留下来
+        "platforms": platforms,
+        "depends": depends,
+        "pages": pages,
+        "ui": ui,
+        "data_usage": data_usage,
+        "security": security,
+        "public_routes": public_routes,
+        "requires": requires,
+        "entities": list(entities or []),
         # 预留：签名（本轮只做校验钩子，见 verify_signature）
         "signature": str(raw.get("signature") or "").strip() or None,
     }

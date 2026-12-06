@@ -47,8 +47,8 @@ from typing import Any, Optional
 from tina.agent.core.tools import Tools
 
 from ..core.config import config
-from . import external, hooks, skills
-from .api import PluginAPI
+from . import external, hooks, loader, log_buffer, skills
+from .api import ALL_PERMISSIONS, PluginAPI
 from .builtin import iter_builtin
 
 logger = logging.getLogger(__name__)
@@ -116,6 +116,8 @@ class PluginRegistry:
         self._mounted_routes: list[Any] = []
 
         self._lock = threading.Lock()
+        # 加载队列：依赖拓扑、状态机、超时、失败隔离（P1）
+        self._loader = loader.PluginLoader()
 
     # ---- 加载 ----
 
@@ -214,14 +216,16 @@ class PluginRegistry:
                 continue
             # 幂等：先清掉这个插件可能残留的钩子（reload / 重复加载时不会叠加）
             hooks.unregister_plugin(plugin_id)
-            api = PluginAPI(plugin_id)
-            try:
-                register(api)
-            except Exception as exc:
-                logger.warning("内置插件 %s 注册失败", plugin_id, exc_info=True)
-                self._builtin_errors.append({"plugin_id": plugin_id, "error": str(exc)})
+            # 内置插件是我们自己发布的，默认授予全部权限
+            api = PluginAPI(plugin_id, permissions=list(ALL_PERMISSIONS), official=True)
+            ok, error = self._loader.load(plugin_id, lambda: register(api))
+            if not ok:
+                logger.warning("内置插件 %s 注册失败：%s", plugin_id, error)
+                self._builtin_errors.append({"plugin_id": plugin_id, "error": error or ""})
+                log_buffer.append(plugin_id, "error", f"内置插件注册失败：{error}")
                 hooks.unregister_plugin(plugin_id)
                 continue
+            self._loader.set(plugin_id, loader.READY)
             self._apis[plugin_id] = api
             if api.tools.tools:
                 self._builtin_tools.append(api.tools)
@@ -233,17 +237,24 @@ class PluginRegistry:
             )
 
     def _load_external(self) -> None:
-        """扫描并加载外部插件。每一步失败都只记 error，跳过这一个插件。"""
+        """扫描外部插件：先发现，再按依赖拓扑加载（P1 加载队列）。
+
+        顺序很重要：依赖方先加载会拿不到依赖的能力，而且不会报错（静默降级），
+        所以先解析依赖图再逐个加载；失败/依赖缺失只影响该插件及其依赖方。
+        """
+        from ..core.zhixu_client import _current_platform
         from .builtin import BUILTIN_PLUGINS
 
         self._external_found = {}
         self._external_trust = {}
         self._external_active = set()
         builtin_ids = set(BUILTIN_PLUGINS)
+        platform = _current_platform()
+        pending: dict[str, external.ExternalPlugin] = {}
 
+        # ---- 第一阶段：发现 + 资格检查（不加载） ----
         for pkg in external.iter_external(self._external_errors):
             plugin_id = pkg.plugin_id
-            # 已经登记过（同 id 重复目录）就跳过，先到先得
             if plugin_id in self._external_found:
                 self._external_errors.append(
                     {"plugin_id": plugin_id, "error": "同一个 id 出现多次，只加载第一个", "path": str(pkg.path)}
@@ -259,12 +270,15 @@ class PluginRegistry:
                         "path": str(pkg.path),
                     }
                 )
+                self._loader.set(plugin_id, loader.BLOCKED, reason="与内置插件同 id")
                 continue
+
             # 信任依据先算出来，停用的插件也要能在 status 里看到它为什么不可信
             trusted, basis = external.trust_of(pkg)
             self._external_trust[plugin_id] = basis
             if not _external_enabled(plugin_id):
                 logger.info("外部插件 %s 已禁用（plugins.external.%s: false）", plugin_id, plugin_id)
+                self._loader.set(plugin_id, loader.BLOCKED, reason="已禁用")
                 continue
             if not trusted:
                 self._external_errors.append(
@@ -278,8 +292,38 @@ class PluginRegistry:
                         "path": str(pkg.path),
                     }
                 )
+                self._loader.set(plugin_id, loader.BLOCKED, reason="未签名且无校验记录")
                 continue
 
+            declared = pkg.manifest.get("platforms")
+            if declared and platform not in declared:
+                self._external_errors.append(
+                    {
+                        "plugin_id": plugin_id,
+                        "error": f"不支持当前平台 {platform}（声明：{', '.join(declared)}）",
+                        "path": str(pkg.path),
+                    }
+                )
+                self._loader.set(plugin_id, loader.BLOCKED, reason=f"不支持当前平台 {platform}")
+                continue
+
+            pending[plugin_id] = pkg
+
+        # ---- 第二阶段：依赖拓扑排序（缺失/版本不符/环 → blocked） ----
+        manifests = {pid: pkg.manifest for pid, pkg in pending.items()}
+        versions = {pid: pkg.version for pid, pkg in pending.items()}
+        order, blocked = loader.resolve_order(manifests, versions=versions)
+        self._loader.mark_blocked(blocked)
+        for pid, reason in blocked.items():
+            logger.warning("外部插件 %s 依赖不满足：%s", pid, reason)
+            self._external_errors.append(
+                {"plugin_id": pid, "error": reason, "path": str(pending[pid].path)}
+            )
+            log_buffer.append(pid, "error", f"依赖不满足：{reason}")
+
+        # ---- 第三阶段：按序加载（失败只影响自己与依赖方） ----
+        for plugin_id in order:
+            pkg = pending[plugin_id]
             # 幂等：先清钩子 + 清模块，reload 时不会叠加、也不会拿到旧代码
             hooks.unregister_plugin(plugin_id)
             external.unload_plugin_modules(plugin_id)
@@ -290,37 +334,51 @@ class PluginRegistry:
                 self._external_errors.append(
                     {"plugin_id": plugin_id, "error": f"加载失败：{exc}", "path": str(pkg.path)}
                 )
+                log_buffer.append(plugin_id, "error", f"加载失败：{exc}")
+                self._loader.set(plugin_id, loader.FAILED, error=str(exc))
                 external.unload_plugin_modules(plugin_id)
                 continue
 
-            api = PluginAPI(plugin_id)
+            # 外部插件只拿到自己声明的权限；official 由服务端签发，不信任包内声明
+            api = PluginAPI(
+                plugin_id,
+                permissions=list(pkg.manifest.get("permissions") or []),
+                official=False,
+            )
             # 把「用户填的配置 + 清单默认值」注入，插件在 register() 里读 api.config
             try:
                 api.set_config(
-                    external.resolved_config(
-                        pkg.manifest, external.read_config(plugin_id)
-                    )
+                    external.resolved_config(pkg.manifest, external.read_config(plugin_id))
                 )
             except Exception:  # 配置坏了也不该让插件加载失败
                 logger.warning("插件 %s 配置读取失败，按默认值", plugin_id, exc_info=True)
-            try:
-                register(api)
-            except Exception as exc:
-                logger.warning("外部插件 %s 注册失败", plugin_id, exc_info=True)
+
+            ok, error = self._loader.load(plugin_id, lambda: register(api))
+            if not ok:
                 self._external_errors.append(
-                    {"plugin_id": plugin_id, "error": f"register(api) 失败：{exc}", "path": str(pkg.path)}
+                    {"plugin_id": plugin_id, "error": f"register(api) 失败：{error}", "path": str(pkg.path)}
                 )
+                log_buffer.append(plugin_id, "error", f"register(api) 失败：{error}")
                 hooks.unregister_plugin(plugin_id)
                 external.unload_plugin_modules(plugin_id)
+                # 依赖它的插件级联 blocked
+                for other_id, other in pending.items():
+                    for dep in other.manifest.get("depends") or []:
+                        if str(dep.get("id") or "") == plugin_id and not dep.get("optional"):
+                            self._loader.set(
+                                other_id, loader.BLOCKED, reason=f"依赖不可用：{plugin_id}"
+                            )
                 continue
 
             self._apis[plugin_id] = api
             self._external_active.add(plugin_id)
+            self._loader.set(plugin_id, loader.READY)
             if api.tools.tools:
                 self._external_tools.append(api.tools)
             # 清单里的 description 是可选的，插件自己的 PLUGIN 元信息兜底
             if not pkg.manifest.get("description") and meta.get("description"):
                 pkg.manifest["description"] = str(meta["description"])
+            log_buffer.append(plugin_id, "info", f"已加载 v{pkg.version}（信任依据 {basis}）")
             logger.info(
                 "外部插件已加载：%s v%s（%d 个工具、%d 个接口，信任依据 %s）",
                 plugin_id,
@@ -534,6 +592,10 @@ class PluginRegistry:
                     "homepage": meta.get("homepage"),
                     "features": list(meta.get("features") or []),
                     "permissions": list(meta.get("permissions") or []),
+                    # 加载队列状态（P1）：ready / failed / blocked
+                    "state": self._loader.get(plugin_id)["state"],
+                    "state_reason": self._loader.get(plugin_id)["reason"],
+                    "state_error": self._loader.get(plugin_id)["error"],
                 }
             )
 
@@ -551,6 +613,11 @@ class PluginRegistry:
                     "source": "external",
                     "trust": self._external_trust.get(plugin_id, ""),
                     "data_dir": str(pkg.path / external.DATA_DIR_NAME),
+                    "state": self._loader.get(plugin_id)["state"],
+                    "state_reason": self._loader.get(plugin_id)["reason"],
+                    "state_error": self._loader.get(plugin_id)["error"],
+                    "depends": list(pkg.manifest.get("depends") or []),
+                    "platforms": list(pkg.manifest.get("platforms") or []),
                 }
             )
             ext_list.append(item)
@@ -620,6 +687,7 @@ class PluginRegistry:
             # skill 跟着插件一起重建：插件停用后它的 skill 必须消失
             skills.skill_registry.clear()
             self._skills_loaded = False
+            self._loader = loader.PluginLoader()
         self._ensure_loaded()
         self._sync_routes()
 

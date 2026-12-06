@@ -338,6 +338,26 @@ def get_plugins() -> dict:
     return plugin_registry.status()
 
 
+@router.get("/plugins/{plugin_id}/logs")
+def get_plugin_logs(plugin_id: str, limit: int = 200, since: int | None = None) -> dict:
+    """插件运行日志（环形缓冲，最近 500 行）。
+
+    用户排查「插件没反应」时先看这里：加载失败、钩子异常都会记一条。
+    """
+    from ..plugins import log_buffer
+
+    return {"plugin_id": plugin_id, "lines": log_buffer.get(plugin_id, limit=limit, since=since)}
+
+
+@router.delete("/plugins/{plugin_id}/logs")
+def clear_plugin_logs(plugin_id: str) -> dict:
+    """清空某插件的日志（插件页「清空」按钮）。"""
+    from ..plugins import log_buffer
+
+    log_buffer.clear(plugin_id)
+    return {"ok": True}
+
+
 @router.put("/plugins/{plugin_id}")
 def set_plugin_enabled(plugin_id: str, body: PluginToggle) -> dict:
     """启用/停用一个插件（写回 config.yml 并重载，不用重启后端）。

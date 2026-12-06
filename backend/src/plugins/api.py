@@ -26,11 +26,32 @@ from . import hooks
 
 logger = logging.getLogger(__name__)
 
+# 权限枚举：内置插件默认拥有全部；外部插件只能拿到 manifest 里声明的
+ALL_PERMISSIONS: frozenset[str] = frozenset(
+    {
+        "plugin_data",      # api.data / api.state
+        "storage:write",    # api.data_dir
+        "kb:read",          # 读资料/分段
+        "kb:write",         # api.kb.import（官方）
+        "network",          # ctx.http / 外部登录
+        "parser",           # 接管解析（官方）
+        "upload_source",    # 注册上传入口（官方）
+        "ui_bundle",        # C6 前端包
+        "microphone",       # api.media.record
+    }
+)
+
 
 class PluginAPI:
     """单个插件的注册句柄。"""
 
-    def __init__(self, plugin_id: str) -> None:
+    def __init__(
+        self,
+        plugin_id: str,
+        *,
+        permissions: Optional[list[str]] = None,
+        official: bool = False,
+    ) -> None:
         self.plugin_id = plugin_id
         self.routes: list[tuple[str, Callable, tuple[str, ...]]] = []
         self.tools = Tools(name=plugin_id)
@@ -38,6 +59,31 @@ class PluginAPI:
         self._tool_count = 0
         # 用户在设置页填的配置（manifest 的 settings 声明 + storage/plugins/<id>/config.json）
         self._config: dict = {}
+        # 权限：内置插件由 registry 注入 ALL_PERMISSIONS；外部插件只拿到自己声明的
+        self._permissions: set[str] = set(permissions or [])
+        self.official = official
+
+    # ---- 权限 ----
+
+    @property
+    def permissions(self) -> list[str]:
+        return sorted(self._permissions)
+
+    def has_permission(self, permission: str) -> bool:
+        """是否声明了某个权限（内置插件恒为真）。"""
+        return permission in self._permissions or "*" in self._permissions
+
+    def require(self, permission: str) -> None:
+        """未声明权限时抛 403；插件作者也可主动调用做前置校验。"""
+        if self.has_permission(permission):
+            return
+        from ..core.errors import AppError
+
+        raise AppError(
+            f"插件 {self.plugin_id} 未声明权限 {permission}",
+            status_code=403,
+            code="PLUGIN_PERMISSION_DENIED",
+        )
 
     # ---- 配置 ----
 
@@ -56,6 +102,13 @@ class PluginAPI:
         """
         return dict(self._config)
 
+    @property
+    def log(self):
+        """插件日志句柄（写入环形缓冲，前端插件页可查）。"""
+        from .log_buffer import plugin_logger
+
+        return plugin_logger(self.plugin_id)
+
     # ---- 数据目录 ----
 
     @property
@@ -64,7 +117,9 @@ class PluginAPI:
 
         约定：插件的数据只写这里，安装/升级/卸载都不动它；别往主库加表。
         设备级（不随 zhixu 账号切换）：插件装在哪台机器上，数据就跟着那台机器。
+        需要 ``storage:write`` 权限（内置插件自动拥有）。
         """
+        self.require("storage:write")
         from ..core.config import config
 
         d = Path(config.device_storage_dir) / "plugins" / self.plugin_id / "data"

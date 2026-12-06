@@ -1498,6 +1498,18 @@ export const systemApi = {
     return request<{ released: boolean }>("POST", "/api/v1/system/mineru/release")
   },
   // ─── 插件（内置领域插件 + 外部插件 + MCP）───
+  getPluginLogs(pluginId: string, limit = 200) {
+    return request<{ plugin_id: string; lines: PluginLogLine[] }>(
+      "GET",
+      `/api/v1/system/plugins/${encodeURIComponent(pluginId)}/logs?limit=${limit}`,
+    )
+  },
+  clearPluginLogs(pluginId: string) {
+    return request<{ ok: boolean }>(
+      "DELETE",
+      `/api/v1/system/plugins/${encodeURIComponent(pluginId)}/logs`,
+    )
+  },
   getPlugins() {
     return request<PluginsStatus>("GET", "/api/v1/system/plugins")
   },
@@ -1644,6 +1656,23 @@ export type PluginItem = {
   entry?: string
   /** 设置项声明（plugin.json 的 settings），有才显示设置区 */
   settings?: PluginSettingField[]
+  /** 加载队列状态（P1）：ready / failed / blocked / loading / queued */
+  state?: string
+  state_reason?: string
+  state_error?: string
+  /** 依赖声明（P1） */
+  depends?: Array<{ id: string; version: string; optional: boolean }>
+  /** 支持的平台（P1） */
+  platforms?: string[]
+}
+
+/** 插件运行日志（环形缓冲，最近 500 行） */
+export type PluginLogLine = {
+  seq: number
+  ts: number
+  level: "debug" | "info" | "warning" | "error" | string
+  message: string
+  extra?: Record<string, unknown>
 }
 
 /** 安装结果：成功与否、装到哪、是否升级、失败原因 */

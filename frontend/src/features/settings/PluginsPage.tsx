@@ -26,7 +26,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { systemApi, type PluginItem, type PluginsStatus } from "@/lib/api"
+import { systemApi, type PluginItem, type PluginLogLine, type PluginsStatus } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 /** MCP 服务在左栏的伪插件 id（它不是插件，但要在同一个界面里看） */
@@ -53,6 +53,9 @@ export function PluginsPage() {
   /** 当前插件的设置值（key → value），打开详情时拉一次 */
   const [configValues, setConfigValues] = useState<Record<string, unknown>>({})
   const [configSaving, setConfigSaving] = useState(false)
+  /** 插件运行日志（P1）：切插件时拉一次，可手动刷新 */
+  const [logLines, setLogLines] = useState<PluginLogLine[]>([])
+  const [logsLoading, setLogsLoading] = useState(false)
   const fileRef = useRef<HTMLInputElement | null>(null)
 
   const load = useCallback(async () => {
@@ -84,6 +87,31 @@ export function PluginsPage() {
   const activeKey = selected === MCP_KEY ? MCP_KEY : current?.plugin_id ?? null
 
   // 切到某个插件时拉它的设置（内置插件没有 plugin.json，后端返回空声明）
+  // 切到某个插件时拉一次运行日志（排障用）
+  useEffect(() => {
+    const pluginId = current?.plugin_id
+    if (!pluginId) {
+      setLogLines([])
+      return
+    }
+    let cancelled = false
+    setLogsLoading(true)
+    systemApi
+      .getPluginLogs(pluginId, 200)
+      .then((res) => {
+        if (!cancelled) setLogLines(res.lines || [])
+      })
+      .catch(() => {
+        if (!cancelled) setLogLines([])
+      })
+      .finally(() => {
+        if (!cancelled) setLogsLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [current?.plugin_id])
+
   useEffect(() => {
     const pluginId = current?.plugin_id
     if (!pluginId || !current?.settings?.length) {
@@ -257,6 +285,12 @@ export function PluginsPage() {
               <Badge variant={plugin.enabled ? "primary" : "neutral"} size="sm">
                 {plugin.enabled ? "已启用" : "已停用"}
               </Badge>
+              {plugin.state === "failed" ? (
+                <Badge variant="danger" size="sm">加载失败</Badge>
+              ) : null}
+              {plugin.state === "blocked" ? (
+                <Badge variant="neutral" size="sm">依赖不满足</Badge>
+              ) : null}
               {/* 来源按「谁开发的」说：官方 = 随主程序一起发布，第三方 = 自己装进来的 */}
               <Badge variant="neutral" size="sm">
                 {isExternal ? "第三方" : "官方"}
@@ -388,6 +422,73 @@ export function PluginsPage() {
             ))}
           </div>
         ) : null}
+
+        {/* 运行日志（P1）：加载失败、钩子异常都记在这里，用户排障先看它 */}
+        <section className="mt-5 border-t border-line-light pt-4">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-caption font-medium uppercase tracking-wider text-ink-disabled">
+              运行日志
+            </h3>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={logsLoading}
+                onClick={() => {
+                  const pluginId = plugin.plugin_id
+                  setLogsLoading(true)
+                  systemApi
+                    .getPluginLogs(pluginId, 200)
+                    .then((res) => setLogLines(res.lines || []))
+                    .catch(() => setLogLines([]))
+                    .finally(() => setLogsLoading(false))
+                }}
+              >
+                {logsLoading ? (
+                  <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" strokeWidth={2} />
+                ) : null}
+                刷新
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={!logLines.length}
+                onClick={() => {
+                  void systemApi.clearPluginLogs(plugin.plugin_id)
+                  setLogLines([])
+                }}
+              >
+                清空
+              </Button>
+            </div>
+          </div>
+          {plugin.state_reason ? (
+            <p className="mt-2 text-caption text-ink-tertiary">状态原因：{plugin.state_reason}</p>
+          ) : null}
+          {logLines.length ? (
+            <ul className="mt-2 max-h-56 overflow-y-auto rounded-md border border-line-light bg-paper p-2 font-mono text-caption leading-5">
+              {logLines.map((line) => (
+                <li
+                  key={line.seq}
+                  className={
+                    line.level === "error"
+                      ? "text-danger"
+                      : line.level === "warning"
+                        ? "text-warn"
+                        : "text-ink-soft"
+                  }
+                >
+                  <span className="mr-2 text-ink-disabled">
+                    {new Date(line.ts * 1000).toLocaleTimeString()}
+                  </span>
+                  {line.message}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-2 text-caption text-ink-disabled">暂无日志</p>
+          )}
+        </section>
 
         {/* 设置区：plugin.json 里声明了 settings 才有（值存 storage/plugins/<id>/config.json） */}
         {plugin.settings && plugin.settings.length > 0 ? (

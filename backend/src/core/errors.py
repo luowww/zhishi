@@ -4,12 +4,17 @@ from __future__ import annotations
 
 
 class AppError(Exception):
-    """业务异常基类。"""
+    """业务异常基类。
 
-    def __init__(self, message: str, *, status_code: int = 400) -> None:
+    ``code`` 是给程序看的稳定标识（如 ``PLUGIN_PERMISSION_DENIED``），
+    前端可以按 code 做分支，而不是匹配中文文案。
+    """
+
+    def __init__(self, message: str, *, status_code: int = 400, code: str | None = None) -> None:
         super().__init__(message)
         self.message = message
         self.status_code = status_code
+        self.code = code
 
 
 class NotFoundError(AppError):

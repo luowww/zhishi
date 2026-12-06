@@ -11,6 +11,7 @@ import type {
   DocumentPageList,
   PageQuestionResult,
 } from "@/types"
+import { humanizeError, toApiError, type ErrorContext } from "@/lib/errors"
 
 const API_BASE_STORAGE_KEY = "zhishi_api_base"
 const NICKNAME_STORAGE_KEY = "zhishi_nickname"
@@ -126,7 +127,7 @@ export async function checkServerHealth(
     if (e?.name === "AbortError") {
       return { ok: false, status: "error", message: "连接超时，请检查地址与网络" }
     }
-    return { ok: false, status: "error", message: `无法连接服务器：${e?.message || "未知错误"}` }
+    return { ok: false, status: "error", message: humanizeError(e).message }
   }
 }
 
@@ -292,6 +293,19 @@ export const authApi = {
   },
 }
 
+function errorContextForPath(path: string): ErrorContext {
+  if (path.startsWith("/api/v1/auth/zhixu/sync") || path.startsWith("/api/v1/sync")) return "sync"
+  if (path.startsWith("/api/v1/auth/")) return "auth"
+  if (
+    path.startsWith("/api/v1/chat") ||
+    path.startsWith("/api/v1/tutor") ||
+    path.startsWith("/api/v1/companion")
+  ) {
+    return "chat"
+  }
+  return "general"
+}
+
 export async function request<T = any>(
   method: string,
   path: string,
@@ -305,12 +319,18 @@ export async function request<T = any>(
     headers["Content-Type"] = "application/json"
   }
 
-  const res = await fetch(url, {
-    method,
-    headers,
-    credentials: "include",
-    body: isFormData ? (body as BodyInit) : body ? JSON.stringify(body) : undefined,
-  })
+  let res: Response
+  try {
+    res = await fetch(url, {
+      method,
+      headers,
+      credentials: "include",
+      body: isFormData ? (body as BodyInit) : body ? JSON.stringify(body) : undefined,
+    })
+  } catch (err) {
+    const h = humanizeError(err, { context: errorContextForPath(path) })
+    throw toApiError(h.message, 0, errorContextForPath(path))
+  }
 
   if (!res.ok) {
     if (res.status === 401 && !path.startsWith("/api/v1/auth/")) {
@@ -320,11 +340,13 @@ export async function request<T = any>(
     let detail = errText
     try {
       const errJson = JSON.parse(errText)
-      detail = errJson.detail || errText
+      detail = errJson.detail !== undefined
+        ? (typeof errJson.detail === "string" ? errJson.detail : JSON.stringify(errJson.detail))
+        : errText
     } catch {
       /* not JSON */
     }
-    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail))
+    throw toApiError(detail, res.status, errorContextForPath(path))
   }
 
   if (res.status === 204) {
@@ -336,18 +358,29 @@ export async function request<T = any>(
 
 async function requestBlob(path: string): Promise<Blob> {
   const url = `${getApiBase()}${path}`
-  const res = await fetch(url, { method: "GET", credentials: "include" })
+  let res: Response
+  try {
+    res = await fetch(url, { method: "GET", credentials: "include" })
+  } catch (err) {
+    const h = humanizeError(err)
+    throw toApiError(h.message, 0)
+  }
 
   if (!res.ok) {
+    if (res.status === 401 && !path.startsWith("/api/v1/auth/")) {
+      window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+    }
     const errText = await res.text()
     let detail = errText
     try {
       const errJson = JSON.parse(errText)
-      detail = errJson.detail || errText
+      detail = errJson.detail !== undefined
+        ? (typeof errJson.detail === "string" ? errJson.detail : JSON.stringify(errJson.detail))
+        : errText
     } catch {
       /* not JSON */
     }
-    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail))
+    throw toApiError(detail, res.status, errorContextForPath(path))
   }
 
   return res.blob()
@@ -444,7 +477,12 @@ export function postSse(
       body: JSON.stringify(body),
     }).then(async (res) => {
       const text = await res.text()
-      if (!res.ok) throw new Error(text || `请求失败（HTTP ${res.status}）`)
+      if (!res.ok) {
+        if (res.status === 401 && !path.startsWith("/api/v1/auth/")) {
+          window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+        }
+        throw toApiError(text || `请求失败（HTTP ${res.status}）`, res.status, errorContextForPath(path))
+      }
       _consumeSseText(text, onChunk, emit)
       return fullContent
     })
@@ -492,13 +530,16 @@ export function postSse(
         finish()
         return
       }
+      if (xhr.status === 401 && !path.startsWith("/api/v1/auth/")) {
+        window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+      }
       let detail = ""
       try {
         detail = xhr.responseText || ""
       } catch {
         /* ignore */
       }
-      finish(new Error(detail || `请求失败（HTTP ${xhr.status}）`))
+      finish(toApiError(detail || `请求失败（HTTP ${xhr.status}）`, xhr.status, errorContextForPath(path)))
     }
     xhr.onerror = () => finish(new Error("连不上服务器，请检查网络或服务器地址后重试"))
     xhr.ontimeout = () => finish(new Error("等 Tina 回话超时了，请重试"))

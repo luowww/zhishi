@@ -1,6 +1,8 @@
 import { memo, useState } from "react"
-import { ChevronDown, ChevronRight, Wrench } from "lucide-react"
+import { Link, useInRouterContext } from "react-router-dom"
+import { AlertCircle, ArrowRight, ChevronDown, ChevronRight, Wrench } from "lucide-react"
 import type { ChatMessage as ChatMessageType, Citation } from "@/types"
+import { humanizeStreamErrorText, type ErrorAction } from "@/lib/errors"
 import { CitationCard } from "@/components/blocks/CitationCard"
 import { ChatQuestionCard, type ChatQuestionWidget } from "@/features/chat/ChatQuestionCard"
 import { ChatTipCard } from "@/features/chat/ChatTipCard"
@@ -231,15 +233,21 @@ export const ChatMessage = memo(function ChatMessage({
   onCanvasOpen,
 }: ChatMessageProps) {
   const isUser = message.role === "user"
+  const inRouter = useInRouterContext()
   const crimson = Boolean(message.crimson)
   const glitch = Boolean(message.glitch)
   const blocks = !isUser && !glitch ? resolveChatBlocks(message) : null
   // 「本章关卡已排好」这类结构化消息单独渲染成卡片（后端 payload.type 标记）
-  const rawPayload = message.payload as { type?: string } | undefined
+  const rawPayload = message.payload as { type?: string; error_action?: ErrorAction } | undefined
   const studyPlanPayload =
     !isUser && rawPayload?.type === "study_plan"
       ? (rawPayload as StudyPlanMessagePayload)
       : null
+  const streamError =
+    !isUser && !glitch && !streaming && !studyPlanPayload
+      ? humanizeStreamErrorText(message.content || "")
+      : null
+  const errorAction = rawPayload?.error_action ?? streamError?.action
 
   if (isUser) {
     const images = message.attachments || []
@@ -269,6 +277,37 @@ export const ChatMessage = memo(function ChatMessage({
         {glitch ? (
           <div className="text-danger whitespace-pre-wrap break-all leading-relaxed">
             {message.content}
+          </div>
+        ) : streamError ? (
+          <div
+            role="alert"
+            className="rounded-md border border-danger/30 bg-danger-soft/75 px-4 py-3 text-body text-danger flex flex-col gap-2.5"
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-1" strokeWidth={2} />
+              <span className="leading-relaxed break-words">{streamError.message}</span>
+            </div>
+            {errorAction?.to && (
+              <div className="pl-6">
+                {inRouter ? (
+                  <Link
+                    to={errorAction.to}
+                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-sm bg-action text-action-foreground text-small font-medium shadow-xs can-hover:hover:bg-action-hover transition-colors"
+                  >
+                    {errorAction.label}
+                    <ArrowRight className="w-3.5 h-3.5" strokeWidth={2} />
+                  </Link>
+                ) : (
+                  <a
+                    href={errorAction.to}
+                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-sm bg-action text-action-foreground text-small font-medium shadow-xs can-hover:hover:bg-action-hover transition-colors"
+                  >
+                    {errorAction.label}
+                    <ArrowRight className="w-3.5 h-3.5" strokeWidth={2} />
+                  </a>
+                )}
+              </div>
+            )}
           </div>
         ) : studyPlanPayload ? (
           <StudyPlanMessageCard payload={studyPlanPayload} text={message.content} />

@@ -175,6 +175,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       /* 忽略：本地照样清状态 */
     }
+    invalidateZhixuLoginCache()
     setUsername(null)
     setAuthPhase("need_login")
   }, [])

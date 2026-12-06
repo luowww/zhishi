@@ -3,6 +3,7 @@ import { Bot, Loader2, Send, StickyNote, X } from "lucide-react"
 import { MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
 import { companionApi, type CompanionMessage } from "@/lib/api"
 import { cn } from "@/lib/utils"
+import { humanizeError } from "@/lib/errors"
 
 interface CompanionChatSidebarProps {
   docId: string
@@ -111,11 +112,11 @@ export function CompanionChatSidebar({
         },
       })
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "请稍后重试"
+      const h = humanizeError(err, { context: "chat" })
       setMessages((prev) =>
         prev.map((m) =>
           m.role === "assistant" && prev.indexOf(m) === prev.length - 1
-            ? { ...m, content: `❌ 发送失败：${msg}` }
+            ? { ...m, content: `发送失败：${h.message}` }
             : m
         )
       )

@@ -18,6 +18,7 @@ import {
 import { ThinkingLabel, ThinkingPeek } from "@/components/blocks/ThinkingLabel"
 import { StreamingInk } from "@/components/blocks/StreamingInk"
 import { cn } from "@/lib/utils"
+import { humanizeError } from "@/lib/errors"
 
 const SCROLL_BOTTOM_THRESHOLD = 48
 
@@ -218,12 +219,12 @@ export const TutorPanel = forwardRef<TutorPanelHandle, TutorPanelProps>(function
         }
       }, attachIds)
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "发送失败"
+      const h = humanizeError(err, { context: "chat" })
       setMessages((prev) => {
         const next = [...prev]
         const last = next[next.length - 1]
         if (last?.role === "assistant" && !last.content) {
-          next[next.length - 1] = { ...last, content: `❌ ${msg}` }
+          next[next.length - 1] = { ...last, content: `发送失败：${h.message}` }
         }
         return next
       })

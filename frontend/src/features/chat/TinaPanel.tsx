@@ -40,6 +40,7 @@ import { ChatFunctionPlot, type ChatPlotPayload } from "@/features/chat/ChatFunc
 import { QuizRunnerPanel } from "@/features/chat/QuizRunnerPanel"
 import { createSmoothStream } from "@/features/chat/smoothStream"
 import { cn } from "@/lib/utils"
+import { humanizeError } from "@/lib/errors"
 import { GLITCH_THINK, isGlitchCmd, playTinaGlitch } from "@/features/chat/tinaGlitch"
 import { parseTinaBursts, TINA_MOODS, type TinaMood } from "@/features/chat/tinaBursts"
 import { TinaFacePanel } from "@/features/chat/TinaFacePanel"
@@ -688,11 +689,17 @@ export function TinaPanel({
           }, alive)
           await persist
         } catch (err: unknown) {
-          const msg = err instanceof Error ? err.message : "请稍后重试"
+          const h = humanizeError(err, { context: "chat" })
           if (alive()) {
             setMessages((prev) =>
               prev.map((m) =>
-                m.id === assistantId ? { ...m, content: m.content || `❌ 发送失败：${msg}` } : m,
+                m.id === assistantId
+                  ? {
+                      ...m,
+                      content: m.content || `发送失败：${h.message}`,
+                      payload: h.action ? { ...(m.payload || {}), error_action: h.action } : m.payload,
+                    }
+                  : m,
               ),
             )
           }
@@ -893,8 +900,12 @@ export function TinaPanel({
           if (collected.trim()) onAssistantDoneRef.current?.(collected)
         }
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : "请稍后重试"
-        patchAssistant((m) => ({ ...m, content: `❌ 发送失败：${msg}` }))
+        const h = humanizeError(err, { context: "chat" })
+        patchAssistant((m) => ({
+          ...m,
+          content: `发送失败：${h.message}`,
+          payload: h.action ? { ...(m.payload || {}), error_action: h.action } : m.payload,
+        }))
       } finally {
         streamingRef.current = false
         setIsStreaming(false)

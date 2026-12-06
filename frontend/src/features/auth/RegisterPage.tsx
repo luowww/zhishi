@@ -4,6 +4,7 @@ import { AlertCircle, CheckCircle2, Loader2, UserPlus } from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import { authApi, isServerConfigured } from "@/lib/api"
+import { humanizeError } from "@/lib/errors"
 import { BRAND_CONFIG } from "@/lib/brand"
 import { useAuth } from "@/context/AuthContext"
 import { AppLogo } from "@/components/layout/AppLogo"
@@ -62,7 +63,7 @@ export function RegisterPage() {
       setCountdown(RESEND_SECONDS)
       setNotice("验证码已发送，请查收邮箱（也可能在垃圾箱里）")
     } catch (err) {
-      setError(err instanceof Error ? err.message : "验证码发送失败，请稍后重试")
+      setError(humanizeError(err, { context: "auth" }).message)
     } finally {
       setSending(false)
     }
@@ -96,7 +97,7 @@ export function RegisterPage() {
         agreed_privacy: true,
       })
     } catch (err) {
-      setError(err instanceof Error ? err.message : "注册失败，请检查验证码")
+      setError(humanizeError(err, { context: "auth" }).message)
       setBusy(false)
       return
     }

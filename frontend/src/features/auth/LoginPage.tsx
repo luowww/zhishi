@@ -3,6 +3,7 @@ import { Link, Navigate, useNavigate } from "react-router-dom"
 import { AlertCircle, Loader2, LogIn } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { authApi, isServerConfigured, type ZhixuStatus } from "@/lib/api"
+import { humanizeError } from "@/lib/errors"
 import { BRAND_CONFIG } from "@/lib/brand"
 import { useAuth } from "@/context/AuthContext"
 import { AppLogo } from "@/components/layout/AppLogo"
@@ -61,7 +62,7 @@ export function LoginPage() {
       if (phase === "authed") navigate("/", { replace: true })
       else setError("云端登录成功，但本地会话未建立，请重试")
     } catch (err) {
-      setError(err instanceof Error ? err.message : "登录失败，请检查邮箱和密码")
+      setError(humanizeError(err, { context: "auth" }).message)
     } finally {
       setBusy(false)
     }

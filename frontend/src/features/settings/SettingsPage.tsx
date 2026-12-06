@@ -13,6 +13,7 @@ import { Switch } from "@/components/ui/switch"
 import { useAuth } from "@/context/AuthContext"
 import { authApi, getStoredApiBase, profileApi, systemApi, tasksApi, uploadsApi, type LlmSettings, type MineruSettings, type ZhixuStatus, type ZhixuSyncStatus } from "@/lib/api"
 import { cn } from "@/lib/utils"
+import { humanizeError } from "@/lib/errors"
 import { EMPHASIS_PRESETS, applyEmphasisColor, getEmphasisColor } from "@/lib/emphasis"
 
 export function SettingsPage() {
@@ -95,7 +96,13 @@ export function SettingsPage() {
       else toast.success(`同步完成：上传 ${pushed} 条，拉取 ${pulled} 条`)
       await loadSyncInfo()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "同步失败，请稍后重试")
+      const h = humanizeError(err, { context: "sync" })
+      if (h.action?.to) {
+        const dest = h.action.to
+        toast.error(h.message, { action: { label: h.action.label, onClick: () => navigate(dest) } })
+      } else {
+        toast.error(h.message)
+      }
     } finally {
       setSyncing(false)
     }
@@ -144,7 +151,7 @@ export function SettingsPage() {
       setLlmSaved(true)
       toast.success("已保存，下次对话生效")
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "保存失败")
+      toast.error(humanizeError(err).message)
     } finally {
       setLlmSaving(false)
     }

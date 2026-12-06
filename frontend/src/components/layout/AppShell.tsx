@@ -90,18 +90,18 @@ export function AppShell({ children, maxWidth = 1140, noPadding = false }: AppSh
 
   return (
     <div className="relative flex h-dvh overflow-hidden bg-paper text-ink">
-      {/* 手机端：侧边栏抽屉遮罩 */}
+      {/* 手机端：侧边栏抽屉遮罩（高于 Topbar z-[45]，低于抽屉 z-[48] 与 Dialog z-50） */}
       {mobileMenuOpen && (
         <div
-          className="fixed inset-0 bg-black/40 backdrop-blur-[2px] z-30 md:hidden animate-in fade-in-0 duration-150"
+          className="fixed inset-0 bg-black/45 backdrop-blur-[2px] z-[46] md:hidden animate-in fade-in-0 duration-150"
           onClick={() => setMobileMenuOpen(false)}
         />
       )}
 
-      {/* 桌面 & 平板：static 侧栏/窄轨；手机：fixed 抽屉（保留 transition-all duration-200 z-40 满足层级测试） */}
+      {/* 桌面 & 平板：static 侧栏/窄轨；手机：fixed 抽屉（z-[48] 高于 Topbar z-[45]，低于 Dialog z-50） */}
       <div
         className={cn(
-          "shrink-0 flex flex-col border-r border-line-light bg-sidebar transition-all duration-200 z-40 h-dvh",
+          "shrink-0 flex flex-col border-r border-line-light bg-sidebar transition-all duration-200 z-[48] h-dvh",
           "fixed left-0 top-0 bottom-0 md:static md:z-auto",
           mobileMenuOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0",
         )}
@@ -117,7 +117,12 @@ export function AppShell({ children, maxWidth = 1140, noPadding = false }: AppSh
             noPadding
               ? "overflow-hidden"
               : "overflow-y-auto scroll-thin p-4 md:p-5 lg:p-6 short:md:p-4 short:lg:p-5",
+            hideBottomTab &&
+              (noPadding
+                ? "pb-[env(safe-area-inset-bottom)]"
+                : "pb-[max(1rem,env(safe-area-inset-bottom))]"),
           )}
+          style={keyboardInset > 80 ? { paddingBottom: `${keyboardInset}px` } : undefined}
         >
           <div
             className={cn("mx-auto w-full animate-page-in", noPadding && "h-full")}

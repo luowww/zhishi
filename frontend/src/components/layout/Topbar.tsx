@@ -77,7 +77,7 @@ export function Topbar() {
       <button
         type="button"
         onClick={toggleMobileMenu}
-        className="md:hidden inline-flex items-center justify-center w-10 h-10 rounded-sm text-ink-soft can-hover:hover:bg-paper-2 can-hover:hover:text-ink transition-colors -ml-1 active:scale-95"
+        className="md:hidden inline-flex items-center justify-center w-11 h-11 rounded-sm text-ink-soft can-hover:hover:bg-paper-2 can-hover:hover:text-ink transition-colors -ml-1.5 active:scale-95"
         aria-label="打开导航菜单"
       >
         <Menu className="w-5 h-5" strokeWidth={1.9} />
@@ -87,7 +87,7 @@ export function Topbar() {
       <button
         type="button"
         onClick={toggleSidebar}
-        className="hidden md:inline-flex items-center justify-center w-8 h-8 rounded-sm text-ink-soft can-hover:hover:bg-paper-2 can-hover:hover:text-ink transition-colors -ml-1 active:scale-95"
+        className="hidden md:inline-flex items-center justify-center w-9 h-9 rounded-sm text-ink-soft can-hover:hover:bg-paper-2 can-hover:hover:text-ink transition-colors -ml-1 active:scale-95"
         aria-label="切换侧边栏"
         title="切换侧边栏"
       >
@@ -107,7 +107,7 @@ export function Topbar() {
         <button
           type="button"
           onClick={() => setTheme(isDark ? "light" : "dark")}
-          className="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-sm text-ink-soft can-hover:hover:bg-paper-2 can-hover:hover:text-ink transition-colors active:scale-95"
+          className="md:hidden inline-flex items-center justify-center w-11 h-11 rounded-sm text-ink-soft can-hover:hover:bg-paper-2 can-hover:hover:text-ink transition-colors active:scale-95"
           aria-label={isDark ? "切换到浅色模式" : "切换到深色模式"}
         >
           {isDark ? <Sun className="w-[18px] h-[18px]" strokeWidth={1.9} /> : <Moon className="w-[18px] h-[18px]" strokeWidth={1.9} />}
@@ -136,7 +136,7 @@ export function Topbar() {
           <button
             type="button"
             onClick={() => setMenuOpen((v) => !v)}
-            className="flex items-center justify-center w-8 h-8 rounded-full bg-sea-subtle text-sea text-small font-semibold cursor-pointer ring-1 ring-sea/15 transition-all can-hover:hover:ring-sea/40 active:scale-95"
+            className="flex items-center justify-center w-10 h-10 md:w-8 md:h-8 rounded-full bg-sea-subtle text-sea text-small font-semibold cursor-pointer ring-1 ring-sea/15 transition-all can-hover:hover:ring-sea/40 active:scale-95"
             aria-label="个人菜单"
             title={user?.nickname || "个人菜单"}
           >

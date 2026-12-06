@@ -19,7 +19,7 @@ const SearchInput = React.forwardRef<
         placeholder={placeholder}
         data-slot="search-input"
         className={cn(
-          "w-full h-10 pl-11 pr-4 rounded-md bg-surface border border-line text-body text-ink-primary placeholder:text-ink-tertiary",
+          "w-full h-10 pl-11 pr-4 rounded-md bg-surface border border-line text-[16px] lg:text-body text-ink-primary placeholder:text-ink-tertiary",
           "focus:outline-none focus:border-primary/50 focus:ring-2 focus:ring-primary/10 transition-all",
           className
         )}

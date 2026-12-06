@@ -1057,14 +1057,14 @@ export function StudyPlanPage() {
             <button
               type="button"
               onClick={() => setTinaOpen(true)}
-              className="fixed bottom-24 right-4 z-40 inline-flex items-center gap-1.5 rounded-full bg-ink px-4 py-2.5 text-small text-paper"
+              className="fixed bottom-[calc(1.25rem+env(safe-area-inset-bottom))] right-4 z-40 inline-flex items-center gap-1.5 rounded-full bg-action px-4 py-2.5 text-small font-medium text-action-foreground shadow-md active:scale-95 transition-transform"
             >
               <MessageCircle className="h-4 w-4" strokeWidth={2} />
               问 Tina
             </button>
           )}
           {tinaOpen && (
-            <div className="fixed inset-0 z-50 flex flex-col bg-paper">
+            <div className="fixed inset-0 z-50 flex flex-col bg-paper pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
               <div className="flex items-center justify-between border-b border-line-light px-4 py-2.5">
                 <span className="text-small font-medium text-ink-primary">Tina</span>
                 <button

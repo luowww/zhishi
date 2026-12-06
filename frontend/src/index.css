@@ -297,6 +297,15 @@
     background: var(--sea-subtle);
     color: var(--ink);
   }
+
+  /* 触屏设备（iPhone / iPad）全局输入框字号护栏：防止 iOS WKWebView/Safari 聚焦自动放大页面 */
+  @media (pointer: coarse) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+    textarea,
+    select {
+      font-size: max(16px, 1em);
+    }
+  }
 }
 
 /* ============================================================

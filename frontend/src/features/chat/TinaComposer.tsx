@@ -149,7 +149,7 @@ export function TinaComposer({
               }}
               placeholder={placeholder}
               rows={1}
-              className="flex-1 resize-none bg-transparent py-2 text-body text-ink-primary placeholder:text-ink-tertiary focus:outline-none leading-relaxed"
+              className="flex-1 resize-none bg-transparent py-2 text-[16px] lg:text-body text-ink-primary placeholder:text-ink-tertiary focus:outline-none leading-relaxed"
               style={{ maxHeight: "200px", overflowY: "auto" }}
               disabled={disabled}
             />

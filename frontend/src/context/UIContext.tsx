@@ -26,6 +26,7 @@ export function UIProvider({ children }: { children: ReactNode }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [hasCustomRightPanel, setHasCustomRightPanel] = useState(false)
   const customCountRef = useRef(0)
+  const prevWidthRef = useRef(typeof window !== "undefined" ? window.innerWidth : 1280)
 
   const registerRightPanel = useCallback(() => {
     customCountRef.current += 1
@@ -38,11 +39,14 @@ export function UIProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onResize = () => {
+      const prev = prevWidthRef.current
       const w = window.innerWidth
+      prevWidthRef.current = w
       if (w >= 768 && w < 1200) {
-        setSidebarCollapsed(true)
+        if (prev < 768 || prev >= 1200) setSidebarCollapsed(true)
         setMobileMenuOpen(false)
       } else if (w >= 1200) {
+        if (prev < 1200) setSidebarCollapsed(false)
         setMobileMenuOpen(false)
       }
     }

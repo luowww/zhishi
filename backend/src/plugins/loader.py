@@ -2,12 +2,10 @@
 
 设计要点（对应 docs/plugin-dev-playbook.md F2）：
 
-- **顺序**：先按依赖拓扑（被依赖的先加载），同层保持调用方给的原始顺序
-  （内置先于外部由 registry 保证）。
+- **顺序**：先按依赖拓扑（被依赖的先加载），同层保持调用方给的原始顺序。
 - **状态**：``queued → loading → loaded → ready``；异常 ``failed``；
   依赖不满足 ``blocked``。依赖方失败会级联 blocked。
 - **超时**：单个插件注册超过 ``timeout`` 秒标记 failed，**不阻塞其它插件**。
-  Python 线程杀不掉，所以超时的线程会继续跑到自然结束，但结果被丢弃。
 - **失败隔离**：任何异常只影响该插件与其依赖方，绝不让启动失败。
 """
 
@@ -22,7 +20,6 @@ from typing import Any, Callable, Optional
 
 logger = logging.getLogger(__name__)
 
-# 状态常量（前端/接口直接展示这些字符串）
 QUEUED = "queued"
 LOADING = "loading"
 LOADED = "loaded"
@@ -33,21 +30,35 @@ BLOCKED = "blocked"
 DEFAULT_LOAD_TIMEOUT = 5.0
 
 _VERSION_PART_RE = re.compile(r"\d+")
+# 单个比较项：>=1.0.0 / <2.0 / >1 / <=3.1.4-beta（不允许 ">=1.0.0<2.0.0" 这种粘连写法）
+_CMP_TOKEN_RE = re.compile(r"^(>=|<=|>|<)\s*(\d+(?:\.\d+){0,3}(?:[-+][0-9A-Za-z.\-]+)?)$")
+_RANGE_SPEC_RE = re.compile(r"^(?:(?:>=|<=|>|<)\s*\d+(?:\.\d+){0,3}(?:[-+][0-9A-Za-z.\-]+)?\s*)+$")
 
 
-def _version_tuple(value: str) -> tuple[int, ...]:
-    """把 ``1.2.3-beta`` 转成 ``(1, 2, 3)``；缺位补 0。"""
+def _version_tuple(value: str) -> tuple[int, int, int]:
+    """把 ``1.2.3-beta`` 转成 ``(1, 2, 3)``；缺位补 0；超过 3 段只取前 3 段。"""
     parts = [int(x) for x in _VERSION_PART_RE.findall(str(value or ""))[:3]]
     while len(parts) < 3:
         parts.append(0)
-    return tuple(parts)
+    return (parts[0], parts[1], parts[2])
+
+
+def _written_parts(value: str) -> int:
+    """版本号里写了几段：``~1`` → 1，``~1.2`` → 2。"""
+    return min(3, max(1, len(_VERSION_PART_RE.findall(str(value or "")))))
 
 
 def version_satisfies(version: str, spec: str) -> bool:
-    """判断版本是否满足区间。
+    """判断版本是否满足区间（按 semver 语义）。
 
-    支持：``*`` / ``1.2.3``（精确）/ ``^1.2`` / ``~1.2.3`` /
-    ``>=1.0.0 <2.0.0``（空格分隔的多个条件，全部满足）。
+    - ``*`` / 空 → 任意
+    - ``1.2.3`` → 精确（``1.2`` 等价 ``1.2.0``）
+    - ``^1.2.3`` → ``>=1.2.3 <2.0.0``；``^0.2.3`` → ``>=0.2.3 <0.3.0``；
+      ``^0.0.3`` → ``>=0.0.3 <0.0.4``（0.x 不能按主版本相等处理）
+    - ``~1.2.3`` → ``>=1.2.3 <1.3.0``；``~1.2`` → ``>=1.2.0 <1.3.0``；``~1`` → ``>=1.0.0 <2.0.0``
+    - ``>=1.0.0 <2.0.0``（空格分隔，全部满足）
+
+    畸形区间（如 ``>=1.0.0<2.0.0``）**返回 False**（fail-closed），避免误放行。
     """
     spec = (spec or "").strip()
     if not spec or spec == "*":
@@ -55,15 +66,34 @@ def version_satisfies(version: str, spec: str) -> bool:
     current = _version_tuple(version)
 
     if spec.startswith("^"):
-        base = _version_tuple(spec[1:])
-        return current >= base and current[0] == base[0]
-    if spec.startswith("~"):
-        base = _version_tuple(spec[1:])
-        return current >= base and current[:2] == base[:2]
+        raw = spec[1:].strip()
+        if not re.match(r"^\d+(?:\.\d+){0,3}(?:[-+][0-9A-Za-z.\-]+)?$", raw):
+            return False
+        base = _version_tuple(raw)
+        if base[0] > 0:
+            upper = (base[0] + 1, 0, 0)
+        elif base[1] > 0:
+            upper = (0, base[1] + 1, 0)
+        else:
+            upper = (0, 0, base[2] + 1)
+        return base <= current < upper
 
-    if re.match(r"^[<>=]", spec):
+    if spec.startswith("~"):
+        raw = spec[1:].strip()
+        if not re.match(r"^\d+(?:\.\d+){0,3}(?:[-+][0-9A-Za-z.\-]+)?$", raw):
+            return False
+        base = _version_tuple(raw)
+        if _written_parts(raw) >= 2:
+            upper = (base[0], base[1] + 1, 0)
+        else:
+            upper = (base[0] + 1, 0, 0)
+        return base <= current < upper
+
+    if spec[0] in "<>":
+        if not _RANGE_SPEC_RE.match(spec):
+            return False  # 粘连/畸形写法直接判不满足
         for token in spec.split():
-            m = re.match(r"^(>=|<=|>|<)\s*(.+)$", token)
+            m = _CMP_TOKEN_RE.match(token)
             if not m:
                 return False
             op, raw = m.group(1), m.group(2)
@@ -78,6 +108,8 @@ def version_satisfies(version: str, spec: str) -> bool:
                 return False
         return True
 
+    if not re.match(r"^\d+(?:\.\d+){0,3}(?:[-+][0-9A-Za-z.\-]+)?$", spec):
+        return False
     return current == _version_tuple(spec)
 
 
@@ -107,41 +139,51 @@ def resolve_order(
     manifests: dict[str, dict],
     *,
     versions: Optional[dict[str, str]] = None,
+    known: Optional[dict[str, str]] = None,
 ) -> tuple[list[str], dict[str, str]]:
     """按依赖拓扑排序。
 
     参数
     ----
-    manifests: ``plugin_id -> manifest``；manifest 里读 ``depends``。
-    versions: 可选 ``plugin_id -> 实际版本``；缺省用 manifest 的 version。
+    manifests: ``plugin_id -> manifest``（本次要加载的外部插件）。
+    versions: ``plugin_id -> 实际版本``；缺省用 manifest 的 version。
+    known: 已经在运行、可直接作为依赖的插件（内置插件）：``id -> version``。
 
-    返回
-    ----
-    ``(有序 id 列表, blocked 原因字典)``。blocked 的插件不在有序列表里。
+    返回 ``(有序 id 列表, blocked 原因字典)``。blocked 的插件不在有序列表里。
+
+    **可选依赖（optional）不参与环检测与 blocked 判定**：它只是「有更好」，
+    不能让一个可满足的硬依赖因为可选边成环而被拒。
     """
-    versions = versions or {pid: str(m.get("version") or "") for pid, m in manifests.items()}
+    versions = dict(versions or {})
+    known = dict(known or {})
+    for pid, manifest in manifests.items():
+        versions.setdefault(pid, str(manifest.get("version") or ""))
+
+    def dep_version(dep_id: str) -> Optional[str]:
+        if dep_id in versions:
+            return versions[dep_id]
+        if dep_id in known:
+            return known[dep_id]
+        return None
+
     blocked: dict[str, str] = {}
 
-    # 1) 逐项检查依赖是否满足
+    # 1) 逐项检查硬依赖是否满足
     for pid, manifest in manifests.items():
         for dep in manifest.get("depends") or []:
+            if bool(dep.get("optional")):
+                continue
             dep_id = str(dep.get("id") or "")
             spec = str(dep.get("version") or "*")
-            optional = bool(dep.get("optional"))
             if dep_id == pid:
                 blocked[pid] = "依赖了自身"
                 break
-            if dep_id not in manifests:
-                if optional:
-                    continue
+            actual = dep_version(dep_id)
+            if actual is None:
                 blocked[pid] = f"缺少依赖：{dep_id}"
                 break
-            if not version_satisfies(versions.get(dep_id, ""), spec):
-                if optional:
-                    continue
-                blocked[pid] = (
-                    f"依赖 {dep_id} 版本不满足：需要 {spec}，当前 {versions.get(dep_id, '?')}"
-                )
+            if not version_satisfies(actual, spec):
+                blocked[pid] = f"依赖 {dep_id} 版本不满足：需要 {spec}，当前 {actual}"
                 break
 
     # 2) 依赖被 blocked 的，级联 blocked（循环到稳定）
@@ -152,13 +194,15 @@ def resolve_order(
             if pid in blocked:
                 continue
             for dep in manifest.get("depends") or []:
+                if bool(dep.get("optional")):
+                    continue
                 dep_id = str(dep.get("id") or "")
-                if dep_id in blocked and not dep.get("optional"):
+                if dep_id in blocked:
                     blocked[pid] = f"依赖不可用：{dep_id}（{blocked[dep_id]}）"
                     changed = True
                     break
 
-    # 3) Kahn 拓扑排序（只排没有 blocked 的）
+    # 3) Kahn 拓扑排序（只排没有 blocked 的；可选边不参与）
     alive = [pid for pid in manifests if pid not in blocked]
     alive_set = set(alive)
     indegree: dict[str, int] = {pid: 0 for pid in alive}
@@ -166,9 +210,10 @@ def resolve_order(
     for pid in alive:
         for dep in manifests[pid].get("depends") or []:
             dep_id = str(dep.get("id") or "")
-            if dep_id in alive_set and dep_id != pid:
-                indegree[pid] += 1
-                children[dep_id].append(pid)
+            if bool(dep.get("optional")) or dep_id not in alive_set or dep_id == pid:
+                continue
+            indegree[pid] += 1
+            children[dep_id].append(pid)
 
     order = [pid for pid in alive if indegree[pid] == 0]
     index = 0
@@ -180,7 +225,6 @@ def resolve_order(
             if indegree[child] == 0:
                 order.append(child)
 
-    # 4) 剩下的就是环；环上所有节点 blocked
     if len(order) != len(alive):
         for pid in alive:
             if pid not in order:

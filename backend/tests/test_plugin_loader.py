@@ -24,6 +24,41 @@ def test_version_satisfies_caret_and_tilde():
     assert not loader.version_satisfies("1.3.0", "~1.2.3")
 
 
+def test_caret_zero_major_semantics():
+    # ^0.2 := >=0.2.0 <0.3.0（不能把 0.9 放进来）
+    assert loader.version_satisfies("0.2.5", "^0.2")
+    assert not loader.version_satisfies("0.9.0", "^0.2")
+    # ^0.0.3 := >=0.0.3 <0.0.4
+    assert loader.version_satisfies("0.0.3", "^0.0.3")
+    assert not loader.version_satisfies("0.0.4", "^0.0.3")
+
+
+def test_tilde_single_segment_semantics():
+    # ~1 := >=1.0.0 <2.0.0
+    assert loader.version_satisfies("1.9.0", "~1")
+    assert not loader.version_satisfies("2.0.0", "~1")
+
+
+def test_malformed_range_fails_closed():
+    # 粘连写法不能被当成 ">=1.0.0" 放行
+    assert not loader.version_satisfies("1.5.0", ">=1.0.0<2.0.0")
+
+
+def test_optional_dependency_cycle_not_blocking():
+    a = {"depends": [{"id": "b", "version": "*"}]}
+    b = {"depends": [{"id": "a", "version": "*", "optional": True}]}
+    order, blocked = loader.resolve_order({"a": a, "b": b})
+    assert blocked == {}
+    assert order.index("b") < order.index("a")
+
+
+def test_known_plugin_satisfies_dependency():
+    manifests = {"app": {"depends": [{"id": "english", "version": ">=0.1.0"}]}}
+    order, blocked = loader.resolve_order(manifests, known={"english": "0.1.0"})
+    assert blocked == {}
+    assert order == ["app"]
+
+
 def test_version_satisfies_ranges():
     assert loader.version_satisfies("1.5.0", ">=1.0.0 <2.0.0")
     assert not loader.version_satisfies("2.0.0", ">=1.0.0 <2.0.0")

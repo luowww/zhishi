@@ -228,7 +228,12 @@ def _normalize_depends(raw: Any) -> tuple[list[dict], Optional[str]]:
         if spec and spec != "*" and not _DEP_VERSION_RE.match(spec):
             return [], f"依赖 {dep_id} 的版本区间不合法：{spec}"
         out.append(
-            {"id": dep_id, "version": spec or "*", "optional": bool(item.get("optional"))}
+            {
+                "id": dep_id,
+                "version": spec or "*",
+                # 只认真正的 true/1/"true"，避免 "false" 被当成 True
+                "optional": item.get("optional") in (True, 1, "1", "true", "True"),
+            }
         )
     return out, None
 
@@ -826,7 +831,7 @@ def _extract_zip(zip_path: Path, dest: Path) -> bool:
                 continue
             total += info.file_size
             if total > _MAX_ZIP_BYTES:
-                raise AppError("压缩包解压后超过 200MB，拒绝安装")
+                raise AppError("压缩包解压后超过 20MB，拒绝安装")
             target = dest.joinpath(*parts)
             try:
                 target.resolve().relative_to(dest.resolve())

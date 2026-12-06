@@ -82,10 +82,16 @@ def emit(event: str, payload: dict) -> dict:
     for _priority, plugin_id, handler in handlers:
         try:
             result = handler(current)
-        except Exception:
+        except Exception as exc:
             logger.warning(
                 "插件 %s 处理钩子 %s 失败，已跳过", plugin_id, event, exc_info=True
             )
+            try:
+                from . import log_buffer
+
+                log_buffer.append(plugin_id, "warning", f"钩子 {event} 异常：{exc}")
+            except Exception:  # noqa: BLE001 - 记日志失败不能再抛
+                pass
             continue
         if isinstance(result, dict):
             current = result
@@ -125,10 +131,16 @@ def _run_handlers(event: str, payload: dict) -> None:
     for _priority, plugin_id, handler in handlers_for(event):
         try:
             handler(payload)
-        except Exception:
+        except Exception as exc:
             logger.warning(
                 "插件 %s 处理异步钩子 %s 失败，已跳过", plugin_id, event, exc_info=True
             )
+            try:
+                from . import log_buffer
+
+                log_buffer.append(plugin_id, "warning", f"异步钩子 {event} 异常：{exc}")
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def _discard(fut: Future) -> None:

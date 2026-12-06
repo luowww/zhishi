@@ -40,11 +40,19 @@ def _buffer(plugin_id: str) -> _Buffer:
         return buf
 
 
+_MAX_MESSAGE_CHARS = 4000
+
+
 def append(plugin_id: str, level: str, message: str, **extra: Any) -> None:
     """写一行日志；``level`` 取 ``debug/info/warning/error``。"""
     plugin_id = str(plugin_id or "").strip()
     if not plugin_id:
         return
+    text = str(message)
+    if len(text) > _MAX_MESSAGE_CHARS:
+        text = text[:_MAX_MESSAGE_CHARS] + "…（已截断）"
+    # extra 里的值可能不是 JSON 友好的（Path/bytes/异常），统一转字符串
+    safe_extra = {str(k): str(v)[:500] for k, v in (extra or {}).items()} if extra else {}
     with _lock:
         buf = _buffer(plugin_id)
         buf.seq += 1
@@ -53,17 +61,20 @@ def append(plugin_id: str, level: str, message: str, **extra: Any) -> None:
                 "seq": buf.seq,
                 "ts": time.time(),
                 "level": level,
-                "message": str(message),
-                **({"extra": extra} if extra else {}),
+                "message": text,
+                **({"extra": safe_extra} if safe_extra else {}),
             }
         )
 
 
 def get(plugin_id: str, *, limit: int = 200, since: Optional[int] = None) -> list[dict[str, Any]]:
-    """取该插件的日志，``since`` 是上一页最大 seq（不含）。"""
-    buf = _buffer(plugin_id)
+    """取该插件的日志，``since`` 是上一页最大 seq（不含）。
+
+    读接口**不能创建 buffer**：否则请求任意 plugin_id 都能让内存里多一个空缓冲。
+    """
     with _lock:
-        rows = list(buf.lines)
+        buf = _buffers.get(plugin_id)
+        rows = list(buf.lines) if buf is not None else []
     if since is not None:
         rows = [row for row in rows if int(row.get("seq") or 0) > int(since)]
     return rows[-max(1, min(int(limit or 200), MAX_LINES)) :]

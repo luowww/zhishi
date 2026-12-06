@@ -85,6 +85,12 @@ class PluginAPI:
             code="PLUGIN_PERMISSION_DENIED",
         )
 
+    def require_any(self, *permissions: str) -> None:
+        """满足其中任意一个权限即可（兼容旧插件：plugin_data 也曾覆盖 data_dir）。"""
+        if any(self.has_permission(perm) for perm in permissions):
+            return
+        self.require(permissions[0])
+
     # ---- 配置 ----
 
     def set_config(self, values: dict | None) -> None:
@@ -119,7 +125,8 @@ class PluginAPI:
         设备级（不随 zhixu 账号切换）：插件装在哪台机器上，数据就跟着那台机器。
         需要 ``storage:write`` 权限（内置插件自动拥有）。
         """
-        self.require("storage:write")
+        # 兼容旧插件：声明 plugin_data 的插件历史上也能用 data_dir
+        self.require_any("storage:write", "plugin_data")
         from ..core.config import config
 
         d = Path(config.device_storage_dir) / "plugins" / self.plugin_id / "data"

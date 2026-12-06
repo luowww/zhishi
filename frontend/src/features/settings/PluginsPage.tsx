@@ -262,6 +262,16 @@ export function PluginsPage() {
   )
 
   /** 右栏详情：一个插件 */
+  /** blocked 的原因不止「依赖」，按后端给的原因展示，避免误导 */
+  const blockedLabel = (reason?: string) => {
+    const text = reason || ""
+    if (text.includes("已禁用")) return "已禁用"
+    if (text.includes("平台")) return "不支持当前端"
+    if (text.includes("未签名")) return "未授信"
+    if (text.includes("依赖")) return "依赖不满足"
+    return "未加载"
+  }
+
   const detail = (plugin: PluginItem, isExternal: boolean) => {
     const pluginErrors = errors.filter((e) => e.plugin_id === plugin.plugin_id)
     return (
@@ -289,7 +299,9 @@ export function PluginsPage() {
                 <Badge variant="danger" size="sm">加载失败</Badge>
               ) : null}
               {plugin.state === "blocked" ? (
-                <Badge variant="neutral" size="sm">依赖不满足</Badge>
+                <Badge variant="neutral" size="sm">
+                  {blockedLabel(plugin.state_reason)}
+                </Badge>
               ) : null}
               {/* 来源按「谁开发的」说：官方 = 随主程序一起发布，第三方 = 自己装进来的 */}
               <Badge variant="neutral" size="sm">

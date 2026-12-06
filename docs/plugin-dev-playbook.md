@@ -70,11 +70,12 @@
 
 | 文件 | 改动 |
 |---|---|
-| `plugins/external.py:235` | 白名单加 `pages` / `ui` / `depends` / `data_usage` / `public_routes` / `entities` / `platforms` / `reqiures` / `security` |
+| `plugins/external.py:235` | 白名单加 `pages` / `ui` / `depends` / `data_usage` / `public_routes` / `entities` / `platforms` / `requires` / `security` |
 | 同文件 | 新增校验：id 格式、版本区间可解析、依赖环、platforms 取值 |
 | `manifest` 展示 | `PluginsPage.tsx` 显示依赖与数据声明 |
 
-**验收**：写一个带 `pages`/`depends` 的 `plugin.json` → `GET /api/v1/system/plugins` 能读到（当前会丢）。
+**验收**：写一个带 `pages`/`depends` 的 `plugin.json` → `GET /api/v1/system/plugins` 能读到 `depends`/`platforms`
+（`pages` 等字段本轮只保留在 manifest 里，接口暴露放到 F7）。
 
 **测试**：`test_plugin_manifest_extension.py`（新字段存活、未知字段仍忽略、依赖环拒绝、版本区间非法拒绝）。
 
@@ -107,7 +108,7 @@
 | `plugins/external.py` | 安装时记录权限清单 |
 | `api/system.py` | 安装确认接口返回权限清单 |
 
-**权限表**：`plugin_data` / `kb:read` / `kb:write` / `network` / `parser` / `upload_source` / `ui_bundle` / `microphone`。
+**权限表**：`plugin_data` / `storage:write` / `kb:read` / `kb:write` / `network` / `parser` / `upload_source` / `ui_bundle` / `microphone`。
 
 **验收**：未声明 `plugin_data` 调 `api.data` → `PLUGIN_PERMISSION_DENIED`；社区插件默认没有 `network`。
 
@@ -115,7 +116,7 @@
 
 ### F4 插件日志（E6，2 天）
 
-**改哪里**：`plugins/log_buffer.py`（新，环形 500 行）+ `api/system.py` 加 `GET /plugins/{id}/logs` + `PluginsPage` 渲染。
+**改哪里**：`plugins/log_buffer.py`（新，环形 500 行）+ `api/system.py` 加 `GET /api/v1/system/plugins/{id}/logs` + `PluginsPage` 渲染。
 
 **验收**：插件 `api.log.info` → 前端插件页能看到；崩溃/超时有 error 行。
 

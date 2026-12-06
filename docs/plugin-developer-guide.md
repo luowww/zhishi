@@ -100,7 +100,7 @@ def register(api):
 |---|---|---|---|
 | `api.data` 📋 | 用户 + 插件 | 同步到云端 | 单词本、错题、设置 |
 | `api.state` 📋 | 用户 + 设备 | 不上云 | 外部 token、设备注册状态 |
-| `api.data_dir` | 用户 + 插件（文件） | ❌ | 音频、图片、大文件 |
+| `api.data_dir` | 用户 + 插件（文件） | ❌ | 音频、图片、大文件（需 `storage:write`） |
 
 > ⚠️ **`api.data` / `api.state` 目前都还没实现**（`PluginAPI` 只有 `route`/`tool`/`on`/`prompt_section`/`config`/`data_dir`）。
 > 现在能用的持久化只有 `api.data_dir`（自己写文件）+ `api.config`（只读设置）。
@@ -208,7 +208,9 @@ def report(payload):
 
 | 权限 | 允许做什么 |
 |---|---|
-| `plugin_data` | `api.data` / `api.state` / `api.data_dir` |
+| `plugin_data` | `api.data` / `api.state`（旧插件也可用它访问 `api.data_dir`） |
+| `storage:write` | `api.data_dir`（新插件请声明这个） |
+| `microphone` | `api.media.record`（录音） |
 | `kb:read` | 读资料、分段 |
 | `kb:write` | `api.kb.import`（仅官方） |
 | `network` | `ctx.http` / 外部登录 |
@@ -360,7 +362,7 @@ api.log.error("外部接口失败：%s", err)
 ```
 
 - 日志进入插件环形缓冲，用户可在「插件详情页 → 日志」查看
-- 接口：`GET /api/v1/plugins/{id}/logs?limit=200`
+- 接口：`GET /api/v1/system/plugins/{id}/logs?limit=200`
 - 本地调试：把插件目录放到 `storage/plugins/<id>/`，调用 `POST /api/v1/system/plugins/reload`
 
 ---

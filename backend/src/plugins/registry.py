@@ -86,6 +86,17 @@ def _external_enabled(plugin_id: str) -> bool:
     return True
 
 
+def _blocked_by_unavailable(pkg: external.ExternalPlugin, unavailable: set[str]) -> str:
+    """硬依赖里只要有已经 failed/blocked 的，就返回原因（调用方据此跳过加载）。"""
+    for dep in pkg.manifest.get("depends") or []:
+        if bool(dep.get("optional")):
+            continue
+        dep_id = str(dep.get("id") or "")
+        if dep_id in unavailable:
+            return f"依赖不可用：{dep_id}"
+    return ""
+
+
 class PluginRegistry:
     """进程级单例。"""
 
@@ -213,6 +224,7 @@ class PluginRegistry:
         for plugin_id, meta, register in iter_builtin():
             if not _builtin_enabled(plugin_id, meta):
                 logger.info("内置插件 %s 已禁用", plugin_id)
+                self._loader.set(plugin_id, loader.BLOCKED, reason="已禁用")
                 continue
             # 幂等：先清掉这个插件可能残留的钩子（reload / 重复加载时不会叠加）
             hooks.unregister_plugin(plugin_id)
@@ -312,7 +324,13 @@ class PluginRegistry:
         # ---- 第二阶段：依赖拓扑排序（缺失/版本不符/环 → blocked） ----
         manifests = {pid: pkg.manifest for pid, pkg in pending.items()}
         versions = {pid: pkg.version for pid, pkg in pending.items()}
-        order, blocked = loader.resolve_order(manifests, versions=versions)
+        # 内置插件已经在运行，外部插件可以直接依赖它们（否则会误判「缺少依赖」）
+        builtin_known = {
+            bid: str(meta.get("version") or "1.0.0")
+            for bid, meta, _fn in iter_builtin()
+            if _builtin_enabled(bid, meta)
+        }
+        order, blocked = loader.resolve_order(manifests, versions=versions, known=builtin_known)
         self._loader.mark_blocked(blocked)
         for pid, reason in blocked.items():
             logger.warning("外部插件 %s 依赖不满足：%s", pid, reason)
@@ -322,8 +340,20 @@ class PluginRegistry:
             log_buffer.append(pid, "error", f"依赖不满足：{reason}")
 
         # ---- 第三阶段：按序加载（失败只影响自己与依赖方） ----
+        # unavailable：静态 blocked + 运行期 failed。加载每个插件前先看它的硬依赖，
+        # 命中就跳过（不加载），避免「依赖已经挂了，依赖方还带着空依赖跑」。
+        unavailable: set[str] = set(blocked)
         for plugin_id in order:
             pkg = pending[plugin_id]
+            reason = _blocked_by_unavailable(pkg, unavailable)
+            if reason:
+                self._loader.set(plugin_id, loader.BLOCKED, reason=reason)
+                self._external_errors.append(
+                    {"plugin_id": plugin_id, "error": reason, "path": str(pkg.path)}
+                )
+                log_buffer.append(plugin_id, "error", reason)
+                unavailable.add(plugin_id)
+                continue
             # 幂等：先清钩子 + 清模块，reload 时不会叠加、也不会拿到旧代码
             hooks.unregister_plugin(plugin_id)
             external.unload_plugin_modules(plugin_id)
@@ -337,6 +367,7 @@ class PluginRegistry:
                 log_buffer.append(plugin_id, "error", f"加载失败：{exc}")
                 self._loader.set(plugin_id, loader.FAILED, error=str(exc))
                 external.unload_plugin_modules(plugin_id)
+                unavailable.add(plugin_id)
                 continue
 
             # 外部插件只拿到自己声明的权限；official 由服务端签发，不信任包内声明
@@ -361,13 +392,8 @@ class PluginRegistry:
                 log_buffer.append(plugin_id, "error", f"register(api) 失败：{error}")
                 hooks.unregister_plugin(plugin_id)
                 external.unload_plugin_modules(plugin_id)
-                # 依赖它的插件级联 blocked
-                for other_id, other in pending.items():
-                    for dep in other.manifest.get("depends") or []:
-                        if str(dep.get("id") or "") == plugin_id and not dep.get("optional"):
-                            self._loader.set(
-                                other_id, loader.BLOCKED, reason=f"依赖不可用：{plugin_id}"
-                            )
+                # 依赖它的插件在轮到时会因为 unavailable 被 blocked（见循环开头）
+                unavailable.add(plugin_id)
                 continue
 
             self._apis[plugin_id] = api
@@ -378,14 +404,16 @@ class PluginRegistry:
             # 清单里的 description 是可选的，插件自己的 PLUGIN 元信息兜底
             if not pkg.manifest.get("description") and meta.get("description"):
                 pkg.manifest["description"] = str(meta["description"])
-            log_buffer.append(plugin_id, "info", f"已加载 v{pkg.version}（信任依据 {basis}）")
+            log_buffer.append(
+                plugin_id, "info", f"已加载 v{pkg.version}（信任依据 {self._external_trust.get(plugin_id, "")}）"
+            )
             logger.info(
                 "外部插件已加载：%s v%s（%d 个工具、%d 个接口，信任依据 %s）",
                 plugin_id,
                 pkg.version,
                 len(api.tools.tools),
                 len(api.routes),
-                basis,
+                self._external_trust.get(plugin_id, ""),
             )
 
     def _load_mcp(self) -> None:

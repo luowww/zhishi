@@ -377,7 +377,24 @@ async def bye(ctx): ...
 
 ### E5 插件路由鉴权（P0）
 
-所有插件 route（`/api/v1/plugins/<id>/*`）**默认要求已登录会话**，未登录返回 401。
+**不是一刀切"全部要登录"**：每条 route 自己声明，默认 `session`，可以显式开 `public`。
+
+```python
+api.route("/dict", lookup, auth="session")     # 默认：要求已登录
+api.route("/ping", ping, auth="public")        # 公开：健康检查、OAuth 回调
+```
+
+| auth | 行为 | 限制 |
+|---|---|---|
+| `session`（默认） | 要求已登录会话，未登录 401 | — |
+| `public` | 无需登录 | **禁止访问用户数据**（`api.data` / `api.kb` / 当前账号信息）；必须登记在 manifest `public_routes`，安装时展示、审核时可见；限流（默认 60 次/分钟） |
+
+**为什么默认要登录**：客户端后端监听 `127.0.0.1`，本机任何进程、任何网页都可能访问它。
+公开 route 等于把接口暴露给本机所有程序，所以默认收紧、公开要显式声明。
+
+**哪些适合 public**：健康检查、OAuth/支付回调、静态资源、第三方 webhook 的**签名校验端点**（webhook 主体仍应打到服务端）。
+
+**哪些绝不能 public**：读笔记/资料/题目、写数据、拿 token、任何带用户信息的接口。
 
 允许插件打开外部登录页拿凭据（如外部服务的 OAuth）：
 

@@ -4,6 +4,7 @@ import { ThemeProvider, useTheme } from "next-themes"
 import { toast } from "sonner"
 import { UIProvider } from "@/context/UIContext"
 import { AuthProvider, useAuth } from "@/context/AuthContext"
+import { SyncStatusProvider } from "@/context/SyncStatusContext"
 import { TinaCrisisProvider } from "@/context/TinaCrisisContext"
 import { AppRoutes } from "@/routes"
 import { Toaster } from "@/components/ui/sonner"
@@ -111,14 +112,16 @@ function App() {
               v7_relativeSplatPath: true,
             }}
           >
-            <TinaCrisisProvider>
-              <TinaCrisisLock />
-              <AppRoutes />
-              <GlobalTipCapture />
-              <AuthenticatedWatchers />
-              <Toaster closeButton />
-              <TinaEscapeOverlay />
-            </TinaCrisisProvider>
+            <SyncStatusProvider>
+              <TinaCrisisProvider>
+                <TinaCrisisLock />
+                <AppRoutes />
+                <GlobalTipCapture />
+                <AuthenticatedWatchers />
+                <Toaster closeButton />
+                <TinaEscapeOverlay />
+              </TinaCrisisProvider>
+            </SyncStatusProvider>
           </BrowserRouter>
         </AuthProvider>
       </UIProvider>

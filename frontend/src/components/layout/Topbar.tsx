@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from "react-router-dom"
 import { useTheme } from "next-themes"
 import { useUI } from "@/context/UIContext"
 import { useAuth } from "@/context/AuthContext"
+import { useSyncStatus } from "@/context/SyncStatusContext"
 import { useTinaCrisis } from "@/context/TinaCrisisContext"
 import { BRAND_CONFIG } from "@/lib/brand"
 import { cn } from "@/lib/utils"
@@ -47,6 +48,7 @@ export function Topbar() {
   const navigate = useNavigate()
   const { rightPanelOpen, toggleRightPanel, toggleMobileMenu, toggleSidebar } = useUI()
   const { user, logout } = useAuth()
+  const { zhixu, state: syncState } = useSyncStatus()
   const { resolvedTheme, setTheme } = useTheme()
   const { active: crisisLocked } = useTinaCrisis()
   const [menuOpen, setMenuOpen] = useState(false)
@@ -147,7 +149,13 @@ export function Topbar() {
                 <div className="text-[13.5px] font-semibold text-ink truncate">
                   {user?.nickname || "学习者"}
                 </div>
-                <div className="text-[11px] text-ink-disabled mt-0.5">{BRAND_CONFIG.name} · 本地客户端</div>
+                <div className="text-[11px] text-ink-soft mt-0.5 truncate">
+                  {zhixu?.logged_in
+                    ? zhixu.email || `${BRAND_CONFIG.name} · 云端已连接`
+                    : syncState === "error"
+                      ? `${BRAND_CONFIG.name} · 同步异常`
+                      : `${BRAND_CONFIG.name} · 离线模式`}
+                </div>
               </div>
 
               <button

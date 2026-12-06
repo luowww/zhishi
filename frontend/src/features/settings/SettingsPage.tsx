@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { useLocation, useNavigate } from "react-router-dom"
 import { useTheme } from "next-themes"
-import { ChevronRight, FileScan, HardDrive, KeyRound, ListChecks, ListTodo, Loader2, MessageSquareText, Monitor, Moon, Palette, RefreshCw, Server, Sparkles, Sun, UserRound, Wifi, WifiOff } from "lucide-react"
+import { ChevronDown, ChevronRight, FileScan, HardDrive, KeyRound, ListChecks, ListTodo, Loader2, MessageSquareText, Monitor, Moon, Palette, RefreshCw, Server, Sparkles, Sun, UserRound, Wifi, WifiOff } from "lucide-react"
 import { toast } from "sonner"
 import { AppShell } from "@/components/layout/AppShell"
 import { PageHeader } from "@/components/blocks/PageHeader"
@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { useAuth } from "@/context/AuthContext"
+import { useSyncStatus } from "@/context/SyncStatusContext"
 import { authApi, getStoredApiBase, profileApi, systemApi, tasksApi, uploadsApi, type LlmSettings, type MineruSettings, type ZhixuStatus, type ZhixuSyncStatus } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { humanizeError } from "@/lib/errors"
@@ -18,8 +19,20 @@ import { EMPHASIS_PRESETS, applyEmphasisColor, getEmphasisColor } from "@/lib/em
 
 export function SettingsPage() {
   const navigate = useNavigate()
+  const location = useLocation()
   const { theme, setTheme, resolvedTheme } = useTheme()
   const isDark = resolvedTheme === "dark"
+  const { refresh: refreshGlobalSync } = useSyncStatus()
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+
+  useEffect(() => {
+    const id = location.hash?.replace(/^#/, "")
+    if (!id) return
+    const timer = window.setTimeout(() => {
+      document.getElementById(id)?.scrollIntoView?.({ behavior: "smooth", block: "start" })
+    }, 80)
+    return () => window.clearTimeout(timer)
+  }, [location.hash])
 
   /** LLM 配置：登录了 zhixu 走云端网关（gateway），否则读 tina.env */
   const [llm, setLlm] = useState<LlmSettings>({
@@ -95,6 +108,7 @@ export function SettingsPage() {
       if (failed > 0) toast.error(`同步完成，但有 ${failed} 条没传上去，稍后会自动重试`)
       else toast.success(`同步完成：上传 ${pushed} 条，拉取 ${pulled} 条`)
       await loadSyncInfo()
+      void refreshGlobalSync()
     } catch (err) {
       const h = humanizeError(err, { context: "sync" })
       if (h.action?.to) {
@@ -684,10 +698,10 @@ export function SettingsPage() {
                 <div>
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0">
-                      <div className="text-small font-medium text-ink">扫描件用云端 OCR（zhixu）</div>
+                      <div className="text-small font-medium text-ink">扫描件优先使用云端 OCR</div>
                       <p className="mt-0.5 text-caption text-ink-tertiary">
-                        登录 zhixu 后不用自己配 MinerU：扫描件先走云端 OCR（每天 500 页 / 单次 50MB）。
-                        关掉或云端失败时回退到下面的本地 / mineru.net 配置。
+                        登录云端账号后无需自配 MinerU：扫描件优先走云端 OCR（每天 500 页 / 单次 50MB）。
+                        关闭或云端不可用时自动回退至下方本地 / mineru.net 配置。
                       </p>
                     </div>
                     <Switch
@@ -804,10 +818,10 @@ export function SettingsPage() {
                   </>
                 ) : (
                   <div className="space-y-3">
-                    <p className="text-small text-ink-soft rounded-[4px] border border-line bg-paper-2 px-3 py-2.5">
+                    <p className="text-small text-ink-soft rounded-sm border border-line bg-paper-2 px-3 py-2.5">
                       本地模式不需要 Token：按需才拉起 <span className="font-mono text-ink">mineru-api</span>（无任务不启动），空闲自动释放。未安装时可一键装到独立环境，不污染应用依赖。
                     </p>
-                    <div className="rounded-[4px] border border-line bg-paper-2 px-3 py-2.5 space-y-2">
+                    <div className="rounded-sm border border-line bg-paper-2 px-3 py-2.5 space-y-2">
                       <div className="text-small text-ink-soft">
                         MinerU 状态：
                         {mineruInstalled
@@ -844,7 +858,7 @@ export function SettingsPage() {
                         </Button>
                       </div>
                       {mineruLog.length > 0 ? (
-                        <pre className="max-h-40 overflow-auto text-caption text-ink-tertiary bg-black/5 rounded p-2 whitespace-pre-wrap">
+                        <pre className="max-h-40 overflow-auto text-caption text-ink-soft bg-surface border border-line-light rounded-sm p-2.5 whitespace-pre-wrap">
                           {mineruLog.slice(-12).join("\n")}
                         </pre>
                       ) : null}
@@ -944,23 +958,23 @@ export function SettingsPage() {
           </div>
         </Card>
 
-        <Card className="overflow-hidden">
+        <Card id="llm" className="overflow-hidden scroll-mt-4">
           <div className="flex items-center gap-3 px-5 py-3.5 border-b border-line-light bg-paper-2/50">
             <div className="w-8 h-8 rounded-md bg-sea-subtle text-sea flex items-center justify-center">
               <KeyRound className="w-4 h-4" strokeWidth={2} />
             </div>
             <h3 className="text-card-title font-semibold text-ink">模型（LLM）</h3>
             {llm.provider === "gateway" ? (
-              <Badge variant="success">使用云端网关（zhixu）</Badge>
+              <Badge variant="success">使用云端网关</Badge>
             ) : null}
           </div>
           <div className="divide-y divide-line-light">
             <div className="px-5 py-3.5 space-y-3">
               {llm.provider === "gateway" ? (
-                <p className="text-small text-ink-soft rounded-[4px] border border-line bg-paper-2 px-3 py-2.5">
-                  已登录 {llm.gateway_email || "zhixu 账号"}：对话、出题、编排都走云端网关（
+                <p className="text-small text-ink-soft rounded-sm border border-line bg-paper-2 px-3 py-2.5">
+                  已登录 {llm.gateway_email || "云端账号"}：对话、出题、编排默认走云端网关（
                   <span className="font-mono text-ink">{llm.model_name || "deepseek-flash"}</span>
-                  ），不用自己配 key。下面是<b>备用配置</b>——网关连不上时才用。
+                  ），无需自配 API Key。下方仅作<b>本地备用配置</b>——云端网关不可用时启用。
                 </p>
               ) : null}
               <div>
@@ -1018,15 +1032,15 @@ export function SettingsPage() {
               </div>
               <p className="text-caption text-ink-disabled break-all">
                 {llm.provider === "gateway"
-                  ? `当前网关：${llm.base_url || "—"}（key ${llm.api_key || "—"}）`
+                  ? `当前模型路由：云端托管网关（${llm.model_name || "默认模型"}）`
                   : `配置文件：${llm.env_path}`}
               </p>
             </div>
           </div>
         </Card>
 
-        {/* ─── 云端同步（zhixu）────────────────────────────── */}
-        <Card className="overflow-hidden">
+        {/* ─── 云端同步 ─────────────────────────────────────── */}
+        <Card id="sync" className="overflow-hidden scroll-mt-4">
           <div className="flex items-center gap-3 px-5 py-3.5 border-b border-line-light bg-paper-2/50">
             <div className="w-8 h-8 rounded-md bg-sea-subtle text-sea flex items-center justify-center">
               <RefreshCw className="w-4 h-4" strokeWidth={2} />
@@ -1050,9 +1064,11 @@ export function SettingsPage() {
                     : "后端暂不支持云端账号"
               }
               control={
-                <span className="text-caption text-ink-disabled">
-                  {zhixu?.base_url || ""}
-                </span>
+                !zhixu?.logged_in && zhixu?.configured ? (
+                  <Button variant="secondary" size="sm" onClick={() => navigate("/login")}>
+                    去登录
+                  </Button>
+                ) : null
               }
             />
             <Row
@@ -1088,8 +1104,8 @@ export function SettingsPage() {
           </div>
           <div className="px-5 py-3 border-t border-line-light">
             <p className="text-caption text-ink-tertiary">
-              登录云端账号后，笔记、学习进度和答题记录会自动同步到 zhixu 服务器；
-              没登录也能照常离线使用。
+              登录云端账号后，笔记、学习进度和答题记录会自动在多台设备间同步；
+              未登录也能照常离线使用。
             </p>
           </div>
         </Card>
@@ -1113,37 +1129,62 @@ export function SettingsPage() {
         </Card>
 
         <Card className="overflow-hidden">
-          <div className="flex items-center gap-3 px-5 py-3.5 border-b border-line-light bg-paper-2/50">
-            <div className="w-8 h-8 rounded-md bg-sea-subtle text-sea flex items-center justify-center">
+          <button
+            type="button"
+            onClick={() => setAdvancedOpen((v) => !v)}
+            aria-expanded={advancedOpen || !server.ok}
+            className="w-full flex items-center gap-3 px-5 py-3.5 bg-paper-2/50 text-left can-hover:hover:bg-paper-2 transition-colors"
+          >
+            <div className="w-8 h-8 rounded-md bg-sea-subtle text-sea flex items-center justify-center shrink-0">
               <Server className="w-4 h-4" strokeWidth={2} />
             </div>
-            <h3 className="text-card-title font-semibold text-ink">服务器</h3>
-          </div>
-          <div className="divide-y divide-line-light">
-            <Row
-              icon={server.ok ? Wifi : WifiOff}
-              title="后端地址"
-              desc={apiBase || "未配置（同源或默认）"}
-              control={
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => navigate("/setup")}
-                >
-                  重新配置
-                </Button>
-              }
+            <div className="min-w-0 flex-1">
+              <h3 className="text-card-title font-semibold text-ink">高级 · 本地与云端服务</h3>
+            </div>
+            {server.ok ? <Badge variant="success">正常</Badge> : <Badge variant="neutral">异常</Badge>}
+            <ChevronDown
+              className={cn(
+                "w-4 h-4 text-ink-disabled transition-transform duration-150 shrink-0",
+                (advancedOpen || !server.ok) && "rotate-180",
+              )}
+              strokeWidth={2}
             />
-            <Row
-              icon={server.ok ? Wifi : WifiOff}
-              title="连接状态"
-              desc={server.message || "检测中…"}
-              control={
-                server.ok ? <Badge variant="success">正常</Badge> : <Badge variant="neutral">异常</Badge>
-              }
-            />
-          </div>
+          </button>
+          {(advancedOpen || !server.ok) && (
+            <div className="divide-y divide-line-light border-t border-line-light">
+              <Row
+                icon={server.ok ? Wifi : WifiOff}
+                title="本地后端地址"
+                desc={apiBase || "默认本机服务"}
+                control={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => navigate("/setup")}
+                  >
+                    重新配置
+                  </Button>
+                }
+              />
+              {zhixu?.base_url ? (
+                <Row
+                  icon={Server}
+                  title="云端服务地址"
+                  desc={zhixu.base_url}
+                  control={<span className="text-caption text-ink-disabled">服务端配置</span>}
+                />
+              ) : null}
+              <Row
+                icon={server.ok ? Wifi : WifiOff}
+                title="连接状态"
+                desc={server.message || "检测中…"}
+                control={
+                  server.ok ? <Badge variant="success">正常</Badge> : <Badge variant="neutral">异常</Badge>
+                }
+              />
+            </div>
+          )}
         </Card>
       </div>
     </AppShell>

@@ -4,12 +4,12 @@ import { Moon, Sun, Trash2 } from "lucide-react"
 import { useTheme } from "next-themes"
 import { navGroups, remainingCrisisPages } from "@/data/nav"
 import { useUI } from "@/context/UIContext"
-import { useAuth } from "@/context/AuthContext"
 import { useTinaCrisis } from "@/context/TinaCrisisContext"
 import { BRAND_CONFIG } from "@/lib/brand"
 import { cn } from "@/lib/utils"
 import { TinaFireworks } from "./TinaFireworks"
 import { AppLogo } from "./AppLogo"
+import { CloudSyncPill } from "./CloudSyncPill"
 import type { NavItem } from "@/types"
 
 function SidebarNavItem({
@@ -119,7 +119,6 @@ function SidebarNavItem({
 
 export function Sidebar() {
   const { sidebarCollapsed, setMobileMenuOpen } = useUI()
-  const { user } = useAuth()
   const { resolvedTheme, setTheme } = useTheme()
   const navigate = useNavigate()
   const { active: crisis, deleted, hideControl, startEscape } = useTinaCrisis()
@@ -223,39 +222,14 @@ export function Sidebar() {
         })}
       </nav>
 
-      {/* 底部用户区 + 快捷明暗切换 */}
+      {/* 底部用户区 + 云同步微胶囊 + 快捷明暗切换 */}
       <div
         className={cn(
           "border-t border-line-light p-2.5 shrink-0 flex items-center gap-1.5",
           sidebarCollapsed && "md:flex-col md:px-0 md:py-2.5",
         )}
       >
-        <button
-          type="button"
-          className={cn(
-            "flex items-center gap-2.5 rounded-sm p-1.5 text-left transition-colors min-w-0",
-            "can-hover:hover:bg-paper-2",
-            sidebarCollapsed ? "md:justify-center md:p-1" : "flex-1",
-          )}
-          onClick={() => {
-            handleNavClick()
-            navigate("/settings")
-          }}
-          title={user?.nickname || "设置"}
-        >
-          <div className="w-8 h-8 rounded-full bg-sea-subtle text-sea flex items-center justify-center text-small font-semibold shrink-0">
-            {user?.nickname?.charAt(0) || "?"}
-          </div>
-          <div className={cn("min-w-0 flex-1", sidebarCollapsed && "md:hidden")}>
-            <div className="text-[13px] font-medium text-ink leading-tight truncate-1">
-              {user?.nickname || "学习者"}
-            </div>
-            <div className="inline-flex items-center gap-1.5 text-[11px] text-ink-disabled leading-tight mt-0.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-sea-bright shrink-0" />
-              <span>本地模式</span>
-            </div>
-          </div>
-        </button>
+        <CloudSyncPill collapsed={sidebarCollapsed} onNavigate={handleNavClick} />
 
         <button
           type="button"

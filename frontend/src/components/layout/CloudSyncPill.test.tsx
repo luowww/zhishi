@@ -1,0 +1,111 @@
+import { render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { MemoryRouter } from "react-router-dom"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+const mocks = vi.hoisted(() => ({
+  zhixuStatus: vi.fn(),
+  zhixuSyncStatus: vi.fn(),
+  zhixuSync: vi.fn(),
+  authPhase: "authed" as "authed" | "need_login",
+}))
+
+vi.mock("@/context/AuthContext", () => ({
+  useAuth: () => ({
+    authPhase: mocks.authPhase,
+    logout: vi.fn().mockResolvedValue(undefined),
+    user: { id: 1, email: "me@example.com", nickname: "林远", is_active: true },
+  }),
+}))
+
+vi.mock("@/lib/api", () => ({
+  authApi: {
+    zhixuStatus: (...args: unknown[]) => mocks.zhixuStatus(...args),
+    zhixuSyncStatus: (...args: unknown[]) => mocks.zhixuSyncStatus(...args),
+    zhixuSync: (...args: unknown[]) => mocks.zhixuSync(...args),
+  },
+}))
+
+vi.mock("sonner", () => ({
+  toast: { success: vi.fn(), error: vi.fn() },
+}))
+
+import { SyncStatusProvider } from "@/context/SyncStatusContext"
+import { CloudSyncPill } from "./CloudSyncPill"
+
+function renderPill() {
+  return render(
+    <MemoryRouter>
+      <SyncStatusProvider>
+        <CloudSyncPill />
+      </SyncStatusProvider>
+    </MemoryRouter>,
+  )
+}
+
+describe("T4 · CloudSyncPill 侧栏云同步状态微胶囊", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.authPhase = "authed"
+    mocks.zhixuStatus.mockResolvedValue({
+      configured: true,
+      base_url: "https://cloud.example.com",
+      logged_in: true,
+      email: "me@example.com",
+      revoked: false,
+    })
+    mocks.zhixuSyncStatus.mockResolvedValue({
+      pending: 0,
+      last_pull_at: "2026-01-02T09:30:00",
+      last_push_at: "2026-01-02T09:30:00",
+    })
+    mocks.zhixuSync.mockResolvedValue({
+      push: { pushed: 2, failed: 0, pending: 0 },
+      pull: { pulled: 1 },
+    })
+  })
+
+  it("已同步态显示绿点与「已同步」，点击弹出 Popover 显示账号、时间并可点击「立即同步」", async () => {
+    const user = userEvent.setup()
+    renderPill()
+
+    const trigger = await screen.findByRole("button", { name: /云同步状态/ })
+    await waitFor(() => expect(trigger.textContent).toContain("已同步"))
+    expect(trigger.querySelector("[data-sync-dot='synced']")).toBeTruthy()
+
+    await user.click(trigger)
+    expect(await screen.findByText("me@example.com")).toBeInTheDocument()
+    expect(screen.getByText("2026-01-02 09:30")).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: /立即同步/ }))
+    await waitFor(() => expect(mocks.zhixuSync).toHaveBeenCalledTimes(1))
+  })
+
+  it("有待上传条数时显示琥珀点与「待同步 N 条」", async () => {
+    mocks.zhixuSyncStatus.mockResolvedValue({
+      pending: 4,
+      last_pull_at: "2026-01-02T09:30:00",
+      last_push_at: null,
+    })
+    renderPill()
+
+    const trigger = await screen.findByRole("button", { name: /云同步状态/ })
+    await waitFor(() => expect(trigger.textContent).toContain("待同步 4 条"))
+    expect(trigger.querySelector("[data-sync-dot='pending']")).toBeTruthy()
+  })
+
+  it("同步失败后切换为红点与「同步异常」", async () => {
+    const user = userEvent.setup()
+    mocks.zhixuSync.mockRejectedValue(new Error("网络连接失败"))
+    renderPill()
+
+    const trigger = await screen.findByRole("button", { name: /云同步状态/ })
+    await waitFor(() => expect(trigger.textContent).toContain("已同步"))
+
+    await user.click(trigger)
+    await user.click(screen.getByRole("button", { name: /立即同步/ }))
+
+    await waitFor(() => expect(trigger.querySelector("[data-sync-dot='error']")).toBeTruthy())
+    expect(trigger.textContent).toContain("同步异常")
+  })
+})

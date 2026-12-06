@@ -268,12 +268,49 @@ def enrich(question):
 
 ```python
 api.page(id="wordbook", title="单词本", icon="book", group="main",
-         layout="list",          # list | table | detail | form | chart
+         layout="list",          # list | table | detail | form | chart | player
          columns=[...], data=lambda ctx: [...])
 ```
 
 主程序提供布局与组件，插件只给数据 → 视觉与原生一致。
 **不支持插件自带任意组件**（那是 C6）。
+
+### C2.1 `player` 布局（听力/朗读/视频）
+
+通用媒体布局，内置：播放/暂停、进度与缓冲、±秒、倍速（保调）、AB 循环、
+字幕轨（当前句高亮/点击跳转/自动跟随）、断点续播、键盘操作、录音回放。
+
+```python
+api.page(id="listening", title="听力精听", layout="player", player={
+  "version": 1,
+  "audios": [{"id": "a1", "src": "/api/v1/plugins/english/papers/p1/audio/a1",
+              "mime": "audio/mpeg", "durationMs": 1234000,
+              "ref": {"pluginId": "english", "paperId": "p1", "audioId": "a1"}}],
+  "tracks": [{"id": "t1", "audioId": "a1", "kind": "transcript",
+              "segments": [{"id": "s1", "startMs": 0, "endMs": 4200,
+                            "text": "…", "speaker": "M"}]}],
+  "controls": {"speed": [0.75, 1, 1.25, 1.5], "ab": True, "subtitle": True,
+               "follow": True, "record": True},
+  "initial": {"positionMs": 0, "rate": 1},
+  "record": {"maxSeconds": 30},
+})
+```
+
+**契约**
+
+| 字段 | 说明 |
+|---|---|
+| `audios[]` | ≥1；`src` 只放行 `https?://` 或站内相对路径；`ref` 是跨端逻辑引用 |
+| `tracks[].segments[]` | 必须有序、半开区间 `[startMs, endMs)`、不重叠；非法段丢弃 |
+| `controls` | 省略即默认开启；`false` 关闭 |
+| `initial.positionMs` | **不自动播放**，仅作为"继续上次"的起点 |
+| `record` | 需要 M1 录音能力；不声明则不显示录音按钮 |
+
+**同步**：只同步 `tracks + ref + durationMs`（几十 KB～几百 KB），**音频字节不同步**；
+渲染时用 `ref` 在本地解析 URL，解析失败显示"本机没有这段音频"。
+
+**与 C6 的边界**：基础听力（播放+字幕+变速+AB+跟读录音回放）用 C2；
+波形、发音评分、词级 diff、多轨混音、字幕编辑器才上 C6。
 
 ### C3 实体扩展数据（已有渲染器，读取机制要改）
 

@@ -1,0 +1,170 @@
+# 插件系统实施方案（v1）
+
+> 来源：三轮评审 + 三个 agent（工程/产品/媒体）的独立方案合成。
+> 相关文档：设计 [plugin-extension-design.md](./plugin-extension-design.md) · A1 契约 [plugin-a1-contract.md](./plugin-a1-contract.md) · C6 SDK [plugin-c6-sdk.md](./plugin-c6-sdk.md) · 英语 [english-plugin-assessment.md](./english-plugin-assessment.md)
+
+## 0. 这一版改了什么（相对最初的排期）
+
+| 变化 | 原因 |
+|---|---|
+| **先做「听力播放器」，不先做 A1** | 播放器用本地 `data_dir` 就能跑通，能最快验证 C2 新链路；A1 是框架线，可以并行 |
+| **基础听力走 C2 `player`，不走 C6** | C6 里 `<audio>` 带不了 token、无 cookie、无 Range；C2 用会话 cookie 天然可播 |
+| **C6 缩小到"录音/波形/评分"** | 与 C2 播放器重复的功能不做；C6 只做 C2 表达不了的交互 |
+| **英语套件不一次铺 5 个插件** | 4 个依赖未实现的能力，会变成空壳；先做 1 个完整垂直切片 |
+| **音频路由先修 Range** | 现在整段 `Response`，长音频 seek 会整段下载（实测带 Range 仍返回 200） |
+| **SDK 文档 v2** | v1 有 `fetch` 路径拼错、媒体鉴权缺失、nonce 矛盾等硬伤，已重写 |
+
+## 1. 两条线并行
+
+```
+产品线：听力播放器 ──► 跟读录音 ──► 生词本 ──► 真题卷
+框架线：Range/流式 ──► C2 player 布局 ──► A1 数据 ──► C6 SDK ──► 加载队列
+```
+
+**汇合点**：生词本需要 A1；真题卷需要 B1/B2；C6 需要 token + media。
+
+## 2. 里程碑
+
+| # | 里程碑 | 内容 | 人天 | 验收 |
+|---|---|---|---|---|
+| **M0** | 音频 Range | 音频路由改 `FileResponse`；上传改流式落盘 | 1–2 | 长音频拖动能 seek；上传 200MB 不 OOM |
+| **M1** | player 组件（实体扩展） | `components/player/` + `EntityExtensions` 加 `player` 键 | 4–5 | 卷子页能播、逐句跳、AB 循环、空态不白屏 |
+| **M2** | C2 页面宿主 | `api.page(layout="player")` + `/plugins/:id/:page` 路由 + 侧栏入口 | 3–4 | 插件声明页面 → 出现在导航 → 打开可播 |
+| **M3** | 录音 | Electron permission handler；Android `RECORD_AUDIO` + `onPermissionRequest`；WAV 16k 转码 | 3–4 | 跟读录音可回放；拒绝权限只禁用录音，不影响播放 |
+| **M4** | A1 本地数据 | `plugin_data` + `plugin_data_outbox` + `api.data`/`api.state` + 用户级 `data_dir` | 8–10 | 未登录抛错；换账号隔离；埋点数据能存 |
+| **M5** | A1 跨端同步 | 独立队列 + zhixu 三接口 + 游标/墓碑/LWW | 10–12 | 两实例 A 写 B 读；断网恢复 drain；tombstone 不复活 |
+| **M6** | C6 SDK + iframe | `/plugin-ui` 静态托管、token 端点、签名媒体 URL、SDK | 8–10 | SDK §9 七条全过 |
+| **M7** | 加载队列 | 拓扑排序、状态机、5s 超时、失败隔离、可观测 | 6–8 | `/system/plugins` 看到状态；依赖缺失 blocked 不阻塞启动 |
+| **M8** | 生词本 | `english-wordbook` + SM-2 + 页面 | 6–8 | 平板收藏 → 电脑同题带释义；间隔按 ease 变化 |
+
+**合计 49–63 人天**。M0–M3 可先上（不依赖 A1），M4/M5 是框架地基。
+
+## 3. 文件级落点
+
+### 3.1 客户端后端
+
+| 文件 | 动作 | 里程碑 |
+|---|---|---|
+| `plugins/builtin/english/papers.py` | 加 `get_audio_path()`（存在性+路径校验） | M0 |
+| `plugins/builtin/english/routes.py` | `Response` → `FileResponse`；上传改流式 | M0 |
+| `plugins/api.py` | 加 `page()`、`data`、`state`；`data_dir` 改用户级 | M2/M4 |
+| `plugins/page.py` | 新增：page 注册与序列化 | M2 |
+| `plugins/data_store.py` | 新增：`plugin_data` 读写与校验 | M4 |
+| `plugins/data_sync.py` | 新增：防抖/批量/游标（复用 `sync.backoff_seconds`） | M5 |
+| `plugins/auth.py` | 新增：插件 token 签发/校验（HMAC） | M6 |
+| `plugins/ui_host.py` | 新增：bundle 发现、路径穿越防护、审核 gating | M6 |
+| `plugins/loader.py` | 新增：加载队列、拓扑、状态机 | M7 |
+| `plugins/registry.py` | 汇总 pages/bundle/状态 | M2/M6/M7 |
+| `plugins/external.py` | manifest 白名单加 `pages/ui/depends`；包上限 200MB→20MB | M2/M6 |
+| `models/plugin.py` | 新增：`PluginData`、`PluginDataOutbox` | M4 |
+| `api/plugins.py` | 新增：token、media-url、page 列表、data CRUD | M2/M4/M6 |
+| `main.py` | `/plugin-ui` 提前挂载；Bearer 分支仅限 `/api/v1/plugins/` | M6 |
+
+### 3.2 客户端前端
+
+| 文件 | 动作 |
+|---|---|
+| `components/player/{types,timeline,wav,useRecorder,PlayerLayout}.tsx` | 新增（媒体 agent 已给可抄骨架） |
+| `components/blocks/EntityExtensions.tsx` | 加 `player` 渲染分支（复用现有错误边界） |
+| `components/plugin/PluginPage.tsx` + `layouts/` | 新增：C2 页面宿主 |
+| `components/plugin/PluginIframeHost.tsx` | 新增：C6 宿主（nonce、resize、token 刷新） |
+| `public/plugin-sdk/1.0.0.js` | 新增：SDK |
+| `routes/index.tsx`、`data/nav.ts` | 加 `/plugins/:id/:page` + 动态入口 |
+| `lib/api.ts` | 插件页/iframe token 类型 |
+
+### 3.3 zhixu
+
+| 文件 | 动作 |
+|---|---|
+| `app/models/plugin.py` | `PluginData`、`PluginDataSeq` |
+| `app/services/plugin_data.py` | 批量 upsert、seq 分配、LWW、限流 |
+| `app/api/v1/plugins.py` | 上传/增量拉/删除 |
+| `alembic/versions/*_plugin_data.py` | 建表 + 索引 |
+
+## 4. 依赖与并行
+
+```
+M0 ──► M1 ──► M2 ──► M3
+                └────► M8（需 M4）
+M4 ──► M5
+M6 ──►（独立，可与 M4 并行）
+M7 ──►（依赖 M6 的 manifest.ui）
+```
+
+**必须串行**
+
+1. `main.py`：M2 页面路由、M4 中间件、M6 静态托管都改它 → 一次改完挂载顺序
+2. `registry.py`：M2/M6/M7 都改 → 同一 owner
+3. `plugins/api.py` 公共面：M4 定稿后 M8 才能写
+4. `routes/index.tsx` + `nav.ts`：M1/M2/M6 都加路由 → 一次做成动态注册
+
+**可并行**：M0 后端 ∥ M1 前端组件；M5 客户端 ∥ zhixu 接口（先冻结 JSON 样例）；M6 SDK ∥ M7 队列。
+
+## 5. 风险清单
+
+### P0（会破坏现有功能）
+
+| 风险 | 说明 | 对策 |
+|---|---|---|
+| manifest 白名单丢字段 | `external.py:235` 是白名单字典，`pages/ui/depends` 不加会**静默丢弃** | 先改白名单 + 回归测试 |
+| `/plugin-ui` 挂载顺序 | 晚于 SPA catch-all → 白屏 + MIME 错误 | 与 `mount_routes` 同段提前注册 |
+| 认证中间件波及 | Bearer 分支若放宽到全 `/api/v1` | 严格限定前缀，失败回落到原 401 |
+| 现有 english 卷子 | `papers.py` 已上线 | 只加字段不改结构；`PaperPage` 只加按钮 |
+
+### P1（数据/迁移）
+
+| 风险 | 对策 |
+|---|---|
+| SQLite 长事务锁 | 短事务 + 批量 200 |
+| zhixu `seq` 并发 | 行锁或数据库序列，不用时间戳 |
+| 插件 token 密钥 | 独立 key 文件，别写 config.yml |
+| 音频爆库 | 只走 `data_dir`，不进 `plugin_data` |
+
+### P2（平台/兼容）
+
+| 风险 | 对策 |
+|---|---|
+| 安卓 WebView sandbox iframe | APK 单独验证，不假设与 Chromium 一致 |
+| Android 录音权限 | 清单 + `onPermissionRequest` + 运行时；WebView 默认拒绝 |
+| 后台播放/节流 | 后台降级到 `timeupdate`；不承诺锁屏播放 |
+| 老 WebView 能力 | 全部 `isTypeSupported` 探测，降级而非报错 |
+
+## 6. 测试计划
+
+### 新增
+
+| 文件 | 关键用例 |
+|---|---|
+| `test_plugin_manifest_extension.py` | 新字段不被白名单丢弃、依赖环拒绝 |
+| `test_plugin_data_store.py` | 读写、非法 namespace、64KB、墓碑、账号隔离、未登录 |
+| `test_plugin_token_auth.py` | 跨插件 403、过期 401、cookie 仍可用 |
+| `test_plugin_data_sync.py` | 同记录合并、退避一致、只删已确认、游标无 gap |
+| `test_plugin_pages.py` | 声明可见、未知 404、数据序列化 |
+| `test_plugin_ui_host.py` | 路径穿越、未审核不服务、HTML 公开但 API 要 token |
+| `test_english_listening.py` | 分段有序、越界钳制、无字幕降级 |
+| `player/*.test.tsx` | player 渲染、未知布局回退、空态、时间轴算法 |
+| `PluginIframeHost.test.tsx` | 握手、来源校验、高度上限、刷新同 reqId |
+
+### 回归（必跑）
+
+`test_plugin_hooks_async.py`、`test_multi_user.py`、`test_sync*`（7 个）、`test_zhixu_auth.py`、前端 198 个。
+
+## 7. 关键决策记录
+
+| 决策 | 结论 | 依据 |
+|---|---|---|
+| 基础听力用哪条路 | **C2 player** | C6 无 cookie、`<audio>` 带不了 token、无 Range |
+| C6 定位 | 录音/波形/评分/自定义可视化 | 与 C2 播放器不重复 |
+| 音频跨端 | 不同步，只同步 `ref` | 体积大、版权敏感 |
+| 媒体鉴权 | 签名 URL（TTL 3600s，支持 Range） | `<audio>` 不能带 header |
+| SDK 分发 | 主程序托管，插件引用 | 防版本漂移 |
+| 英语套件节奏 | 先做 core + player + 一篇教程 | 4/5 插件依赖未实现能力 |
+
+## 8. 首批交付（建议立即开始）
+
+1. **M0**：音频 Range + 流式上传（1–2 天，零前端风险，立刻修复现有大文件 seek）
+2. **M1**：player 组件（4–5 天，媒体 agent 已给可抄骨架）
+3. **M2**：C2 页面宿主（3–4 天）
+
+三件事做完，就有一个**能真实使用的听力精听功能**，同时验证了 C2 这条新链路。
+之后按 M3（录音）→ M4/M5（A1）→ M6（C6）推进。

@@ -868,7 +868,7 @@ export function QuizDocDetailPage() {
             ) : (
             <Card className="p-4">
               <div className="mb-3">
-                <div role="tablist" className="inline-flex items-center gap-0.5 rounded-full border border-line-light bg-paper-2 p-1">
+                <div role="tablist" className="inline-flex w-fit max-w-full overflow-x-auto items-center gap-0.5 rounded-full border border-line-light bg-paper-2 p-1">
                   {(
                     [
                       { key: "all", label: `全部 ${chapterLearnStats.total}` },
@@ -887,8 +887,8 @@ export function QuizDocDetailPage() {
                       }}
                       className={
                         chapterLearnFilter === opt.key
-                          ? "rounded-full h-7 px-3 text-caption font-medium transition-fine focus-ring bg-surface text-primary shadow-sm"
-                          : "rounded-full h-7 px-3 text-caption font-medium transition-fine focus-ring text-ink-soft can-hover:hover:text-ink"
+                          ? "rounded-full h-7 px-3 whitespace-nowrap shrink-0 text-caption font-medium transition-fine focus-ring bg-surface text-primary shadow-sm"
+                          : "rounded-full h-7 px-3 whitespace-nowrap shrink-0 text-caption font-medium transition-fine focus-ring text-ink-soft can-hover:hover:text-ink"
                       }
                     >
                       {opt.label}

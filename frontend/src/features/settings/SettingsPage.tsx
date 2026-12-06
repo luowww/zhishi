@@ -426,7 +426,7 @@ export function SettingsPage() {
                 浅色融合竹绿 / 深色极黑护眼，支持自动跟随系统切换
               </p>
             </div>
-            <div className="inline-flex items-center gap-1 p-1 rounded-full bg-paper-2 border border-line-light shrink-0">
+            <div className="inline-flex self-start sm:self-auto w-fit max-w-full overflow-x-auto items-center gap-1 p-1 rounded-full bg-paper-2 border border-line-light shrink-0">
               {(
                 [
                   { id: "light", label: "浅色", Icon: Sun },
@@ -442,7 +442,7 @@ export function SettingsPage() {
                     aria-pressed={active}
                     onClick={() => setTheme(id)}
                     className={cn(
-                      "inline-flex items-center gap-1.5 h-8 px-3.5 rounded-full text-caption font-medium transition-fine focus-ring",
+                      "inline-flex items-center gap-1.5 h-8 px-3.5 whitespace-nowrap shrink-0 rounded-full text-caption font-medium transition-fine focus-ring",
                       active
                         ? "bg-surface text-primary shadow-sm"
                         : "text-ink-soft can-hover:hover:text-ink",
@@ -565,7 +565,7 @@ export function SettingsPage() {
           description="对话里发 /tina 只会影响当前会话（含颜文字本体）；新开对话默认恢复正常语气。这里的选项是偏好备份，不自动套到所有聊天。"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex items-center gap-0.5 p-1 rounded-full bg-paper-2 border border-line-light">
+            <div className="inline-flex w-fit max-w-full overflow-x-auto items-center gap-0.5 p-1 rounded-full bg-paper-2 border border-line-light">
               {(
                 [
                   { value: "default" as const, label: "默认" },
@@ -579,7 +579,7 @@ export function SettingsPage() {
                   disabled={loading || saving}
                   onClick={() => setTinaStyle(opt.value)}
                   className={cn(
-                    "h-8 px-3.5 rounded-full text-caption font-medium transition-fine focus-ring",
+                    "h-8 px-3.5 whitespace-nowrap shrink-0 rounded-full text-caption font-medium transition-fine focus-ring",
                     tinaStyle === opt.value
                       ? "bg-surface text-primary shadow-sm"
                       : "text-ink-soft can-hover:hover:text-ink",
@@ -850,7 +850,7 @@ export function SettingsPage() {
 
               <div>
                 <div className="text-small text-ink-soft mb-1.5 font-medium">解析方式</div>
-                <div className="inline-flex flex-wrap items-center gap-0.5 p-1 rounded-2xl sm:rounded-full bg-paper-2 border border-line-light">
+                <div className="inline-flex w-fit max-w-full overflow-x-auto items-center gap-0.5 p-1 rounded-full bg-paper-2 border border-line-light">
                   {(
                     [
                       { value: "local" as const, label: "本地 mineru-api" },
@@ -864,7 +864,7 @@ export function SettingsPage() {
                       disabled={savingMineru}
                       onClick={() => setMineruMode(opt.value)}
                       className={cn(
-                        "h-8 px-3.5 rounded-full text-caption font-medium transition-fine focus-ring",
+                        "h-8 px-3.5 whitespace-nowrap shrink-0 rounded-full text-caption font-medium transition-fine focus-ring",
                         mineruMode === opt.value
                           ? "bg-surface text-primary shadow-sm"
                           : "text-ink-soft can-hover:hover:text-ink",
@@ -878,7 +878,7 @@ export function SettingsPage() {
 
               <div>
                 <div className="text-small text-ink-soft mb-1.5 font-medium">PDF 解析策略</div>
-                <div className="inline-flex flex-wrap items-center gap-0.5 p-1 rounded-2xl sm:rounded-full bg-paper-2 border border-line-light">
+                <div className="inline-flex w-fit max-w-full overflow-x-auto items-center gap-0.5 p-1 rounded-full bg-paper-2 border border-line-light">
                   {(
                     [
                       { value: "smart" as const, label: "智能（可疑走 MinerU）" },
@@ -893,7 +893,7 @@ export function SettingsPage() {
                       disabled={savingMineru}
                       onClick={() => setMineruPolicy(opt.value)}
                       className={cn(
-                        "h-8 px-3.5 rounded-full text-caption font-medium transition-fine focus-ring",
+                        "h-8 px-3.5 whitespace-nowrap shrink-0 rounded-full text-caption font-medium transition-fine focus-ring",
                         mineruPolicy === opt.value
                           ? "bg-surface text-primary shadow-sm"
                           : "text-ink-soft can-hover:hover:text-ink",
@@ -930,7 +930,7 @@ export function SettingsPage() {
                   </div>
                   <div>
                     <div className="text-small text-ink-soft mb-1.5 font-medium">模型版本</div>
-                    <div className="inline-flex items-center gap-0.5 p-1 rounded-full bg-paper-2 border border-line-light">
+                    <div className="inline-flex w-fit max-w-full overflow-x-auto items-center gap-0.5 p-1 rounded-full bg-paper-2 border border-line-light">
                       {(
                         [
                           { value: "vlm" as const, label: "vlm（推荐）" },
@@ -944,7 +944,7 @@ export function SettingsPage() {
                           disabled={savingMineru}
                           onClick={() => setMineruModel(opt.value)}
                           className={cn(
-                            "h-8 px-3.5 rounded-full text-caption font-medium transition-fine focus-ring",
+                            "h-8 px-3.5 whitespace-nowrap shrink-0 rounded-full text-caption font-medium transition-fine focus-ring",
                             mineruModel === opt.value
                               ? "bg-surface text-primary shadow-sm"
                               : "text-ink-soft can-hover:hover:text-ink",

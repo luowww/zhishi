@@ -171,5 +171,9 @@ describe("设置页 · 云端同步卡片", () => {
     expect(screen.getByRole("heading", { name: "云端同步" })).toBeInTheDocument()
     expect(screen.getByRole("heading", { name: "数据与系统" })).toBeInTheDocument()
     expect(container.querySelector(".bg-paper-2\\/50")).toBeNull()
+
+    const lightBtn = screen.getByRole("button", { name: "浅色" })
+    expect(lightBtn.parentElement?.className).toContain("self-start")
+    expect(lightBtn.parentElement?.className).toContain("w-fit")
   })
 })

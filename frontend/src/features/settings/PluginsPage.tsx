@@ -557,8 +557,8 @@ export function PluginsPage() {
         subtitle="按领域扩展 Tina 的能力：发音、词典、判题器、复习算法……"
       />
 
-      {/* 顶上一行：插件筛选搜索 + 安装 / 重新加载 */}
-      <div className="flex items-center gap-2 pb-3">
+      {/* 顶上一行：插件筛选搜索 + 安装 / 重新加载（移动端自动折为两行避免搜索框被压窄） */}
+      <div className="flex flex-col sm:flex-row sm:items-center gap-2 pb-3">
         <div className="flex-1 min-w-0">
           <SearchInput
             placeholder="搜索已安装插件…"
@@ -566,26 +566,28 @@ export function PluginsPage() {
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => fileRef.current?.click()}
-          disabled={installing}
-        >
-          {installing ? (
-            <RefreshCw className="w-3.5 h-3.5 mr-1 animate-spin" strokeWidth={2} />
-          ) : (
-            <PackagePlus className="w-3.5 h-3.5 mr-1" strokeWidth={2} />
-          )}
-          {installing ? "安装中…" : "安装插件"}
-        </Button>
-        <Button variant="ghost" size="sm" onClick={() => void reload()} disabled={busy === "*"}>
-          <RefreshCw
-            className={cn("w-3.5 h-3.5 mr-1", busy === "*" && "animate-spin")}
-            strokeWidth={2}
-          />
-          重新加载
-        </Button>
+        <div className="flex items-center gap-2 shrink-0">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => fileRef.current?.click()}
+            disabled={installing}
+          >
+            {installing ? (
+              <RefreshCw className="w-3.5 h-3.5 mr-1 animate-spin" strokeWidth={2} />
+            ) : (
+              <PackagePlus className="w-3.5 h-3.5 mr-1" strokeWidth={2} />
+            )}
+            {installing ? "安装中…" : "安装插件"}
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => void reload()} disabled={busy === "*"}>
+            <RefreshCw
+              className={cn("w-3.5 h-3.5 mr-1", busy === "*" && "animate-spin")}
+              strokeWidth={2}
+            />
+            重新加载
+          </Button>
+        </div>
         <input
           ref={fileRef}
           type="file"
@@ -665,11 +667,11 @@ export function PluginsPage() {
           ) : current ? (
             detail(current, current.source === "external")
           ) : (
-            <div className="flex h-full items-center justify-center px-6 text-center">
+            <div className="flex min-h-[240px] md:h-full items-center justify-center px-6 text-center">
               <div>
                 <Plug className="mx-auto h-6 w-6 text-ink-disabled" strokeWidth={2} />
                 <p className="mt-2 text-small text-ink-tertiary">
-                  左边选一个插件看详情
+                  选择一个插件查看详情
                 </p>
               </div>
             </div>

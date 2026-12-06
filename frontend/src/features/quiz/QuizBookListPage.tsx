@@ -279,7 +279,7 @@ export function QuizBookListPage() {
           {/* 分区 Tab：只列学习区。产品上不做「生活区」（资料一律归学习区），
               历史库里可能还残留 zone=life 的分区，这里过滤掉。 */}
           {collections.filter((c) => c.zone !== "life").length > 1 && (
-            <div className="inline-flex flex-wrap items-center gap-1 rounded-2xl sm:rounded-full border border-line-light bg-paper-2 p-1">
+            <div className="inline-flex self-start w-fit max-w-full overflow-x-auto items-center gap-1 rounded-full border border-line-light bg-paper-2 p-1">
               {collections
                 .filter((c) => c.zone !== "life")
                 .map((coll) => (
@@ -288,7 +288,7 @@ export function QuizBookListPage() {
                     type="button"
                     aria-pressed={coll.id === selectedCollectionId}
                     onClick={() => setSelectedCollectionId(coll.id === selectedCollectionId ? "" : coll.id)}
-                    className={`h-8 px-3.5 rounded-full text-caption font-medium transition-fine focus-ring
+                    className={`h-8 px-3.5 whitespace-nowrap shrink-0 rounded-full text-caption font-medium transition-fine focus-ring
                       ${
                         coll.id === selectedCollectionId
                           ? "bg-surface text-primary shadow-sm"

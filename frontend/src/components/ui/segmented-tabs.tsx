@@ -14,7 +14,7 @@ export function SegmentedTabs({ tabs, value, onChange, className, size = "md" }:
   return (
     <div
       className={cn(
-        "inline-flex items-center gap-0.5 p-1 rounded-full bg-paper-2 border border-line-light select-none",
+        "inline-flex self-start w-fit max-w-full overflow-x-auto items-center gap-0.5 p-1 rounded-full bg-paper-2 border border-line-light select-none",
         className
       )}
       role="tablist"
@@ -30,7 +30,7 @@ export function SegmentedTabs({ tabs, value, onChange, className, size = "md" }:
             aria-selected={active}
             onClick={() => onChange(tab.value)}
             className={cn(
-              "inline-flex items-center justify-center gap-1.5 rounded-full font-medium transition-fine focus-ring active:scale-[0.98]",
+              "inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 rounded-full font-medium transition-fine focus-ring active:scale-[0.98]",
               size === "sm" ? "h-7 px-3 text-small" : "h-8 px-3.5 text-caption",
               active
                 ? "bg-surface text-primary shadow-sm"

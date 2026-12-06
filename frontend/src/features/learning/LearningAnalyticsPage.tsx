@@ -156,7 +156,7 @@ export function LearningAnalyticsPage() {
         <PageHeader title="进度" subtitle="刷题表现和成就" />
         <Card className="p-8 text-center">
           <p className="text-body text-danger mb-4">{error}</p>
-          <Button variant="secondary" onClick={() => window.location.reload()}>
+          <Button variant="secondary" className="self-center" onClick={() => window.location.reload()}>
             重试
           </Button>
         </Card>
@@ -222,7 +222,7 @@ export function LearningAnalyticsPage() {
                 <Button
                   variant="secondary"
                   size="sm"
-                  className="mt-3"
+                  className="mt-3 self-start"
                   onClick={() => navigate(`/training/targeted/report/${validLatestReport.id}`)}
                 >
                   <Target className="w-4 h-4" strokeWidth={2} />

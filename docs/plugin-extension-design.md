@@ -14,7 +14,7 @@
 不是禁止，而是要过**审核 + 签名**，并运行在 sandbox iframe 里。
 安全默认 + 可控例外，不是"永远不给"。
 
-### P2 插入点按「是否影响主流程结果」分七类
+### P2 插入点按「是否影响主流程结果」分八类
 
 | 类别 | 失败时 | 例子 |
 |---|---|---|
@@ -25,6 +25,7 @@
 | `ui` 界面声明 | 不渲染该块，其余正常 | 上传入口、页面 |
 | `lifecycle` 生命周期 | 超时降级，不阻塞启停 | `on_startup` / `on_shutdown` |
 | `data` 数据 | 只影响自己命名空间 | `api.data` |
+| `media` 媒体采集/播放 | 拒绝该次操作，其余正常 | 录音、音频播放 |
 
 > **不在 HTTP 请求线程跑插件**。两类钩子：
 > - 纯通知（`answer.graded` 等）→ 丢线程池，立即返回；
@@ -75,6 +76,8 @@
 | E4 | 数据使用声明 + 用户同意 | ops | manifest `data_usage` / `api.consent` | 需新增 |
 | E5 | 插件路由鉴权 | ops | 默认要求登录 | 需新增 |
 | E6 | 插件运行日志 | ops | `GET /plugins/{id}/logs` | 需新增 |
+| M1 | 录音采集 | media | `api.media.record()` | 需新增（官方专属） |
+| M2 | 音频播放 | media | `extensions.audio` | 已有（渲染器） |
 
 ---
 
@@ -463,6 +466,33 @@ if not granted:
 - 同意/拒绝记录在 `api.state`（按插件 + 版本），**换版本或新增数据类型要重新确认**
 - 拒绝后插件不能用相关数据，也不能绕过主程序直接读库
 - 涉及用户数据外发（`third_party` 非空）时必须弹
+
+### M1 录音采集（P2，官方专属）
+
+```python
+clip = api.media.record(max_seconds=60, format="wav16k")
+# -> {"path": "...", "duration_ms": 12300, "sample_rate": 16000, "channels": 1}
+```
+
+**这是客户端必须提供的能力**：录音发生在渲染进程（Android WebView / Electron `getUserMedia`），
+Python 侧只拿结果文件；插件拿不到麦克风就做不了口语类功能。
+
+| 约束 | 值 |
+|---|---|
+| 权限 | `permissions: ["microphone"]`，安装时展示；首次录音再弹系统权限 |
+| 格式 | 统一 16kHz 单声道 WAV/PCM（ASR 通用格式） |
+| 落盘 | `data_dir/audio/<ts>.wav`，**不参与同步**，只把评分结果写 `api.data` |
+| 时长上限 | 默认 60s，manifest 可声明上限（≤300s） |
+| 失败 | 无权限/无设备 → `PLUGIN_MEDIA_UNAVAILABLE`，插件降级（比如只显示文本） |
+| 隐私 | 用户首次录音必须确认；原始音频默认保留 7 天自动清理；未成年人场景需额外提示 |
+
+**ASR / 评分不在客户端**：插件拿 `network` 权限调第三方评测 API（讯飞、腾讯云等），
+或等我们统一封装 `/speech/assess`。评分结果写 `api.data`，原始音频不传云端。
+
+### M2 音频播放（已有）
+
+`extensions.audio = [{text, lang, src?}]`：前端优先用 `src`，没有则走浏览器 TTS。
+听力题要接真人音频时，插件把 `src` 填成自己路由的地址（如 `/plugins/english/papers/{id}/audio`）。
 
 ### E6 插件运行日志（P1）
 

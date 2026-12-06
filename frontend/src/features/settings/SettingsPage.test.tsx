@@ -162,4 +162,14 @@ describe("设置页 · 云端同步卡片", () => {
     expect(await screen.findByText("后端暂不支持云端账号")).toBeInTheDocument()
     expect(await screen.findByText("同步状态不可用")).toBeInTheDocument()
   })
+
+  it("采用无边框开放式分段排版，不渲染旧式灰底卡片顶栏", async () => {
+    const { container } = renderSettings()
+    expect(await screen.findByRole("heading", { name: "外观" })).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: "个人信息" })).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: "模型（LLM）" })).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: "云端同步" })).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: "数据与系统" })).toBeInTheDocument()
+    expect(container.querySelector(".bg-paper-2\\/50")).toBeNull()
+  })
 })

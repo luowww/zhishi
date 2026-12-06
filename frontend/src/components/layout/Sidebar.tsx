@@ -62,14 +62,14 @@ function SidebarNavItem({
         }}
         className={({ isActive }) =>
           cn(
-            "group relative flex min-h-11 min-w-11 items-center rounded-xl text-sm font-medium transition-fine focus-ring select-none active:scale-[0.97] motion-reduce:active:scale-100",
+            "group relative flex min-h-11 min-w-11 items-center rounded-[10px] text-sm font-medium transition-fine focus-ring select-none active:scale-[0.97] motion-reduce:active:scale-100",
             collapsed ? "md:w-11 md:justify-center md:px-0 px-3 py-2 flex-1 gap-3 md:flex-none" : "flex-1 gap-3 px-3 py-2",
             locked && "cursor-not-allowed opacity-45",
             isTina && isActive
-              ? "bg-danger-soft text-danger shadow-sm"
+              ? "bg-danger-soft text-danger"
               : isActive
-                ? "bg-surface text-ink shadow-sm"
-                : "text-ink-soft can-hover:hover:bg-surface can-hover:hover:text-ink",
+                ? "bg-black/[0.06] dark:bg-white/[0.08] text-ink"
+                : "text-ink-soft can-hover:hover:bg-black/[0.04] dark:can-hover:hover:bg-white/[0.05] can-hover:hover:text-ink",
           )
         }
         title={collapsed ? item.label : undefined}
@@ -102,7 +102,7 @@ function SidebarNavItem({
             onDelete()
           }}
           className={cn(
-            "shrink-0 rounded-full flex items-center justify-center text-danger can-hover:hover:bg-danger-soft transition-colors",
+            "shrink-0 rounded-[10px] flex items-center justify-center text-danger can-hover:hover:bg-danger-soft transition-colors",
             collapsed ? "w-8 h-6" : "w-8 h-9",
           )}
           title={`删除${item.label}`}
@@ -151,7 +151,7 @@ export function Sidebar() {
         sidebarCollapsed ? "md:w-[72px]" : "md:w-64",
       )}
     >
-      {/* 1:1 外部端品牌头 + 侧栏内置圆形折叠钮（零底边框） */}
+      {/* 1:1 外部端品牌头 + 侧栏内置 10px 圆角折叠钮（零底边框） */}
       <div
         className={cn(
           "flex shrink-0",
@@ -167,7 +167,7 @@ export function Sidebar() {
             navigate("/")
           }}
           className={cn(
-            "flex items-center gap-3 min-w-0 text-left outline-none focus-ring rounded-xl",
+            "flex items-center gap-3 min-w-0 text-left outline-none focus-ring rounded-[10px]",
             sidebarCollapsed && "md:justify-center",
           )}
         >
@@ -186,7 +186,7 @@ export function Sidebar() {
           type="button"
           onClick={toggleSidebar}
           className={cn(
-            "hidden md:flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-line-light bg-paper-2 text-ink-soft transition-fine can-hover:hover:border-primary/30 can-hover:hover:bg-surface can-hover:hover:text-ink focus-ring",
+            "hidden md:flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] border border-line-light bg-paper-2 text-ink-soft transition-fine can-hover:hover:border-primary/30 can-hover:hover:bg-surface can-hover:hover:text-ink focus-ring",
             !sidebarCollapsed && "ml-auto",
           )}
           aria-label={sidebarCollapsed ? "展开侧边栏" : "折叠侧边栏"}
@@ -200,7 +200,7 @@ export function Sidebar() {
         </button>
       </div>
 
-      {/* 导航分组（1:1 外部端留白节奏与纯白悬浮激活态） */}
+      {/* 导航分组（10px 圆角与无投影灰底激活态） */}
       <nav
         aria-label="主导航"
         className={cn(
@@ -254,7 +254,7 @@ export function Sidebar() {
         <button
           type="button"
           onClick={toggleTheme}
-          className="h-9 w-9 rounded-full flex items-center justify-center text-ink-disabled can-hover:hover:bg-surface can-hover:hover:text-ink transition-fine focus-ring shrink-0"
+          className="h-9 w-9 rounded-[10px] flex items-center justify-center text-ink-disabled can-hover:hover:bg-black/[0.04] dark:can-hover:hover:bg-white/[0.05] can-hover:hover:text-ink transition-fine focus-ring shrink-0"
           aria-label={isDark ? "切换到浅色模式" : "切换到深色模式"}
           title={isDark ? "切换到浅色模式" : "切换到深色模式"}
         >

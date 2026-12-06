@@ -55,6 +55,7 @@ export function Topbar() {
   const menuRef = useRef<HTMLDivElement>(null)
   const title = resolveTitle(location.pathname)
   const isHome = location.pathname === "/"
+  const isSettings = location.pathname === "/settings"
   const isDark = resolvedTheme === "dark"
 
   useEffect(() => {
@@ -84,9 +85,9 @@ export function Topbar() {
         <Menu className="w-5 h-5" strokeWidth={2} />
       </button>
 
-      {/* 左侧：首页退为轻面包屑（避免与页面 28px h1 重复），其余页显示页面名 */}
+      {/* 左侧：设置页不重复显示页面名，首页退为轻面包屑，其余页显示页面名 */}
       <div className="min-w-0 flex-1 shrink-0 md:w-[160px] md:flex-none lg:w-[200px]">
-        {isHome ? (
+        {isSettings ? null : isHome ? (
           <span className="truncate-1 text-small font-medium text-ink-soft">{title}</span>
         ) : (
           <div className="truncate-1 text-lg font-semibold text-ink">{title}</div>

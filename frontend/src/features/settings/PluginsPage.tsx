@@ -580,9 +580,9 @@ export function PluginsPage() {
         />
       </div>
 
-      <div className="flex h-[calc(100vh-230px)] min-h-[460px] gap-3">
-        {/* 左：插件列表 */}
-        <aside className="w-[260px] shrink-0 overflow-y-auto scroll-thin rounded-lg border border-line-light bg-paper p-1.5">
+      <div className="flex flex-col md:flex-row md:h-[calc(100dvh-220px)] md:min-h-[460px] gap-3">
+        {/* 左：插件列表（窄屏自然顶部折叠排布，桌面/平板固定 252px） */}
+        <aside className="w-full md:w-[252px] shrink-0 max-h-[240px] md:max-h-none overflow-y-auto scroll-thin rounded-lg border border-line-light bg-surface shadow-card p-1.5">
           {loading ? (
             <p className="px-2.5 py-4 text-small text-ink-tertiary">加载中…</p>
           ) : all.length === 0 && !mcp ? (
@@ -638,7 +638,7 @@ export function PluginsPage() {
         </aside>
 
         {/* 右：详情 */}
-        <section className="min-w-0 flex-1 overflow-y-auto scroll-thin rounded-lg border border-line-light bg-paper">
+        <section className="min-w-0 flex-1 min-h-[320px] overflow-y-auto scroll-thin rounded-lg border border-line-light bg-surface shadow-card">
           {activeKey === MCP_KEY ? (
             mcpDetail()
           ) : current ? (

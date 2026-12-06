@@ -3,6 +3,7 @@ import { Link, Navigate, useNavigate } from "react-router-dom"
 import { Cloud, Loader2, LogIn } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { authApi, isServerConfigured, type ZhixuStatus } from "@/lib/api"
+import { BRAND_CONFIG } from "@/lib/brand"
 import { useAuth } from "@/context/AuthContext"
 import { AppLogo } from "@/components/layout/AppLogo"
 import { AUTH_BUTTON_CLASS, AUTH_INPUT_CLASS, AuthScaffold } from "@/components/layout/AuthScaffold"
@@ -66,25 +67,25 @@ export function LoginPage() {
 
   return (
     <AuthScaffold>
-      <div className="text-center mb-7 sm:mb-10">
-        <AppLogo size="lg" className="mx-auto mb-4" />
-        <h1 className="font-display text-display-xl text-paper">知拾</h1>
-        <p className="text-caption text-mist tracking-[0.16em] uppercase mt-2">
-          self-learning companion
+      <div className="text-center mb-6 sm:mb-8">
+        <AppLogo size="lg" className="mx-auto mb-3.5 shadow-card" />
+        <h1 className="text-[28px] font-semibold tracking-tight text-ink">{BRAND_CONFIG.name}</h1>
+        <p className="text-small text-ink-disabled tracking-[0.14em] uppercase mt-1.5">
+          {BRAND_CONFIG.englishName}
         </p>
       </div>
 
-      <div className="bg-paper rounded-[4px] border border-line p-5 sm:p-8">
-        <div className="flex items-center gap-2.5 mb-2">
-          <Cloud className="w-5 h-5 text-sea" strokeWidth={2} />
-          <h2 className="font-display text-display-m text-ink">登录</h2>
+      <div className="bg-surface rounded-xl border border-line-light shadow-float p-5 sm:p-7">
+        <div className="flex items-center gap-2 mb-1.5">
+          <Cloud className="w-[18px] h-[18px] text-sea" strokeWidth={2} />
+          <h2 className="text-[18px] font-semibold text-ink">登录</h2>
         </div>
 
-        <p className="text-caption text-ink-soft mb-6 leading-relaxed">
+        <p className="text-caption text-ink-soft mb-5 leading-relaxed">
           用云端（zhixu）账号登录，学习记录会在多台设备间同步。
         </p>
 
-        <form className="space-y-4" onSubmit={submitCloud} noValidate>
+        <form className="space-y-3.5" onSubmit={submitCloud} noValidate>
           <input
             type="email"
             name="email"
@@ -110,7 +111,7 @@ export function LoginPage() {
           />
 
           {error && (
-            <div className="text-small px-3 py-2.5 rounded-[4px] border bg-danger-soft border-danger/20 text-danger">
+            <div className="text-small px-3 py-2.5 rounded-sm border bg-danger-soft border-danger/25 text-danger">
               {error}
             </div>
           )}
@@ -120,10 +121,10 @@ export function LoginPage() {
             disabled={busy}
             className={cn(
               AUTH_BUTTON_CLASS,
-              "w-full",
+              "w-full shadow-xs",
               busy
-                ? "bg-ink-disabled text-paper cursor-not-allowed"
-                : "bg-ink text-paper hover:bg-sea",
+                ? "bg-paper-2 text-ink-disabled cursor-not-allowed"
+                : "bg-action text-action-foreground can-hover:hover:bg-action-hover",
             )}
           >
             {busy ? (

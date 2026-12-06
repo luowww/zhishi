@@ -1,0 +1,1235 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>竹渐 — 首页</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --forest: #1B412D;
+      --forest-hover: rgba(255, 255, 255, 0.07);
+      --forest-active: rgba(255, 255, 255, 0.13);
+      --ink-forest: #C7D9CF;
+      --ink-forest-strong: #F0F7F3;
+      --ink-forest-muted: #9AB5A6;
+      --brand-mark: #DCEBE2;
+
+      --canvas: #EBF2EC;
+      --canvas-deep: #DDE7DF;
+      --topbar-bg: rgba(235, 242, 236, 0.78);
+      --topbar-border: rgba(27, 65, 45, 0.07);
+
+      --card: #FFFFFF;
+      --card-hover: #FFFFFF;
+      --ink: #1C1C1C;
+      --ink-secondary: #666666;
+      --ink-muted: #8A8F8C;
+
+      --green: #30BD19;
+      --green-hover: #28A714;
+      --green-streak: #2BB920;
+      --green-acc: #2FBD26;
+      --green-soft: #E3F5E0;
+
+      --border-card: #E4E5E5;
+      --border-subtle: #F0F0F0;
+      --divider: #EEEEEE;
+      --ring-open: #D8DDD9;
+
+      --shadow-sheet: 0 8px 28px rgba(11, 29, 19, 0.22);
+      --shadow-card: 0 2px 4px rgba(27, 65, 45, 0.04), 0 1px 2px rgba(27, 65, 45, 0.03);
+      --shadow-card-hover: 0 8px 20px rgba(27, 65, 45, 0.08), 0 2px 6px rgba(27, 65, 45, 0.04);
+
+      --radius-sheet: 20px;
+      --radius-card: 13px;
+      --radius-pill: 999px;
+      --font-sans: 'Inter', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+
+    [data-theme="dark"] {
+      --canvas: #13251B;
+      --canvas-deep: #0F1E16;
+      --topbar-bg: rgba(19, 37, 27, 0.82);
+      --topbar-border: rgba(220, 235, 226, 0.08);
+      --card: #1A3124;
+      --card-hover: #1F392A;
+      --ink: #EFF5F1;
+      --ink-secondary: #A1B5A9;
+      --ink-muted: #768D80;
+      --green-soft: rgba(48, 189, 25, 0.16);
+      --border-card: rgba(220, 235, 226, 0.1);
+      --border-subtle: rgba(220, 235, 226, 0.08);
+      --divider: rgba(220, 235, 226, 0.08);
+      --ring-open: rgba(220, 235, 226, 0.24);
+      --shadow-card: 0 2px 6px rgba(0, 0, 0, 0.2);
+      --shadow-card-hover: 0 8px 20px rgba(0, 0, 0, 0.32);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      height: 100%;
+      background-color: var(--forest);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    button {
+      font-family: inherit;
+      font-size: inherit;
+      color: inherit;
+      background: none;
+      border: none;
+      cursor: pointer;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    /* App Shell */
+    .app-shell {
+      display: flex;
+      min-height: 100vh;
+      max-width: 1440px;
+      margin: 0 auto;
+      background: var(--forest);
+      padding: 10px 10px 10px 0;
+    }
+
+    /* Forest Navigation Sidebar */
+    .sidebar {
+      width: 212px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 18px 14px 12px 18px;
+      color: var(--ink-forest);
+      user-select: none;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 4px 8px 18px;
+    }
+
+    .brand-mark {
+      width: 24px;
+      height: 24px;
+      color: var(--brand-mark);
+      flex-shrink: 0;
+    }
+
+    .brand-name {
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      color: var(--ink-forest-strong);
+    }
+
+    .nav-groups {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      flex: 1;
+    }
+
+    .nav-group {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .nav-group + .nav-group {
+      padding-top: 14px;
+      border-top: 1px solid rgba(199, 217, 207, 0.12);
+    }
+
+    .nav-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      height: 36px;
+      padding: 0 10px;
+      border-radius: 9px;
+      font-size: 14px;
+      font-weight: 400;
+      color: var(--ink-forest);
+      transition: background-color 150ms ease, color 150ms ease;
+    }
+
+    .nav-item svg {
+      width: 17px;
+      height: 17px;
+      flex-shrink: 0;
+      opacity: 0.85;
+    }
+
+    .nav-item:hover {
+      background-color: var(--forest-hover);
+      color: var(--ink-forest-strong);
+    }
+
+    .nav-item.active {
+      background-color: var(--forest-active);
+      color: var(--ink-forest-strong);
+      font-weight: 500;
+    }
+
+    .nav-item.active svg {
+      opacity: 1;
+      color: var(--brand-mark);
+    }
+
+    /* Sidebar Footer / User Row */
+    .sidebar-footer {
+      margin-top: 16px;
+      padding-top: 14px;
+      border-top: 1px solid rgba(199, 217, 207, 0.12);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-left: 6px;
+      padding-right: 4px;
+    }
+
+    .user-info {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .user-avatar {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: rgba(154, 181, 166, 0.22);
+      border: 1px solid rgba(220, 235, 226, 0.25);
+      color: var(--ink-forest-strong);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+
+    .user-meta {
+      display: flex;
+      flex-direction: column;
+      line-height: 1.25;
+      min-width: 0;
+    }
+
+    .user-name {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink-forest-strong);
+    }
+
+    .user-sync {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      color: var(--ink-forest-muted);
+    }
+
+    .sync-dot {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--green);
+      display: inline-block;
+    }
+
+    .theme-toggle {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--ink-forest-muted);
+      transition: background-color 150ms ease, color 150ms ease;
+    }
+
+    .theme-toggle:hover {
+      background-color: var(--forest-hover);
+      color: var(--ink-forest-strong);
+    }
+
+    .theme-toggle svg {
+      width: 16px;
+      height: 16px;
+    }
+
+    /* Rounded Workspace Canvas */
+    .workspace {
+      flex: 1;
+      min-width: 0;
+      background: linear-gradient(180deg, var(--canvas) 0%, var(--canvas-deep) 100%);
+      border-radius: var(--radius-sheet);
+      box-shadow: var(--shadow-sheet);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      animation: sheetEnter 560ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+
+    @keyframes sheetEnter {
+      from {
+        opacity: 0.92;
+        transform: translateY(10px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    /* Translucent Glass Topbar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      height: 60px;
+      padding: 0 32px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--topbar-bg);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--topbar-border);
+    }
+
+    .topbar-title {
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--ink);
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 34px;
+      padding: 0 16px;
+      border-radius: var(--radius-pill);
+      background: var(--green);
+      color: #FFFFFF;
+      font-size: 13.5px;
+      font-weight: 500;
+      letter-spacing: 0.01em;
+      transition: transform 150ms ease, background-color 150ms ease;
+    }
+
+    .btn-primary:hover {
+      background: var(--green-hover);
+      transform: translateY(-1px);
+    }
+
+    .btn-primary:active {
+      transform: translateY(0);
+    }
+
+    .btn-primary svg {
+      width: 15px;
+      height: 15px;
+    }
+
+    /* Main Content Container */
+    .main-content {
+      padding: 28px 32px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+      max-width: 1180px;
+      width: 100%;
+    }
+
+    /* 1. Greeting + Current Goal Row */
+    .hero-row {
+      display: grid;
+      grid-template-columns: minmax(260px, 1fr) minmax(340px, 1.15fr);
+      gap: 20px;
+      align-items: stretch;
+    }
+
+    .greeting-block {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 6px 4px;
+      animation: fadeSoft 420ms ease 120ms both;
+    }
+
+    .greeting-title {
+      font-size: 26px;
+      line-height: 1.3;
+      font-weight: 600;
+      letter-spacing: -0.025em;
+      color: var(--ink);
+    }
+
+    .tina-link {
+      margin-top: 10px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      align-self: flex-start;
+      padding: 5px 11px 5px 9px;
+      border-radius: var(--radius-pill);
+      background: rgba(255, 255, 255, 0.58);
+      border: 1px solid var(--border-card);
+      font-size: 13.5px;
+      color: var(--ink-secondary);
+      transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+    }
+
+    [data-theme="dark"] .tina-link {
+      background: rgba(255, 255, 255, 0.05);
+    }
+
+    .tina-link:hover {
+      background: var(--card);
+      color: var(--ink);
+      border-color: rgba(48, 189, 25, 0.4);
+    }
+
+    .tina-link svg {
+      width: 14px;
+      height: 14px;
+      color: var(--green);
+    }
+
+    /* Current Goal Card */
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border-card);
+      border-radius: var(--radius-card);
+      box-shadow: var(--shadow-card);
+    }
+
+    .goal-card {
+      padding: 18px 20px 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+      animation: fadeSoft 440ms ease 160ms both;
+    }
+
+    .goal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .goal-label {
+      font-size: 13px;
+      color: var(--ink-secondary);
+      font-weight: 400;
+    }
+
+    .goal-edit {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 13px;
+      color: var(--ink-secondary);
+      padding: 2px 6px;
+      border-radius: 6px;
+      transition: color 150ms ease, background-color 150ms ease;
+    }
+
+    .goal-edit:hover {
+      color: var(--ink);
+      background: var(--canvas);
+    }
+
+    .goal-edit svg {
+      width: 13px;
+      height: 13px;
+    }
+
+    .goal-body {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .goal-title {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--ink);
+      letter-spacing: -0.01em;
+    }
+
+    .goal-deadline {
+      font-size: 13px;
+      color: var(--ink-secondary);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .progress-track {
+      position: relative;
+      height: 6px;
+      width: 100%;
+      background: var(--green-soft);
+      border-radius: 999px;
+      overflow: visible;
+    }
+
+    .progress-fill {
+      position: relative;
+      height: 100%;
+      width: 28%;
+      background: var(--green);
+      border-radius: 999px;
+      transform-origin: left center;
+      animation: growX 700ms cubic-bezier(0.22, 1, 0.36, 1) 280ms both;
+    }
+
+    .progress-fill::after {
+      content: "";
+      position: absolute;
+      right: -3px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 0 2px var(--card);
+    }
+
+    @keyframes growX {
+      from { transform: scaleX(0); }
+      to { transform: scaleX(1); }
+    }
+
+    @keyframes fadeSoft {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* 2. 4-Column Metric Strip */
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .metric-card {
+      position: relative;
+      padding: 18px 20px 18px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-height: 104px;
+      animation: metricRise 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+
+    .metric-card:nth-child(1) { animation-delay: 140ms; }
+    .metric-card:nth-child(2) { animation-delay: 200ms; }
+    .metric-card:nth-child(3) { animation-delay: 260ms; }
+    .metric-card:nth-child(4) { animation-delay: 320ms; }
+
+    @keyframes metricRise {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .metric-value-row {
+      display: flex;
+      align-items: baseline;
+      gap: 4px;
+    }
+
+    .metric-value {
+      font-size: 28px;
+      line-height: 1.15;
+      font-weight: 500;
+      letter-spacing: -0.025em;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink);
+    }
+
+    .metric-unit {
+      font-size: 13px;
+      color: var(--ink-secondary);
+      font-weight: 400;
+    }
+
+    .metric-value.is-streak { color: var(--green-streak); }
+    .metric-value.is-acc { color: var(--green-acc); }
+
+    .metric-label {
+      margin-top: 8px;
+      font-size: 13.5px;
+      color: var(--ink-secondary);
+    }
+
+    /* Signature active underline on 今日学习 */
+    .metric-card.is-active::after {
+      content: "";
+      position: absolute;
+      left: 20px;
+      right: 20px;
+      bottom: 0;
+      height: 2.5px;
+      background: var(--green);
+      border-radius: 2px 2px 0 0;
+      transform-origin: left center;
+      animation: growX 420ms cubic-bezier(0.22, 1, 0.36, 1) 480ms both;
+    }
+
+    /* 3. 今日任务 Section */
+    .section-block {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .section-heading {
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+    }
+
+    .task-list {
+      overflow: hidden;
+    }
+
+    .task-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      min-height: 54px;
+      padding: 12px 20px;
+      transition: background-color 150ms ease;
+    }
+
+    .task-row + .task-row {
+      border-top: 1px solid var(--divider);
+    }
+
+    .task-row:hover {
+      background: rgba(235, 242, 236, 0.42);
+    }
+
+    [data-theme="dark"] .task-row:hover {
+      background: rgba(255, 255, 255, 0.03);
+    }
+
+    .task-check {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      border: 1.75px solid var(--ring-open);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      color: var(--ink-secondary);
+      transition: background-color 200ms ease, border-color 200ms ease, color 200ms ease, transform 150ms ease;
+    }
+
+    .task-check svg {
+      width: 13px;
+      height: 13px;
+    }
+
+    .task-row:hover .task-check:not(.is-done) {
+      border-color: var(--green);
+      color: var(--green);
+    }
+
+    .task-check.is-done {
+      background: var(--green);
+      border-color: var(--green);
+      color: #FFFFFF;
+    }
+
+    .task-title {
+      flex: 1;
+      font-size: 14px;
+      color: var(--ink);
+      transition: color 180ms ease;
+    }
+
+    .task-row.is-done .task-title {
+      color: var(--ink-secondary);
+    }
+
+    .task-status {
+      font-size: 13px;
+      font-weight: 500;
+      padding: 4px 10px;
+      border-radius: var(--radius-pill);
+      white-space: nowrap;
+      transition: background-color 160ms ease, color 160ms ease;
+    }
+
+    .task-status.is-done {
+      background: var(--green-soft);
+      color: var(--green-streak);
+    }
+
+    .task-status.is-todo {
+      color: var(--ink);
+      background: transparent;
+    }
+
+    .task-row:hover .task-status.is-todo {
+      color: var(--green);
+    }
+
+    /* 4. Bottom 2-Column Row */
+    .lower-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 20px;
+      align-items: start;
+    }
+
+    .continue-card {
+      padding: 20px 22px;
+      min-height: 176px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 18px;
+      transition: transform 180ms ease, box-shadow 180ms ease;
+    }
+
+    .continue-card:hover {
+      transform: translateY(-2px);
+      box-shadow: var(--shadow-card-hover);
+    }
+
+    .continue-title {
+      font-size: 15.5px;
+      font-weight: 600;
+      color: var(--ink);
+      line-height: 1.45;
+    }
+
+    .continue-meta {
+      margin-top: 6px;
+      font-size: 13.5px;
+      color: var(--ink-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .continue-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .continue-progress {
+      flex: 1;
+      max-width: 180px;
+      height: 5px;
+      background: var(--green-soft);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .continue-progress-bar {
+      height: 100%;
+      width: 66.6%;
+      background: var(--green);
+      border-radius: 999px;
+    }
+
+    /* Recent Materials */
+    .recent-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .recent-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 16px 20px;
+      min-height: 83px;
+      border-color: var(--border-subtle);
+      transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+    }
+
+    .recent-card:hover {
+      transform: translateY(-2px);
+      box-shadow: var(--shadow-card-hover);
+      border-color: var(--border-card);
+    }
+
+    .recent-info {
+      min-width: 0;
+    }
+
+    .recent-title {
+      font-size: 14.5px;
+      font-weight: 600;
+      color: var(--ink);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .recent-sub {
+      margin-top: 4px;
+      font-size: 13px;
+      color: var(--ink-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .recent-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: var(--canvas);
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      transition: transform 180ms ease;
+    }
+
+    .recent-card:hover .recent-icon {
+      transform: translate(-2px, -2px);
+    }
+
+    .recent-icon svg {
+      width: 19px;
+      height: 19px;
+    }
+
+    /* Responsive */
+    @media (max-width: 1080px) {
+      .hero-row {
+        grid-template-columns: 1fr;
+      }
+      .metrics-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .lower-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 760px) {
+      .app-shell {
+        padding: 8px 8px 8px 0;
+      }
+      .sidebar {
+        width: 68px;
+        padding: 16px 8px 12px;
+        align-items: center;
+      }
+      .brand-name,
+      .nav-item span,
+      .user-meta {
+        display: none;
+      }
+      .nav-item {
+        justify-content: center;
+        padding: 0;
+        width: 40px;
+      }
+      .sidebar-footer {
+        flex-direction: column;
+        gap: 10px;
+        padding: 12px 0 0;
+      }
+      .topbar {
+        padding: 0 18px;
+      }
+      .main-content {
+        padding: 20px 18px 28px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation: none !important;
+        transition-duration: 100ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Deep Forest Navigation Sidebar -->
+    <aside class="sidebar" aria-label="主导航">
+      <div>
+        <div class="brand">
+          <!-- Zhujian rising bamboo strokes mark -->
+          <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="6" y1="19" x2="6" y2="11" />
+            <line x1="12" y1="19" x2="12" y2="6" />
+            <line x1="18" y1="19" x2="18" y2="13" />
+            <path d="M12 10 L16 7" />
+          </svg>
+          <span class="brand-name">竹渐</span>
+        </div>
+
+        <nav class="nav-groups">
+          <div class="nav-group">
+            <a href="#" class="nav-item active" aria-current="page">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 10.5L12 3l9 7.5" />
+                <path d="M5 9.5V20h14V9.5" />
+              </svg>
+              <span>首页</span>
+            </a>
+            <a href="#" class="nav-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12a8 8 0 0 1-8 8H5l2-3.5A8 8 0 1 1 21 12Z" />
+              </svg>
+              <span>Tina</span>
+            </a>
+            <a href="#" class="nav-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                <path d="M6.5 3H20v18H6.5A2.5 2.5 0 0 1 4 18.5v-13A2.5 2.5 0 0 1 6.5 3Z" />
+              </svg>
+              <span>学习</span>
+            </a>
+            <a href="#" class="nav-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+              </svg>
+              <span>资料</span>
+            </a>
+            <a href="#" class="nav-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z" />
+                <polyline points="14 3 14 9 20 9" />
+                <line x1="8" y1="13" x2="16" y2="13" />
+                <line x1="8" y1="17" x2="13" y2="17" />
+              </svg>
+              <span>笔记</span>
+            </a>
+          </div>
+
+          <div class="nav-group">
+            <a href="#" class="nav-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" />
+                <polyline points="9 12.5 11 14.5 15.5 9.5" />
+              </svg>
+              <span>任务</span>
+            </a>
+            <a href="#" class="nav-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="4" y="3" width="16" height="18" rx="2" />
+                <line x1="8" y1="8" x2="16" y2="8" />
+                <line x1="8" y1="12" x2="16" y2="12" />
+                <line x1="8" y1="16" x2="12" y2="16" />
+              </svg>
+              <span>英语卷子</span>
+            </a>
+            <a href="#" class="nav-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="4 17 9 12 13 15 20 7" />
+                <polyline points="15 7 20 7 20 12" />
+              </svg>
+              <span>进度</span>
+            </a>
+          </div>
+
+          <div class="nav-group">
+            <a href="#" class="nav-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="4" y="4" width="7" height="7" rx="1.5" />
+                <rect x="13" y="4" width="7" height="7" rx="1.5" />
+                <rect x="4" y="13" width="7" height="7" rx="1.5" />
+                <rect x="13" y="13" width="7" height="7" rx="1.5" />
+              </svg>
+              <span>插件</span>
+            </a>
+            <a href="#" class="nav-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+              </svg>
+              <span>设置</span>
+            </a>
+          </div>
+        </nav>
+      </div>
+
+      <!-- Bottom User Row -->
+      <div class="sidebar-footer">
+        <div class="user-info">
+          <div class="user-avatar" aria-hidden="true">明</div>
+          <div class="user-meta">
+            <span class="user-name">小明</span>
+            <span class="user-sync"><span class="sync-dot"></span>已同步</span>
+          </div>
+        </div>
+        <button class="theme-toggle" id="themeToggle" type="button" aria-label="切换深浅色主题" title="切换深浅色主题">
+          <svg id="themeIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8Z" />
+          </svg>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Rounded Mist-Green Workspace Canvas -->
+    <main class="workspace">
+      <header class="topbar">
+        <h1 class="topbar-title">首页</h1>
+        <button class="btn-primary" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="12" y1="5" x2="12" y2="19" />
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+          <span>上传资料</span>
+        </button>
+      </header>
+
+      <div class="main-content">
+        <!-- 1. Greeting + Current Goal -->
+        <section class="hero-row" aria-label="问候与当前目标">
+          <div class="greeting-block">
+            <h2 class="greeting-title">晚上好，小明</h2>
+            <button class="tina-link" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12a8 8 0 0 1-8 8H5l2-3.5A8 8 0 1 1 21 12Z" />
+              </svg>
+              <span>和 Tina 聊聊</span>
+            </button>
+          </div>
+
+          <div class="card goal-card">
+            <div class="goal-header">
+              <span class="goal-label">当前目标</span>
+              <button class="goal-edit" type="button">
+                <span>编辑</span>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 20h9" />
+                  <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                </svg>
+              </button>
+            </div>
+            <div class="goal-body">
+              <div class="goal-title">三个月内把考研数学一强化过完</div>
+              <div class="goal-deadline">截止 2026-04-01</div>
+            </div>
+            <div class="progress-track" role="progressbar" aria-valuenow="28" aria-valuemin="0" aria-valuemax="100" aria-label="当前目标进度">
+              <div class="progress-fill"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. 4-Column Metric Strip -->
+        <section class="metrics-grid" aria-label="今日学习数据">
+          <div class="card metric-card is-active">
+            <div class="metric-value-row">
+              <span class="metric-value">48</span>
+              <span class="metric-unit">分钟</span>
+            </div>
+            <span class="metric-label">今日学习</span>
+          </div>
+
+          <div class="card metric-card">
+            <div class="metric-value-row">
+              <span class="metric-value is-streak">12</span>
+              <span class="metric-unit">天</span>
+            </div>
+            <span class="metric-label">连续学习</span>
+          </div>
+
+          <div class="card metric-card">
+            <div class="metric-value-row">
+              <span class="metric-value" id="taskCountMetric">2/3</span>
+            </div>
+            <span class="metric-label">今日任务</span>
+          </div>
+
+          <div class="card metric-card">
+            <div class="metric-value-row">
+              <span class="metric-value is-acc">78.4%</span>
+            </div>
+            <span class="metric-label">近期正确率</span>
+          </div>
+        </section>
+
+        <!-- 3. 今日任务 List -->
+        <section class="section-block" aria-label="今日任务">
+          <h3 class="section-heading">今日任务</h3>
+          <div class="card task-list" id="taskList">
+            <div class="task-row is-done" data-done="true">
+              <button class="task-check is-done" type="button" aria-label="切换任务完成状态">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="5 13 10 18 19 7" />
+                </svg>
+              </button>
+              <span class="task-title">高数18讲 · 第 1 讲 极限定义闯关</span>
+              <span class="task-status is-done">已验收</span>
+            </div>
+
+            <div class="task-row" data-done="false">
+              <button class="task-check" type="button" aria-label="切换任务完成状态">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="12" y1="6" x2="12" y2="18" />
+                  <line x1="6" y1="12" x2="18" y2="12" />
+                </svg>
+              </button>
+              <span class="task-title">刷 10 道极限与间断点专项题</span>
+              <button class="task-status is-todo" type="button">去完成</button>
+            </div>
+
+            <div class="task-row" data-done="false">
+              <button class="task-check" type="button" aria-label="切换任务完成状态">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="12" y1="6" x2="12" y2="18" />
+                  <line x1="6" y1="12" x2="18" y2="12" />
+                </svg>
+              </button>
+              <span class="task-title">整理 2 条中值定理错题思路</span>
+              <button class="task-status is-todo" type="button">去完成</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. Bottom 2-Column Row -->
+        <section class="lower-grid" aria-label="继续学习与近期资料">
+          <div class="section-block">
+            <h3 class="section-heading">继续学习</h3>
+            <div class="card continue-card">
+              <div>
+                <div class="continue-title">《高数18讲》第 1 讲 函数极限连续</div>
+                <div class="continue-meta">第 2/3 关 · 剩余 4 题</div>
+              </div>
+              <div class="continue-footer">
+                <div class="continue-progress" aria-label="关卡进度 2/3">
+                  <div class="continue-progress-bar"></div>
+                </div>
+                <button class="btn-primary" type="button">继续闯关</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="section-block">
+            <h3 class="section-heading">近期资料</h3>
+            <div class="recent-stack">
+              <a href="#" class="card recent-card">
+                <div class="recent-info">
+                  <div class="recent-title">《高数18讲.pdf》</div>
+                  <div class="recent-sub">函数与极限 · 已学到第 1 讲</div>
+                </div>
+                <div class="recent-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z" />
+                    <polyline points="14 3 14 9 20 9" />
+                    <line x1="8" y1="13" x2="16" y2="13" />
+                    <line x1="8" y1="17" x2="13" y2="17" />
+                  </svg>
+                </div>
+              </a>
+
+              <a href="#" class="card recent-card">
+                <div class="recent-info">
+                  <div class="recent-title">《张宇1000题》资料组</div>
+                  <div class="recent-sub">高等数学 · 12 个文件</div>
+                </div>
+                <div class="recent-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />
+                    <line x1="8" y1="13" x2="16" y2="13" />
+                  </svg>
+                </div>
+              </a>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      // Theme toggle
+      const toggle = document.getElementById('themeToggle');
+      const icon = document.getElementById('themeIcon');
+      const moonPath = '<path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8Z" />';
+      const sunPath = '<circle cx="12" cy="12" r="4" /><line x1="12" y1="2" x2="12" y2="5" /><line x1="12" y1="19" x2="12" y2="22" /><line x1="4.93" y1="4.93" x2="7.05" y2="7.05" /><line x1="16.95" y1="16.95" x2="19.07" y2="19.07" /><line x1="2" y1="12" x2="5" y2="12" /><line x1="19" y1="12" x2="22" y2="12" /><line x1="4.93" y1="19.07" x2="7.05" y2="16.95" /><line x1="16.95" y1="7.05" x2="19.07" y2="4.93" />';
+
+      if (toggle) {
+        toggle.addEventListener('click', function () {
+          const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+          document.documentElement.setAttribute('data-theme', isDark ? 'light' : 'dark');
+          icon.innerHTML = isDark ? moonPath : sunPath;
+        });
+      }
+
+      // Interactive task check toggle
+      const taskList = document.getElementById('taskList');
+      const taskCountMetric = document.getElementById('taskCountMetric');
+      const tickSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="5 13 10 18 19 7" /></svg>';
+      const plusSvg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="6" x2="12" y2="18" /><line x1="6" y1="12" x2="18" y2="12" /></svg>';
+
+      if (taskList) {
+        taskList.addEventListener('click', function (e) {
+          const btn = e.target.closest('.task-check');
+          if (!btn) return;
+          const row = btn.closest('.task-row');
+          const status = row.querySelector('.task-status');
+          const nowDone = row.getAttribute('data-done') !== 'true';
+
+          row.setAttribute('data-done', String(nowDone));
+          row.classList.toggle('is-done', nowDone);
+          btn.classList.toggle('is-done', nowDone);
+          btn.innerHTML = nowDone ? tickSvg : plusSvg;
+
+          if (status) {
+            status.textContent = nowDone ? '已验收' : '去完成';
+            status.classList.toggle('is-done', nowDone);
+            status.classList.toggle('is-todo', !nowDone);
+          }
+
+          if (taskCountMetric) {
+            const total = taskList.querySelectorAll('.task-row').length;
+            const done = taskList.querySelectorAll('.task-row[data-done="true"]').length;
+            taskCountMetric.textContent = done + '/' + total;
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

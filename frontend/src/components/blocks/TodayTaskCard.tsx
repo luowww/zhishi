@@ -1,20 +1,20 @@
 import type { ReactNode } from "react"
-import { BookOpen, FileUp, GraduationCap, Sparkles } from "lucide-react"
+import { BookOpen, Check, FileUp, GraduationCap, Sparkles } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { SealMark } from "@/components/decor/PaperMotifs"
+import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
 import type { DailyTaskItem } from "@/types"
 import { taskDayISO } from "@/lib/taskDay"
 
 const KIND = {
-  upload: { label: "上传", Icon: FileUp },
-  generate: { label: "出题", Icon: Sparkles },
-  quiz: { label: "刷题", Icon: BookOpen },
-  learn: { label: "学习", Icon: GraduationCap },
+  upload: { label: "上传", Icon: FileUp, badge: "info" as const },
+  generate: { label: "出题", Icon: Sparkles, badge: "primary" as const },
+  quiz: { label: "刷题", Icon: BookOpen, badge: "info" as const },
+  learn: { label: "学习", Icon: GraduationCap, badge: "primary" as const },
 } as const
 
 function kindMeta(kind: string) {
-  return KIND[kind as keyof typeof KIND] || { label: "任务", Icon: BookOpen }
+  return KIND[kind as keyof typeof KIND] || { label: "任务", Icon: BookOpen, badge: "neutral" as const }
 }
 
 export function TodayTaskCard({
@@ -46,32 +46,31 @@ export function TodayTaskCard({
         type="button"
         onClick={onGo}
         className={cn(
-          "group relative w-full text-left overflow-hidden rounded-2xl border bg-paper p-3.5 transition-all duration-200",
+          "group w-full text-left rounded-lg border bg-surface p-3 shadow-xs transition-all duration-160 ease-ease-out-expo active:scale-[0.99]",
           expired
-            ? "border-danger/45 bg-danger-soft hover:border-danger/70"
-            : "border-line hover:border-sea/35 hover:shadow-[0_6px_18px_-8px_rgba(31,92,90,0.28)]",
+            ? "border-danger/40 bg-danger-soft/60 can-hover:hover:border-danger/65"
+            : "border-line-light can-hover:hover:border-line-strong can-hover:hover:shadow-card",
           done && "opacity-75",
         )}
       >
-        <div className="paper-grain pointer-events-none absolute inset-0 opacity-40" />
-        <div className="relative flex items-start gap-2.5">
+        <div className="flex items-start gap-2.5">
           <span
             className={cn(
-              "mt-0.5 w-7 h-7 rounded-full border flex items-center justify-center shrink-0 font-display text-[11px]",
+              "mt-0.5 w-6 h-6 rounded-full border flex items-center justify-center shrink-0 text-[11px] font-semibold tabular-nums",
               done
-                ? "border-sea/40 text-sea bg-sea-subtle"
+                ? "border-success/40 text-success bg-success-soft animate-check-pop"
                 : expired
                   ? "border-danger/40 text-danger bg-danger-soft"
-                  : "border-line text-sea bg-paper-2",
+                  : "border-line text-ink-soft bg-paper-2",
             )}
           >
-            {done ? "✓" : n}
+            {done ? <Check className="w-3.5 h-3.5" strokeWidth={2.5} /> : n}
           </span>
           <div className="min-w-0 flex-1">
             <p
               className={cn(
-                "text-caption font-medium",
-                done && "line-through text-ink-soft",
+                "text-caption font-medium leading-snug",
+                done && "line-through text-ink-disabled",
                 expired ? "text-danger" : "text-ink",
               )}
             >
@@ -88,90 +87,79 @@ export function TodayTaskCard({
   return (
     <article
       className={cn(
-        "task-slip group relative overflow-hidden rounded-2xl border bg-paper",
-        "shadow-[0_4px_20px_-2px_rgba(20,33,43,0.04)] transition-all duration-200",
+        "task-slip group relative rounded-lg border bg-surface shadow-card transition-all duration-160 ease-ease-out-expo",
         expired
-          ? "border-danger/50 bg-danger-soft hover:border-danger/70"
-          : "border-line hover:-translate-y-0.5 hover:shadow-[0_10px_28px_-12px_rgba(31,92,90,0.22)] hover:border-sea/30",
-        done && "task-slip-done",
+          ? "border-danger/40 bg-danger-soft/45 can-hover:hover:border-danger/65"
+          : "border-line-light can-hover:hover:border-line-strong can-hover:hover:shadow-md",
+        done && "bg-surface/80",
       )}
-      style={{ animationDelay: `${index * 70}ms` }}
+      style={{ animationDelay: `${Math.min(index, 6) * 45}ms` }}
     >
-      <div className="paper-grain pointer-events-none absolute inset-0 opacity-50" />
-      <div className="paper-ruled pointer-events-none absolute inset-0 opacity-60" />
-      <div
-        className={cn(
-          "absolute left-0 top-0 bottom-0 w-[3px]",
-          expired ? "bg-danger" : "bg-sea/55",
-        )}
-      />
-
-      <div className="relative flex items-stretch gap-4 p-4 pl-5">
-        <div className="flex flex-col items-center shrink-0 w-11 pt-0.5">
+      <div className="flex items-center gap-3.5 p-4">
+        {/* 左侧状态圆标 */}
+        <div className="flex items-center shrink-0">
           <span
             className={cn(
-              "font-display text-[1.15rem] leading-none tabular-nums",
-              expired ? "text-danger" : "text-sea",
+              "w-7 h-7 rounded-full flex items-center justify-center border transition-colors",
+              done
+                ? "bg-success-soft border-success/40 text-success animate-check-pop"
+                : expired
+                  ? "bg-danger-soft border-danger/40 text-danger"
+                  : "bg-paper-2 border-line text-ink-soft",
             )}
           >
-            {n}
-          </span>
-          <span
-            className={cn(
-              "mt-2 w-8 h-8 rounded-full flex items-center justify-center",
-              expired ? "bg-danger-soft text-danger" : "bg-sea-subtle text-sea",
+            {done ? (
+              <Check className="w-4 h-4" strokeWidth={2.4} />
+            ) : (
+              <Icon className="w-3.5 h-3.5" strokeWidth={2} />
             )}
-          >
-            <Icon className="w-3.5 h-3.5" strokeWidth={2} />
-          </span>
-          <span
-            className={cn(
-              "mt-1 text-[10px] tracking-wide",
-              expired ? "text-danger/80" : "text-ink-disabled",
-            )}
-          >
-            {meta.label}
           </span>
         </div>
 
-        <div className="min-w-0 flex-1 py-0.5">
-          <h3
-            className={cn(
-              "text-body font-medium leading-snug",
-              done && "text-ink-soft line-through decoration-sea/40",
-              expired ? "text-danger" : "text-ink",
+        {/* 中间标题与元信息 */}
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3
+              className={cn(
+                "text-[14.5px] font-medium leading-snug",
+                done && "text-ink-disabled line-through",
+                expired ? "text-danger" : "text-ink",
+              )}
+            >
+              {task.title}
+            </h3>
+            {done ? (
+              <Badge variant="success">已自动验收</Badge>
+            ) : (
+              <Badge variant={expired ? "danger" : meta.badge}>{meta.label}</Badge>
             )}
-          >
-            {task.title}
-          </h3>
+            {restored ? <Badge variant="primary">已恢复</Badge> : null}
+          </div>
+
           {task.description ? (
-            <p className={cn("text-caption mt-1.5 leading-relaxed", expired ? "text-danger/80" : "text-ink-disabled")}>
+            <p className={cn("text-caption mt-1 leading-relaxed", expired ? "text-danger/80" : "text-ink-soft")}>
               {task.description}
             </p>
           ) : null}
           {expired ? (
-            <p className="text-caption text-danger mt-1.5">已超时。恢复后今天内再给一次机会。</p>
-          ) : null}
-          {restored ? (
-            <p className="text-caption text-sea mt-1.5">已恢复，今天结束前做完即可。</p>
+            <p className="text-small text-danger mt-1">已超时，恢复后今天内仍可完成。</p>
           ) : null}
         </div>
 
-        <div className="shrink-0 self-center flex flex-col items-end gap-2">
-          {done ? (
-            <SealMark className="task-seal w-12 h-12 text-sea" />
-          ) : expired && onRestore ? (
+        {/* 右侧操作 */}
+        <div className="shrink-0 flex items-center gap-2">
+          {done ? null : expired && onRestore ? (
             <Button
               size="sm"
               variant="outline"
-              className="rounded-full border-danger/50 text-danger hover:border-danger hover:text-danger"
+              className="border-danger/40 text-danger can-hover:hover:border-danger can-hover:hover:text-danger"
               disabled={restoring}
               onClick={onRestore}
             >
               {restoring ? "恢复中…" : "恢复"}
             </Button>
           ) : (
-            <Button size="sm" variant="outline" className="rounded-full" onClick={onGo}>
+            <Button size="sm" variant={index === 0 ? "primary" : "outline"} onClick={onGo}>
               {expired ? "去看看" : task.action || "去完成"}
             </Button>
           )}
@@ -182,5 +170,5 @@ export function TodayTaskCard({
 }
 
 export function TaskSpine({ children }: { children: ReactNode }) {
-  return <div className="space-y-3">{children}</div>
+  return <div className="space-y-2.5">{children}</div>
 }

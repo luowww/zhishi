@@ -173,7 +173,6 @@ export function ChatQuestionCard({
               size="sm"
               disabled={submitting || !canSubmitAnswer(q.question_type, selectedOption, textAnswer, blankAnswers, customAnswers)}
               onClick={() => void submit()}
-              style={{ color: "#FFFFFF" }}
             >
               {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : "提交"}
             </Button>

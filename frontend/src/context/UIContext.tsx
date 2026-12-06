@@ -19,8 +19,8 @@ const UIContext = createContext<UIState | null>(null)
 export function UIProvider({ children }: { children: ReactNode }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     const w = typeof window !== "undefined" ? window.innerWidth : 1280
-    // 平板横屏（1024–1279）默认收起为图标栏，给内容让宽度
-    return w >= 1024 && w < 1280
+    // 平板（768–1199）默认常驻 68px 窄图标轨，桌面 ≥1200 默认展开
+    return w >= 768 && w < 1200
   })
   const [rightPanelOpen, setRightPanelOpen] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
@@ -39,7 +39,12 @@ export function UIProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const onResize = () => {
       const w = window.innerWidth
-      if (w >= 1024 && w < 1280) setSidebarCollapsed(true)
+      if (w >= 768 && w < 1200) {
+        setSidebarCollapsed(true)
+        setMobileMenuOpen(false)
+      } else if (w >= 1200) {
+        setMobileMenuOpen(false)
+      }
     }
     window.addEventListener("resize", onResize)
     return () => window.removeEventListener("resize", onResize)

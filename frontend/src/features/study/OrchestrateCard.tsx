@@ -116,7 +116,7 @@ export function OrchestrateCard({
             type="button"
             onClick={onClose}
             aria-label="关闭"
-            className="-mr-1 -mt-1 rounded-[4px] p-1 text-ink-tertiary transition-colors hover:bg-paper-2/60 hover:text-ink-primary"
+            className="-mr-1 -mt-1 rounded-sm p-1 text-ink-tertiary transition-colors hover:bg-paper-2/60 hover:text-ink-primary"
           >
             <X className="h-4 w-4" strokeWidth={2} />
           </button>
@@ -135,7 +135,7 @@ export function OrchestrateCard({
                 {[92, 78, 86, 70, 60].map((w, i) => (
                   <div key={i} className="flex items-center gap-2.5">
                     <span
-                      className="skeleton-glow h-6 w-6 shrink-0 rounded-[4px]"
+                      className="skeleton-glow h-6 w-6 shrink-0 rounded-xs"
                       style={{ animationDelay: `${i * 140}ms` }}
                     />
                     <span

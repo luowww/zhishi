@@ -894,7 +894,6 @@ export function QuizPage() {
                                     ? "生活区不支持练习"
                                     : undefined
                               }
-                              style={{ color: '#FFFFFF' }}
                             >
                               {starting ? (
                                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -1019,12 +1018,25 @@ export function QuizPage() {
           )}
           <div
             className={cn(
-              "bg-surface border border-line-soft rounded-lg shadow-xs flex-col min-h-0 overflow-hidden",
+              "bg-surface border border-line-light rounded-lg shadow-card flex-col min-h-0 overflow-hidden",
               mobilePane === "question" ? "flex" : "hidden lg:flex",
             )}
           >
+            {/* 顶部答题细进度条 */}
+            <div className="h-[3px] w-full bg-paper-2 shrink-0 overflow-hidden">
+              <div
+                className="h-full bg-sea-bright transition-all duration-300 ease-ease-out-expo"
+                style={{
+                  width: `${
+                    session.total_questions > 0
+                      ? Math.min(100, Math.round(((currentIndex + 1) / session.total_questions) * 100))
+                      : 0
+                  }%`,
+                }}
+              />
+            </div>
             {/* 题目状态头 */}
-            <div className="flex items-center justify-between gap-3 px-6 py-4 border-b border-line-soft shrink-0">
+            <div className="flex items-center justify-between gap-3 px-5 py-3.5 border-b border-line-light shrink-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <Badge variant="neutral">
                   第 {currentIndex + 1} / {session.total_questions} 题

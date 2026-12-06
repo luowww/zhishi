@@ -145,7 +145,7 @@ export function AttachmentThumbnails({
                 type="button"
                 onClick={() => onRemove(item.id)}
                 aria-label="移除图片"
-                className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-ink text-white flex items-center justify-center shadow-xs"
+                className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-action text-action-foreground flex items-center justify-center shadow-xs"
               >
                 <X className="w-3 h-3" strokeWidth={2.5} />
               </button>

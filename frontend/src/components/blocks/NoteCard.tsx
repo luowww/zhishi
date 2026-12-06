@@ -12,26 +12,27 @@ interface NoteCardProps {
 export function NoteCard({ note, onClick, className }: NoteCardProps) {
   return (
     <button
+      type="button"
       onClick={onClick}
       className={cn(
-        "group text-left bg-surface border border-line-soft rounded-lg p-5 shadow-xs",
-        "hover:-translate-y-0.5 hover:shadow-md hover:border-primary/30 transition-all duration-160",
+        "group text-left bg-surface border border-line-light rounded-lg p-5 shadow-card",
+        "can-hover:hover:shadow-md can-hover:hover:border-line-strong transition-all duration-160 ease-ease-out-expo active:scale-[0.992]",
         className
       )}
     >
       <div className="flex items-start justify-between gap-3 mb-2">
         <div className="flex items-center gap-2 min-w-0">
           <NotebookPen className="w-4 h-4 text-ink-tertiary shrink-0" strokeWidth={2} />
-          <h3 className="text-card-title font-semibold text-ink-primary truncate-1 group-hover:text-primary transition-colors">
+          <h3 className="text-card-title font-semibold text-ink-primary truncate-1 can-hover:group-hover:text-sea transition-colors">
             {note.title}
           </h3>
         </div>
         {note.isDraft ? (
-          <span className="inline-flex items-center h-5 px-1.5 rounded-full bg-amber-100 text-amber-700 text-small font-medium shrink-0">
+          <span className="inline-flex items-center h-5 px-2 rounded-xs bg-warning-soft text-warning text-[11px] font-medium shrink-0">
             草稿
           </span>
         ) : note.hasAISummary ? (
-          <span className="inline-flex items-center gap-0.5 h-5 px-1.5 rounded-full bg-primary-soft text-primary text-small font-medium shrink-0">
+          <span className="inline-flex items-center gap-0.5 h-5 px-2 rounded-xs bg-sea-subtle text-sea text-[11px] font-medium shrink-0">
             <Sparkles className="w-3 h-3" strokeWidth={2} />
             AI 摘要
           </span>

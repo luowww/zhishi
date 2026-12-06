@@ -588,7 +588,7 @@ export function UploadPage() {
                     step.done
                       ? "bg-success text-white"
                       : step.active
-                        ? "bg-primary text-white"
+                        ? "bg-primary text-primary-foreground"
                         : "bg-surface-soft text-ink-tertiary border border-line-soft"
                   )}
                 >
@@ -635,7 +635,7 @@ export function UploadPage() {
             <div
               className={cn(
                 "w-11 h-11 rounded-md flex items-center justify-center mb-3 transition-colors",
-                active === m.id ? "bg-primary text-white" : "bg-primary-soft text-primary"
+                active === m.id ? "bg-primary text-primary-foreground" : "bg-primary-soft text-primary"
               )}
             >
               <m.icon className="w-5 h-5" strokeWidth={2} />

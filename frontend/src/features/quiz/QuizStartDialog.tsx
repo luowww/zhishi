@@ -545,7 +545,6 @@ export function QuizStartDialog({
               className="flex-1 sm:flex-none"
               onClick={start}
               disabled={disabled}
-              style={{ color: "#FFFFFF" }}
             >
               {starting ? (
                 <Loader2 className="w-4 h-4 animate-spin" />

@@ -1,35 +1,37 @@
 import { Check } from "lucide-react"
+import { useTheme } from "next-themes"
 import { Toaster as Sonner, type ToasterProps } from "sonner"
 
-/** 纸本风 Toaster：默认右上，浅纸底 + 海色描边 */
+/** 现代双模 Toaster：自动跟随 next-themes 浅/深模式 */
 const Toaster = ({ ...props }: ToasterProps) => {
+  const { resolvedTheme } = useTheme()
+
   return (
     <Sonner
-      theme="light"
+      theme={resolvedTheme === "dark" ? "dark" : "light"}
       position="top-right"
       className="toaster group"
       gap={10}
       offset={16}
-      // 移动端把提示推到顶栏（含安全区）之下，避免遮住顶栏按钮
-      mobileOffset={{ top: "calc(env(safe-area-inset-top) + 4.5rem)", right: "0.75rem" }}
+      mobileOffset={{ top: "calc(env(safe-area-inset-top) + 4rem)", right: "0.75rem" }}
       icons={{
-        success: <Check className="size-3.5 text-sea" strokeWidth={2.5} />,
+        success: <Check className="size-3.5 text-success" strokeWidth={2.5} />,
       }}
       toastOptions={{
         classNames: {
           toast:
-            "group toast !bg-paper !text-ink !border-line !shadow-[0_8px_28px_-12px_rgba(20,33,43,0.18)] " +
-            "!rounded-2xl !font-[inherit] !gap-3 !px-4 !py-3.5",
-          title: "!text-ink !text-body !font-medium !font-display",
+            "group toast !bg-surface !text-ink !border !border-line !shadow-float " +
+            "!rounded-lg !font-[inherit] !gap-3 !px-4 !py-3",
+          title: "!text-ink !text-[14px] !font-medium",
           description: "!text-ink-soft !text-caption",
-          success: "!border-sea/30 !bg-paper",
-          error: "!border-danger/35 !bg-paper",
-          warning: "!border-line !bg-paper",
-          info: "!border-line !bg-paper",
+          success: "!border-success/30 !bg-surface",
+          error: "!border-danger/35 !bg-surface",
+          warning: "!border-warning/35 !bg-surface",
+          info: "!border-line !bg-surface",
           closeButton:
             "!bg-paper-2 !border-line !text-ink-soft hover:!bg-paper-deep hover:!text-ink",
-          actionButton: "!bg-sea !text-paper",
-          cancelButton: "!bg-paper-2 !text-ink-soft",
+          actionButton: "!bg-action !text-action-foreground !rounded-xs",
+          cancelButton: "!bg-paper-2 !text-ink-soft !rounded-xs",
         },
       }}
       {...props}

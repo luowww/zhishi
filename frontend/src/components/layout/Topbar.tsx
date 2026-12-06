@@ -1,10 +1,11 @@
 import { useState, useRef, useEffect } from "react"
-import { PanelRight, Server, Menu, Wifi, WifiOff, Maximize, Minimize2, LogOut } from "lucide-react"
+import { LogOut, Menu, Moon, PanelLeft, PanelRight, Settings, Sun } from "lucide-react"
 import { useLocation, useNavigate } from "react-router-dom"
+import { useTheme } from "next-themes"
 import { useUI } from "@/context/UIContext"
 import { useAuth } from "@/context/AuthContext"
 import { useTinaCrisis } from "@/context/TinaCrisisContext"
-import { useFullscreen } from "@/hooks/useFullscreen"
+import { BRAND_CONFIG } from "@/lib/brand"
 import { cn } from "@/lib/utils"
 
 const titleMap: Record<string, string> = {
@@ -24,6 +25,8 @@ const titleMap: Record<string, string> = {
   "/profile": "设置",
   "/settings": "设置",
   "/plugins": "插件",
+  "/english/papers": "英语卷子",
+  "/doc-parse": "解析工坊",
 }
 
 function resolveTitle(pathname: string): string {
@@ -33,22 +36,23 @@ function resolveTitle(pathname: string): string {
   if (pathname.startsWith("/quiz/doc/") || pathname.startsWith("/quiz/group/")) return "资料"
   if (pathname.startsWith("/quiz/session")) return "刷题"
   if (pathname.startsWith("/quiz/question/")) return "题目详情"
-  // 章节关卡（/study/chapter/:planId）统一显示「学习」：这里只有 pathname、拿不到章节名，
-  // 章节名交给页面自己的 PageHeader 显示，顶栏不重复也不再发一次请求
   if (pathname.startsWith("/study/")) return "学习"
-  return "知拾"
+  if (pathname.startsWith("/english/")) return "英语卷子"
+  if (pathname.startsWith("/training/")) return "针对训练"
+  return BRAND_CONFIG.name
 }
 
 export function Topbar() {
   const location = useLocation()
   const navigate = useNavigate()
-  const { rightPanelOpen, toggleRightPanel, toggleMobileMenu } = useUI()
-  const { user, server, logout } = useAuth()
+  const { rightPanelOpen, toggleRightPanel, toggleMobileMenu, toggleSidebar } = useUI()
+  const { user, logout } = useAuth()
+  const { resolvedTheme, setTheme } = useTheme()
   const { active: crisisLocked } = useTinaCrisis()
-  const { isFs, toggle } = useFullscreen()
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
   const title = resolveTitle(location.pathname)
+  const isDark = resolvedTheme === "dark"
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -65,106 +69,122 @@ export function Topbar() {
   return (
     <header
       data-no-tip
-      className="relative z-[45] shrink-0 border-b border-line bg-header-glass flex items-center gap-3 px-4 md:px-6 h-[calc(3.5rem+env(safe-area-inset-top))] lg:h-[calc(4rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)]"
+      className="relative z-[45] shrink-0 border-b border-line-light bg-header-glass flex items-center gap-2.5 px-3.5 md:px-5 h-[calc(3.25rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] select-none"
     >
-      {/* 平板端：汉堡菜单 */}
+      {/* 手机端：打开完整侧栏抽屉（承接任务/英语卷子/进度/插件/设置） */}
       <button
+        type="button"
         onClick={toggleMobileMenu}
-        className="lg:hidden inline-flex items-center justify-center w-10 h-10 rounded-[4px] text-ink-soft hover:bg-paper-2 hover:text-ink transition-colors -ml-1"
+        className="md:hidden inline-flex items-center justify-center w-10 h-10 rounded-sm text-ink-soft can-hover:hover:bg-paper-2 can-hover:hover:text-ink transition-colors -ml-1 active:scale-95"
         aria-label="打开导航菜单"
       >
-        <Menu className="w-5 h-5" strokeWidth={2} />
+        <Menu className="w-5 h-5" strokeWidth={1.9} />
       </button>
 
-      {/* 路由标题：桌面用于辨认当前位置；手机上已有底部 tab + 页头标题，去掉避免重复 */}
-      <div className="hidden lg:flex items-center shrink-0 min-w-0">
-        <span className="text-title-s text-ink truncate">{title}</span>
+      {/* 桌面 & 平板：折叠/展开左侧栏 */}
+      <button
+        type="button"
+        onClick={toggleSidebar}
+        className="hidden md:inline-flex items-center justify-center w-8 h-8 rounded-sm text-ink-soft can-hover:hover:bg-paper-2 can-hover:hover:text-ink transition-colors -ml-1 active:scale-95"
+        aria-label="切换侧边栏"
+        title="切换侧边栏"
+      >
+        <PanelLeft className="w-[18px] h-[18px]" strokeWidth={1.85} />
+      </button>
+
+      {/* 当前页标题 */}
+      <div className="flex items-center min-w-0">
+        <span className="text-[15px] font-semibold tracking-tight text-ink truncate">{title}</span>
       </div>
 
       <div className="flex-1" />
 
-      {/* 右侧：操作 */}
-      <div className="flex items-center gap-2 shrink-0">
-        {/* 全屏切换 */}
+      {/* 右侧精简客户端操作（去 Web 化：无 WiFi / 服务器设置 / 浏览器全屏） */}
+      <div className="flex items-center gap-1.5 shrink-0">
+        {/* 手机端快捷明暗切换（桌面/平板已在侧栏底部常驻） */}
         <button
-          onClick={toggle}
-          className={cn(
-            "hidden lg:inline-flex items-center justify-center w-10 h-10 rounded-[4px] transition-colors",
-            isFs ? "text-sea bg-sea-subtle" : "text-ink-soft hover:bg-sea-subtle hover:text-sea",
-          )}
-          aria-label={isFs ? "退出全屏" : "进入全屏"}
-          title={isFs ? "退出全屏" : "进入全屏"}
+          type="button"
+          onClick={() => setTheme(isDark ? "light" : "dark")}
+          className="md:hidden inline-flex items-center justify-center w-9 h-9 rounded-sm text-ink-soft can-hover:hover:bg-paper-2 can-hover:hover:text-ink transition-colors active:scale-95"
+          aria-label={isDark ? "切换到浅色模式" : "切换到深色模式"}
         >
-          {isFs ? (
-            <Minimize2 className="w-[18px] h-[18px]" strokeWidth={2} />
-          ) : (
-            <Maximize className="w-[18px] h-[18px]" strokeWidth={2} />
-          )}
+          {isDark ? <Sun className="w-[18px] h-[18px]" strokeWidth={1.9} /> : <Moon className="w-[18px] h-[18px]" strokeWidth={1.9} />}
         </button>
 
+        {/* 桌面 & 平板：今日状态抽屉开关 */}
         <button
+          type="button"
           onClick={toggleRightPanel}
           className={cn(
-            "hidden lg:inline-flex items-center justify-center gap-1.5 h-9 px-2.5 sm:px-3 rounded-full border transition-colors",
+            "hidden md:inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-sm border text-caption font-medium transition-all duration-150 active:scale-[0.98]",
             rightPanelOpen
-              ? "text-paper bg-sea border-sea"
-              : "text-ink-soft border-line bg-paper hover:text-sea hover:border-sea/40 hover:bg-sea-subtle",
+              ? "bg-action text-action-foreground border-transparent shadow-xs"
+              : "bg-surface text-ink-soft border-line shadow-xs can-hover:hover:border-line-strong can-hover:hover:text-ink",
           )}
           aria-label="今日状态"
           aria-expanded={rightPanelOpen}
           title={rightPanelOpen ? "关闭今日状态" : "打开今日状态"}
         >
-          <PanelRight className="w-4 h-4" strokeWidth={2} />
-          <span className="hidden sm:inline text-caption font-medium">今日状态</span>
+          <PanelRight className="w-3.5 h-3.5" strokeWidth={2} />
+          <span>今日状态</span>
         </button>
 
-        <div className="hidden lg:block w-px h-6 bg-line mx-1" />
-
+        {/* 个人精简菜单 */}
         <div ref={menuRef} className="relative">
           <button
-            onClick={() => setMenuOpen(!menuOpen)}
-            className="flex items-center gap-1.5 h-9 px-2 rounded-full bg-sea-subtle text-sea text-small font-semibold cursor-pointer hover:ring-2 hover:ring-sea-subtle transition-all"
-            title="服务器连接状态"
+            type="button"
+            onClick={() => setMenuOpen((v) => !v)}
+            className="flex items-center justify-center w-8 h-8 rounded-full bg-sea-subtle text-sea text-small font-semibold cursor-pointer ring-1 ring-sea/15 transition-all can-hover:hover:ring-sea/40 active:scale-95"
+            aria-label="个人菜单"
+            title={user?.nickname || "个人菜单"}
           >
-            {server.ok ? <Wifi className="w-4 h-4" strokeWidth={2} /> : <WifiOff className="w-4 h-4" strokeWidth={2} />}
-            <span className="hidden sm:block">{user?.nickname?.charAt(0) || "?"}</span>
+            {user?.nickname?.charAt(0) || "?"}
           </button>
+
           {menuOpen && (
-            <div className="absolute right-0 top-11 w-52 bg-paper border border-line rounded-[4px] shadow-sm py-1 z-50">
+            <div className="absolute right-0 top-10 w-48 bg-popover border border-line rounded-lg shadow-float py-1 z-50 animate-in fade-in-0 zoom-in-95 duration-150">
               <div className="px-3 py-2 border-b border-line-light">
-                <div className="text-small font-medium text-ink">{user?.nickname || "学习者"}</div>
-                <div className="text-caption text-ink-disabled truncate">{user?.email || ""}</div>
-              </div>
-              <div className="px-3 py-2 border-b border-line-light">
-                <div className="flex items-center gap-1.5 text-caption text-ink-soft">
-                  {server.ok ? (
-                    <><Wifi className="w-3.5 h-3.5 text-success" strokeWidth={2} />服务器已连接</>
-                  ) : (
-                    <><WifiOff className="w-3.5 h-3.5 text-danger" strokeWidth={2} />未连接 / 检测中</>
-                  )}
+                <div className="text-[13.5px] font-semibold text-ink truncate">
+                  {user?.nickname || "学习者"}
                 </div>
-                {server.message && <div className="text-caption text-ink-disabled mt-0.5">{server.message}</div>}
+                <div className="text-[11px] text-ink-disabled mt-0.5">{BRAND_CONFIG.name} · 本地客户端</div>
               </div>
+
               <button
+                type="button"
+                onClick={() => {
+                  setTheme(isDark ? "light" : "dark")
+                  setMenuOpen(false)
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] text-ink-soft can-hover:hover:text-ink can-hover:hover:bg-paper-2 transition-colors"
+              >
+                {isDark ? <Sun className="w-4 h-4 text-ink-disabled" strokeWidth={1.9} /> : <Moon className="w-4 h-4 text-ink-disabled" strokeWidth={1.9} />}
+                {isDark ? "切到浅色模式" : "切到深色模式"}
+              </button>
+
+              <button
+                type="button"
                 onClick={() => {
                   if (crisisLocked) return
                   setMenuOpen(false)
                   navigate("/settings")
                 }}
-                className="w-full flex items-center gap-2.5 px-3 py-2.5 text-small text-ink-soft hover:text-sea hover:bg-sea-subtle transition-colors"
+                className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] text-ink-soft can-hover:hover:text-ink can-hover:hover:bg-paper-2 transition-colors"
               >
-                <Server className="w-4 h-4" strokeWidth={2} />
-                服务器设置
+                <Settings className="w-4 h-4 text-ink-disabled" strokeWidth={1.9} />
+                偏好设置
               </button>
+
               <button
+                type="button"
                 onClick={() => {
                   if (crisisLocked) return
                   setMenuOpen(false)
                   void logout().finally(() => navigate("/login"))
                 }}
-                className="w-full flex items-center gap-2.5 px-3 py-2.5 text-small text-ink-soft hover:text-danger hover:bg-danger-soft transition-colors border-t border-line-light"
+                className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] text-ink-soft can-hover:hover:text-danger can-hover:hover:bg-danger-soft transition-colors border-t border-line-light"
               >
-                <LogOut className="w-4 h-4" strokeWidth={2} />
+                <LogOut className="w-4 h-4" strokeWidth={1.9} />
                 退出登录
               </button>
             </div>

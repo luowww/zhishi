@@ -244,9 +244,9 @@ export const ChatMessage = memo(function ChatMessage({
   if (isUser) {
     const images = message.attachments || []
     return (
-      <div className={cn("animate-msg-in", className)}>
+      <div className={cn("animate-msg-in flex justify-end", className)}>
         {/* break-words：用户贴长链接/长串时别把气泡撑出屏幕 */}
-        <div className="bg-sea text-paper rounded-[4px] px-4 py-2.5 text-body leading-relaxed space-y-2 break-words">
+        <div className="max-w-[88%] sm:max-w-[78%] rounded-lg rounded-br-xs bg-action text-action-foreground dark:bg-paper-2 dark:text-ink dark:border dark:border-line px-4 py-2.5 text-body leading-relaxed space-y-2 break-words shadow-xs">
           {images.length > 0 && <MessageImages ids={images} />}
           {message.content}
         </div>

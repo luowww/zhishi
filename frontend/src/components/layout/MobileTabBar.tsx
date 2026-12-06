@@ -4,27 +4,26 @@ import { useTinaCrisis } from "@/context/TinaCrisisContext"
 import { cn } from "@/lib/utils"
 
 /**
- * 移动端底部主导航：首页 / Tina / 资料 / 学习 / 笔记。
- * 次级入口（上传、任务、进度、设置…）留在「更多」抽屉里，不放主路径。
- * 刷题不再单独占一格：它的入口在学习首页（右上角「刷题记录」），与桌面侧栏一致。
+ * 手机端（<768px）底部 5 项主导航：首页 / Tina / 资料 / 学习 / 笔记。
+ * 平板端（≥768px）起已切换到左侧 68px 窄图标轨，因此本栏使用 md:hidden。
+ * 满足 Apple HIG 44px 触控热区与 iOS 底部安全区。
  */
 const TABS = [
   { to: "/", label: "首页", icon: Home, end: true },
   { to: "/chat", label: "Tina", icon: MessageSquare, end: false },
-  { to: "/quiz", label: "资料", icon: Library, end: true },
   { to: "/study", label: "学习", icon: GraduationCap, end: false },
+  { to: "/quiz", label: "资料", icon: Library, end: true },
   { to: "/notes", label: "笔记", icon: NotebookPen, end: false },
 ]
 
 export function MobileTabBar() {
   const { active, escaping } = useTinaCrisis()
-  // 危机彩蛋进行中：与侧栏一致，除 Tina 外都锁住
   const locked = active || escaping
 
   return (
     <nav
       data-no-tip
-      className="lg:hidden shrink-0 border-t border-line bg-paper/95 backdrop-blur-sm pb-[env(safe-area-inset-bottom)]"
+      className="md:hidden shrink-0 border-t border-line-light bg-surface/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)] select-none"
     >
       <div className="flex">
         {TABS.map((tab) => {
@@ -39,7 +38,7 @@ export function MobileTabBar() {
               }}
               className={({ isActive }) =>
                 cn(
-                  "flex-1 flex flex-col items-center justify-center gap-1 pt-2 pb-1.5 transition-colors",
+                  "flex-1 min-h-[52px] flex flex-col items-center justify-center gap-1 py-1.5 transition-colors active:scale-95",
                   blocked && "opacity-40",
                   isActive ? "text-sea" : "text-ink-disabled",
                 )
@@ -47,8 +46,8 @@ export function MobileTabBar() {
             >
               {({ isActive }) => (
                 <>
-                  <tab.icon className="w-[22px] h-[22px]" strokeWidth={isActive ? 2.4 : 2} />
-                  <span className={cn("text-[11px] leading-none", isActive && "font-medium")}>
+                  <tab.icon className="w-[21px] h-[21px]" strokeWidth={isActive ? 2.2 : 1.85} />
+                  <span className={cn("text-[11px] leading-none", isActive && "font-semibold")}>
                     {tab.label}
                   </span>
                 </>

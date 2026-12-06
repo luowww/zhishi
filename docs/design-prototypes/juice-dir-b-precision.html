@@ -1,0 +1,1426 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>竹渐 · 首页</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-canvas: #F7F8FA;
+      --bg-surface: #FFFFFF;
+      --bg-hover: #F8F9FB;
+      --bg-press: #F3F4F6;
+      --border-hairline: #E8E9EC;
+      --border-divider: #EBECEE;
+      --border-control: #DFE1E5;
+      --border-subtle: #F1F2F4;
+
+      --ink-primary: #111315;
+      --ink-secondary: #33383B;
+      --ink-muted: #545B5D;
+      --ink-faint: #869092;
+
+      --accent-emerald: #059669;
+      --accent-emerald-bg: #ECFDF5;
+      --accent-cyan: #0891B2;
+      --accent-blue: #2563EB;
+      --accent-amber: #D97706;
+      --accent-amber-bg: #FFFBEB;
+      --accent-violet: #6D28D9;
+      --accent-violet-bg: #F5F3FF;
+      --accent-rose: #BE185D;
+      --accent-rose-bg: #FDF2F8;
+      --accent-red: #D71019;
+
+      --radius-card: 10px;
+      --radius-control: 8px;
+      --radius-tag: 5px;
+
+      --sidebar-width: 232px;
+      --topbar-height: 52px;
+
+      --font-sans: 'Inter', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'JetBrains Mono', 'Inter', monospace;
+
+      --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+      --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      height: 100%;
+      background-color: var(--bg-canvas);
+      color: var(--ink-primary);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    button {
+      font-family: inherit;
+      color: inherit;
+      background: none;
+      border: none;
+      cursor: pointer;
+    }
+
+    button:focus-visible, a:focus-visible {
+      outline: 2px solid var(--ink-primary);
+      outline-offset: 2px;
+    }
+
+    /* App Shell */
+    .app-shell {
+      display: flex;
+      min-height: 100vh;
+      max-width: 1440px;
+      margin: 0 auto;
+      background-color: var(--bg-canvas);
+    }
+
+    /* Sidebar */
+    .sidebar {
+      width: var(--sidebar-width);
+      flex-shrink: 0;
+      background-color: var(--bg-canvas);
+      border-right: 1px solid var(--border-divider);
+      display: flex;
+      flex-direction: column;
+      padding: 14px 14px 16px;
+      transition: width 220ms var(--ease-in-out), padding 220ms var(--ease-in-out);
+      user-select: none;
+    }
+
+    .sidebar.is-collapsed {
+      width: 64px;
+      padding: 14px 10px 16px;
+    }
+
+    .sidebar-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 32px;
+      padding: 0 4px;
+      margin-bottom: 22px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      text-decoration: none;
+      color: var(--ink-primary);
+      overflow: hidden;
+    }
+
+    .brand-mark {
+      width: 22px;
+      height: 22px;
+      flex-shrink: 0;
+      border-radius: 5px;
+      background-color: var(--ink-primary);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .brand-name {
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1;
+      white-space: nowrap;
+      transition: opacity 150ms ease;
+    }
+
+    .sidebar.is-collapsed .brand-name,
+    .sidebar.is-collapsed .nav-label,
+    .sidebar.is-collapsed .user-meta,
+    .sidebar.is-collapsed .theme-btn {
+      display: none;
+    }
+
+    .sidebar.is-collapsed .sidebar-header {
+      justify-content: center;
+      padding: 0;
+    }
+
+    .sidebar.is-collapsed .collapse-btn {
+      display: none;
+    }
+
+    .collapse-btn {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--ink-faint);
+      transition: background-color 120ms ease, color 120ms ease;
+    }
+
+    .collapse-btn:hover {
+      background-color: var(--border-divider);
+      color: var(--ink-primary);
+    }
+
+    .sidebar-nav {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .nav-group {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .nav-divider {
+      height: 1px;
+      background-color: var(--border-divider);
+      margin: 14px 6px;
+    }
+
+    .nav-item {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      height: 34px;
+      padding: 0 10px;
+      border-radius: var(--radius-control);
+      color: var(--ink-secondary);
+      font-size: 13px;
+      font-weight: 500;
+      text-decoration: none;
+      transition: background-color 120ms ease, color 120ms ease;
+      white-space: nowrap;
+    }
+
+    .sidebar.is-collapsed .nav-item {
+      justify-content: center;
+      padding: 0;
+    }
+
+    .nav-item svg {
+      width: 15px;
+      height: 15px;
+      flex-shrink: 0;
+      color: var(--ink-muted);
+      transition: color 120ms ease;
+    }
+
+    .nav-item:hover {
+      background-color: var(--bg-hover);
+      color: var(--ink-primary);
+    }
+
+    .nav-item:hover svg {
+      color: var(--ink-primary);
+    }
+
+    .nav-item.is-active {
+      background-color: var(--bg-surface);
+      color: var(--ink-primary);
+      font-weight: 600;
+      box-shadow: 0 0 0 1px var(--border-hairline);
+    }
+
+    .nav-item.is-active svg {
+      color: var(--ink-primary);
+    }
+
+    /* Sidebar Footer */
+    .sidebar-footer {
+      margin-top: 16px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border-divider);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .sidebar.is-collapsed .sidebar-footer {
+      justify-content: center;
+    }
+
+    .user-profile {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .avatar {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      object-fit: cover;
+      flex-shrink: 0;
+      border: 1px solid var(--border-hairline);
+      box-shadow: 0 1px 3px rgba(17, 19, 21, 0.05);
+    }
+
+    .user-meta {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .user-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink-primary);
+      line-height: 1.25;
+    }
+
+    .sync-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      color: var(--ink-faint);
+      line-height: 1.2;
+      margin-top: 1px;
+    }
+
+    .sync-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background-color: var(--accent-emerald);
+      flex-shrink: 0;
+    }
+
+    .theme-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: var(--radius-control);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--ink-muted);
+      flex-shrink: 0;
+      transition: background-color 120ms ease, color 120ms ease;
+    }
+
+    .theme-btn:hover {
+      background-color: var(--bg-surface);
+      color: var(--ink-primary);
+      box-shadow: 0 0 0 1px var(--border-hairline);
+    }
+
+    /* Main Column */
+    .main-column {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Topbar */
+    .topbar {
+      height: var(--topbar-height);
+      padding: 0 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border-divider);
+      background-color: var(--bg-canvas);
+    }
+
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .expand-btn {
+      display: none;
+      width: 28px;
+      height: 28px;
+      border-radius: 6px;
+      align-items: center;
+      justify-content: center;
+      color: var(--ink-muted);
+    }
+
+    .expand-btn:hover {
+      background-color: var(--border-divider);
+      color: var(--ink-primary);
+    }
+
+    .sidebar.is-collapsed + .main-column .expand-btn {
+      display: flex;
+    }
+
+    .topbar-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink-primary);
+      letter-spacing: -0.01em;
+    }
+
+    .btn-outline {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 12px;
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-control);
+      border-radius: var(--radius-control);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-primary);
+      transition: background-color 120ms ease, border-color 120ms ease, transform 100ms ease;
+    }
+
+    .btn-outline:hover {
+      background-color: var(--bg-hover);
+      border-color: #CFD3D8;
+    }
+
+    .btn-outline:active {
+      transform: scale(0.98);
+      background-color: var(--bg-press);
+    }
+
+    .btn-outline svg {
+      width: 14px;
+      height: 14px;
+      color: var(--ink-secondary);
+      transition: transform 140ms var(--ease-out);
+    }
+
+    .btn-outline:hover .icon-arrow {
+      transform: translateX(2px);
+    }
+
+    /* Main Content Container */
+    .content {
+      padding: 24px 28px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      max-width: 1160px;
+      width: 100%;
+    }
+
+    /* 1. Greeting + Goal */
+    .greeting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      animation: fade-in 300ms var(--ease-out) both;
+    }
+
+    .greeting-title {
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--ink-primary);
+      line-height: 1.3;
+    }
+
+    .btn-subtle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 11px;
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-control);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+    }
+
+    .btn-subtle:hover {
+      background-color: var(--bg-hover);
+      color: var(--ink-primary);
+      border-color: var(--border-control);
+    }
+
+    .btn-subtle svg {
+      width: 13px;
+      height: 13px;
+      color: var(--ink-muted);
+    }
+
+    /* Card Base */
+    .card {
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-card);
+    }
+
+    /* Goal Card */
+    .goal-card {
+      padding: 16px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      animation: rise-in 420ms var(--ease-out) 60ms both;
+    }
+
+    .goal-left {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .goal-eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-muted);
+    }
+
+    .goal-eyebrow svg {
+      width: 13px;
+      height: 13px;
+      color: var(--ink-muted);
+    }
+
+    .goal-text {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--ink-primary);
+      letter-spacing: -0.015em;
+      line-height: 1.4;
+    }
+
+    .goal-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .deadline-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: var(--radius-control);
+      border: 1px solid var(--border-hairline);
+      background-color: var(--bg-canvas);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* 2. 4-Column Precision KPI Strip */
+    .kpi-strip {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      animation: rise-in 420ms var(--ease-out) 110ms both;
+    }
+
+    .kpi-cell {
+      padding: 16px 20px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-height: 86px;
+      position: relative;
+    }
+
+    .kpi-cell:not(:last-child)::after {
+      content: '';
+      position: absolute;
+      right: 0;
+      top: 16px;
+      bottom: 16px;
+      width: 1px;
+      background-color: var(--border-subtle);
+    }
+
+    .kpi-label {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .kpi-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .kpi-dot.emerald { background-color: var(--accent-emerald); }
+    .kpi-dot.cyan { background-color: var(--accent-cyan); }
+
+    .kpi-value-row {
+      display: flex;
+      align-items: baseline;
+      gap: 5px;
+      margin-top: 8px;
+      animation: fade-in 300ms var(--ease-out) 180ms both;
+    }
+
+    .kpi-value {
+      font-family: var(--font-mono);
+      font-size: 24px;
+      font-weight: 600;
+      letter-spacing: -0.03em;
+      color: var(--ink-primary);
+      font-variant-numeric: tabular-nums;
+      line-height: 1.15;
+    }
+
+    .kpi-unit {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--ink-muted);
+    }
+
+    /* 3. Today's Tasks Card */
+    .section-card {
+      padding: 18px 20px;
+      animation: fade-in 380ms var(--ease-out) 220ms both;
+    }
+
+    .section-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+
+    .section-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink-primary);
+      letter-spacing: -0.01em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .section-meta {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ink-faint);
+    }
+
+    .task-list {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .task-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      min-height: 44px;
+      padding: 8px 10px;
+      margin: 0 -10px;
+      border-radius: var(--radius-control);
+      transition: background-color 140ms ease;
+    }
+
+    .task-row:not(:last-child) {
+      border-bottom: 1px solid var(--border-subtle);
+      border-bottom-left-radius: 0;
+      border-bottom-right-radius: 0;
+    }
+
+    .task-row:hover {
+      background-color: var(--bg-hover);
+    }
+
+    .task-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .task-indicator {
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .task-indicator.is-verified {
+      background-color: var(--accent-emerald);
+      color: #FFFFFF;
+    }
+
+    .task-indicator.is-pending {
+      border: 1.5px solid var(--border-control);
+      background-color: var(--bg-surface);
+    }
+
+    .task-title {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .task-row.is-done .task-title {
+      color: var(--ink-muted);
+    }
+
+    .task-status-verified {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--accent-emerald);
+      flex-shrink: 0;
+    }
+
+    .task-action {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border-hairline);
+      background-color: var(--bg-surface);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-primary);
+      flex-shrink: 0;
+      transition: background-color 120ms ease, border-color 120ms ease;
+    }
+
+    .task-action:hover {
+      background-color: var(--bg-press);
+      border-color: var(--border-control);
+    }
+
+    .task-action svg {
+      width: 12px;
+      height: 12px;
+      color: var(--ink-muted);
+      transition: transform 140ms var(--ease-out);
+    }
+
+    .task-action:hover svg {
+      transform: translateX(2px);
+      color: var(--ink-primary);
+    }
+
+    /* 4. Bottom 2-Column Row */
+    .bottom-grid {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 16px;
+      animation: fade-in 380ms var(--ease-out) 280ms both;
+    }
+
+    /* Continue Study Card */
+    .continue-card {
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .continue-body {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .continue-course {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink-primary);
+      letter-spacing: -0.01em;
+    }
+
+    .continue-meta-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .meta-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 24px;
+      padding: 0 8px;
+      border-radius: var(--radius-tag);
+      border: 1px solid var(--border-hairline);
+      background-color: var(--bg-canvas);
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--ink-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .meta-chip.is-amber {
+      border-color: rgba(217, 119, 6, 0.22);
+      background-color: var(--accent-amber-bg);
+      color: var(--accent-amber);
+    }
+
+    .progress-block {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-top: 2px;
+    }
+
+    .progress-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--ink-faint);
+      font-family: var(--font-mono);
+    }
+
+    .progress-track {
+      height: 4px;
+      border-radius: 999px;
+      background-color: var(--border-subtle);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 66.6%;
+      border-radius: 999px;
+      background-color: var(--accent-cyan);
+      transition: width 500ms var(--ease-out);
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      width: 100%;
+      height: 36px;
+      padding: 0 16px;
+      background-color: var(--ink-primary);
+      color: #FFFFFF;
+      border-radius: var(--radius-control);
+      font-size: 12.5px;
+      font-weight: 500;
+      transition: background-color 120ms ease, transform 100ms ease;
+    }
+
+    .btn-primary:hover {
+      background-color: var(--ink-secondary);
+    }
+
+    .btn-primary:active {
+      transform: scale(0.985);
+    }
+
+    .btn-primary svg {
+      width: 14px;
+      height: 14px;
+      transition: transform 140ms var(--ease-out);
+    }
+
+    .btn-primary:hover svg {
+      transform: translateX(2px);
+    }
+
+    /* Recent Resources Card */
+    .resources-card {
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .resource-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .resource-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px;
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-control);
+      background-color: var(--bg-surface);
+      text-decoration: none;
+      color: inherit;
+      transition: background-color 140ms ease, border-color 140ms ease;
+    }
+
+    .resource-row:hover {
+      background-color: var(--bg-hover);
+      border-color: var(--border-control);
+    }
+
+    .resource-left {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+    }
+
+    .resource-icon {
+      width: 32px;
+      height: 32px;
+      border-radius: 6px;
+      border: 1px solid var(--border-hairline);
+      background-color: var(--bg-canvas);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--ink-secondary);
+      flex-shrink: 0;
+    }
+
+    .resource-icon svg {
+      width: 15px;
+      height: 15px;
+    }
+
+    .resource-info {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .resource-name {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .resource-sub {
+      font-size: 11.5px;
+      color: var(--ink-faint);
+      margin-top: 1px;
+    }
+
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      height: 22px;
+      padding: 0 7px;
+      border-radius: var(--radius-tag);
+      font-size: 11px;
+      font-weight: 500;
+      flex-shrink: 0;
+    }
+
+    .tag-violet {
+      background-color: var(--accent-violet-bg);
+      color: var(--accent-violet);
+    }
+
+    .tag-rose {
+      background-color: var(--accent-rose-bg);
+      color: var(--accent-rose);
+    }
+
+    /* Keyframes */
+    @keyframes fade-in {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+
+    @keyframes rise-in {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+
+    /* Responsive */
+    @media (max-width: 1024px) {
+      .sidebar {
+        width: 64px;
+        padding: 14px 10px 16px;
+      }
+      .brand-name, .nav-label, .user-meta, .theme-btn, .collapse-btn {
+        display: none;
+      }
+      .sidebar-header, .nav-item, .sidebar-footer {
+        justify-content: center;
+        padding-left: 0;
+        padding-right: 0;
+      }
+      .bottom-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 760px) {
+      .sidebar {
+        display: none;
+      }
+      .topbar, .content {
+        padding-left: 16px;
+        padding-right: 16px;
+      }
+      .kpi-strip {
+        grid-template-columns: repeat(2, 1fr);
+      }
+      .kpi-cell:nth-child(2)::after {
+        display: none;
+      }
+      .kpi-cell:nth-child(1), .kpi-cell:nth-child(2) {
+        border-bottom: 1px solid var(--border-subtle);
+      }
+      .goal-card {
+        flex-direction: column;
+        align-items: flex-start;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Collapsible Sidebar -->
+    <aside class="sidebar" id="sidebar" aria-label="主导航">
+      <div class="sidebar-header">
+        <a href="#" class="brand" aria-label="竹渐首页">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="4 18 10 18 10 12 16 12 16 6 20 6" />
+            </svg>
+          </span>
+          <span class="brand-name">竹渐</span>
+        </a>
+        <button type="button" class="collapse-btn" id="collapseBtn" title="收起侧边栏" aria-label="收起侧边栏">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <line x1="9" y1="4" x2="9" y2="20" />
+          </svg>
+        </button>
+      </div>
+
+      <nav class="sidebar-nav">
+        <div class="nav-group">
+          <a href="#" class="nav-item is-active" data-nav="首页">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 10.5L12 3l9 7.5" />
+              <path d="M5 9.5V20h14V9.5" />
+            </svg>
+            <span class="nav-label">首页</span>
+          </a>
+          <a href="#" class="nav-item" data-nav="Tina">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="9" cy="8" r="3.5" />
+              <path d="M3 19a6 6 0 0 1 12 0" />
+              <circle cx="17" cy="9" r="2.5" />
+              <path d="M16 19a5 5 0 0 1 5-4" />
+            </svg>
+            <span class="nav-label">Tina</span>
+          </a>
+          <a href="#" class="nav-item" data-nav="学习">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2L12 3z" />
+            </svg>
+            <span class="nav-label">学习</span>
+          </a>
+          <a href="#" class="nav-item" data-nav="资料">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6 3h9l5 5v13H6z" />
+              <polyline points="15 3 15 8 20 8" />
+              <line x1="9" y1="13" x2="15" y2="13" />
+              <line x1="9" y1="17" x2="13" y2="17" />
+            </svg>
+            <span class="nav-label">资料</span>
+          </a>
+          <a href="#" class="nav-item" data-nav="笔记">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+            </svg>
+            <span class="nav-label">笔记</span>
+          </a>
+        </div>
+
+        <div class="nav-divider" role="separator"></div>
+
+        <div class="nav-group">
+          <a href="#" class="nav-item" data-nav="任务">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9" />
+              <polyline points="8.5 12.5 11 15 16 9.5" />
+            </svg>
+            <span class="nav-label">任务</span>
+          </a>
+          <a href="#" class="nav-item" data-nav="英语卷子">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="5" width="13" height="16" rx="2" />
+              <path d="M8 3h10a2 2 0 0 1 2 2v13" />
+            </svg>
+            <span class="nav-label">英语卷子</span>
+          </a>
+          <a href="#" class="nav-item" data-nav="进度">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="4 18 9 13 13 16 20 8" />
+              <polyline points="15 8 20 8 20 13" />
+            </svg>
+            <span class="nav-label">进度</span>
+          </a>
+        </div>
+
+        <div class="nav-divider" role="separator"></div>
+
+        <div class="nav-group">
+          <a href="#" class="nav-item" data-nav="插件">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="4" width="6" height="6" rx="1.5" />
+              <rect x="14" y="4" width="6" height="6" rx="1.5" />
+              <rect x="4" y="14" width="6" height="6" rx="1.5" />
+              <rect x="14" y="14" width="6" height="6" rx="1.5" />
+            </svg>
+            <span class="nav-label">插件</span>
+          </a>
+          <a href="#" class="nav-item" data-nav="设置">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+            <span class="nav-label">设置</span>
+          </a>
+        </div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="user-profile">
+          <img
+            src="https://images.tryjuice.ai/assets/gen_YiwgBWW0qv-gQqBixunn-r44/0.jpg"
+            alt="小明，年轻东亚男性头像，短发深色圆领上衣，浅灰背景"
+            class="avatar"
+            width="28"
+            height="28"
+            data-img="0"
+          />
+          <div class="user-meta">
+            <span class="user-name">小明</span>
+            <span class="sync-status">
+              <span class="sync-dot" aria-hidden="true"></span>
+              已同步
+            </span>
+          </div>
+        </div>
+        <button type="button" class="theme-btn" id="themeBtn" title="切换主题" aria-label="切换主题">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="8" />
+            <path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" stroke="none" />
+          </svg>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="main-column">
+      <!-- Minimal 52px Topbar -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="expand-btn" id="expandBtn" title="展开侧边栏" aria-label="展开侧边栏">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <line x1="9" y1="4" x2="9" y2="20" />
+            </svg>
+          </button>
+          <span class="topbar-title" id="topbarTitle">首页</span>
+        </div>
+        <button type="button" class="btn-outline">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="12" y1="5" x2="12" y2="19" />
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+          上传资料
+        </button>
+      </header>
+
+      <!-- Main Area -->
+      <main class="content">
+        <!-- 1. Compact Greeting & Current Goal -->
+        <div class="greeting-row">
+          <h1 class="greeting-title">晚上好，小明</h1>
+          <button type="button" class="btn-subtle">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 2L11 13" />
+              <polygon points="22 2 15 22 11 13 2 9 22 2" />
+            </svg>
+            和 Tina 聊聊
+          </button>
+        </div>
+
+        <section class="card goal-card" aria-label="当前目标">
+          <div class="goal-left">
+            <span class="goal-eyebrow">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9" />
+                <polyline points="12 7 12 12 15.5 14" />
+              </svg>
+              当前目标
+            </span>
+            <p class="goal-text">三个月内把考研数学一强化过完</p>
+          </div>
+          <div class="goal-right">
+            <span class="deadline-chip">2026-04-01</span>
+            <button type="button" class="btn-outline">
+              编辑
+              <svg class="icon-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="5" y1="12" x2="19" y2="12" />
+                <polyline points="13 6 19 12 13 18" />
+              </svg>
+            </button>
+          </div>
+        </section>
+
+        <!-- 2. 4-Column Precision KPI Strip -->
+        <section class="card kpi-strip" aria-label="学习数据概览">
+          <div class="kpi-cell">
+            <span class="kpi-label">
+              <span class="kpi-dot cyan" aria-hidden="true"></span>
+              今日学习
+            </span>
+            <div class="kpi-value-row">
+              <span class="kpi-value">48</span>
+              <span class="kpi-unit">分钟</span>
+            </div>
+          </div>
+
+          <div class="kpi-cell">
+            <span class="kpi-label">
+              <span class="kpi-dot emerald" aria-hidden="true"></span>
+              连续学习
+            </span>
+            <div class="kpi-value-row">
+              <span class="kpi-value">12</span>
+              <span class="kpi-unit">天</span>
+            </div>
+          </div>
+
+          <div class="kpi-cell">
+            <span class="kpi-label">今日任务</span>
+            <div class="kpi-value-row">
+              <span class="kpi-value" id="kpiTaskCount">2/3</span>
+            </div>
+          </div>
+
+          <div class="kpi-cell">
+            <span class="kpi-label">近期正确率</span>
+            <div class="kpi-value-row">
+              <span class="kpi-value">78.4</span>
+              <span class="kpi-unit">%</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 3. Today's Tasks List -->
+        <section class="card section-card" aria-label="今日任务">
+          <div class="section-header">
+            <h2 class="section-title">今日任务</h2>
+            <span class="section-meta">自动验收</span>
+          </div>
+
+          <div class="task-list" id="taskList">
+            <div class="task-row is-done" data-done="true">
+              <div class="task-left">
+                <span class="task-indicator is-verified" aria-hidden="true">
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="20 6 9 17 4 12" />
+                  </svg>
+                </span>
+                <span class="task-title">高数18讲 · 第 1 讲 极限定义闯关</span>
+              </div>
+              <span class="task-status-verified">已验收</span>
+            </div>
+
+            <div class="task-row" data-done="false">
+              <div class="task-left">
+                <span class="task-indicator is-pending" aria-hidden="true"></span>
+                <span class="task-title">刷 10 道极限与间断点专项题</span>
+              </div>
+              <button type="button" class="task-action">
+                去完成
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                  <polyline points="13 6 19 12 13 18" />
+                </svg>
+              </button>
+            </div>
+
+            <div class="task-row" data-done="false">
+              <div class="task-left">
+                <span class="task-indicator is-pending" aria-hidden="true"></span>
+                <span class="task-title">整理 2 条中值定理错题思路</span>
+              </div>
+              <button type="button" class="task-action">
+                去完成
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="5" y1="12" x2="19" y2="12" />
+                  <polyline points="13 6 19 12 13 18" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 4. Bottom 2-Column Row -->
+        <div class="bottom-grid">
+          <!-- Continue Study -->
+          <section class="card continue-card" aria-label="继续学习">
+            <div class="continue-body">
+              <div class="section-header" style="margin-bottom: 0;">
+                <h2 class="section-title">继续学习</h2>
+              </div>
+
+              <div class="continue-course">《高数18讲》第 1 讲 函数极限连续</div>
+
+              <div class="continue-meta-row">
+                <span class="meta-chip">第 2/3 关</span>
+                <span class="meta-chip is-amber">剩余 4 题</span>
+              </div>
+
+              <div class="progress-block">
+                <div class="progress-header">
+                  <span>闯关进度</span>
+                  <span>67%</span>
+                </div>
+                <div class="progress-track" role="progressbar" aria-valuenow="67" aria-valuemin="0" aria-valuemax="100">
+                  <div class="progress-fill"></div>
+                </div>
+              </div>
+            </div>
+
+            <button type="button" class="btn-primary">
+              继续闯关
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="5" y1="12" x2="19" y2="12" />
+                <polyline points="13 6 19 12 13 18" />
+              </svg>
+            </button>
+          </section>
+
+          <!-- Recent Resources -->
+          <section class="card resources-card" aria-label="近期资料">
+            <div class="section-header">
+              <h2 class="section-title">近期资料</h2>
+            </div>
+
+            <div class="resource-list">
+              <a href="#" class="resource-row">
+                <div class="resource-left">
+                  <span class="resource-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M6 3h9l5 5v13H6z" />
+                      <polyline points="15 3 15 8 20 8" />
+                      <line x1="9" y1="13" x2="15" y2="13" />
+                      <line x1="9" y1="17" x2="13" y2="17" />
+                    </svg>
+                  </span>
+                  <div class="resource-info">
+                    <span class="resource-name">高数18讲.pdf</span>
+                    <span class="resource-sub">函数极限连续 · PDF</span>
+                  </div>
+                </div>
+                <span class="tag tag-violet">讲义</span>
+              </a>
+
+              <a href="#" class="resource-row">
+                <div class="resource-left">
+                  <span class="resource-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="4" y="5" width="13" height="16" rx="2" />
+                      <path d="M8 3h10a2 2 0 0 1 2 2v13" />
+                    </svg>
+                  </span>
+                  <div class="resource-info">
+                    <span class="resource-name">张宇1000题</span>
+                    <span class="resource-sub">高等数学 · 配套习题</span>
+                  </div>
+                </div>
+                <span class="tag tag-rose">资料组</span>
+              </a>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const sidebar = document.getElementById('sidebar');
+      const collapseBtn = document.getElementById('collapseBtn');
+      const expandBtn = document.getElementById('expandBtn');
+      const topbarTitle = document.getElementById('topbarTitle');
+      const navItems = document.querySelectorAll('.nav-item');
+
+      if (collapseBtn && expandBtn && sidebar) {
+        collapseBtn.addEventListener('click', () => sidebar.classList.add('is-collapsed'));
+        expandBtn.addEventListener('click', () => sidebar.classList.remove('is-collapsed'));
+      }
+
+      navItems.forEach((item) => {
+        item.addEventListener('click', (e) => {
+          e.preventDefault();
+          navItems.forEach((n) => n.classList.remove('is-active'));
+          item.classList.add('is-active');
+          if (topbarTitle && item.dataset.nav) {
+            topbarTitle.textContent = item.dataset.nav;
+          }
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

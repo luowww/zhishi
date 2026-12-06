@@ -745,7 +745,6 @@ export function QuizDocDetailPage() {
                   variant="primary"
                   size="lg"
                   className="w-full"
-                  style={{ color: "#FFFFFF" }}
                   disabled={starting || loadingQuestions || startingChapter !== null}
                   onClick={() => setStartOpen(true)}
                 >

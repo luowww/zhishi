@@ -70,8 +70,8 @@ export function TinaHistoryList({
         if (e.key === "Enter" || e.key === " ") onSelect(s)
       }}
       className={cn(
-        "w-full text-left px-3 py-2.5 rounded-[4px] flex items-center gap-2 group transition-colors mb-0.5 cursor-pointer",
-        s.id === sessionId ? "bg-sea-subtle text-sea" : "hover:bg-paper-2 text-ink-soft",
+        "w-full text-left px-3 py-2.5 rounded-sm flex items-center gap-2 group transition-colors mb-0.5 cursor-pointer",
+        s.id === sessionId ? "bg-sea-subtle text-sea font-medium" : "hover:bg-paper-2 text-ink-soft",
       )}
     >
       <span className="flex-1 truncate text-small">

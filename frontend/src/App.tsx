@@ -1,5 +1,6 @@
 import { BrowserRouter } from "react-router-dom"
 import { useEffect } from "react"
+import { ThemeProvider, useTheme } from "next-themes"
 import { toast } from "sonner"
 import { UIProvider } from "@/context/UIContext"
 import { AuthProvider } from "@/context/AuthContext"
@@ -11,7 +12,24 @@ import { TinaCrisisLock } from "@/components/layout/TinaCrisisLock"
 import { GlobalTipCapture } from "@/components/layout/GlobalTipCapture"
 import { useActiveTime } from "@/hooks/useActiveTime"
 import { achievementsApi, tasksApi } from "@/lib/api"
+import { BRAND_CONFIG } from "@/lib/brand"
 import { noticeTodayTasks } from "@/lib/taskNotify"
+
+function ThemeMetaSync() {
+  const { resolvedTheme } = useTheme()
+
+  useEffect(() => {
+    document.title = BRAND_CONFIG.name
+  }, [])
+
+  useEffect(() => {
+    const color = resolvedTheme === "dark" ? "#080808" : "#F4F6F7"
+    const metas = document.querySelectorAll('meta[name="theme-color"]')
+    metas.forEach((m) => m.setAttribute("content", color))
+  }, [resolvedTheme])
+
+  return null
+}
 
 function TaskWatcher() {
   useEffect(() => {
@@ -65,26 +83,35 @@ function App() {
   useActiveTime()
 
   return (
-    <UIProvider>
-      <AuthProvider>
-        <BrowserRouter
-          future={{
-            v7_startTransition: true,
-            v7_relativeSplatPath: true,
-          }}
-        >
-          <TinaCrisisProvider>
-            <TinaCrisisLock />
-            <AppRoutes />
-            <GlobalTipCapture />
-            <AchievementWatcher />
-            <TaskWatcher />
-            <Toaster closeButton />
-            <TinaEscapeOverlay />
-          </TinaCrisisProvider>
-        </BrowserRouter>
-      </AuthProvider>
-    </UIProvider>
+    <ThemeProvider
+      attribute="class"
+      defaultTheme="system"
+      enableSystem
+      storageKey="zhujian.theme"
+      disableTransitionOnChange
+    >
+      <ThemeMetaSync />
+      <UIProvider>
+        <AuthProvider>
+          <BrowserRouter
+            future={{
+              v7_startTransition: true,
+              v7_relativeSplatPath: true,
+            }}
+          >
+            <TinaCrisisProvider>
+              <TinaCrisisLock />
+              <AppRoutes />
+              <GlobalTipCapture />
+              <AchievementWatcher />
+              <TaskWatcher />
+              <Toaster closeButton />
+              <TinaEscapeOverlay />
+            </TinaCrisisProvider>
+          </BrowserRouter>
+        </AuthProvider>
+      </UIProvider>
+    </ThemeProvider>
   )
 }
 

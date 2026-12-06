@@ -56,7 +56,7 @@ function TocSkeleton({ rows = 5 }: { rows?: number }) {
       {Array.from({ length: rows }).map((_, i) => (
         <div
           key={i}
-          className="flex items-center gap-3 rounded-[4px] border border-line-light bg-paper px-3.5 py-3"
+          className="flex items-center gap-3 rounded-sm border border-line-light bg-surface px-3.5 py-3"
         >
           <span
             className="skeleton-glow h-2.5 w-4 shrink-0 rounded-full"
@@ -584,7 +584,7 @@ export function StudyWorkspacePage() {
         rightMinWidth={420}
         separatorLabel="调整封面和目录的宽度"
         leftClassName={cn(
-          "hidden overflow-hidden transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] md:block",
+          "hidden overflow-hidden transition-all duration-500 ease-ease-out-expo md:block",
           // 点「学这一章」后封面栏收掉：目录宽度不变，整块往左平移过去，
           // 右边空出来的地方由编排卡片按同样宽度撑开（曲线/时长一致，一收一放正好抵消）
           orch && !orchClosing && "!basis-0 !min-w-0 opacity-0",
@@ -618,7 +618,7 @@ export function StudyWorkspacePage() {
                   !orch && (opened ? "animate-cover-open" : "hover:-translate-y-0.5"),
                 )}
               >
-                <div className="aspect-[3/4] max-h-[26vh] overflow-hidden rounded-lg border border-line-soft bg-surface shadow-[0_10px_30px_-12px_rgba(20,40,40,0.35)] sm:max-h-[46vh]">
+                <div className="aspect-[3/4] max-h-[26vh] overflow-hidden rounded-lg border border-line-light bg-surface shadow-float sm:max-h-[46vh]">
                   {!coverError ? (
                     <img
                       src={getThumbnailUrl(docId)}
@@ -758,41 +758,39 @@ export function StudyWorkspacePage() {
                           onClick={() => setActiveChapter((prev) => (prev === index ? null : index))}
                           aria-expanded={isOpen}
                           className={cn(
-                            "flex w-full items-center gap-3 rounded-[4px] border px-3.5 py-2.5 text-left transition-colors",
+                            "flex w-full items-center gap-3 rounded-sm border px-3.5 py-2.5 text-left transition-all duration-150",
                             isOpen
-                              ? "border-primary/45 bg-primary-soft/40"
+                              ? "border-sea/45 bg-sea-subtle/60 shadow-xs"
                               : planPhase === "completed"
-                                ? // 学完的整条都淡绿：一眼扫下来就知道哪几章过了
-                                  "border-emerald-200/70 bg-emerald-50/60 hover:border-emerald-300/80"
-                                : "border-line-light bg-paper hover:border-primary/30",
+                                ? "border-success/30 bg-success-soft/60 can-hover:hover:border-success/50"
+                                : "border-line-light bg-surface shadow-xs can-hover:hover:border-line-strong",
                           )}
                         >
                           <span className="w-7 shrink-0 text-caption tabular-nums text-ink-tertiary">
                             {index + 1}
                           </span>
-                          <span className="min-w-0 flex-1 truncate text-small font-medium text-ink-primary">
+                          <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-ink-primary">
                             {ch.title}
                           </span>
                           {planPhase === "active" && (
-                            <span className="shrink-0 rounded-full bg-primary-soft px-2 py-0.5 text-caption text-primary">
+                            <span className="shrink-0 rounded-xs bg-sea-subtle px-2 py-0.5 text-[11px] font-medium text-sea">
                               在学
                             </span>
                           )}
                           {planPhase === "generating" && (
-                            <span className="shrink-0 rounded-full bg-paper-2 px-2 py-0.5 text-caption text-ink-tertiary">
+                            <span className="shrink-0 rounded-xs bg-paper-2 px-2 py-0.5 text-[11px] font-medium text-ink-tertiary">
                               编排中
                             </span>
                           )}
                           {planPhase === "completed" && (
-                            // 整条已经是淡绿了，这里只留一个轻标记；进阶过了尾巴点橙黄
-                            <span className="inline-flex shrink-0 items-stretch overflow-hidden rounded-full text-caption">
-                              <span className="flex items-center gap-1 px-1.5 py-0.5 font-medium text-emerald-700">
+                            <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px]">
+                              <span className="flex items-center gap-1 px-1.5 py-0.5 rounded-xs bg-success-soft font-medium text-success">
                                 <CheckCircle2 className="h-3 w-3" strokeWidth={2.5} />
                                 已学完
                               </span>
                               {plan?.advanced_completed ? (
                                 <span
-                                  className="flex items-center gap-0.5 rounded-full bg-gradient-to-r from-amber-100 to-amber-200 px-1.5 py-0.5 font-medium text-amber-800"
+                                  className="flex items-center gap-0.5 rounded-xs bg-warning-soft px-1.5 py-0.5 font-medium text-warning"
                                   title="进阶挑战也过了"
                                 >
                                   <Sparkles className="h-2.5 w-2.5" strokeWidth={2.5} />
@@ -812,7 +810,7 @@ export function StudyWorkspacePage() {
 
                         {/* 展开：动作条。学完的章节第一个动作是「查看学习」，不是「学这一章」 */}
                         {isOpen && (
-                          <div className="animate-row-in mt-1.5 flex flex-wrap gap-2 rounded-[4px] border border-line-light bg-paper-2/40 px-3.5 py-2.5">
+                          <div className="animate-row-in mt-1.5 flex flex-wrap gap-2 rounded-sm border border-line-light bg-paper-2/60 px-3.5 py-2.5">
                             {plan?.completed ? (
                               <Button
                                 variant="primary"
@@ -955,9 +953,6 @@ export function StudyWorkspacePage() {
           <AlertDialogFooter>
             <AlertDialogCancel disabled={Boolean(busy)}>取消</AlertDialogCancel>
             <AlertDialogAction
-              // 显式给底色和文字色：默认 buttonVariants 的 text-white 在这个主题下
-              // 曾经出现过「深底无字」的情况，用 text-paper 兜住
-              className="bg-ink text-paper hover:bg-sea"
               onClick={(e) => {
                 e.preventDefault()
                 if (relearnTarget && !busy) void handleRelearnChapter(relearnTarget)

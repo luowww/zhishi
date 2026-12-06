@@ -1,4 +1,5 @@
 ﻿import { useEffect, useRef, useState } from "react"
+import { useTheme } from "next-themes"
 import * as pdfjsLib from "pdfjs-dist"
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url"
 import "pdfjs-dist/web/pdf_viewer.css"
@@ -42,6 +43,9 @@ export function PdfReader({ docId, className, initialPage, onPageChange }: Props
   const [zoom, setZoom] = useState(1)
   /** zoom 变化时用它重挂页列表（否则已画的 canvas 不会按新尺寸重画） */
   const [zoomEpoch, setZoomEpoch] = useState(0)
+  const { resolvedTheme } = useTheme()
+  const isDark = resolvedTheme === "dark"
+  const [nightInvert, setNightInvert] = useState(false)
   const renderedRef = useRef<Set<number>>(new Set())
   const renderingRef = useRef<Set<number>>(new Set())
 
@@ -239,22 +243,22 @@ export function PdfReader({ docId, className, initialPage, onPageChange }: Props
 
   return (
     <div className={cn("relative", className)} data-tip-doc={docId}>
-      {/* 顶部工具条：页码 + 跳转 */}
-      <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-line-light bg-paper/95 px-3 py-1.5 backdrop-blur">
-        <span className="text-caption text-ink-tertiary">
+      {/* 顶部工具条：页码 + 缩放 + 深色夜读反色 */}
+      <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-line-light bg-header-glass px-3 py-1.5">
+        <span className="text-caption text-ink-soft tabular-nums">
           {loading ? "加载 PDF…" : `第 ${currentPage} / ${pageCount} 页`}
         </span>
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            className="rounded border border-line px-2 py-0.5 text-caption text-ink-soft hover:border-primary/40"
+            className="rounded-xs border border-line bg-surface px-2 py-0.5 text-caption text-ink-soft can-hover:hover:border-line-strong can-hover:hover:text-ink transition-colors"
             onClick={() => scrollToPage(Math.max(1, currentPage - 1))}
           >
             上一页
           </button>
           <button
             type="button"
-            className="rounded border border-line px-2 py-0.5 text-caption text-ink-soft hover:border-primary/40"
+            className="rounded-xs border border-line bg-surface px-2 py-0.5 text-caption text-ink-soft can-hover:hover:border-line-strong can-hover:hover:text-ink transition-colors"
             onClick={() => scrollToPage(Math.min(pageCount, currentPage + 1))}
           >
             下一页
@@ -263,18 +267,18 @@ export function PdfReader({ docId, className, initialPage, onPageChange }: Props
           <button
             type="button"
             aria-label="缩小"
-            className="rounded border border-line px-1.5 py-0.5 text-caption text-ink-soft hover:border-primary/40"
+            className="rounded-xs border border-line bg-surface px-1.5 py-0.5 text-caption text-ink-soft can-hover:hover:border-line-strong"
             onClick={() => changeZoom(zoom - 0.25)}
           >
             −
           </button>
-          <span className="w-10 text-center text-caption tabular-nums text-ink-tertiary">
+          <span className="w-10 text-center text-caption tabular-nums text-ink-soft">
             {Math.round(zoom * 100)}%
           </span>
           <button
             type="button"
             aria-label="放大"
-            className="rounded border border-line px-1.5 py-0.5 text-caption text-ink-soft hover:border-primary/40"
+            className="rounded-xs border border-line bg-surface px-1.5 py-0.5 text-caption text-ink-soft can-hover:hover:border-line-strong"
             onClick={() => changeZoom(zoom + 0.25)}
           >
             +
@@ -282,15 +286,30 @@ export function PdfReader({ docId, className, initialPage, onPageChange }: Props
           <button
             type="button"
             className={cn(
-              "rounded border px-2 py-0.5 text-caption transition-colors",
+              "rounded-xs border px-2 py-0.5 text-caption transition-colors",
               zoom === 1
-                ? "border-primary/40 bg-primary-soft text-primary"
-                : "border-line text-ink-soft hover:border-primary/40",
+                ? "border-sea/35 bg-sea-subtle text-sea font-medium"
+                : "border-line bg-surface text-ink-soft can-hover:hover:border-line-strong",
             )}
             onClick={() => changeZoom(1)}
           >
             适应宽度
           </button>
+          {isDark && (
+            <button
+              type="button"
+              className={cn(
+                "rounded-xs border px-2 py-0.5 text-caption transition-colors",
+                nightInvert
+                  ? "border-sea/40 bg-sea-subtle text-sea font-medium"
+                  : "border-line bg-surface text-ink-soft can-hover:hover:border-line-strong",
+              )}
+              onClick={() => setNightInvert((v) => !v)}
+              title="将白底 PDF 反色为深色护眼阅读"
+            >
+              {nightInvert ? "还原白纸" : "夜读反色"}
+            </button>
+          )}
         </div>
       </div>
 
@@ -305,7 +324,7 @@ export function PdfReader({ docId, className, initialPage, onPageChange }: Props
           <div
             key={pageNo}
             data-page-placeholder={pageNo}
-            className="relative bg-white shadow-[0_1px_3px_rgba(0,0,0,0.12)]"
+            className="relative overflow-hidden rounded-sm bg-white shadow-card ring-1 ring-line-light"
             style={{
               width: `${Math.round(860 * zoom)}px`,
               maxWidth: "100%",
@@ -313,14 +332,22 @@ export function PdfReader({ docId, className, initialPage, onPageChange }: Props
               minHeight: Math.min(placeholderHeight, 1200),
             }}
           >
-            <canvas className="block h-auto w-full" />
+            <canvas
+              className={cn(
+                "block h-auto w-full transition-[filter] duration-200",
+                isDark &&
+                  (nightInvert
+                    ? "invert-[0.88] hue-rotate-180 contrast-[0.94]"
+                    : "brightness-[0.88] contrast-[0.96]"),
+              )}
+            />
             {/* 文本层：绝对定位覆盖在 canvas 上，文字可选中 */}
             <div
               data-pdf-text-layer
               data-page={pageNo}
               className="textLayer absolute inset-0 select-text"
             />
-            <div className="absolute bottom-1 right-2 text-caption text-ink-disabled">
+            <div className="absolute bottom-2 right-2.5 rounded-xs bg-black/55 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-white/90">
               {pageNo}
             </div>
           </div>

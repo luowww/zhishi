@@ -322,8 +322,8 @@ export const TutorPanel = forwardRef<TutorPanelHandle, TutorPanelProps>(function
                 className={cn(
                   "rounded-lg px-3 py-2 max-w-[85%]",
                   m.role === "user"
-                    ? "bg-primary text-white rounded-tr-sm"
-                    : "bg-surface border border-line-soft text-ink-primary rounded-tl-sm"
+                    ? "bg-action text-white dark:bg-paper-2 dark:text-ink dark:border dark:border-line rounded-tr-xs shadow-xs"
+                    : "bg-surface border border-line-soft text-ink-primary rounded-tl-xs"
                 )}
               >
                 {m.role === "user" && m.attachments && m.attachments.length > 0 && (

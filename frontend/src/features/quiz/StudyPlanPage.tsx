@@ -689,34 +689,56 @@ export function StudyPlanPage() {
         </Card>
       ) : (
         <>
-          {/* 常驻入口：这一章学得不对/想从头再来时，重新编排一份（force_new） */}
-          <div className="mb-3 flex items-center justify-between gap-2">
-            <span className="text-caption text-ink-tertiary">
-              第 {(progress?.current_level ?? 0) + 1} 关
-              {levels.length ? ` / 共 ${levels.length} 关` : ""}
-            </span>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={replanning}
-              onClick={() => setRelearnOpen(true)}
-              className="text-ink-tertiary hover:text-primary"
-            >
-              {replanning ? (
-                <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" strokeWidth={2} />
-              ) : (
-                <RefreshCw className="w-3.5 h-3.5 mr-1" strokeWidth={2} />
-              )}
-              {replanning ? "重新编排中…" : "重新学习这一章"}
-            </Button>
+          {/* 顶部关卡进度条 + 重排入口 */}
+          <div className="mb-4 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-caption font-medium text-ink-soft tabular-nums">
+                第 {(progress?.current_level ?? 0) + 1} 关
+                {levels.length ? ` / 共 ${levels.length} 关` : ""}
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={replanning}
+                onClick={() => setRelearnOpen(true)}
+                className="text-ink-tertiary can-hover:hover:text-ink"
+              >
+                {replanning ? (
+                  <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" strokeWidth={2} />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5 mr-1" strokeWidth={2} />
+                )}
+                {replanning ? "重新编排中…" : "重新学习这一章"}
+              </Button>
+            </div>
+            {levels.length > 0 && (
+              <div className="flex gap-1.5" aria-label="关卡进度">
+                {levels.map((lv, idx) => {
+                  const cur = progress?.current_level ?? 0
+                  const cleared = idx < cur
+                  const active = idx === cur
+                  return (
+                    <div
+                      key={lv.index ?? idx}
+                      className={cn(
+                        "h-1.5 flex-1 rounded-full transition-colors duration-300",
+                        cleared
+                          ? "bg-sea-bright"
+                          : active
+                            ? "bg-sea/60"
+                            : "bg-paper-deep",
+                      )}
+                    />
+                  )
+                })}
+              </div>
+            )}
           </div>
 
-          {/* 编排来源：规则版/只写关键点是兜底，要点和题目都可能没按知识点对齐 —— 明说，
-              并给一条出路（force_new 重排一份，旧计划留在列表里不删） */}
           {sourceNotice && (
             <div
               data-testid="plan-source-notice"
-              className="mb-4 rounded-[4px] border border-line-light bg-paper-2 px-3.5 py-3"
+              className="mb-4 rounded-md border border-line-light bg-paper-2 px-3.5 py-3"
             >
               <p className="text-small font-medium text-ink-primary">{sourceNotice.title}</p>
               <p className="mt-1 text-caption leading-6 text-ink-tertiary">

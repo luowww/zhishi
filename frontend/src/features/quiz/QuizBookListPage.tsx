@@ -287,11 +287,11 @@ export function QuizBookListPage() {
                     key={coll.id}
                     type="button"
                     onClick={() => setSelectedCollectionId(coll.id === selectedCollectionId ? "" : coll.id)}
-                    className={`px-3 py-1.5 rounded-lg text-small font-medium transition-colors
+                    className={`px-3 py-1.5 rounded-sm text-small font-medium transition-colors
                       ${
                         coll.id === selectedCollectionId
-                          ? "bg-primary text-white"
-                          : "bg-surface-soft text-ink-secondary hover:bg-surface-soft/80 border border-line-soft"
+                          ? "bg-action text-action-foreground shadow-xs"
+                          : "bg-surface text-ink-secondary can-hover:hover:border-line-strong border border-line-light"
                       }`}
                   >
                     {coll.name}
@@ -344,7 +344,7 @@ export function QuizBookListPage() {
             <DialogTitle>新建资料组</DialogTitle>
           </DialogHeader>
           <input
-            className="w-full h-10 px-3 rounded-lg border border-line-soft bg-surface text-body"
+            className="w-full h-10 px-3.5 rounded-sm border border-line bg-surface text-body text-ink focus:outline-none focus:border-sea-bright/60 focus:ring-2 focus:ring-sea-bright/15"
             placeholder="例如：英语真题"
             value={newGroupName}
             onChange={(e) => setNewGroupName(e.target.value)}
@@ -360,7 +360,6 @@ export function QuizBookListPage() {
               variant="primary"
               onClick={() => void handleCreateGroup()}
               disabled={creating || !newGroupName.trim()}
-              style={{ color: "#FFFFFF" }}
             >
               {creating ? "创建中..." : "创建"}
             </Button>

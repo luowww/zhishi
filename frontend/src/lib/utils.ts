@@ -1,8 +1,35 @@
 import { clsx, type ClassValue } from "clsx"
-import { twMerge } from "tailwind-merge"
+import { extendTailwindMerge } from "tailwind-merge"
+
+/**
+ * 扩展 tailwind-merge：让自定义字号（text-body / text-caption 等）归类到 font-size，
+ * 避免与 text-white / text-action-foreground 等文字颜色在 cn() 合并时互相覆盖。
+ */
+const customTwMerge = extendTailwindMerge({
+  extend: {
+    classGroups: {
+      "font-size": [
+        {
+          text: [
+            "display-xl",
+            "display-l",
+            "display-m",
+            "page-title",
+            "title-s",
+            "card-title",
+            "section-title",
+            "body",
+            "caption",
+            "small",
+          ],
+        },
+      ],
+    },
+  },
+})
 
 export function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs))
+  return customTwMerge(clsx(inputs))
 }
 
 /** 后端 accuracy_rate 为 0–1；若已是百分数则原样使用。 */

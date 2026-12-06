@@ -1,0 +1,758 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="fusion-light" data-viewport="desktop">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>竹渐 Zhujian · TweakCN 融合设计系统交互样板</title>
+  <style>
+    /* =====================================================================
+       竹渐 Design System V2 · 语义化 Token（对齐 TweakCN test + 5 张参考图）
+       支持实时切换：融合竹绿 / 冷感精密 / 森绿框架 / 极黑深色
+       以及三端视口模拟：Windows 桌面 / 平板窄轨 / 手机底栏
+       ===================================================================== */
+    :root {
+      --font-sans: "Inter", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+
+      /* TweakCN 基准扩展圆角 */
+      --radius-xs: 6px;
+      --radius-sm: 8px;
+      --radius-md: 10px;
+      --radius-lg: 12px;
+      --radius-xl: 16px;
+      --radius-pill: 9999px;
+
+      /* 默认：融合轻灰竹绿 (Fusion Light) */
+      --bg-shell: #EAEEF0;
+      --bg-canvas: #F4F6F7;
+      --bg-sidebar: #F8F9FA;
+      --bg-surface: #FFFFFF;
+      --bg-subtle: #EEF1F3;
+      --bg-hover: #F1F4F6;
+
+      --fg-primary: #11181C;
+      --fg-secondary: #526069;
+      --fg-muted: #8896A0;
+      --fg-sidebar: #4B5962;
+      --fg-sidebar-active: #11181C;
+      --bg-sidebar-active: #E8EEEC;
+
+      --border-subtle: rgba(17, 24, 28, 0.08);
+      --border-default: rgba(17, 24, 28, 0.14);
+
+      --brand-deep: #1B412D;
+      --brand-accent: #1FA855;
+      --brand-soft: rgba(27, 65, 45, 0.08);
+      --brand-ring: rgba(31, 168, 85, 0.22);
+
+      --action-bg: #14191D;
+      --action-fg: #FFFFFF;
+      --action-hover: #263038;
+
+      --status-success: #16A34A;
+      --status-success-bg: rgba(22, 163, 74, 0.10);
+      --status-warn: #D97706;
+      --status-warn-bg: rgba(217, 119, 6, 0.10);
+      --status-danger: #D71019;
+      --status-danger-bg: rgba(215, 16, 25, 0.08);
+      --tag-cyan: #0891B2;
+      --tag-cyan-bg: rgba(8, 145, 178, 0.10);
+      --tag-violet: #6366F1;
+      --tag-violet-bg: rgba(99, 102, 241, 0.10);
+
+      --shadow-xs: 0 1px 2px rgba(17, 24, 28, 0.04);
+      --shadow-card: 0 1px 3px rgba(17, 24, 28, 0.06), 0 1px 2px -1px rgba(17, 24, 28, 0.04);
+      --shadow-float: 0 10px 28px -8px rgba(17, 24, 28, 0.12);
+    }
+
+    /* 变体 B：冷感精密发丝线（图 1~3 + TweakCN） */
+    [data-theme="precision-light"] {
+      --bg-canvas: #FFFFFF;
+      --bg-sidebar: #FAFAFA;
+      --bg-surface: #FFFFFF;
+      --bg-subtle: #F4F5F7;
+      --bg-hover: #F4F5F7;
+      --fg-primary: #0F1114;
+      --fg-secondary: #5A626A;
+      --fg-muted: #8C959E;
+      --fg-sidebar: #555E66;
+      --fg-sidebar-active: #0F1114;
+      --bg-sidebar-active: #EFEFF1;
+      --border-subtle: #E8EAED;
+      --border-default: #D6D9DF;
+      --brand-deep: #111315;
+      --brand-accent: #16A34A;
+      --brand-soft: #F3F4F6;
+      --action-bg: #111315;
+      --action-fg: #FFFFFF;
+      --action-hover: #272B30;
+      --radius-lg: 10px;
+      --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.03);
+    }
+
+    /* 变体 C：森绿品牌框架（图 4） */
+    [data-theme="forest-light"] {
+      --bg-canvas: #EEF4EF;
+      --bg-sidebar: #1B412D;
+      --bg-surface: #FFFFFF;
+      --bg-subtle: #E4EDE6;
+      --bg-hover: #F2F7F3;
+      --fg-primary: #112218;
+      --fg-secondary: #4D6356;
+      --fg-muted: #7B9184;
+      --fg-sidebar: rgba(235, 245, 238, 0.72);
+      --fg-sidebar-active: #FFFFFF;
+      --bg-sidebar-active: rgba(255, 255, 255, 0.13);
+      --border-subtle: rgba(27, 65, 45, 0.09);
+      --border-default: rgba(27, 65, 45, 0.16);
+      --brand-deep: #1B412D;
+      --brand-accent: #2BB618;
+      --brand-soft: #E3F2E6;
+      --action-bg: #27B317;
+      --action-fg: #FFFFFF;
+      --action-hover: #209A12;
+      --radius-lg: 14px;
+      --shadow-card: 0 2px 10px -2px rgba(27, 65, 45, 0.07), 0 1px 2px rgba(27, 65, 45, 0.04);
+    }
+
+    /* 深色模式：极黑 + 透白微边 + 亮绿（图 5） */
+    [data-theme="obsidian-dark"] {
+      --bg-shell: #030404;
+      --bg-canvas: #080808;
+      --bg-sidebar: #0D0E10;
+      --bg-surface: #131517;
+      --bg-subtle: #1B1E21;
+      --bg-hover: #212529;
+      --fg-primary: #F3F5F6;
+      --fg-secondary: #98A3AB;
+      --fg-muted: #667077;
+      --fg-sidebar: #8F99A1;
+      --fg-sidebar-active: #F3F5F6;
+      --bg-sidebar-active: rgba(71, 200, 109, 0.14);
+      --border-subtle: rgba(218, 218, 219, 0.10);
+      --border-default: rgba(218, 218, 219, 0.18);
+      --brand-deep: #47C86D;
+      --brand-accent: #47C86D;
+      --brand-soft: rgba(71, 200, 109, 0.13);
+      --action-bg: #F3F5F6;
+      --action-fg: #080808;
+      --action-hover: #DCE1E4;
+      --status-success: #47C86D;
+      --status-success-bg: rgba(71, 200, 109, 0.14);
+      --status-warn: #F5A524;
+      --status-warn-bg: rgba(245, 165, 36, 0.14);
+      --status-danger: #F25C66;
+      --status-danger-bg: rgba(242, 92, 102, 0.15);
+      --tag-cyan: #38BDF8;
+      --tag-cyan-bg: rgba(56, 189, 248, 0.14);
+      --tag-violet: #818CF8;
+      --tag-violet-bg: rgba(129, 140, 248, 0.15);
+      --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+      --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 2px 10px rgba(0, 0, 0, 0.45);
+      --shadow-float: 0 14px 36px rgba(0, 0, 0, 0.6);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      font-family: var(--font-sans);
+      background: var(--bg-shell);
+      color: var(--fg-primary);
+      -webkit-font-smoothing: antialiased;
+      line-height: 1.5;
+    }
+    .tabular { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
+
+    /* 顶部演示控制台（不属于 App 本体，仅用于切主题与三端预览） */
+    .demo-toolbar {
+      position: sticky; top: 0; z-index: 60;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 18px;
+      background: rgba(18, 22, 25, 0.92);
+      color: #E6ECEF;
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid rgba(255,255,255,0.08);
+      font-size: 12px;
+    }
+    .demo-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .demo-label { color: #8F9CA5; margin-right: 4px; font-weight: 500; }
+    .demo-btn {
+      border: 1px solid rgba(255,255,255,0.14);
+      background: rgba(255,255,255,0.05);
+      color: #D9E2E8;
+      padding: 5px 10px;
+      border-radius: 7px;
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 150ms ease;
+    }
+    .demo-btn:hover { background: rgba(255,255,255,0.12); }
+    .demo-btn.active { background: #22C55E; border-color: #22C55E; color: #05160B; font-weight: 600; }
+
+    /* 舞台外框 */
+    .stage {
+      padding: 20px;
+      display: flex;
+      justify-content: center;
+      min-height: calc(100vh - 48px);
+    }
+
+    /* App 模拟容器（随 data-viewport 切换三端尺寸） */
+    .app-frame {
+      width: 100%;
+      max-width: 1360px;
+      min-height: 820px;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border-default);
+      border-radius: 16px;
+      box-shadow: var(--shadow-float);
+      overflow: hidden;
+      display: flex;
+      transition: max-width 220ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease;
+    }
+    [data-viewport="tablet"] .app-frame { max-width: 860px; min-height: 780px; }
+    [data-viewport="mobile"] .app-frame { max-width: 390px; min-height: 810px; border-radius: 32px; flex-direction: column; }
+
+    /* 侧边栏（桌面 232px / 平板 68px Rail / 手机隐藏） */
+    .sidebar {
+      width: 232px;
+      flex-shrink: 0;
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      user-select: none;
+      transition: width 200ms cubic-bezier(0.22, 1, 0.36, 1), background-color 180ms ease;
+    }
+    [data-theme="forest-light"] .sidebar { border-right-color: rgba(255,255,255,0.08); }
+    [data-viewport="tablet"] .sidebar { width: 68px; align-items: center; }
+    [data-viewport="mobile"] .sidebar { display: none; }
+
+    .brand-bar {
+      height: 56px;
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+    [data-viewport="tablet"] .brand-bar { padding: 0; justify-content: center; }
+    .brand-mark {
+      width: 28px; height: 28px; border-radius: 8px;
+      background: var(--brand-deep);
+      color: #FFFFFF;
+      display: grid; place-items: center;
+      font-weight: 700; font-size: 13px; letter-spacing: -0.02em;
+      flex-shrink: 0;
+    }
+    [data-theme="forest-light"] .brand-mark { background: #30BD19; color: #092112; }
+    [data-theme="obsidian-dark"] .brand-mark { background: rgba(71, 200, 109, 0.18); color: #47C86D; border: 1px solid rgba(71,200,109,0.35); }
+    .brand-name { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; color: var(--fg-sidebar-active); }
+    .brand-sub { font-size: 10px; color: var(--fg-muted); letter-spacing: 0.06em; text-transform: uppercase; }
+    [data-theme="forest-light"] .brand-sub { color: rgba(235,245,238,0.55); }
+    [data-viewport="tablet"] .brand-text { display: none; }
+
+    .nav-scroll { flex: 1; padding: 8px 10px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+    [data-viewport="tablet"] .nav-scroll { padding: 8px 10px; width: 100%; align-items: center; }
+    .nav-group-title {
+      font-size: 11px; font-weight: 500; color: var(--fg-muted);
+      padding: 0 10px 4px; letter-spacing: 0.04em;
+    }
+    [data-theme="forest-light"] .nav-group-title { color: rgba(235,245,238,0.45); }
+    [data-viewport="tablet"] .nav-group-title { display: none; }
+    .nav-item {
+      height: 36px; padding: 0 10px; border-radius: var(--radius-sm);
+      display: flex; align-items: center; gap: 10px;
+      color: var(--fg-sidebar); font-size: 13.5px; font-weight: 450;
+      cursor: pointer; transition: all 140ms ease; position: relative;
+    }
+    [data-viewport="tablet"] .nav-item { width: 44px; height: 44px; padding: 0; justify-content: center; }
+    .nav-item:hover { background: var(--bg-sidebar-active); color: var(--fg-sidebar-active); }
+    .nav-item.active {
+      background: var(--bg-sidebar-active);
+      color: var(--fg-sidebar-active);
+      font-weight: 600;
+    }
+    .nav-item.active .nav-ico { color: var(--brand-accent); }
+    [data-theme="precision-light"] .nav-item.active .nav-ico { color: #0F1114; }
+    .nav-ico { width: 17px; height: 17px; flex-shrink: 0; opacity: 0.85; }
+    [data-viewport="tablet"] .nav-label { display: none; }
+
+    .sidebar-foot {
+      padding: 12px; border-top: 1px solid var(--border-subtle);
+      display: flex; align-items: center; gap: 10px;
+    }
+    [data-theme="forest-light"] .sidebar-foot { border-top-color: rgba(255,255,255,0.10); }
+    [data-viewport="tablet"] .sidebar-foot { justify-content: center; padding: 12px 0; }
+    .avatar {
+      width: 32px; height: 32px; border-radius: var(--radius-pill);
+      background: var(--brand-soft); color: var(--brand-deep);
+      display: grid; place-items: center; font-size: 13px; font-weight: 600; flex-shrink: 0;
+    }
+    [data-theme="forest-light"] .avatar { background: rgba(255,255,255,0.16); color: #FFFFFF; }
+    .user-meta { min-width: 0; flex: 1; }
+    .user-name { font-size: 13px; font-weight: 600; color: var(--fg-sidebar-active); line-height: 1.2; }
+    .sync-row { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--fg-muted); margin-top: 2px; }
+    [data-theme="forest-light"] .sync-row { color: rgba(235,245,238,0.65); }
+    .dot-live { width: 6px; height: 6px; border-radius: 99px; background: var(--brand-accent); display: inline-block; }
+    [data-viewport="tablet"] .user-meta { display: none; }
+
+    /* 右侧主区 */
+    .workspace {
+      flex: 1; min-width: 0;
+      display: flex; flex-direction: column;
+      background: var(--bg-canvas);
+    }
+    [data-theme="forest-light"] .workspace {
+      border-top-left-radius: 16px;
+      border-bottom-left-radius: 16px;
+      overflow: hidden;
+    }
+    [data-viewport="mobile"] .workspace { border-radius: 0; }
+
+    /* 极简顶栏（去 Web 化） */
+    .topbar {
+      height: 56px;
+      padding: 0 24px;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      border-bottom: 1px solid var(--border-subtle);
+      background: var(--bg-canvas);
+      flex-shrink: 0;
+    }
+    [data-viewport="mobile"] .topbar { padding: 0 16px; height: 52px; }
+    .top-left { display: flex; align-items: center; gap: 10px; }
+    .top-title { font-size: 15px; font-weight: 600; color: var(--fg-primary); }
+    .top-pill {
+      font-size: 11px; color: var(--fg-secondary);
+      background: var(--bg-subtle); border: 1px solid var(--border-subtle);
+      padding: 2px 8px; border-radius: var(--radius-pill);
+    }
+    .top-actions { display: flex; align-items: center; gap: 8px; }
+    .btn {
+      height: 34px; padding: 0 13px; border-radius: var(--radius-sm);
+      font-size: 13px; font-weight: 500;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      cursor: pointer; border: 1px solid transparent; transition: all 150ms ease;
+      white-space: nowrap;
+    }
+    .btn-primary { background: var(--action-bg); color: var(--action-fg); box-shadow: var(--shadow-xs); }
+    .btn-primary:hover { background: var(--action-hover); }
+    .btn-ghost {
+      background: var(--bg-surface); color: var(--fg-primary);
+      border-color: var(--border-default); box-shadow: var(--shadow-xs);
+    }
+    .btn-ghost:hover { background: var(--bg-hover); }
+    [data-viewport="mobile"] .hide-mobile { display: none; }
+
+    /* 内容滚动区 */
+    .main {
+      flex: 1; overflow-y: auto;
+      padding: 24px 28px 32px;
+    }
+    [data-viewport="tablet"] .main { padding: 20px; }
+    [data-viewport="mobile"] .main { padding: 16px 14px 20px; }
+    .container { max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+
+    /* 问候 + 目标横幅 */
+    .hero-grid {
+      display: grid; grid-template-columns: 1fr 1.15fr; gap: 14px; align-items: stretch;
+    }
+    [data-viewport="tablet"] .hero-grid { grid-template-columns: 1fr; }
+    [data-viewport="mobile"] .hero-grid { grid-template-columns: 1fr; gap: 12px; }
+
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-card);
+      padding: 18px 20px;
+      transition: border-color 150ms ease, box-shadow 150ms ease;
+    }
+    [data-viewport="mobile"] .card { padding: 15px 16px; }
+    .card-interactive:hover { border-color: var(--border-default); }
+
+    .greet-card { display: flex; flex-direction: column; justify-content: space-between; gap: 12px; }
+    .greet-h1 { font-size: 22px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.3; }
+    .greet-sub { font-size: 13.5px; color: var(--fg-secondary); margin-top: 4px; }
+    .tina-link {
+      color: var(--brand-deep); font-weight: 550; text-decoration: none;
+      border-bottom: 1px solid var(--brand-ring); cursor: pointer;
+    }
+    [data-theme="obsidian-dark"] .tina-link { color: var(--brand-accent); }
+    .quick-pills { display: flex; gap: 8px; flex-wrap: wrap; }
+    .quick-pill {
+      font-size: 12px; font-weight: 500; color: var(--fg-secondary);
+      background: var(--bg-subtle); border: 1px solid var(--border-subtle);
+      padding: 5px 10px; border-radius: var(--radius-sm); cursor: pointer;
+    }
+    .quick-pill:hover { color: var(--fg-primary); border-color: var(--border-default); }
+
+    .goal-card {
+      position: relative; overflow: hidden;
+      display: flex; flex-direction: column; justify-content: space-between; gap: 10px;
+      background: linear-gradient(135deg, var(--brand-soft) 0%, var(--bg-surface) 58%);
+    }
+    [data-theme="precision-light"] .goal-card { background: var(--bg-surface); }
+    .goal-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .eyebrow {
+      display: inline-flex; align-items: center; gap: 6px;
+      font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
+      color: var(--brand-deep);
+    }
+    [data-theme="obsidian-dark"] .eyebrow { color: var(--brand-accent); }
+    .goal-text { font-size: 17px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.4; color: var(--fg-primary); }
+    .goal-foot { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--fg-secondary); }
+    .btn-xs {
+      height: 28px; padding: 0 10px; border-radius: var(--radius-xs);
+      font-size: 12px; font-weight: 500;
+      background: var(--bg-surface); color: var(--fg-secondary);
+      border: 1px solid var(--border-default); cursor: pointer;
+    }
+    .btn-xs:hover { color: var(--fg-primary); }
+
+    /* 4 列 KPI 指标卡 */
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    [data-viewport="tablet"] .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    [data-viewport="mobile"] .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .kpi-card { padding: 15px 16px; display: flex; flex-direction: column; gap: 8px; }
+    .kpi-label { font-size: 12px; color: var(--fg-secondary); display: flex; align-items: center; justify-content: space-between; }
+    .kpi-val { font-size: 26px; font-weight: 650; letter-spacing: -0.025em; line-height: 1.1; color: var(--fg-primary); }
+    .kpi-unit { font-size: 13px; font-weight: 500; color: var(--fg-secondary); margin-left: 3px; }
+    .kpi-sub { font-size: 12px; color: var(--fg-muted); display: flex; align-items: center; gap: 6px; }
+    .delta-up { color: var(--status-success); background: var(--status-success-bg); padding: 1px 6px; border-radius: 99px; font-size: 11px; font-weight: 600; }
+    .progress-track { height: 5px; border-radius: 99px; background: var(--bg-subtle); overflow: hidden; margin-top: 2px; }
+    .progress-bar { height: 100%; border-radius: 99px; background: var(--brand-accent); }
+
+    /* 今日任务 */
+    .section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+    .section-title { font-size: 14px; font-weight: 650; color: var(--fg-primary); display: flex; align-items: center; gap: 8px; }
+    .section-note { font-size: 12px; color: var(--fg-muted); }
+    .task-list { display: flex; flex-direction: column; }
+    .task-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 13px 4px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+    .task-row:first-child { padding-top: 2px; }
+    .task-row:last-child { border-bottom: none; padding-bottom: 2px; }
+    .task-left { display: flex; align-items: flex-start; gap: 12px; min-width: 0; }
+    .task-check {
+      width: 20px; height: 20px; border-radius: 99px; flex-shrink: 0; margin-top: 2px;
+      display: grid; place-items: center; font-size: 11px; font-weight: 700;
+    }
+    .task-check.done { background: var(--status-success-bg); color: var(--status-success); border: 1px solid var(--status-success); }
+    .task-check.todo { border: 1.5px solid var(--border-default); background: var(--bg-surface); }
+    .task-title { font-size: 14px; font-weight: 550; color: var(--fg-primary); line-height: 1.4; }
+    .task-row.is-done .task-title { color: var(--fg-muted); text-decoration: line-through; }
+    .task-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px; font-size: 12px; color: var(--fg-secondary); }
+    .pill {
+      display: inline-flex; align-items: center; height: 20px; padding: 0 7px;
+      border-radius: 6px; font-size: 11px; font-weight: 550;
+    }
+    .pill-success { background: var(--status-success-bg); color: var(--status-success); }
+    .pill-cyan { background: var(--tag-cyan-bg); color: var(--tag-cyan); }
+    .pill-violet { background: var(--tag-violet-bg); color: var(--tag-violet); }
+    .pill-warn { background: var(--status-warn-bg); color: var(--status-warn); }
+
+    /* 底部两列 */
+    .bottom-grid { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 14px; }
+    [data-viewport="tablet"] .bottom-grid,
+    [data-viewport="mobile"] .bottom-grid { grid-template-columns: 1fr; }
+
+    .level-box {
+      padding: 14px; border-radius: var(--radius-md);
+      background: var(--bg-subtle); border: 1px solid var(--border-subtle);
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .level-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .step-bar { height: 5px; border-radius: 99px; background: var(--border-default); }
+    .step-bar.done { background: var(--brand-accent); }
+    .step-bar.now { background: var(--brand-deep); }
+    [data-theme="obsidian-dark"] .step-bar.now { background: rgba(71, 200, 109, 0.5); }
+
+    .doc-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 10px 0; border-bottom: 1px solid var(--border-subtle);
+    }
+    .doc-row:first-child { padding-top: 2px; }
+    .doc-row:last-child { border-bottom: none; padding-bottom: 0; }
+    .doc-badge {
+      width: 34px; height: 34px; border-radius: 9px;
+      background: var(--bg-subtle); border: 1px solid var(--border-subtle);
+      display: grid; place-items: center; font-size: 11px; font-weight: 700; color: var(--fg-secondary);
+      flex-shrink: 0;
+    }
+
+    /* 手机底部 5 项 TabBar（iOS 安全区预留） */
+    .mobile-tabbar {
+      display: none;
+      border-top: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      padding: 6px 8px 14px;
+      flex-shrink: 0;
+    }
+    [data-viewport="mobile"] .mobile-tabbar { display: grid; grid-template-columns: repeat(5, 1fr); }
+    .m-tab {
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+      min-height: 44px; font-size: 11px; color: var(--fg-muted); cursor: pointer;
+    }
+    .m-tab.active { color: var(--brand-deep); font-weight: 600; }
+    [data-theme="obsidian-dark"] .m-tab.active { color: var(--brand-accent); }
+  </style>
+</head>
+<body>
+  <div class="demo-toolbar">
+    <div class="demo-group">
+      <span class="demo-label">配色变体</span>
+      <button class="demo-btn active" onclick="setTheme('fusion-light', this)">A 融合轻灰竹绿</button>
+      <button class="demo-btn" onclick="setTheme('precision-light', this)">B 冷感精密发丝线</button>
+      <button class="demo-btn" onclick="setTheme('forest-light', this)">C 森绿框架</button>
+      <button class="demo-btn" onclick="setTheme('obsidian-dark', this)">D 极黑深色</button>
+    </div>
+    <div class="demo-group">
+      <span class="demo-label">三端视口</span>
+      <button class="demo-btn active" onclick="setViewport('desktop', this)">Windows 桌面</button>
+      <button class="demo-btn" onclick="setViewport('tablet', this)">平板 68px 窄轨</button>
+      <button class="demo-btn" onclick="setViewport('mobile', this)">手机 390px 底栏</button>
+    </div>
+  </div>
+
+  <div class="stage">
+    <div class="app-frame">
+      <!-- 桌面 / 平板侧栏 -->
+      <aside class="sidebar">
+        <div class="brand-bar">
+          <div class="brand-mark">竹</div>
+          <div class="brand-text">
+            <div class="brand-name">竹渐</div>
+            <div class="brand-sub">ZHUJIAN</div>
+          </div>
+        </div>
+        <nav class="nav-scroll">
+          <div>
+            <div class="nav-group-title">工作台</div>
+            <div class="nav-item active"><span class="nav-ico">⌂</span><span class="nav-label">首页</span></div>
+            <div class="nav-item"><span class="nav-ico">✦</span><span class="nav-label">Tina</span></div>
+            <div class="nav-item"><span class="nav-ico">◈</span><span class="nav-label">学习</span></div>
+            <div class="nav-item"><span class="nav-ico">▤</span><span class="nav-label">资料</span></div>
+            <div class="nav-item"><span class="nav-ico">✎</span><span class="nav-label">笔记</span></div>
+          </div>
+          <div>
+            <div class="nav-group-title">学情</div>
+            <div class="nav-item"><span class="nav-ico">☑</span><span class="nav-label">任务</span></div>
+            <div class="nav-item"><span class="nav-ico">Aa</span><span class="nav-label">英语卷子</span></div>
+            <div class="nav-item"><span class="nav-ico">◔</span><span class="nav-label">进度</span></div>
+          </div>
+          <div>
+            <div class="nav-group-title">扩展</div>
+            <div class="nav-item"><span class="nav-ico">⊞</span><span class="nav-label">插件</span></div>
+            <div class="nav-item"><span class="nav-ico">⚙</span><span class="nav-label">设置</span></div>
+          </div>
+        </nav>
+        <div class="sidebar-foot">
+          <div class="avatar">明</div>
+          <div class="user-meta">
+            <div class="user-name">小明</div>
+            <div class="sync-row"><span class="dot-live"></span><span>已同步 · 刚刚</span></div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- 主工作区 -->
+      <div class="workspace">
+        <header class="topbar">
+          <div class="top-left">
+            <span class="top-title">首页</span>
+            <span class="top-pill tabular hide-mobile">2026-12-05 · 本地优先</span>
+          </div>
+          <div class="top-actions">
+            <button class="btn btn-ghost hide-mobile">今日状态</button>
+            <button class="btn btn-primary">+ 上传资料</button>
+          </div>
+        </header>
+
+        <main class="main">
+          <div class="container">
+            <!-- 问候 + 当前目标 -->
+            <section class="hero-grid">
+              <div class="card greet-card">
+                <div>
+                  <h1 class="greet-h1">晚上好，小明</h1>
+                  <p class="greet-sub">拿不准下一步学什么？随时 <span class="tina-link">和 Tina 聊聊</span></p>
+                </div>
+                <div class="quick-pills">
+                  <span class="quick-pill">进入学习关卡</span>
+                  <span class="quick-pill">错题针对训练</span>
+                  <span class="quick-pill">打开资料库</span>
+                </div>
+              </div>
+
+              <div class="card goal-card">
+                <div class="goal-top">
+                  <span class="eyebrow"><span class="dot-live"></span>当前目标</span>
+                  <button class="btn-xs">编辑</button>
+                </div>
+                <div class="goal-text">三个月内把考研数学一强化过完</div>
+                <div class="goal-foot">
+                  <span>今日任务均围绕该目标自动派发</span>
+                  <span class="tabular">截止 2026-04-01</span>
+                </div>
+              </div>
+            </section>
+
+            <!-- 4 KPI 指标 -->
+            <section class="kpi-grid">
+              <div class="card kpi-card">
+                <div class="kpi-label"><span>今日学习</span><span>⏱</span></div>
+                <div class="kpi-val tabular">48<span class="kpi-unit">分钟</span></div>
+                <div class="kpi-sub tabular">含刷题 18 分钟</div>
+              </div>
+              <div class="card kpi-card">
+                <div class="kpi-label"><span>连续学习</span><span class="dot-live"></span></div>
+                <div class="kpi-val tabular">12<span class="kpi-unit">天</span></div>
+                <div class="kpi-sub tabular">历史最佳 21 天</div>
+              </div>
+              <div class="card kpi-card">
+                <div class="kpi-label"><span>今日任务</span><span class="tabular" style="color:var(--brand-accent);font-weight:600">67%</span></div>
+                <div class="kpi-val tabular">2<span class="kpi-unit">/ 3</span></div>
+                <div class="progress-track"><div class="progress-bar" style="width:67%"></div></div>
+              </div>
+              <div class="card kpi-card">
+                <div class="kpi-label"><span>近期正确率</span><span class="delta-up tabular">+4.2%</span></div>
+                <div class="kpi-val tabular">78.4<span class="kpi-unit">%</span></div>
+                <div class="kpi-sub tabular">近 7 日 120 题独立作答</div>
+              </div>
+            </section>
+
+            <!-- 今日任务 -->
+            <section class="card">
+              <div class="section-head">
+                <div class="section-title">
+                  <span>今日任务</span>
+                  <span class="section-note">由 Tina 按认知缺口派发 · 程序自动验收</span>
+                </div>
+                <button class="btn-xs">全部任务</button>
+              </div>
+              <div class="task-list">
+                <div class="task-row is-done">
+                  <div class="task-left">
+                    <div class="task-check done">✓</div>
+                    <div>
+                      <div class="task-title">高数18讲 · 第 1 讲 极限定义闯关</div>
+                      <div class="task-meta">
+                        <span class="pill pill-success">已自动验收</span>
+                        <span>关卡学习</span>
+                        <span class="tabular">完成于 20:14</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="task-row">
+                  <div class="task-left">
+                    <div class="task-check todo"></div>
+                    <div>
+                      <div class="task-title">刷 10 道极限与间断点专项题</div>
+                      <div class="task-meta">
+                        <span class="pill pill-cyan">刷题专项</span>
+                        <span>《高数18讲》· 预计 15 分钟</span>
+                      </div>
+                    </div>
+                  </div>
+                  <button class="btn btn-primary" style="height:32px;font-size:12.5px">去完成</button>
+                </div>
+                <div class="task-row">
+                  <div class="task-left">
+                    <div class="task-check todo"></div>
+                    <div>
+                      <div class="task-title">整理 2 条中值定理错题思路</div>
+                      <div class="task-meta">
+                        <span class="pill pill-violet">复盘沉淀</span>
+                        <span>关联前置断点 3 题</span>
+                      </div>
+                    </div>
+                  </div>
+                  <button class="btn btn-ghost" style="height:32px;font-size:12.5px">去完成</button>
+                </div>
+              </div>
+            </section>
+
+            <!-- 底部两列 -->
+            <section class="bottom-grid">
+              <div class="card card-interactive">
+                <div class="section-head">
+                  <div class="section-title">继续学习</div>
+                  <span class="pill pill-warn tabular">剩余 4 题</span>
+                </div>
+                <div class="level-box">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                    <div>
+                      <div style="font-size:14.5px;font-weight:600">第 1 讲 函数极限连续</div>
+                      <div style="font-size:12px;color:var(--fg-secondary);margin-top:2px">《高数18讲》· 第 2/3 关 等价无穷小与间断点</div>
+                    </div>
+                    <button class="btn btn-primary" style="height:32px;font-size:12.5px">继续闯关</button>
+                  </div>
+                  <div class="level-steps">
+                    <div class="step-bar done"></div>
+                    <div class="step-bar now"></div>
+                    <div class="step-bar"></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="section-head">
+                  <div class="section-title">近期资料</div>
+                  <button class="btn-xs">资料库</button>
+                </div>
+                <div>
+                  <div class="doc-row">
+                    <div style="display:flex;align-items:center;gap:10px;min-width:0">
+                      <div class="doc-badge">PDF</div>
+                      <div style="min-width:0">
+                        <div style="font-size:13.5px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">高数18讲.pdf</div>
+                        <div style="font-size:12px;color:var(--fg-muted)" class="tabular">412 页 · 824 题 · 向量已索引</div>
+                      </div>
+                    </div>
+                    <span class="pill pill-success">就绪</span>
+                  </div>
+                  <div class="doc-row">
+                    <div style="display:flex;align-items:center;gap:10px;min-width:0">
+                      <div class="doc-badge">组</div>
+                      <div style="min-width:0">
+                        <div style="font-size:13.5px;font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">张宇 1000 题（资料组）</div>
+                        <div style="font-size:12px;color:var(--fg-muted)" class="tabular">2 册 · 正确率 73.3%</div>
+                      </div>
+                    </div>
+                    <span class="pill pill-cyan">刷题中</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </main>
+
+        <!-- 手机端底部 5 项 TabBar -->
+        <nav class="mobile-tabbar">
+          <div class="m-tab active"><span>⌂</span><span>首页</span></div>
+          <div class="m-tab"><span>✦</span><span>Tina</span></div>
+          <div class="m-tab"><span>◈</span><span>学习</span></div>
+          <div class="m-tab"><span>▤</span><span>资料</span></div>
+          <div class="m-tab"><span>✎</span><span>笔记</span></div>
+        </nav>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    function setTheme(theme, el) {
+      document.documentElement.setAttribute("data-theme", theme);
+      el.parentElement.querySelectorAll(".demo-btn").forEach(b => b.classList.remove("active"));
+      el.classList.add("active");
+    }
+    function setViewport(vp, el) {
+      document.documentElement.setAttribute("data-viewport", vp);
+      el.parentElement.querySelectorAll(".demo-btn").forEach(b => b.classList.remove("active"));
+      el.classList.add("active");
+    }
+  </script>
+</body>
+</html>

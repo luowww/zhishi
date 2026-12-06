@@ -3,11 +3,10 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 
 /**
- * 知拾状态标签 · 用于文档状态、学习状态等
- * 仅用于状态提示，不作为页面主视觉。
+ * 竹渐状态徽章 · 现代 6px 精致微圆角
  */
 const badgeVariants = cva(
-  "inline-flex items-center gap-1 rounded-full font-medium whitespace-nowrap",
+  "inline-flex items-center gap-1 rounded-xs font-medium whitespace-nowrap tabular-nums",
   {
     variants: {
       variant: {
@@ -19,8 +18,8 @@ const badgeVariants = cva(
         info: "bg-info-soft text-info border border-info/20",
       },
       size: {
-        sm: "h-5 px-2 text-small",
-        md: "h-6 px-2.5 text-small",
+        sm: "h-5 px-2 text-[11px] leading-none",
+        md: "h-6 px-2.5 text-small leading-none",
       },
     },
     defaultVariants: { variant: "neutral", size: "sm" },

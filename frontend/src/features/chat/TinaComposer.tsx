@@ -66,10 +66,10 @@ export function TinaComposer({
   return (
     <div className={cn("px-4 sm:px-8 pt-3 pb-3", className)}>
       <div className="mx-auto" style={{ maxWidth }}>
-        <div className="relative rounded-[24px] border border-line bg-surface shadow-xs focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/10 transition-all">
+        <div className="relative rounded-[14px] border border-line bg-surface shadow-card focus-within:border-sea-bright/60 focus-within:ring-2 focus-within:ring-sea-bright/15 transition-all duration-150">
           {slashOpen && (
-            <div className="absolute left-0 right-0 bottom-full mb-2 rounded-[4px] border border-line bg-paper shadow-sm overflow-hidden z-20">
-              <div className="px-3 py-1.5 text-caption text-ink-disabled border-b border-line-light">
+            <div className="absolute left-0 right-0 bottom-full mb-2 rounded-lg border border-line bg-popover shadow-float overflow-hidden z-20 animate-in fade-in-0 zoom-in-95 duration-150">
+              <div className="px-3 py-1.5 text-small font-medium text-ink-disabled border-b border-line-light">
                 指令
               </div>
               {slashHits.map((item, i) => (
@@ -82,8 +82,8 @@ export function TinaComposer({
                     setSlashIndex(0)
                   }}
                   className={cn(
-                    "w-full flex items-center gap-3 px-3 py-2.5 text-left text-small",
-                    i === slashIndex ? "bg-danger-soft text-danger" : "text-ink-soft hover:bg-paper-2",
+                    "w-full flex items-center gap-3 px-3 py-2.5 text-left text-small transition-colors",
+                    i === slashIndex ? "bg-sea-subtle text-sea font-medium" : "text-ink-soft can-hover:hover:bg-paper-2",
                   )}
                 >
                   <span className="font-mono">{item.cmd}</span>

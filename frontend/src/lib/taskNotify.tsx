@@ -1,5 +1,5 @@
+import { CheckCircle2 } from "lucide-react"
 import { toast } from "sonner"
-import { SealMark } from "@/components/decor/PaperMotifs"
 
 export type CompletedTaskItem = { id: string; title: string }
 
@@ -13,15 +13,16 @@ function paperTaskToast(title: string, description?: string) {
   toast.custom(
     (id) => (
       <div
-        className="relative w-[min(360px,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-sea/30 bg-paper px-4 py-3.5 shadow-[0_8px_28px_-12px_rgba(20,33,43,0.18)]"
+        className="relative w-[min(360px,calc(100vw-2rem))] overflow-hidden rounded-lg border border-primary/25 bg-surface px-4 py-3.5 shadow-float cursor-pointer"
         onClick={() => toast.dismiss(id)}
         role="status"
       >
-        <div className="paper-grain pointer-events-none absolute inset-0 opacity-40" />
         <div className="relative flex items-start gap-3">
-          <SealMark className="mt-0.5 h-9 w-9 shrink-0 text-sea" label="成" />
+          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-primary-soft text-primary">
+            <CheckCircle2 className="h-4 w-4" strokeWidth={2.2} />
+          </span>
           <div className="min-w-0 flex-1">
-            <p className="font-display text-body text-ink">{title}</p>
+            <p className="font-display text-body font-semibold text-ink">{title}</p>
             {description ? (
               <p className="mt-0.5 text-caption text-ink-soft line-clamp-2">{description}</p>
             ) : null}

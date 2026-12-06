@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react"
 import { useNavigate } from "react-router-dom"
+import { ListTodo } from "lucide-react"
 import { toast } from "sonner"
 import { AppShell } from "@/components/layout/AppShell"
 import { SectionHeader } from "@/components/blocks/SectionHeader"
 import { TaskSpine, TodayTaskCard } from "@/components/blocks/TodayTaskCard"
-import { EmptyNotes, MistRings } from "@/components/decor/PaperMotifs"
 import { tasksApi } from "@/lib/api"
 import { isTodayTasksSnapshot, noticeTodayTasks, seedCompletedTasks, TASKS_EVENT } from "@/lib/taskNotify"
 import { DayCompleteCard, TaskRefillHint } from "@/components/blocks/DayCompleteCard"
@@ -113,30 +113,30 @@ export function TasksPage() {
 
   return (
     <AppShell maxWidth={880}>
-      <section className="relative overflow-hidden rounded-3xl border border-line bg-paper mb-8 short:mb-5 px-6 py-6 shadow-[0_8px_28px_-16px_rgba(20,33,43,0.12)]">
-        <div className="paper-grain pointer-events-none absolute inset-0 opacity-50" />
-        <MistRings className="animate-mist pointer-events-none absolute -right-10 -top-12 w-48 h-48 text-sea" />
+      <section className="relative overflow-hidden rounded-lg border border-line bg-surface mb-8 short:mb-5 px-6 py-6 shadow-card">
         <div className="relative">
-          <p className="text-[11px] font-semibold tracking-wide text-sea mb-2">过去的便签</p>
-          <h1 className="font-display text-[1.85rem] md:text-[2.1rem] leading-tight text-ink mb-2">任务</h1>
+          <p className="text-[11px] font-semibold tracking-wide text-primary mb-2">任务记录</p>
+          <h1 className="font-display text-[1.75rem] md:text-[2rem] font-semibold leading-tight text-ink mb-2">任务</h1>
           <p className="text-body text-ink-soft max-w-xl">
-            每天的任务都会留着。超时的用红色标出来，点恢复可以再给自己一次机会；恢复时会检查是不是其实已经做完了。
+            每天的任务都会保留记录。超时的任务会以红色标出，点击恢复即可重新加入今日待办；恢复前会自动检查是否已经完成。
           </p>
-          <p className="text-caption text-ink-disabled mt-3">
+          <p className="text-caption text-ink-disabled mt-3 tabular-nums">
             {loading
-              ? "正在翻以前的便签…"
+              ? "正在加载任务记录…"
               : `近 60 天 ${tasks.length} 件 · 完成 ${doneCount}${expiredCount ? ` · 超时 ${expiredCount}` : ""}`}
           </p>
         </div>
       </section>
 
       {loading ? (
-        <div className="py-16 text-center text-caption text-ink-disabled">纸页摊开，稍等一下</div>
+        <div className="py-16 text-center text-caption text-ink-disabled">加载任务记录中…</div>
       ) : !tasks.length ? (
-        <div className="relative overflow-hidden rounded-2xl border border-dashed border-line bg-paper/70 px-5 py-12 text-center">
-          <EmptyNotes className="mx-auto mb-3 w-28 h-16" />
-          <p className="text-body text-ink-soft">还没有任务记录</p>
-          <p className="text-caption text-ink-disabled mt-1">首页保存目标之后，Tina 会开始写便签。</p>
+        <div className="relative overflow-hidden rounded-lg border border-dashed border-line bg-surface/70 px-5 py-12 text-center">
+          <div className="w-11 h-11 rounded-md bg-surface-soft border border-line-light text-ink-tertiary flex items-center justify-center mx-auto mb-3">
+            <ListTodo className="w-5 h-5" strokeWidth={1.75} />
+          </div>
+          <p className="text-body font-medium text-ink-soft">还没有任务记录</p>
+          <p className="text-caption text-ink-disabled mt-1">在首页设定学习目标后，Tina 会为你生成今日任务。</p>
         </div>
       ) : (
         <div className="space-y-8">

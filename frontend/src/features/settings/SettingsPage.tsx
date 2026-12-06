@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { ChevronRight, FileScan, HardDrive, KeyRound, ListChecks, ListTodo, Loader2, MessageSquareText, Palette, RefreshCw, Server, Sparkles, UserRound, Wifi, WifiOff } from "lucide-react"
+import { useTheme } from "next-themes"
+import { ChevronRight, FileScan, HardDrive, KeyRound, ListChecks, ListTodo, Loader2, MessageSquareText, Monitor, Moon, Palette, RefreshCw, Server, Sparkles, Sun, UserRound, Wifi, WifiOff } from "lucide-react"
 import { toast } from "sonner"
 import { AppShell } from "@/components/layout/AppShell"
 import { PageHeader } from "@/components/blocks/PageHeader"
@@ -16,6 +17,8 @@ import { EMPHASIS_PRESETS, applyEmphasisColor, getEmphasisColor } from "@/lib/em
 
 export function SettingsPage() {
   const navigate = useNavigate()
+  const { theme, setTheme, resolvedTheme } = useTheme()
+  const isDark = resolvedTheme === "dark"
 
   /** LLM 配置：登录了 zhixu 走云端网关（gateway），否则读 tina.env */
   const [llm, setLlm] = useState<LlmSettings>({
@@ -373,9 +376,55 @@ export function SettingsPage() {
 
   return (
     <AppShell maxWidth={720}>
-      <PageHeader title="设置" subtitle="个人信息和连接" />
+      <PageHeader title="设置" subtitle="外观偏好、个人目标与本地服务" />
 
       <div className="space-y-5">
+        <Card className="overflow-hidden">
+          <div className="flex items-center gap-3 px-5 py-3.5 border-b border-line-light bg-paper-2/50">
+            <div className="w-8 h-8 rounded-sm bg-sea-subtle text-sea flex items-center justify-center">
+              <Palette className="w-4 h-4" strokeWidth={2} />
+            </div>
+            <h3 className="text-card-title font-semibold text-ink">外观</h3>
+          </div>
+          <div className="p-5">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[14px] font-medium text-ink">主题模式</p>
+                <p className="mt-0.5 text-caption text-ink-soft">
+                  浅色融合竹绿 / 深色极黑护眼，支持自动跟随系统切换
+                </p>
+              </div>
+              <div className="inline-flex items-center gap-1 p-1 rounded-md bg-paper-2 border border-line-light shrink-0">
+                {(
+                  [
+                    { id: "light", label: "浅色", Icon: Sun },
+                    { id: "dark", label: "深色", Icon: Moon },
+                    { id: "system", label: "跟随系统", Icon: Monitor },
+                  ] as const
+                ).map(({ id, label, Icon }) => {
+                  const active = (theme || "system") === id
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setTheme(id)}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 h-8 px-3 rounded-sm text-caption font-medium transition-all duration-150",
+                        active
+                          ? "bg-surface text-ink shadow-xs border border-line-light"
+                          : "text-ink-soft border border-transparent can-hover:hover:text-ink",
+                      )}
+                    >
+                      <Icon className="w-3.5 h-3.5" strokeWidth={2} />
+                      {label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          </div>
+        </Card>
+
         <Card className="overflow-hidden">
           <div className="flex items-center gap-3 px-5 py-3.5 border-b border-line-light bg-paper-2/50">
             <div className="w-8 h-8 rounded-md bg-sea-subtle text-sea flex items-center justify-center">
@@ -498,10 +547,10 @@ export function SettingsPage() {
                   disabled={loading}
                   onClick={() => void pickStudyTier(opt.value)}
                   className={cn(
-                    "rounded-[4px] border px-3.5 py-2.5 text-left transition-colors",
+                    "rounded-sm border px-3.5 py-2.5 text-left transition-colors",
                     studyTier === opt.value
                       ? "border-sea bg-sea-subtle"
-                      : "border-line-light bg-paper hover:border-sea/40",
+                      : "border-line-light bg-surface hover:border-sea/40",
                   )}
                 >
                   <span
@@ -843,14 +892,14 @@ export function SettingsPage() {
                     }}
                     className={cn(
                       "flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-caption transition-colors",
-                      emphasisColor === p.value
-                        ? "border-ink/30 bg-paper-2 font-medium text-ink"
-                        : "border-line text-ink-soft hover:border-ink/20",
+                      emphasisColor.toLowerCase() === p.value.toLowerCase()
+                        ? "border-sea/40 bg-sea-subtle font-medium text-ink"
+                        : "border-line text-ink-soft can-hover:hover:border-line-strong",
                     )}
                   >
                     <span
                       className="h-3 w-3 rounded-full"
-                      style={{ backgroundColor: p.value }}
+                      style={{ backgroundColor: isDark ? p.darkValue : p.value }}
                     />
                     {p.label}
                   </button>
@@ -858,14 +907,14 @@ export function SettingsPage() {
                 <label
                   className={cn(
                     "flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-caption transition-colors cursor-pointer",
-                    !EMPHASIS_PRESETS.some((p) => p.value === emphasisColor)
-                      ? "border-ink/30 bg-paper-2 font-medium text-ink"
-                      : "border-line text-ink-soft hover:border-ink/20",
+                    !EMPHASIS_PRESETS.some((p) => p.value.toLowerCase() === emphasisColor.toLowerCase())
+                      ? "border-sea/40 bg-sea-subtle font-medium text-ink"
+                      : "border-line text-ink-soft can-hover:hover:border-line-strong",
                   )}
                 >
                   <span
                     className="h-3 w-3 rounded-full border border-line"
-                    style={{ backgroundColor: emphasisColor }}
+                    style={{ backgroundColor: "var(--emphasis-color)" }}
                   />
                   自定义
                   <input
@@ -879,9 +928,9 @@ export function SettingsPage() {
                   />
                 </label>
               </div>
-              <p className="mt-2 text-caption text-ink-disabled">
+              <p className="mt-2.5 text-caption text-ink-soft">
                 示例：这一关的关键是{" "}
-                <strong style={{ color: emphasisColor }}>单调有界</strong>{" "}
+                <strong style={{ color: "var(--emphasis-color)" }}>单调有界</strong>{" "}
                 两个条件缺一不可
               </p>
             </div>
@@ -1069,13 +1118,14 @@ export function SettingsPage() {
               title="后端地址"
               desc={apiBase || "未配置（同源或默认）"}
               control={
-                <button
+                <Button
                   type="button"
+                  variant="outline"
+                  size="sm"
                   onClick={() => navigate("/setup")}
-                  className="rounded-full border border-line px-3 h-8 text-small text-ink-soft hover:border-sea hover:text-sea transition-colors"
                 >
                   重新配置
-                </button>
+                </Button>
               }
             />
             <Row

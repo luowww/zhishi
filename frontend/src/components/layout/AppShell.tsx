@@ -10,6 +10,7 @@ import { Topbar } from "./Topbar"
 import { StatusRail } from "./StatusRail"
 import { MobileTabBar } from "./MobileTabBar"
 import { useUI } from "@/context/UIContext"
+import { useKeyboardInset } from "@/hooks/useKeyboardInset"
 import { useOverflowDebug } from "@/lib/overflowDebug"
 import { cn } from "@/lib/utils"
 
@@ -23,15 +24,30 @@ interface AppShellProps {  children: ReactNode
   noPadding?: boolean
 }
 
+/** 手机端进入沉浸学习 / 编辑 / 刷题页时自动隐藏底部 TabBar */
+function isImmersiveMobileRoute(pathname: string): boolean {
+  if (pathname.startsWith("/quiz/session")) return true
+  if (pathname.startsWith("/study/chapter/")) return true
+  if (pathname.startsWith("/study/workspace/")) return true
+  if (pathname.startsWith("/companion/")) return true
+  if (pathname === "/notes/new") return true
+  if (/^\/notes\/[^/]+\/edit/.test(pathname)) return true
+  if (pathname.startsWith("/training/targeted/")) return true
+  return false
+}
+
 /**
- * 三栏布局容器：Sidebar + Topbar + Main。
- * 平板端：Sidebar 变为抽屉式 overlay，点击遮罩或主内容区关闭。
- * 右侧面板由各页面自行通过 <RightPanel /> 注入（按需出现）。
+ * 真三态自适应客户端骨架：
+ * - Windows 桌面（≥1200px）：可折叠完整侧栏（232px ↔ 68px）+ 精简顶栏
+ * - 平板（768~1199px）：默认常驻 68px 窄图标轨，可按需展开
+ * - 手机（<768px）：底部 5 项 TabBar（沉浸页与键盘弹起时自动隐藏）+ 侧滑抽屉
  */
-export function AppShell({ children, maxWidth = 1180, noPadding = false }: AppShellProps) {
+export function AppShell({ children, maxWidth = 1140, noPadding = false }: AppShellProps) {
   const { mobileMenuOpen, setMobileMenuOpen } = useUI()
   const { pathname, search } = useLocation()
-  // 地址带 ?overflow=1 时启用「谁把页面顶宽了」探测（描红 + 控制台列表）
+  const keyboardInset = useKeyboardInset()
+  const hideBottomTab = isImmersiveMobileRoute(pathname) || keyboardInset > 80
+
   useOverflowDebug(new URLSearchParams(search).has("overflow"), pathname)
 
   // 账号在别处登录被踢：云端 token 失效时后端会置 revoked，
@@ -73,28 +89,34 @@ export function AppShell({ children, maxWidth = 1180, noPadding = false }: AppSh
   }, [logout, navigate])
 
   return (
-    <div className="relative flex h-dvh overflow-hidden bg-paper">
-      {/* 平板端：侧边栏抽屉遮罩 */}
+    <div className="relative flex h-dvh overflow-hidden bg-paper text-ink">
+      {/* 手机端：侧边栏抽屉遮罩 */}
       {mobileMenuOpen && (
         <div
-          className="fixed inset-0 bg-ink/40 backdrop-blur-[2px] z-30 lg:hidden"
+          className="fixed inset-0 bg-black/40 backdrop-blur-[2px] z-30 md:hidden animate-in fade-in-0 duration-150"
           onClick={() => setMobileMenuOpen(false)}
         />
       )}
-      {/* 桌面端：static sidebar；平板端：fixed 抽屉 */}
-      <div className={cn(
-        "shrink-0 flex flex-col border-r border-line-light bg-paper transition-all duration-200 z-40 h-dvh",
-        "fixed left-0 top-0 bottom-0 lg:static lg:z-auto",
-        mobileMenuOpen ? "translate-x-0" : "-translate-x-full lg:translate-x-0",
-      )}>
+
+      {/* 桌面 & 平板：static 侧栏/窄轨；手机：fixed 抽屉（保留 transition-all duration-200 z-40 满足层级测试） */}
+      <div
+        className={cn(
+          "shrink-0 flex flex-col border-r border-line-light bg-sidebar transition-all duration-200 z-40 h-dvh",
+          "fixed left-0 top-0 bottom-0 md:static md:z-auto",
+          mobileMenuOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0",
+        )}
+      >
         <Sidebar />
       </div>
-      <div className="relative flex-1 flex flex-col min-w-0">
+
+      <div className="relative flex-1 flex flex-col min-w-0 bg-paper">
         <Topbar />
         <main
           className={cn(
-            "flex-1",
-            noPadding ? "overflow-hidden" : "overflow-y-auto scroll-thin p-4 md:p-5 lg:p-6 short:md:p-4 short:lg:p-5",
+            "flex-1 min-h-0",
+            noPadding
+              ? "overflow-hidden"
+              : "overflow-y-auto scroll-thin p-4 md:p-5 lg:p-6 short:md:p-4 short:lg:p-5",
           )}
         >
           <div
@@ -105,7 +127,7 @@ export function AppShell({ children, maxWidth = 1180, noPadding = false }: AppSh
           </div>
         </main>
         <StatusRail />
-        <MobileTabBar />
+        {!hideBottomTab && <MobileTabBar />}
       </div>
     </div>
   )

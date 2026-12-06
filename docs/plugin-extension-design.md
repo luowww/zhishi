@@ -763,111 +763,60 @@ GET /api/v1/plugins/extensions?entity=question&ids=q1,q2,q3
 
 ---
 
-## 10. zhixu 侧插件管理（目录 / 版本 / 审核 / 多端提示）
+## 10. 与服务端的契约（客户端视角）
 
-### 10.1 数据模型
+服务端设计见 [zhixu-plugin-management.md](./zhixu-plugin-management.md)。本节只写**客户端怎么用**。
 
-```
-plugin_catalog(plugin_id, name, summary, official, platforms[], created_at)
-plugin_versions(plugin_id, version, platform, file_key, sha256, signature,
-                api_version, size, status[draft|reviewing|approved|rejected|revoked],
-                published_at, changelog)
-plugin_reviews(plugin_id, version, reviewer_id, status, note, reviewed_at)
-user_plugins(user_id, plugin_id, desired_version, enabled, updated_at)
-user_plugin_devices(user_id, plugin_id, device_id, platform, installed_version,
-                    state[installed|declined|failed], last_seen_at)
-user_plugin_dismissals(user_id, plugin_id, device_id, version, dismissed_at)
-```
+### 10.1 什么时候调什么
 
-设备身份复用 `auth_sessions.device_id` / `platform`（设备指纹已记录机型/系统）。
-
-### 10.2 接口
-
-| 方法 | 路径 | 用途 |
+| 时机 | 调用 | 说明 |
 |---|---|---|
-| GET | `/api/v1/plugins/catalog` | 可装插件 + 最新已审版本 + 平台 |
-| GET | `/api/v1/plugins/{id}/versions` | 版本列表（含 changelog） |
-| GET | `/api/v1/plugins/{id}/versions/{v}/download` | 下载包 + sha256 + 签名 |
-| GET | `/api/v1/me/plugins` | 本账号启用清单 |
-| PUT | `/api/v1/me/plugins/{id}` | 启用/停用/设期望版本 |
-| POST | `/api/v1/me/plugins/{id}/device` | 上报本机状态 |
-| GET | `/api/v1/me/plugins/sync?device_id=` | **多端提示** |
-| POST | `/api/v1/me/plugins/resolve` | **安装计划**（依赖闭包 + 连带升级 + 冲突） |
-| GET | `/api/v1/plugins/runtime` | 客户端内置依赖清单（Python/平台/包） |
-| POST | `/api/v1/plugins/{id}/versions` | 发布新版本（进审核） |
-| POST | `/api/v1/admin/plugins/{id}/review` | 审核通过/驳回 |
+| 登录成功后 | `GET /me/plugins/sync?device_id=` | 拿安装/更新/冲突/已忽略 |
+| 登录成功后 | `GET /me/plugins` | 账号启用清单 |
+| 装/卸/更新后 | `POST /me/plugins/{id}/device` | 上报本机版本与状态 |
+| 用户点安装 | `POST /me/plugins/resolve` | 拿安装计划（含依赖） |
+| 下载前 | `GET /plugins/{id}/versions/{v}/download` | 拿签名 URL + sha256 |
+| 卸载时 | `DELETE /me/plugins/{id}/data` | 清云端 plugin_data |
 
-### 10.3 多端提示
+### 10.2 弹窗规则
 
-```json
-{
-  "install":  [{ "plugin_id": "english", "version": "1.2.0", "installed_on": ["tablet"], "reviewed": true }],
-  "update":   [{ "plugin_id": "english", "from": "1.0.0", "to": "1.2.0" }],
-  "incompatible": [{ "plugin_id": "demo", "reason": "api_version=2 需要客户端 >= 0.9" }],
-  "dismissed": [{ "plugin_id": "demo", "version": "0.3.0" }]
-}
-```
+- 按 `dismissed` 去重：**同版本不再提示**，版本变化后重新提示
+- 显示设备别名（"你在平板端安装了…"），不显示 device_id
+- 卸载/拒绝 → 写 `declined`，并同步把账号级 `enabled=false`（§9.3）
 
-客户端文案：
+### 10.3 执行安装计划
 
 ```
-你在平板端安装了「英语」1.2.0，要在本机安装吗？
-  [安装] [忽略此版本] [以后再说]
+1. 拿到 plan（已按拓扑排序）
+2. 逐个：下载 → 验签 → 校验 sha256 → 解压到临时目录 → 校验 manifest → 原子替换
+3. 任一步失败：回滚本次已装步骤，恢复 .bak
+4. 全部成功：上报 device 状态 → 触发 plugin.installed 事件（回填历史数据）
 ```
 
-"忽略"写 `user_plugin_dismissals`，**同版本不再提示**，版本变化后重新提示。
+### 10.4 版本比较（客户端侧动作）
 
-### 10.4 版本策略：更新还是忽略
-
-| 场景 | 策略 | 理由 |
-|---|---|---|
-| 本机 < 账号期望 | 官方/已审自动更新（可关）；社区提示，可忽略 | 跟上账号状态，不偷偷换第三方代码 |
-| 本机 > 账号期望 | **以本机为准**，反向上报更新账号期望 | 刚在另一台装了新版，不该被降级 |
-| 版本相同但 sha256 不同 | **拒绝** + 告警 + 提示重装 | 同版本不同包 = 篡改或构建不可复现 |
-| `api_version` 不兼容 | **不提示更新**，标"当前端不支持" | 老客户端装新版会坏 |
-| 版本被 `revoked` | 强制提示禁用，不给"忽略"；离线时按 `offline_grace_hours` 宽限 | 安全兜底 |
-
-默认不允许自动降级；只有显式回滚（改 `desired_version`）且限官方插件。
-
-**离线宽限（C12）**：`manifest.security.offline_grace_hours`，默认 72，范围 1–720。
-- 超过宽限期仍未联网校验 → 插件进入"待校验"：可读本地数据，但不能发起新的网络请求/写入
-- 服务端下架（`revoked`）不适用宽限恢复，只适用"来不及校验"的场景
-- 宽限期内联网成功 → 立即恢复正常
-
-### 10.5 发布校验清单
-
-| 检查 | 失败结果 |
+| 情况 | 客户端做什么 |
 |---|---|
-| manifest schema + api_version 兼容 | 拒绝 |
-| plugin_id 冲突 | 拒绝，人工介入 |
-| 版本号单调递增 | 拒绝 |
-| 包 ≤ 20MB、bundle ≤ 2MB | 拒绝 |
-| sha256 一致 | 拒绝 |
-| 签名校验 | 拒绝 |
-| 静态扫描（eval/subprocess/远程 script/未声明域名） | 标记风险，进人工审核 |
-| 权限声明与实际调用一致 | 不一致驳回 |
+| 本机 < 计划版本 | 下载更新（官方/已审自动；否则提示） |
+| 本机 > 计划版本 | **不降级**，只上报，不动账号期望 |
+| sha256 与已装版本不同 | 拒绝，提示重装 |
+| `api_version` 不兼容 | 标"当前端不支持"，不下载 |
+| 收到 `revoked` | 强制禁用 + 提示；离线按 `offline_grace_hours` 宽限 |
 
-### 10.6 审核状态机
+### 10.5 离线
 
-```
-draft → reviewing → approved → (revoked)
-                 ↘ rejected
-```
-
-只有 `approved` 能被下载；`revoked` 时已装设备下次 sync 收到"安全下架"，强制禁用；审核记录永久保留。
-
-### 10.7 客户端配合
-
-1. 启动 + 安装/更新后上报 `/me/plugins/{id}/device`
-2. 弹窗按 `dismissed` 去重
-3. 下载后验 sha256 + 签名再安装，失败删包并上报 `failed`
+- 离线时用本地缓存状态，**不弹"需要更新"**
+- 超过宽限期：插件只读本地、禁网（§9 用户设置）
+- 联网后补一次 sync，恢复提示
 
 ---
 
 ## 11. 场景：与资料机构合作的商店（购买 → 入库 → 发货）
 
 > 背景：与王道等出版社合作，客户端内提供商店：点一下购买资料直接入库，并可选实体书发货。
-> 结论：**可以实现，但不是"纯客户端插件"**——主体是 zhixu 新增的 store 服务，客户端只是一个官方插件入口。
+> 结论：**可以实现，但不是"纯客户端插件"**——主体是 zhixu 的 store 服务
+> （见 [zhixu-plugin-management.md](./zhixu-plugin-management.md) §8），客户端只是官方插件入口。
+> 本节只写客户端这一半。
 
 ### 11.1 能力归属
 
@@ -1091,7 +1040,10 @@ POST /api/v1/me/plugins/resolve   { "install": ["english-ext"], "device_id": "..
 
 ---
 
-## 13. 依赖与供应链安全
+## 13. 依赖与供应链安全（客户端职责）
+
+> 服务端职责（签名、SBOM、扫描、下架）见
+> [zhixu-plugin-management.md](./zhixu-plugin-management.md) §9。本节只写客户端做什么。
 
 ### 13.1 对外公布「内置依赖清单」
 

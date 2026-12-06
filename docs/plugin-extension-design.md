@@ -606,6 +606,7 @@ user_plugin_dismissals(user_id, plugin_id, device_id, version, dismissed_at)
 | PUT | `/api/v1/me/plugins/{id}` | 启用/停用/设期望版本 |
 | POST | `/api/v1/me/plugins/{id}/device` | 上报本机状态 |
 | GET | `/api/v1/me/plugins/sync?device_id=` | **多端提示** |
+| POST | `/api/v1/me/plugins/resolve` | **安装计划**（依赖闭包 + 连带升级 + 冲突） |
 | POST | `/api/v1/plugins/{id}/versions` | 发布新版本（进审核） |
 | POST | `/api/v1/admin/plugins/{id}/review` | 审核通过/驳回 |
 
@@ -796,28 +797,61 @@ plugin_dependencies(plugin_id, depends_on, version_range, optional)
 
 **不做"部分功能可用"**：硬依赖缺失就是整体不可用，避免插件在半可用状态下产生坏数据。
 
-### 12.4 安装与卸载的联动
+### 12.4 安装 = 解析依赖闭包 + 连带安装/升级
+
+**装一个插件，会把它的依赖一起装好；依赖已装但版本不够，会顺手升级。**
+
+```
+安装 english-ext@1.2.0
+  → 解析依赖闭包：english-ext → dict-core → (无)
+  → 生成安装计划：
+      [ { "id": "dict-core",    "action": "install", "to": "1.4.0" },
+        { "id": "english-ext",  "action": "install", "to": "1.2.0" } ]
+  → 按拓扑顺序逐个执行（先依赖、后依赖方）
+  → 每个包：下载 → 验签 → 校验和 → 原子替换（旧版留 .bak）
+  → 任一失败：回滚本次已执行的步骤，恢复到安装前状态
+```
+
+**依赖已存在但版本不满足** → 自动升级到满足区间的最新**已审**版本：
+
+```
+需要 dict-core >=1.0 <2.0，本机 0.9  →  升级到 1.4.0
+需要 dict-core >=1.0 <2.0，本机 2.1  →  不降级，提示"版本过高，需手动处理"
+```
+
+**升级依赖前的反向依赖检查（关键）**：
+
+```
+要升级 dict-core 0.9 → 1.4
+  → 查谁依赖 dict-core：english@1.0（要求 >=0.9 <1.0）
+  → 1.4 不满足 english 的区间 → 冲突
+  → 处理：要么连带升级 english 到兼容版本；要么放弃本次安装并提示冲突
+```
+
+**不允许为了装 A 而静默降级 B**；也不允许在冲突未解决时只升级一半。
+
+### 12.5 安装计划由服务端算
+
+客户端不自己算依赖，避免两端规则不一致：
+
+```
+POST /api/v1/me/plugins/resolve   { "install": ["english-ext"], "device_id": "..." }
+→ { "plan": [ {id, action, from, to} ],
+    "conflicts": [ {id, reason, blocking: true} ],
+    "auto_install": ["dict-core"] }
+```
+
+客户端把 plan 展示给用户（"将同时安装 dict-core 1.4.0"），确认后按顺序执行。
+多端提示（§10.3）也复用同一份 plan，保证各端装出来的结果一致。
+
+### 12.6 卸载 / 停用 / 升级的联动
 
 | 操作 | 行为 |
 |---|---|
-| 安装 A（依赖 B） | 检查 B；缺 B 则提示"需要先安装 B"，可一键连带安装（官方插件自动带上） |
 | 卸载 B（被 A 依赖） | 拒绝，提示"被 english-ext 1.2.0 依赖"；可强制卸载（连带禁用 A） |
-| 升级 B | 先校验所有依赖方的 version_range，不满足则拒绝升级 |
-| 停用 B | 提示将连带停用依赖方 |
-
-### 12.5 多端一致性
-
-- `user_plugins` 不记录依赖，依赖由 manifest 推导
-- 多端提示时把**依赖闭包**一起下发：装 A 需要 B，则提示里列全
-- 服务端 `/me/plugins/sync` 返回 `dependencies` 字段，客户端一次性装齐
-
-### 12.6 服务端表
-
-```
-plugin_dependencies(plugin_id, depends_on, version_range, optional)
-```
-
-发布时校验：依赖存在、版本可解析、无环、不依赖社区插件；审核时人工确认依赖合理性。
+| 停用 B（被 A 依赖） | 提示将连带停用依赖方，确认后一起停 |
+| 单独升级 B | 先校验所有依赖方区间，不满足则拒绝并给出"连带升级"方案 |
+| 强制卸载后重装 | 依赖方需重新满足依赖才能恢复启用 |
 
 ---
 

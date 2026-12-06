@@ -15,15 +15,20 @@
 
 | 类别 | 失败时 | 例子 |
 |---|---|---|
-| `hook` 旁路通知（**全异步**） | 吞掉，主流程照常 | `answer.graded`、`document.parsed` |
+| `hook` 旁路通知（异步投递） | 吞掉，主流程照常 | `answer.graded`、`document.parsed` |
+| `hook` 入库前改写（**后台任务内联**） | 超时用原始数据 | `question.generated`、`paper.parsed` |
 | `provider` 接管能力 | **必须回退默认实现** | 解析器、判题器 |
 | `extension` 读时扩展（数据拼接，不跑插件代码） | 该块不显示 | 题目上的单词/听力/卡片 |
 | `ui` 界面声明 | 不渲染该块，其余正常 | 上传入口、页面 |
 | `lifecycle` 生命周期 | 超时降级，不阻塞启停 | `on_startup` / `on_shutdown` |
 | `data` 数据 | 只影响自己命名空间 | `api.data` |
 
-> **不提供同步钩子**：请求线程里跑第三方代码，一个慢插件就拖垮接口。
-> 原来 `question.presented` / `paper.presented` 这类"下发前改写"改由 §8.3 的扩展数据机制实现。
+> **不在 HTTP 请求线程跑插件**。两类钩子：
+> - 纯通知（`answer.graded` 等）→ 丢线程池，立即返回；
+> - 入库前改写（`question.generated` / `paper.parsed`）→ 在**后台入库任务**里内联执行，
+>   插件能改数据，但慢也只拖慢入库，不影响用户请求（预算见 §8）。
+>
+> 原来 `question.presented` / `paper.presented` 这类"下发前改写"仍改由 §8.3 扩展数据机制实现。
 
 ### P3 数据分两级
 
@@ -43,7 +48,7 @@
 
 | ID | 插入点 | 类型 | 插件侧写法 | 现状 |
 |---|---|---|---|---|
-| A1 | 插件数据存储与同步 | data | `api.data.*` | 需新增 |
+| A1 | 插件数据存储与同步 | data | `api.data.*` / `api.state.*` | 需新增 |
 | A2 | 新实体/题型声明 | data | manifest `entities` | 需新增 |
 | A3 | 资料入库 | data | `api.kb.import(file, meta)` | 需新增（商店类功能依赖） |
 | B1 | 上传源 | provider | `api.upload_source` | 需新增 |
@@ -52,7 +57,7 @@
 | B4 | 题目生成扩展 | hook | `api.on("question.generated")` | 需新增 |
 | C1 | 上传入口 UI | ui | 由 B1 驱动 | 需新增 |
 | C2 | 页面/侧边栏入口 | ui | `api.page` | 需新增 |
-| C3 | 实体渲染器 | ui | `extensions` 槽 | 已有（audio/words/dict/paper/card/chart/link） |
+| C3 | 实体扩展数据（渲染器已有） | extension | `api.extensions.*` | 渲染器已有，数据来源需改 |
 | C4 | 行内标注 | ui | `api.inline_marks` | 需新增 |
 | C5 | 设置项 | ui | manifest `settings` | 已有 |
 | C6 | 前端插件包 | ui | `manifest.ui.bundle` | 需新增（审核后开放） |
@@ -64,6 +69,9 @@
 | E1 | 权限强制 | ops | manifest `permissions` | 只登记不校验 |
 | E2 | 签名与信任 | ops | manifest `signature` | 空钩子 |
 | E3 | 进程隔离 | ops | — | 无（社区必须） |
+| E4 | 数据使用声明 + 用户同意 | ops | manifest `data_usage` / `api.consent` | 需新增 |
+| E5 | 插件路由鉴权 | ops | 默认要求登录 | 需新增 |
+| E6 | 插件运行日志 | ops | `GET /plugins/{id}/logs` | 需新增 |
 
 ---
 
@@ -78,10 +86,18 @@ api.data.get("words", "hello"); api.data.list("words", limit=100)
 api.data.delete("words", "hello")
 ```
 
-- 本地表 `plugin_data(plugin_id, namespace, record_id, payload, version, updated_at, deleted)`
+**账号隔离**：客户端每个用户一个目录 `users/<user_key>/`，插件数据、插件目录、插件加载状态都按当前用户指针读取。
+**切换用户会重新加载程序**（不做热切换），所以插件不需要处理"运行中换账号"。
+
+| 作用域 | 位置 / 表 | 同步 | 用途 |
+|---|---|---|---|
+| `api.data` | `plugin_data`（按 user + plugin 隔离） | ✅ | 单词本、错题、设置 |
+| `api.state` | `users/<key>/plugins/<id>/state.json` | ❌ | token、外部账号绑定、设备注册 |
+| `api.data_dir` | `users/<key>/plugins/<id>/data/` | ❌（文件级） | 音频、图片、大文件 |
+
+- 本地表 `plugin_data(user_key, plugin_id, namespace, record_id, payload, version, updated_at, deleted)`
 - **独立队列**：`plugin_data_outbox`（不复用业务 `sync_outbox`），批量 200 条、独立限速与重试
 - 冲突策略：**LWW（服务端时间戳后写覆盖）**，冲突计数写入 `conflict_count` 供观测
-- 按 `plugin_id` 隔离；云端表与接口见 §10
 - 单条 payload ≤ 64KB，单插件同步总量 ≤ 50MB（超出拒绝写入并告警）
 
 ### A2 新实体/题型声明（P1）
@@ -161,6 +177,23 @@ book.zip
 复用现有流水线：`_enqueue_document` → 分段入库 → 封面生成 → 推送云端（`cloud_import`）→ 可选触发目录/出题。
 `kind="parsed_bundle"` 只是**跳过"文件→分段"这一步**，其余（封面、同步、云推送）完全一致。
 
+#### 合法性校验（A5）
+
+导入前必须校验资料**合法**，不合法直接拒绝，不入库：
+
+| 检查 | 不通过 |
+|---|---|
+| 文件类型/扩展名在允许列表 | 拒绝 |
+| 大小 ≤ 200MB（与 OCR 网关上限一致） | 拒绝 |
+| 能识别为 PDF/DOCX/MD/EPUB | 拒绝 |
+| 加密/受损/0 页 | 拒绝，提示具体原因 |
+| 版权标记：含 `no-redistribute` 且来源非商店 | 拒绝 |
+| 书本包签名与来源 | 拒绝 |
+
+**校验是同步执行**（毫秒级，只读文件头 + 规则判断），但整个导入仍是后台任务。
+**校验结果（是否合法 + 原因 + 校验器版本）写入文档元数据，并随文档一起上云**——
+这样其它端拿到同一本书时，看到的合法性结论一致，不需要各自重算。
+
 **权限**：`kb:write`，仅官方插件。
 
 ### B1 上传源（P1）
@@ -195,8 +228,17 @@ api.grader(question_type="translation", fn)
 
 ### B4 题目生成扩展（P0）
 
-新增钩子：`paper.parsed`（卷子解析完）、`question.generated`（题目入库前，可改写）。
-用途：绑定听力音频、补扩展字段。
+```python
+@api.on("question.generated")      # 题目**入库前**，可返回改写后的题目
+def enrich(question):
+    question["extensions"] = {...}
+    return question
+```
+
+- 触发点：出题/卷子解析的**后台任务**里，写库之前
+- 可改写：返回 dict 即替换 payload；返回 None 不改
+- 不在 HTTP 请求线程执行，慢只拖慢入库（预算 10s，超时用原始数据）
+- 用途：绑定听力音频、补扩展字段、按卷面结构改题型
 
 ### C1 上传入口 UI（P1）
 
@@ -329,9 +371,28 @@ async def bye(ctx): ...
 
 ### E1 权限强制（P0，社区开放前必须）
 
-- 权限枚举：`kb:read` / `storage:write` / `network` / `parser` / `upload_source` / `plugin_data` / `ui_bundle`
+- 权限枚举：`kb:read` / `kb:write` / `storage:write` / `network` / `parser` / `upload_source` / `plugin_data` / `ui_bundle`
 - 运行时校验：调用高权限 API 时检查声明（未声明直接拒绝）
 - 安装时展示权限清单，用户确认
+
+### E5 插件路由鉴权（P0）
+
+所有插件 route（`/api/v1/plugins/<id>/*`）**默认要求已登录会话**，未登录返回 401。
+
+允许插件打开外部登录页拿凭据（如外部服务的 OAuth）：
+
+```python
+result = api.auth.external_login(
+    url="https://ext.example.com/oauth/authorize?client=zhishi",
+    redirect_scheme="zhishi-plugin",     # 回调 scheme，主程序拦截
+    timeout=300,
+)
+# result: {"status": "ok", "code": "...", "state": "..."} | {"status": "cancelled"|"timeout"}
+```
+
+- 主程序用 C7 打开系统浏览器，拦截回调（桌面 `zhishi-plugin://`，安卓 intent-filter）
+- 凭据必须存 `api.state`（设备级、不上云），日志打码
+- 插件账号失败不影响 zhixu 登录态
 
 ### E2 签名与信任（P1）
 
@@ -342,37 +403,78 @@ async def bye(ctx): ...
 社区插件跑独立子进程：超时可直接 kill；受限 `__import__`（禁 `os`/`subprocess` 等）；
 崩溃不影响主进程。
 
+### E4 数据使用声明与用户同意（P1）
+
+**插件必须声明自己用什么数据、做什么用；首次使用前由用户确认。**
+
+```json
+"data_usage": {
+  "collects": ["question.content", "answer.status", "answer.tags", "answer.spent_seconds"],
+  "purpose": "把作答结果同步到你所在学校的学习平台",
+  "retention": "30d",
+  "third_party": "https://ext.example.com"
+}
+```
+
+```python
+granted = api.consent.request("collects")   # 拉起政策页 → 用户同意/拒绝
+if not granted:
+    api.disable("用户未同意数据使用")
+```
+
+- 主程序提供统一政策页（渲染 `data_usage` + 插件自己的政策链接）
+- 同意/拒绝记录在 `api.state`（按插件 + 版本），**换版本或新增数据类型要重新确认**
+- 拒绝后插件不能用相关数据，也不能绕过主程序直接读库
+- 涉及用户数据外发（`third_party` 非空）时必须弹
+
+### E6 插件运行日志（P1）
+
+```
+GET /api/v1/plugins/{id}/logs?limit=200&since=
+→ { "lines": [{ "ts", "level", "message", "context" }] }
+```
+
+- 后端维护每插件 500 行环形缓冲（内存），`logger` 打到 `plugin.<id>` 的日志自动收进去
+- 前端在插件详情页渲染（可复制、可清空），便于用户和我们排障
+- 插件崩溃/超时自动写一条 `level=error`
+
 ---
 
 ## 3. 依赖关系
 
 ```
-A1 插件数据通道 ──┬─► B2 解析器 ──► B4 生成期钩子
-                  ├─► B1 上传源 ──► C1 上传入口
-                  ├─► A2 题型 ───► C3 渲染器（需扩）
-                  ├─► C4 行内标注（数据源）
-                  ├─► C2 页面入口
-                  └─► D2 提示词（领域表/规则随插件数据下发）
+A1 数据通道 ──┬─► B2 解析器 ──► B4 入库前改写
+              ├─► B1 上传源 ──► C1 上传入口
+              ├─► A2 题型 ───► C3 扩展数据（渲染器已有）
+              ├─► A3 资料入库（商店依赖）
+              ├─► C4 行内标注
+              ├─► C2 / C6 页面
+              └─► D2 提示词（领域表随插件数据下发）
 
-D4 生命周期 ──► 启动注册 / 上报（依赖 E1 网络权限）
+D4 生命周期 ──► 启动注册 / 作答上报（依赖 E1 网络权限 + A1 存 token）
+
+E4 数据声明 + 同意 ──► 所有涉及用户数据的插件（先于启用）
+E5 路由鉴权 ──► 插件所有 route
 
 E1 权限强制 ──► E3 隔离 ──► 开放社区插件
+E6 运行日志 ──► 排障 / 用户可见
 ```
 
-**关键路径**：`A1 → B2 → B4`。
+**关键路径**：`A1 → B2 → B4`（功能型插件闭环）。
 
 ---
 
 ## 4. 分期计划
 
-### 第一期（P0）
-- A1 插件数据通道（本地表 + 入队 + 云端接口 + `api.data`）
-- B4 `paper.parsed` / `question.generated` 钩子
-- D4 生命周期钩子
-- E1 权限强制（先覆盖 `plugin_data` / `network`）
-- 事件预算：测量 + 告警（§8.4 阶段 1）
+### 第一期（P0）：只做 A1 最小闭环
+- 本地 `plugin_data` 表 + 独立队列 `plugin_data_outbox`
+- zhixu 两个接口：批量 upsert + 按 since 增量拉
+- 客户端 `api.data` / `api.state` / `api.data_dir`（按用户隔离）
+- E5 插件路由鉴权（默认要求登录）
+- 一条端到端测试：实例 A 写 → 实例 B 读到
 
-**验收**：插件能存数据、多端同步；解析完成能挂扩展；启动能注册外部账号。
+**验收**：两台实例同一账号，A 写单词 → B 能读到；不同账号互不可见。
+**为什么先只做这些**：A1 是唯一改动数据模型和同步链路的，风险最高，必须单独验证。
 
 ### 第二期（P1）
 - B1 上传源 + C1 上传入口（前端从接口渲染）
@@ -443,19 +545,23 @@ E1 权限强制 ──► E3 隔离 ──► 开放社区插件
 
 ## 8. 事件表与响应时间预算
 
-### 8.1 投递机制：**只有异步**
+### 8.1 投递机制：两种，都在请求线程之外
 
-| | 异步 `emit_async` |
-|---|---|
-| 执行位置 | 线程池（2 worker），**不在请求线程** |
-| 能否改写主流程数据 | ❌（也不需要：扩展数据走 §8.3） |
-| 超时 | 无强制中断；队列上限 256，满了丢弃并告警 |
-| 失败 | 记 warning，吞掉 |
+| | `emit_async`（纯通知） | `emit_before_write`（入库前改写） |
+|---|---|---|
+| 执行位置 | 线程池（2 worker） | **后台入库任务内联** |
+| 能否改写数据 | ❌ | ✅（返回 dict 替换 payload） |
+| 用在 | `answer.graded`、`document.parsed` | `question.generated`、`paper.parsed` |
+| 超时 | 无强制中断；队列上限 256 | 10s，超时用原始数据 |
+| 失败 | 记 warning 吞掉 | 用原始数据继续入库 |
 
-原 `emit`（同步内联）**从插件 API 移除**。它的问题：handler 在主线程跑，一次 HTTP 调用就直接加在接口耗时上。
-现有 `question.presented` / `paper.presented` 两个同步事件删除，改为扩展数据机制（§8.3）。
+**关键区别**：`emit_before_write` 虽然"同步返回"，但它跑在**后台任务**里（出题/解析已经是异步任务），
+不在 HTTP 请求线程，所以慢插件只会拖慢入库，不会拖慢用户请求。
 
-### 8.2 事件表（全部异步）
+原 `emit`（请求线程内联）**从插件 API 移除**。
+现有 `question.presented` / `paper.presented` 两个"下发前改写"事件删除，改为扩展数据机制（§8.3）。
+
+### 8.2 事件表（都在请求线程之外）
 
 | 事件 | 时机 | payload | 预算 | 超时行为 |
 |---|---|---|---|---|
@@ -464,8 +570,8 @@ E1 权限强制 ──► E3 隔离 ──► 开放社区插件
 | `document.uploaded` | 上传落盘 | `{document_id, name, size}` | 30s | 记 overdue |
 | `document.parsed` | 解析完成 | `{document_id, segments, pages}` | 60s | 同上 |
 | `learning_path.generated` | 目录生成完 | `{document_id, title, chapters[]}` | 60s | 同上 |
-| `question.generated` | 题目入库后 | `{question}` | 30s | 同上（插件在此预写扩展数据） |
-| `paper.parsed` | 卷子解析完 | `{paper, questions[], audio[]}` | 60s | 同上 |
+| `question.generated` | **题目入库前**（后台任务内联） | `{question}` | 10s | 超时用原始数据（可改写 payload） |
+| `paper.parsed` | **卷子入库前**（后台任务内联） | `{paper, questions[], audio[]}` | 10s | 同上（可改写 payload） |
 | `answer.graded` | 单题判分 | `{question_id, status, tags, spent_seconds}` | 30s | 同上 |
 | `quiz.completed` | 整场结束 | `{session_id, stats}` | 60s | 同上 |
 | `study_plan.completed` | 学完一章 | `{plan_id, document_id}` | 30s | 同上 |
@@ -480,7 +586,7 @@ E1 权限强制 ──► E3 隔离 ──► 开放社区插件
 **路径 A：预计算（推荐，适合能提前算的）**
 
 ```
-异步事件（question.generated / paper.parsed / document.parsed）
+入库前/解析后事件（question.generated / paper.parsed / document.parsed）
   → 插件 api.extensions.set("question", qid, {...})
   → 存 plugin_data（namespace = ext:question）
 读请求 → 主程序批量查 plugin_data（一条 SQL + 缓存）→ 拼进 payload
@@ -500,6 +606,12 @@ GET /api/v1/plugins/extensions?entity=question&ids=q1,q2,q3
 
 - 独立请求，前端在拿到题目后并发拉；失败只影响扩展块
 - 列表页一次批量，不按条查
+
+**缓存失效规则**
+
+- 缓存键 = `(entity_type, entity_id, plugin_id, plugin_version)`，插件升级自动换键
+- 插件禁用/卸载时清掉该插件所有缓存
+- TTL 10 分钟；`api.extensions.set` 写入时使该实体缓存失效
 
 **两条路径的选择**
 
@@ -638,9 +750,14 @@ user_plugin_dismissals(user_id, plugin_id, device_id, version, dismissed_at)
 | 本机 > 账号期望 | **以本机为准**，反向上报更新账号期望 | 刚在另一台装了新版，不该被降级 |
 | 版本相同但 sha256 不同 | **拒绝** + 告警 + 提示重装 | 同版本不同包 = 篡改或构建不可复现 |
 | `api_version` 不兼容 | **不提示更新**，标"当前端不支持" | 老客户端装新版会坏 |
-| 版本被 `revoked` | 强制提示禁用，不给"忽略" | 安全兜底 |
+| 版本被 `revoked` | 强制提示禁用，不给"忽略"；离线时按 `offline_grace_hours` 宽限 | 安全兜底 |
 
 默认不允许自动降级；只有显式回滚（改 `desired_version`）且限官方插件。
+
+**离线宽限（C12）**：`manifest.security.offline_grace_hours`，默认 72，范围 1–720。
+- 超过宽限期仍未联网校验 → 插件进入"待校验"：可读本地数据，但不能发起新的网络请求/写入
+- 服务端下架（`revoked`）不适用宽限恢复，只适用"来不及校验"的场景
+- 宽限期内联网成功 → 立即恢复正常
 
 ### 10.5 发布校验清单
 
@@ -766,7 +883,8 @@ zhixu：新增 store 模块（与现有同步 API 平级）
 
 - `version` 用区间表达式：`>=1.0.0 <2.0.0` / `^1.2` / `1.2.0`
 - `optional: true` 表示"有更好，没有也能跑"；缺省 `false`（硬依赖）
-- **依赖只能指向官方插件**（社区插件不能被官方依赖，避免供应链风险）
+- **依赖只能指向官方插件**。已审核的社区插件也不能作为依赖；确有必要时走"收编为官方"流程
+  （审核通过 + 签名 + 进官方目录），避免"官方插件依赖第三方"的供应链风险
 - 不允许循环依赖
 
 ### 12.2 注册表：依赖表 + 拓扑排序
@@ -852,6 +970,7 @@ POST /api/v1/me/plugins/resolve   { "install": ["english-ext"], "device_id": "..
 | 停用 B（被 A 依赖） | 提示将连带停用依赖方，确认后一起停 |
 | 单独升级 B | 先校验所有依赖方区间，不满足则拒绝并给出"连带升级"方案 |
 | 强制卸载后重装 | 依赖方需重新满足依赖才能恢复启用 |
+| **卸载插件** | **连带删除数据**：本地 `plugin_data` + `data_dir` + `api.state`，并调用云端接口删除该插件的 `plugin_data`；卸载确认框要写明"将删除该插件的全部数据" |
 
 ---
 
@@ -867,3 +986,47 @@ POST /api/v1/me/plugins/resolve   { "install": ["english-ext"], "device_id": "..
 | 多端安装提示 / 版本管理 | §9 + §10（zhixu） | ✅ |
 | 事件响应时间可控 | §8（先测量告警，隔离后强制） | ⚠️ 当前无强制中断 |
 | 商店（购买 → 入库 → 发货） | §11：A3 + C7 + 服务端 store 模块 | ✅ 客户端插件只做入口，订单/支付/授权/发货必须在服务端 |
+
+---
+
+## 附录 A 术语表
+
+| 术语 | 含义 |
+|---|---|
+| 插入点（extension point） | 主程序开放给插件的一段可插入逻辑（hook / provider / ui / data 等） |
+| hook | 事件钩子。分两种：纯通知（异步）与入库前改写（后台任务内联） |
+| provider | 接管某类能力（解析器、判题器），必须能回退默认实现 |
+| 插槽（slot） | 提示词里预留的插入位置：identity / domain / tools / output_format / tail |
+| target | 提示词的目标（`chat.tina`、`learning_path`、`question_gen` 等） |
+| 能力契约 | 插件声明"提供某能力"，别的插件按能力名查找，不直接依赖具体插件 |
+| 插件依赖 | manifest `depends`，硬依赖不满足则插件不可用（blocked） |
+| 依赖闭包 | 一个插件及其全部传递依赖的集合，安装时一次性解析 |
+| 安装计划（plan） | 服务端算出的 [{id, action, from, to}]，客户端按拓扑顺序执行 |
+| 扩展数据 | 挂在实体上的结构化数据，前端用内置渲染器显示（不跑插件代码） |
+| 预计算 / 按需 | 扩展数据的两条来源：异步事件里写库 / 独立批量接口现算 |
+| entitlement | 购买后获得的授权（哪本书、哪台设备可用） |
+| 书本包（parsed_bundle） | 已解析好的资料包（分段/目录/题目/封面），导入时跳过解析 |
+| 审核闸门 | `review.status=approved` + 签名，才允许加载 bundle 或下载 |
+| 离线宽限 | 超过 N 小时未联网校验时，插件降级为"只读本地、禁网"的期限 |
+| LWW | Last-Write-Wins，按服务端时间戳后写覆盖 |
+
+## 附录 B 错误码约定
+
+插件相关接口统一返回：
+
+```json
+{ "error": { "code": "PLUGIN_TIMEOUT", "message": "英语插件处理超时", "plugin_id": "english" } }
+```
+
+| 错误码 | HTTP | 含义 | 客户端行为 |
+|---|---|---|---|
+| `PLUGIN_NOT_FOUND` | 404 | 插件未安装 | 提示安装 |
+| `PLUGIN_DISABLED` | 409 | 插件已停用 | 提示启用 |
+| `PLUGIN_BLOCKED_DEPENDENCY` | 409 | 依赖缺失/版本不符 | 展示缺失依赖 + 安装计划 |
+| `PLUGIN_VERSION_MISMATCH` | 409 | api_version 不兼容 | 提示升级客户端 |
+| `PLUGIN_PERMISSION_DENIED` | 403 | 未声明该权限 | 提示重新安装并授权 |
+| `PLUGIN_CONSENT_REQUIRED` | 403 | 用户未同意数据使用 | 拉起政策页 |
+| `PLUGIN_ROUTE_UNAUTHORIZED` | 401 | 插件 route 未登录 | 跳登录页 |
+| `PLUGIN_TIMEOUT` | 504 | 插件超时 | 该块隐藏，其余正常 |
+| `PLUGIN_DATA_TOO_LARGE` | 413 | 数据超限（64KB/50MB） | 提示清理 |
+| `PLUGIN_INTERNAL_ERROR` | 500 | 插件抛异常 | 该块隐藏 + 报告入口 |

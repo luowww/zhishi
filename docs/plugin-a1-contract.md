@@ -1,0 +1,228 @@
+# A1 插件数据同步契约（v1 草案）
+
+> 目的：把「插件能存数据、多端同步」定成可直接写代码的一页契约。
+> 设计背景见 [plugin-extension-design.md](./plugin-extension-design.md) §2 A1 / §9.7。
+> **状态：待确认**。标 ⏳ 的是需要拍板的决策。
+
+## 0. 待拍板的 5 个决策
+
+| # | 决策 | 选项 | 建议 |
+|---|---|---|---|
+| D1 | 插件加载时机 | A. 启动即加载，`api.data` 调用时解析当前用户 ⏳ B. 登录后才加载（改生命周期） | **A**：插件在 `register()` 里本来就不该访问用户数据；改加载时机要动 `main.py`/`registry`/`switch_user`/登录登出四条链路，风险大 |
+| D2 | `api.data_dir` 作用域 | A. 设备级（现状） B. 用户级 | **B**（按已定决策）：`users/<key>/plugins/<id>/data/` |
+| D3 | `api.state` 是否本期实现 | A. 本期一起做 B. 下期 | **A**：只差一个文件读写，但 token 类数据必须有地方放 |
+| D4 | 本地表是否保留 `user_key` 列 | A. 保留（冗余） B. 去掉（每用户一个库） | **B**：本地库已按用户分库，保留反而要维护两处一致性；同步时从账号表取 `zhixu user_id` |
+| D5 | 同步引擎 | A. 完全独立 B. 复用现有退避/防抖工具函数 | **B**：队列独立，但复用 `sync.py` 里成熟的退避与批处理工具 |
+
+## 1. 本地存储
+
+### 1.1 表 `plugin_data`
+
+```sql
+CREATE TABLE plugin_data (
+  plugin_id      TEXT NOT NULL,
+  namespace      TEXT NOT NULL,
+  record_id      TEXT NOT NULL,
+  payload        TEXT NOT NULL,          -- JSON 文本，按 UTF-8 字节计 ≤ 64KB
+  schema_version TEXT NOT NULL DEFAULT '', -- 写入方的 plugin_version
+  rev            INTEGER NOT NULL DEFAULT 0, -- 本地修订号，每次写 +1
+  updated_at     TEXT NOT NULL,          -- 本地 UTC ISO8601（LWW 以服务端时间为准）
+  deleted        INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (plugin_id, namespace, record_id)
+);
+CREATE INDEX idx_plugin_data_ns ON plugin_data(plugin_id, namespace, updated_at);
+```
+
+约束：
+
+- `namespace` / `record_id`：`^[A-Za-z0-9_.:-]{1,64}$`
+- `payload` 序列化失败 → `PLUGIN_DATA_INVALID`
+- 单插件总量 > 50MB → 拒绝写入（`PLUGIN_DATA_TOO_LARGE`）
+
+### 1.2 表 `plugin_data_outbox`
+
+```sql
+CREATE TABLE plugin_data_outbox (
+  id            TEXT PRIMARY KEY,
+  plugin_id     TEXT NOT NULL,
+  namespace     TEXT NOT NULL,
+  record_id     TEXT NOT NULL,
+  op            TEXT NOT NULL,            -- upsert | delete
+  payload       TEXT,                     -- delete 时为 NULL
+  schema_version TEXT NOT NULL DEFAULT '',
+  base_rev      INTEGER NOT NULL DEFAULT 0,
+  attempts      INTEGER NOT NULL DEFAULT 0,
+  next_retry_at TEXT,
+  last_error    TEXT,
+  created_at    TEXT NOT NULL,
+  UNIQUE (plugin_id, namespace, record_id)  -- 同一记录只留最新一条
+);
+```
+
+- 同一 `(plugin_id, namespace, record_id)` 的多次写入**合并为一条**（覆盖 payload）
+- 批量上传 200 条/次，按 `created_at` 升序
+- 退避：3s / 9s / 27s / 81s / 243s，上限 1h；`attempts > 12` 标记失败但保留
+- 未登录时保留队列，登录后自动 drain
+
+### 1.3 `api.state`（设备+用户级文件）
+
+路径：`users/<key>/plugins/<plugin_id>/state.json`
+
+```json
+{ "auth": { "token": "…", "expires_at": "…" } }
+```
+
+- 原子写：写 `state.json.tmp` → `os.replace`
+- 进程内加锁（同一插件串行）
+- 单文件 ≤ 256KB
+
+## 2. 插件 API 签名
+
+```python
+class PluginAPI:
+    # 已实现（现状）
+    def route(self, path: str, handler: Callable, methods=("GET",)) -> None: ...
+    def tool(self, fn=None): ...
+    def on(self, event: str, fn=None, priority: int = 100): ...
+    def prompt_section(self, text: str) -> None: ...
+    @property
+    def config(self) -> dict: ...
+    @property
+    def data_dir(self) -> Path: ...
+
+    # A1 新增
+    class data:
+        @staticmethod
+        def set(namespace: str, record_id: str, payload: dict, *,
+                schema_version: str | None = None) -> None: ...
+        @staticmethod
+        def get(namespace: str, record_id: str) -> dict | None: ...
+        @staticmethod
+        def list(namespace: str, *, limit: int = 100,
+                 cursor: str | None = None) -> list[dict]: ...   # [{record_id, payload}]
+        @staticmethod
+        def delete(namespace: str, record_id: str) -> None: ...   # 写 tombstone
+
+    class state:
+        @staticmethod
+        def set(namespace: str, payload: dict) -> None: ...
+        @staticmethod
+        def get(namespace: str) -> dict | None: ...
+        @staticmethod
+        def delete(namespace: str) -> None: ...
+```
+
+**行为约定**
+
+| 场景 | 行为 |
+|---|---|
+| 未登录时调 `api.data.*` | 抛 `AppError("PLUGIN_DATA_NOT_LOGGED_IN")`，**不写入匿名库** |
+| `api.data.list` 分页 | `cursor` = 上一页最后一条 `record_id`；返回按 `record_id` 升序 |
+| `api.data.delete` | 写 `deleted=1` 的 tombstone，保留 30 天后物理删除 |
+| `api.data_dir` | `users/<key>/plugins/<id>/data/`（D2 决定后实现） |
+| `api.state` | 不参与同步；换设备不带走 |
+
+## 3. 服务端契约（zhixu）
+
+### 3.1 上传
+
+```
+POST /api/v1/me/plugins/data
+{
+  "device_id": "...",
+  "items": [
+    { "plugin_id": "english", "namespace": "words", "record_id": "hello",
+      "payload": {...}, "schema_version": "1.2.0", "op": "upsert" },
+    { "plugin_id": "english", "namespace": "words", "record_id": "old",
+      "op": "delete", "base_rev": 3 }
+  ]
+}
+→ 200
+{
+  "applied": 1,
+  "conflicts": [ { "record_id": "hello", "server_payload": {...}, "server_updated_at": "..." } ],
+  "invalid":   [ { "record_id": "x", "code": "PLUGIN_DATA_INVALID" } ],
+  "seq": 12345
+}
+```
+
+- 批量 ≤ 200 条、payload ≤ 64KB/条
+- 幂等键：`(plugin_id, namespace, record_id, device_id, base_rev)`；重复提交同 `base_rev` 直接成功
+- 冲突：服务端时间戳更新的胜出；客户端 payload 被拒时进 `conflicts` 并返回服务端值
+
+### 3.2 增量拉取
+
+```
+GET /api/v1/me/plugins/data?since=<seq>&limit=200
+→ 200
+{
+  "items": [
+    { "plugin_id": "english", "namespace": "words", "record_id": "hello",
+      "payload": {...}, "schema_version": "1.2.0", "deleted": false,
+      "updated_at": "...", "seq": 12346 }
+  ],
+  "next_seq": 12346,
+  "has_more": false
+}
+```
+
+- **游标用单调递增的 `seq`（bigint），不用时间戳**：并列时间不会漏数据
+- `since` 闭区间、`has_more` 为真时用 `next_seq` 续拉
+- 客户端保存 `last_seq` 到本地 `sync_state`
+
+### 3.3 删除插件数据
+
+```
+DELETE /api/v1/me/plugins/{plugin_id}/data?namespace=
+→ { "deleted": 137 }
+```
+
+幂等：不存在也返回 200 + `deleted: 0`。
+
+## 4. 错误码（A1 新增）
+
+| 码 | HTTP | 含义 |
+|---|---|---|
+| `PLUGIN_DATA_INVALID` | 400 | namespace/record_id 非法、payload 不能序列化、超 64KB |
+| `PLUGIN_DATA_TOO_LARGE` | 413 | 单插件总量超 50MB |
+| `PLUGIN_DATA_NOT_LOGGED_IN` | 401 | 未登录调用 `api.data` |
+| `PLUGIN_DATA_CONFLICT` | 409 | 冲突且客户端要求强制覆盖 |
+| `PLUGIN_DATA_RATE_LIMITED` | 429 | 上传过快（默认 10 次/分钟/插件） |
+
+## 5. 验收用例（两条，必须过）
+
+**用例 1：单机读写**
+
+```
+登录 → api.data.set("words","hello",{"meaning":"你好"})
+→ api.data.get("words","hello") 返回同样内容
+→ 未登录时调用抛 PLUGIN_DATA_NOT_LOGGED_IN
+```
+
+**用例 2：多端同步**
+
+```
+实例 A：set words/hello → drain outbox → 服务端 seq=N
+实例 B：GET /me/plugins/data?since=0 → 收到 hello → 本地可见
+实例 A：delete words/hello → 实例 B 再拉 → 看不到（tombstone）
+```
+
+**用例 3：账号隔离**
+
+```
+账号 A 写 words/hello → 切账号 B → api.data.list("words") 为空
+```
+
+## 6. 与现有同步的关系
+
+- **不复用**业务 `sync_outbox`（表名白名单 + 数据量特征不同）
+- **复用** `sync.py` 的退避/批处理工具函数（D5）
+- 触发时机：写入后防抖 3s；登录后 drain；前台每 5 分钟增量拉
+- 冲突计数写 `plugin_data_conflict` 日志（可观测），不阻塞写入
+
+## 7. 本期不做
+
+- 字段级合并（只做 LWW）
+- 插件间共享命名空间
+- 大数据（>64KB/条）分块
+- 压缩传输

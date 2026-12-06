@@ -68,7 +68,7 @@ def register(api):
 | `entry` | ✅ | 入口文件（相对路径） |
 | `description` | | 一句话 |
 | `author` / `homepage` | | 展示用 |
-| `official` | | 官方插件标记。**由服务端签发，客户端包内声明会被忽略**；外部开发者填了也不生效 |
+| `official` | | 官方插件标记。**目标语义**：由服务端签发、客户端忽略包内声明。⚠️ 代码现状仍直接信任包内 `official`（`external.py:248/575`），**待改**；当前不要依赖它做安全判断 |
 | `platforms` | | `["android","desktop"]`，缺省全平台 |
 | `permissions` | | 见 §7 |
 | `settings` | | 设置项声明，设置页据此渲染表单 |
@@ -92,21 +92,22 @@ def register(api):
 
 ---
 
-## 3. 数据 API（✅ api.data / 📋 api.state）
+## 3. 数据 API（📋 两者都未实现）
 
 三种作用域，别混用：
 
 | API | 隔离级别 | 是否上云 | 用途 |
 |---|---|---|---|
-| `api.data` | 用户 + 插件 | ✅ 同步到云端 | 单词本、错题、设置 |
-| `api.state` 📋 | 用户 + 设备 | ❌（无 `sync` 参数） | 外部 token、设备注册状态 |
+| `api.data` 📋 | 用户 + 插件 | 同步到云端 | 单词本、错题、设置 |
+| `api.state` 📋 | 用户 + 设备 | 不上云 | 外部 token、设备注册状态 |
 | `api.data_dir` | 用户 + 插件（文件） | ❌ | 音频、图片、大文件 |
 
-> `api.data` 的 `sync=` 参数**已废弃**：业务数据一律同步，凭据一律用 `api.state`。
-> `api.state` 尚未实现（当前等价写法：`api.data_dir / "state.json"` 自己管）。
+> ⚠️ **`api.data` / `api.state` 目前都还没实现**（`PluginAPI` 只有 `route`/`tool`/`on`/`prompt_section`/`config`/`data_dir`）。
+> 现在能用的持久化只有 `api.data_dir`（自己写文件）+ `api.config`（只读设置）。
+> 下面的 `api.data` 示例是**规划中的签名**，A1 落地后才能用。
 
 ```python
-api.data.set("words", "hello", {"meaning": "你好", "wrong": 2})
+api.data.set("words", "hello", {"meaning": "你好", "wrong": 2})   # 📋 未实现
 api.data.get("words", "hello")            # -> dict | None
 api.data.list("words", limit=100)          # -> [{id, value}, ...]
 api.data.delete("words", "hello")
@@ -138,8 +139,8 @@ api.route("/dict", lookup, methods=("GET",))   # ✅ 当前签名：route(path, 
 > ⚠️ **现状说明**：社区插件当前在主进程内加载，能 `import` 主程序、能拿数据库连接。
 > E1（权限强制）与 E3（进程隔离）还没实现，**现阶段只应安装可信插件**。
 
-**关于数据库**：只有官方插件可以用 `Depends(get_db)`。社区插件**拿不到主库连接**，
-只能用 `api.data` / `api.kb.read` 这类受限接口（隔离在子进程里运行）。
+**关于数据库**：当前所有插件（含社区）都在主进程加载，都能拿 `Depends(get_db)`。
+「社区插件拿不到主库」是 E3 隔离落地后的目标语义（📋），现在并不成立。
 
 ---
 
@@ -152,7 +153,7 @@ def lookup_word(word: str) -> str:
     return "..."
 ```
 
-工具名规则：`<plugin_id>_<函数名>`（`-` 换成 `_`）。Tina 会在需要时调用它。
+工具名规则：`<plugin_id>_<函数名>`，**连字符不替换**（id 为 `my-plugin` 时是 `my-plugin_hello`）。Tina 会在需要时调用它。
 
 ---
 
@@ -193,7 +194,7 @@ def enrich(question):
 
 @api.on("answer.graded")
 def report(payload):
-    payload["question_id"], payload["status"], payload["spent_seconds"]
+    payload["question_id"], payload["status"], payload["session_id"]   # 实际字段：无 spent_seconds
 ```
 
 **预算**：入库前改写 10s（超时用原始数据）；纯通知 30–60s；启动 10s；关闭 3s。
@@ -407,7 +408,7 @@ api.log.error("外部接口失败：%s", err)
 
 ## 18. 依赖：能用哪些库（📋 runtime 接口）
 
-### 17.1 先查内置清单
+### 18.1 先查内置清单
 
 客户端能用的库是**固定**的（安卓端无法在运行时安装新库）：
 
@@ -420,7 +421,7 @@ GET /api/v1/plugins/runtime
 
 也可以在 `docs/bundled-dependencies.md` 里查（随版本发布）。
 
-### 17.2 自带依赖的规则
+### 18.2 自带依赖的规则
 
 | 依赖类型 | 能否自带 | 说明 |
 |---|---|---|
@@ -434,7 +435,7 @@ GET /api/v1/plugins/runtime
 "requires": ["httpx>=0.27", "jieba>=0.42"]
 ```
 
-### 17.3 安全红线（会被扫描）
+### 18.3 安全红线（会被扫描）
 
 以下写法会被标记，轻则人工审核、重则拒绝：
 

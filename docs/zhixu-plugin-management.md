@@ -102,7 +102,9 @@ store_shipments(order_id, address_json, tracking_no, carrier, status)
   "update":   [{ "plugin_id": "english", "from": "1.0.0", "to": "1.2.0" }],
   "incompatible": [{ "plugin_id": "demo", "reason": "api_version=2 需要客户端 >= 0.9" }],
   "dismissed": [{ "plugin_id": "demo", "version": "0.3.0" }],
-  "blocked":  [{ "plugin_id": "english-ext", "reason": "依赖 dict-core 不支持本端" }]
+  "blocked":  [{ "plugin_id": "english-ext", "reason": "依赖 dict-core 不支持本端" }],
+  "revoked":  [{ "plugin_id": "demo", "version": "0.3.0",
+                 "reason": "安全下架", "revoked_at": "..." }]
 }
 ```
 
@@ -148,7 +150,7 @@ POST /api/v1/me/plugins/resolve
 | 版本号单调递增 | 拒绝 |
 | 插件包 ≤ 20MB、前端 bundle ≤ 2MB（**书本包是资料，走 200MB 上限**） | 拒绝 |
 | `requires` 里的库是否都在客户端内置清单 | 拒绝（安卓尤其重要） |
-| `sha256` 一致 | 拒绝 |
+| `sha256` **不一致** | 拒绝 |
 | 签名校验 | 拒绝 |
 | 静态扫描（eval/exec/subprocess/ctypes/远程 script/未声明域名） | 标记风险 → 人工 |
 | 权限声明与实际调用一致 | 不一致驳回 |

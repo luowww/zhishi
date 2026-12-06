@@ -14,7 +14,7 @@
 不是禁止，而是要过**审核 + 签名**，并运行在 sandbox iframe 里。
 安全默认 + 可控例外，不是"永远不给"。
 
-### P2 插入点按「是否影响主流程结果」分六类
+### P2 插入点按「是否影响主流程结果」分七类
 
 | 类别 | 失败时 | 例子 |
 |---|---|---|
@@ -38,7 +38,7 @@
 | 级别 | 是否上云 | 例子 |
 |---|---|---|
 | 业务数据 | **必须同步**（否则功能不闭环） | 单词本、错题统计、听力绑定 |
-| 凭据 / 设备态 | **必须 `sync=False`** | 外部 token、注册状态 |
+| 凭据 / 设备态 | **必须不上云**（用 `api.state`） | 外部 token、注册状态 |
 
 ### P4 权限「默认最小，按审核放开」
 
@@ -107,7 +107,7 @@ api.data.delete("words", "hello")
 | `api.state` | `users/<key>/plugins/<id>/state.json` | ❌ | token、外部账号绑定 |
 | `api.data_dir` | `users/<key>/plugins/<id>/data/` | ❌（文件级） | 音频、图片、大文件 |
 
-- 本地表 `plugin_data(user_key, plugin_id, namespace, record_id, payload, version, updated_at, deleted)`
+- 本地表 `plugin_data(user_key, plugin_id, namespace, record_id, payload, schema_version, version, updated_at, deleted)`
 - **独立队列**：`plugin_data_outbox`（不复用业务 `sync_outbox`），批量 200 条、独立限速与重试
 - 冲突策略：**LWW（服务端时间戳后写覆盖）**，冲突计数写入 `conflict_count` 供观测
 - 单条 payload ≤ 64KB，单插件同步总量 ≤ 50MB（超出拒绝写入并告警）
@@ -274,7 +274,7 @@ api.page(id="wordbook", title="单词本", icon="book", group="main",
 
 ### C3 实体扩展数据（已有渲染器，读取机制要改）
 
-前端渲染器不变：`audio` / `words` / `dict` / `paper` / `card` / `chart` / `link`。
+前端渲染器不变：`audio` / `words` / `dict` / `paper` / `card` / `chart` / `links`。
 变的是**数据怎么来**：不再下发前跑插件，改为下面两条异步安全路径（§8.3）。
 
 ```python
@@ -566,7 +566,7 @@ E6 运行日志 ──► 排障 / 用户可见
 
 ### 7.2 启动注册 token + 作答上报外部
 
-依赖：`api.on_startup`(D4) + `network` 权限 + `ctx.http` + `answer.graded`（已有）+ `api.data(sync=False)`。
+依赖：`api.on_startup`(D4) + `network` 权限 + `ctx.http` + `answer.graded`（已有）+ `api.state`。
 
 约束：startup 失败不阻塞启动（10s）；上报走异步队列 + 重试；token 打码且不上云；外链走白名单。
 
@@ -595,8 +595,9 @@ E6 运行日志 ──► 排障 / 用户可见
 **关键区别**：`emit_before_write` 虽然"同步返回"，但它跑在**后台任务**里（出题/解析已经是异步任务），
 不在 HTTP 请求线程，所以慢插件只会拖慢入库，不会拖慢用户请求。
 
-原 `emit`（请求线程内联）**从插件 API 移除**。
-现有 `question.presented` / `paper.presented` 两个"下发前改写"事件删除，改为扩展数据机制（§8.3）。
+**过渡期（当前）**：`emit` 与 `question.presented` / `paper.presented` 仍在用，内置英语插件依赖它们。
+**目标**：C3 路径 A（`api.extensions`）上线后，presented 标记 deprecated，保留一个版本并提供迁移示例，再移除。
+现在不要按"已删除"理解——按"即将废弃"写插件。
 
 ### 8.2 事件表（都在请求线程之外）
 

@@ -39,7 +39,7 @@ store_skus(sku_id, product_id, format[ebook|paper|bundle], price_cents, stock)
 store_orders(order_id, user_id, sku_id, amount_cents, status, out_trade_no, created_at)
 store_payments(order_id, channel[wechat|alipay], transaction_id, paid_at, raw)
 store_entitlements(user_id, product_id, order_id, granted_at, revoked_at)
-store_credentials(order_id, token_hash, expires_at, claimed_at)   -- 一次性购买凭据
+store_credentials(order_id, token_hash, device_id, expires_at, claimed_at)  -- 一次性购买凭据
 store_shipments(order_id, address_json, tracking_no, carrier, status)
 ```
 
@@ -193,7 +193,7 @@ plugin_dependencies(plugin_id, version, depends_on, version_range, optional)
 1. 下单    POST /store/orders            → 服务端按实时价格创建订单
 2. 拉起支付 客户端 open_url(支付页)        → 微信/支付宝
 3. 回调    POST /store/webhook/{channel}  → 验签 + 幂等（out_trade_no）+ 校验金额
-4. 发放    写 store_entitlements + 生成一次性 order_token（绑定 user+order+device）
+4. 发放    写 store_entitlements + 生成一次性 order_token（绑定 user+order+device，支付成功后才生成）
 5. 兑换    POST /store/orders/{id}/claim  → 校验未用过/未过期/归属 → 返回签名下载 URL
 6. 下载    客户端拿 URL 下载 → 校验 sha256 → api.kb.import（parsed_bundle 优先）
 ```
@@ -233,6 +233,7 @@ paid → refunded
 | 内置依赖 | 构建时出 SBOM；`pip-audit` 扫 CVE；新增库走评审 |
 | 插件扫描 | 发布时静态扫描（危险 API、混淆特征、未声明域名） |
 | 审核 | 人工复核权限、数据声明、依赖、bundle 行为 |
+| official 标记 | **只由服务端写入**；发布接口忽略外部提交的 `official` 字段 |
 | 下架 | `revoke` → 客户端强制禁用；保留审计记录 |
 | 防重放 | 下载 URL 短期 + 一次性；order_token 一次性 |
 

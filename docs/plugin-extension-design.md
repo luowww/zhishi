@@ -2,6 +2,9 @@
 
 > 目标：后续新增功能（如英语卷子）不修改主程序业务代码，只写插件。
 > 本文定义插入点、契约、依赖、事件预算、多端安装与 zhixu 侧管理。
+>
+> **实现状态标记**：✅ 已实现（代码里有） / 🔧 部分实现 / 📋 规划中（尚未实现）。
+> 本文是**目标设计**；标 📋 的不能按现在时理解，代码现状见各节注明的文件。
 
 ## 0. 设计原则
 
@@ -81,18 +84,27 @@
 
 ```python
 api.data.set("words", "hello", {"meaning": "你好", "wrong": 2})          # 默认同步
-api.data.set("auth", "token", "xxx", sync=False)                        # 设备级，不上云
+api.state.set("auth", {"token": "xxx"})      # 凭据走 state：设备级、不上云
 api.data.get("words", "hello"); api.data.list("words", limit=100)
 api.data.delete("words", "hello")
 ```
 
-**账号隔离**：客户端每个用户一个目录 `users/<user_key>/`，插件数据、插件目录、插件加载状态都按当前用户指针读取。
+**作用域划分（已拍板）**
+
+| 对象 | 作用域 | 说明 |
+|---|---|---|
+| 插件**安装包** | **设备级** `storage/plugins/<id>/` | 装在哪台机器就是哪台；换账号不重下（现网已是这样） |
+| 插件**加载状态** | 用户级 | 登录后按当前用户指针决定加载哪些 |
+| `api.data`（业务数据/设置） | **用户级** | 按 `user_key` 隔离，同步到云端 |
+| `api.state`（凭据/设备态） | 用户级 + 设备 | 不上云 |
+| `api.data_dir` | **用户级** `users/<key>/plugins/<id>/data/` | 大文件不参与同步 |
+
 **切换用户会重新加载程序**（不做热切换），所以插件不需要处理"运行中换账号"。
 
-| 作用域 | 位置 / 表 | 同步 | 用途 |
+| API | 位置 / 表 | 同步 | 用途 |
 |---|---|---|---|
-| `api.data` | `plugin_data`（按 user + plugin 隔离） | ✅ | 单词本、错题、设置 |
-| `api.state` | `users/<key>/plugins/<id>/state.json` | ❌ | token、外部账号绑定、设备注册 |
+| `api.data` | `plugin_data`（user + plugin） | ✅ | 单词本、错题、设置 |
+| `api.state` | `users/<key>/plugins/<id>/state.json` | ❌ | token、外部账号绑定 |
 | `api.data_dir` | `users/<key>/plugins/<id>/data/` | ❌（文件级） | 音频、图片、大文件 |
 
 - 本地表 `plugin_data(user_key, plugin_id, namespace, record_id, payload, version, updated_at, deleted)`
@@ -162,8 +174,10 @@ book.zip
 | `bundle_version` 在支持范围内 | 拒绝，提示升级客户端 |
 | `parser_version` 与当前解析器**主版本**一致 | 允许导入，但标记 `needs_reparse` |
 | `segments.jsonl` 行数与 manifest.pages 匹配度 < 80% | 转 `kind="raw"` 重新解析 |
-| 签名（商店来源） | 拒绝（不信任的包不能直接入库） |
-| `sha256` 一致 | 拒绝 |
+| 商店来源但**无签名** | 拒绝 |
+| 签名**验不过** | 拒绝 |
+| 非商店来源 | 允许导入，但标记 `unsigned`，并提示用户 |
+| `sha256` **不一致** | 拒绝 |
 
 > 设计原则：**能跳过解析，但不能跳过校验**。包不可信就退回原始解析，绝不让坏数据进库。
 
@@ -177,14 +191,14 @@ book.zip
 复用现有流水线：`_enqueue_document` → 分段入库 → 封面生成 → 推送云端（`cloud_import`）→ 可选触发目录/出题。
 `kind="parsed_bundle"` 只是**跳过"文件→分段"这一步**，其余（封面、同步、云推送）完全一致。
 
-#### 合法性校验（A5）
+#### A3.1 合法性校验
 
 导入前必须校验资料**合法**，不合法直接拒绝，不入库：
 
 | 检查 | 不通过 |
 |---|---|
 | 文件类型/扩展名在允许列表 | 拒绝 |
-| 大小 ≤ 200MB（与 OCR 网关上限一致） | 拒绝 |
+| 大小 ≤ 20MB（与插件包上限一致，见 §9.5） | 拒绝 |
 | 能识别为 PDF/DOCX/MD/EPUB | 拒绝 |
 | 加密/受损/0 页 | 拒绝，提示具体原因 |
 | 版权标记：含 `no-redistribute` 且来源非商店 | 拒绝 |
@@ -311,7 +325,7 @@ def lookup_word(word: str) -> str: ...
 
 ### D2 提示词扩展（目标 × 槽位 × 模式）
 
-**现状**：`api.prompt_section(text)` 的产物只被 **Tina 对话**消费（`api/chat.py:1060`），
+**现状**：`api.prompt_section(text)` 的产物只被 **Tina 对话**消费（`services/chat.py:1060`），
 其余 agent 收不到。
 
 ```python
@@ -342,7 +356,7 @@ api.prompt(target="learning_path", slot="output_format", mode="append",
 | `replace_section` | 替换预标记小节 | 仅官方 |
 | `replace_prompt` | 整份替换 | **禁止** |
 
-**硬约束**：同 target 内按 `plugin_id` 排序拼接（保前缀缓存稳定）；单插件单 target ≤2000 字符；
+**硬约束**：同 target 内按 `plugin_id` 排序拼接（保前缀缓存稳定；**代码现状按加载顺序**，待改）；单插件单 target ≤2000 字符；
 `GET /api/v1/plugins/prompts` 可查最终拼接结果；顺序要有测试。
 
 ### D3 业务钩子（部分已有）
@@ -360,7 +374,7 @@ api.prompt(target="learning_path", slot="output_format", mode="append",
 @api.on_startup
 async def boot(ctx):
     token = await ctx.http.post("https://ext.example.com/register", json={...})
-    api.data.set("auth", "token", token, sync=False)
+    api.state.set("auth", {"token": token})
 
 @api.on_shutdown
 async def bye(ctx): ...
@@ -414,6 +428,9 @@ result = api.auth.external_login(
 ### E2 签名与信任（P1）
 
 官方构建时签名；社区安装时记录来源与哈希到 `.trust.json`；校验失败可显式"仍要安装"。
+
+**`official` 不由插件清单决定**：客户端忽略 manifest 的 `official` 字段，只认服务端签发与安装台账；外部开发者填 `official: true` 不生效。
+（代码现状是直接信任清单字段（`external.py:248/575`），**待改**。）
 
 ### E3 进程隔离（P2，社区必须）
 
@@ -584,13 +601,13 @@ E6 运行日志 ──► 排障 / 用户可见
 |---|---|---|---|---|
 | `plugin.startup` | 启动 | `{ctx}` | 10s | 标"未就绪"，不阻塞 |
 | `plugin.shutdown` | 退出 | `{ctx}` | 3s | 强制放弃 |
-| `document.uploaded` | 上传落盘 | `{document_id, name, size}` | 30s | 记 overdue |
-| `document.parsed` | 解析完成 | `{document_id, segments, pages}` | 60s | 同上 |
+| `document.uploaded` ✅ | 上传落盘 | `{document_id, file_name, file_type, size, collection_id}` | 30s | 记 overdue |
+| `document.parsed` ✅ | 解析完成 | `{document_id, page_count, text_len, is_scanned}` | 60s | 同上 |
 | `learning_path.generated` | 目录生成完 | `{document_id, title, chapters[]}` | 60s | 同上 |
 | `question.generated` | **题目入库前**（后台任务内联） | `{question}` | 10s | 超时用原始数据（可改写 payload） |
 | `paper.parsed` | **卷子入库前**（后台任务内联） | `{paper, questions[], audio[]}` | 10s | 同上（可改写 payload） |
-| `answer.graded` | 单题判分 | `{question_id, status, tags, spent_seconds}` | 30s | 同上 |
-| `quiz.completed` | 整场结束 | `{session_id, stats}` | 60s | 同上 |
+| `answer.graded` ✅ | 单题判分 | `{question_id, status, user_answer, correct_answer, session_id}` | 30s | 同上 |
+| `quiz.completed` ✅ | 整场结束 | `{session_id, total, correct, wrong, unknown}` | 60s | 同上 |
 | `study_plan.completed` | 学完一章 | `{plan_id, document_id}` | 30s | 同上 |
 | `plugin.installed` / `plugin.enabled` | 装好/启用 | `{plugin_id, version}` | 60s | 用于回填历史数据 |
 
@@ -638,12 +655,12 @@ GET /api/v1/plugins/extensions?entity=question&ids=q1,q2,q3
 | 依赖外部服务或后装插件、需要实时（查词、发音） | B |
 | 数据量大、计算贵 | A（算一次存起来） |
 
-### 8.3 预算依据
+### 8.4 预算依据
 
 异步通知 30s；异步重活 60s；startup 10s；shutdown 3s；
 扩展数据按需接口单插件 300ms（独立请求，失败只影响该块）。
 
-### 8.4 落地分阶段
+### 8.5 落地分阶段
 
 | 阶段 | 能力 |
 |---|---|
@@ -653,7 +670,7 @@ GET /api/v1/plugins/extensions?entity=question&ids=q1,q2,q3
 
 > 现在不能硬中断：Python 线程杀不掉，同步 handler 在主线程跑。
 
-### 8.5 给插件作者
+### 8.6 给插件作者
 
 1. 没有同步钩子可用：影响展示的数据写 `api.extensions`（§8.3），不要指望在下发前计算
 2. 重活放异步事件
@@ -688,7 +705,7 @@ GET /api/v1/plugins/extensions?entity=question&ids=q1,q2,q3
 
 ```
 本机卸载插件：
-  1. 删除本地目录与数据（§12.6）
+  1. 删除本地目录与数据（§12.6；**代码现状保留 data/，待改**）
   2. 调服务端把账号级 user_plugins.enabled 置为 false
   3. 写本机 declined 记录（同版本不再提示）
 ```
@@ -707,9 +724,10 @@ GET /api/v1/plugins/extensions?entity=question&ids=q1,q2,q3
 
 | 约束 | 值 | 说明 |
 |---|---|---|
-| 单插件安装包 | ≤ 10MB | 超过拒绝安装 |
+| 单插件安装包 | ≤ 20MB | 客户端与服务端同一上限 |
 | 前端 bundle | ≤ 2MB | C6 专用 |
 | 所有插件总占用 | ≤ 200MB | 超了必须卸载旧插件才能装新的 |
+| 代码现状 | `_MAX_ZIP_BYTES = 200MB` | **待改**：客户端需在写入阶段就按 20MB 拦截 |
 | 自动安装流量 | 仅 Wi-Fi（默认） | 移动网络下只提示不下载 |
 
 **代码要求（平台硬约束）**

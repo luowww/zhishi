@@ -161,6 +161,15 @@ export function OnboardingPage() {
 
   const goHome = () => navigate("/", { replace: true })
 
+  const skipOnboarding = async () => {
+    try {
+      await profileApi.put({ onboarding_status: "completed" })
+    } catch {
+      // 模型或档案接口异常时仍允许跳过引导进入工作台
+    }
+    navigate("/", { replace: true })
+  }
+
   const finishDocsStep = useCallback((fileName?: string) => {
     setCompleted(true)
     setMessages((prev) => {
@@ -316,25 +325,44 @@ export function OnboardingPage() {
 
   return (
     <div className="h-dvh overflow-hidden flex flex-col bg-paper text-ink">
-      <header className="h-16 px-6 sm:px-8 flex items-center justify-between border-b border-line shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
+      <header className="h-16 px-6 sm:px-8 flex items-center justify-between border-b border-line-soft bg-paper shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
           <AppLogo size="sm" />
           <span className="font-semibold">{BRAND_CONFIG.name}</span>
           <span className="text-caption text-ink-disabled hidden sm:inline">· 和 Tina 开始</span>
         </div>
-        {goalSaved && (
-          <button
-            type="button"
-            onClick={goHome}
-            className="h-8 px-3 rounded-full border border-line bg-paper-2 text-caption text-ink-soft hover:text-sea"
-          >
-            进入工作台
-          </button>
-        )}
+        <div className="flex items-center gap-2 shrink-0">
+          {goalSaved ? (
+            <button
+              type="button"
+              onClick={goHome}
+              className="h-9 px-4 rounded-full bg-action text-action-foreground text-caption font-semibold transition-fine can-hover:hover:bg-action-hover focus-ring"
+            >
+              进入工作台
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => navigate("/settings")}
+                className="h-9 px-3.5 rounded-full border border-line-soft bg-surface text-caption font-medium text-ink-soft transition-fine can-hover:hover:border-primary/40 can-hover:hover:text-primary focus-ring"
+              >
+                配置模型
+              </button>
+              <button
+                type="button"
+                onClick={() => void skipOnboarding()}
+                className="h-9 px-3.5 rounded-full bg-action text-action-foreground text-caption font-medium transition-fine can-hover:hover:bg-action-hover focus-ring"
+              >
+                跳过引导，进入首页
+              </button>
+            </>
+          )}
+        </div>
       </header>
 
       <div className="flex-1 flex min-h-0">
-        <aside className="hidden md:flex w-[280px] shrink-0 border-r border-line bg-paper-2/40 flex-col p-5 overflow-y-auto">
+        <aside className="hidden md:flex w-[280px] shrink-0 rounded-r-workspace bg-sidebar flex-col p-5 overflow-y-auto">
           <p className="text-[11px] font-semibold text-sea">新手指引</p>
           <h1 className="mt-2 text-lg font-semibold">第一次使用{BRAND_CONFIG.name}</h1>
           <p className="mt-2 text-caption leading-6 text-ink-soft">

@@ -208,6 +208,31 @@ export function PluginsPage() {
     }
   }
 
+  /** 加载失败/被阻断时不要显示成「停用」，否则用户以为自己关过它 */
+  const rowStateLabel = (plugin: PluginItem): string => {
+    if (plugin.enabled) return ""
+    if (plugin.state === "failed") return "失败"
+    if (plugin.state === "blocked") {
+      const reason = plugin.state_reason || ""
+      if (reason.includes("已禁用")) return "停用"
+      if (reason.includes("平台")) return "不支持"
+      if (reason.includes("未签名")) return "未授信"
+      if (reason.includes("依赖")) return "依赖缺失"
+      return "未加载"
+    }
+    return "停用"
+  }
+
+  /** blocked 的原因不止「依赖」，按后端给的原因展示，避免误导 */
+  const blockedLabel = (reason?: string) => {
+    const text = reason || ""
+    if (text.includes("已禁用")) return "已禁用"
+    if (text.includes("平台")) return "不支持当前端"
+    if (text.includes("未签名")) return "未授信"
+    if (text.includes("依赖")) return "依赖不满足"
+    return "未加载"
+  }
+
   /** 左栏的一条 */
   const row = (key: string, plugin: PluginItem, isExternal: boolean) => {
     const active = activeKey === key
@@ -239,7 +264,15 @@ export function PluginsPage() {
               {plugin.name || plugin.plugin_id}
             </span>
             {plugin.enabled ? null : (
-              <span className="shrink-0 text-caption text-ink-disabled">停用</span>
+              <span
+                className={
+                  plugin.state === "failed"
+                    ? "shrink-0 text-caption text-danger"
+                    : "shrink-0 text-caption text-ink-disabled"
+                }
+              >
+                {rowStateLabel(plugin)}
+              </span>
             )}
           </div>
           <div className="truncate text-caption text-ink-tertiary">
@@ -262,16 +295,6 @@ export function PluginsPage() {
   )
 
   /** 右栏详情：一个插件 */
-  /** blocked 的原因不止「依赖」，按后端给的原因展示，避免误导 */
-  const blockedLabel = (reason?: string) => {
-    const text = reason || ""
-    if (text.includes("已禁用")) return "已禁用"
-    if (text.includes("平台")) return "不支持当前端"
-    if (text.includes("未签名")) return "未授信"
-    if (text.includes("依赖")) return "依赖不满足"
-    return "未加载"
-  }
-
   const detail = (plugin: PluginItem, isExternal: boolean) => {
     const pluginErrors = errors.filter((e) => e.plugin_id === plugin.plugin_id)
     return (
@@ -292,8 +315,11 @@ export function PluginsPage() {
               {plugin.version ? (
                 <span className="text-caption text-ink-tertiary">v{plugin.version}</span>
               ) : null}
-              <Badge variant={plugin.enabled ? "primary" : "neutral"} size="sm">
-                {plugin.enabled ? "已启用" : "已停用"}
+              <Badge
+                variant={plugin.enabled ? "primary" : plugin.state === "failed" ? "danger" : "neutral"}
+                size="sm"
+              >
+                {plugin.enabled ? "已启用" : rowStateLabel(plugin)}
               </Badge>
               {plugin.state === "failed" ? (
                 <Badge variant="danger" size="sm">加载失败</Badge>

@@ -12,6 +12,7 @@ import { Loader2, Pause, Volume2 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { speakText, stopSpeaking } from "@/lib/speech"
 import { lookupDict, peekDict, type EnglishDictEntry } from "@/lib/englishDict"
+import { useEnglishDictAvailable } from "@/lib/dictAvailability"
 
 /**
  * 给一段已经渲染好的 Markdown 内容加「单词悬停查词」。
@@ -41,6 +42,7 @@ export const DictHover = memo(function DictHover({
   dictUrl?: (word: string) => string | undefined
   className?: string
 }) {
+  const dictAvailable = useEnglishDictAvailable()
   const [hover, setHover] = useState<Hover | null>(null)
   const [tipPos, setTipPos] = useState<{ left: number; top: number } | null>(null)
   const [entry, setEntry] = useState<EnglishDictEntry | null>(null)
@@ -129,6 +131,14 @@ export const DictHover = memo(function DictHover({
   }, [hover, entry, loading])
 
   useEffect(() => {
+    if (!dictAvailable) {
+      setHover(null)
+      setTipPos(null)
+      setPlaying(false)
+    }
+  }, [dictAvailable])
+
+  useEffect(() => {
     if (!hover) return
     const onScroll = () => hide()
     const onResize = () => hide()
@@ -156,6 +166,7 @@ export const DictHover = memo(function DictHover({
 
   const onMouseOver = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
+      if (!dictAvailable) return
       const target = (e.target as HTMLElement).closest<HTMLElement>("[data-word]")
       const word = target?.dataset.word
       if (!target || !word || word === hover?.word) return
@@ -163,7 +174,7 @@ export const DictHover = memo(function DictHover({
       if (timer.current !== null) window.clearTimeout(timer.current)
       timer.current = window.setTimeout(() => open(word, target), OPEN_DELAY_MS)
     },
-    [cancelClose, hover?.word, open],
+    [cancelClose, dictAvailable, hover?.word, open],
   )
 
   const onMouseOut = useCallback(
@@ -200,20 +211,21 @@ export const DictHover = memo(function DictHover({
 
   const onClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
+      if (!dictAvailable) return
       const target = (e.target as HTMLElement).closest<HTMLElement>("[data-word]")
       const word = target?.dataset.word
       if (!target || !word) return
       if (hover?.word !== word) open(word, target)
       toggleSpeak(word)
     },
-    [hover?.word, open, toggleSpeak],
+    [dictAvailable, hover?.word, open, toggleSpeak],
   )
 
   const showEntry = entry && hover && entry.word === hover.word ? entry : null
   const meanings = showEntry?.meanings ?? []
 
   const tooltip =
-    hover && typeof document !== "undefined"
+    hover && dictAvailable && typeof document !== "undefined"
       ? createPortal(
           <span
             ref={tipRef}

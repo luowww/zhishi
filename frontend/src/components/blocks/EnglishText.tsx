@@ -4,6 +4,7 @@ import { Loader2, Pause, Volume2 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { speakText, stopSpeaking } from "@/lib/speech"
 import { lookupDict, peekDict, type EnglishDictEntry } from "@/lib/englishDict"
+import { useEnglishDictAvailable } from "@/lib/dictAvailability"
 
 /**
  * 英文正文：把正文里的单词变成可悬浮的词条。
@@ -70,6 +71,7 @@ export const EnglishText = memo(function EnglishText({
   dictUrl?: (word: string) => string | undefined
   className?: string
 }) {
+  const dictAvailable = useEnglishDictAvailable()
   const tokens = useMemo(() => tokenize(text || ""), [text])
   const [hover, setHover] = useState<Hover | null>(null)
   const [tipPos, setTipPos] = useState<{ left: number; top: number } | null>(null)
@@ -243,6 +245,19 @@ export const EnglishText = memo(function EnglishText({
     },
     [hover?.word, open, toggleSpeak],
   )
+
+  // 插件停用/卸载后立即收起词条卡（组件本身可能还挂在页面上）
+  useEffect(() => {
+    if (dictAvailable) return
+    setHover(null)
+    setTipPos(null)
+    setPlaying(false)
+  }, [dictAvailable])
+
+  // 词典不可用：退化成纯文本，不挂 hover/点击
+  if (!dictAvailable) {
+    return <span className={className}>{text}</span>
+  }
 
   const showEntry = entry && hover && entry.word === hover.word ? entry : null
   const meanings = showEntry?.meanings ?? []

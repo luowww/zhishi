@@ -427,9 +427,13 @@ def _maybe_purge_tombstones(db: Session) -> int:
 
 
 def reset_lazy_purge_clock() -> None:
-    """测试用：重置惰性清理节流。"""
+    """测试用：重置惰性清理节流。
+
+    不能只置 0：`time.monotonic()` 是开机秒数，机器开机不足 1 小时时
+    `现在 - 0` 仍小于节流间隔，测试会随环境偶发失败。
+    """
     global _last_purge_monotonic
-    _last_purge_monotonic = 0.0
+    _last_purge_monotonic = -1e9
 
 
 def migrate_device_plugin_data_dirs(plugin_id: str) -> dict[str, Any]:

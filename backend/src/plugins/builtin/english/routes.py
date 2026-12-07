@@ -20,7 +20,7 @@
 from __future__ import annotations
 
 from fastapi import Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -29,6 +29,9 @@ from ....models import Document
 from ...hooks import emit_entity
 from . import papers
 from .dict import lookup, lookup_many, stats as dict_stats
+
+# 流式上传的分块大小：边读边写，大文件的内存峰值只有这一块（而不是整个文件）
+UPLOAD_CHUNK_BYTES = 1024 * 1024
 
 
 class PaperCreate(BaseModel):
@@ -105,26 +108,70 @@ async def upload_audio_route(
     file: UploadFile = File(...),
     label: str | None = Form(None),
 ) -> dict:
-    """上传听力音频，挂在卷子下面（``papers/{paper_id}/audio/…``）。"""
+    """上传听力音频，挂在卷子下面（``papers/{paper_id}/audio/…``）。
+
+    分块读（``UPLOAD_CHUNK_BYTES``）边读边写到临时文件，成功后才 rename 收编；
+    失败清理半成品，**不 ``await file.read()`` 整块读进内存**。
+    """
     if papers.get_paper(paper_id) is None:
         raise HTTPException(404, "卷子不存在")
-    content = await file.read()
+
+    filename = file.filename or "audio.mp3"
+    # 先校验扩展名：不要为一个注定 400 的文件白写几百 MB
+    if papers.audio_extension(filename) is None:
+        raise HTTPException(400, papers.audio_format_error())
+
+    max_bytes = papers.max_audio_bytes()
+    declared_size = getattr(file, "size", None)
+    if isinstance(declared_size, int) and declared_size > max_bytes:
+        raise HTTPException(400, papers.audio_size_error())
+
+    temp_path = papers.new_upload_path()
+    written = 0
     try:
-        entry = papers.add_audio(paper_id, file.filename or "audio.mp3", content, label)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
-    if entry is None:
-        raise HTTPException(404, "卷子不存在")
-    return {"audio": entry, "paper_id": paper_id}
+        try:
+            with temp_path.open("wb") as sink:
+                while True:
+                    chunk = await file.read(UPLOAD_CHUNK_BYTES)
+                    if not chunk:
+                        break
+                    written += len(chunk)
+                    # 客户端声明的 size 不可信，实际写了多少才是准的
+                    if written > max_bytes:
+                        raise HTTPException(400, papers.audio_size_error())
+                    sink.write(chunk)
+        except OSError as exc:
+            raise HTTPException(500, "音频保存失败") from exc
+
+        try:
+            entry = papers.add_audio_file(paper_id, filename, temp_path, written, label)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if entry is None:
+            raise HTTPException(404, "卷子不存在")
+        return {"audio": entry, "paper_id": paper_id}
+    finally:
+        # 成功时已经 rename 走了；失败时把半成品清掉
+        temp_path.unlink(missing_ok=True)
 
 
 def get_audio_route(paper_id: str, audio_id: str) -> Response:
-    found = papers.get_audio(paper_id, audio_id)
+    """播放/下载听力音频。
+
+    返回 ``FileResponse``：Starlette 自带 ``Accept-Ranges: bytes``，带
+    ``Range`` 请求返回 206 + ``Content-Range``（长音频可以拖动 seek）。
+    """
+    found = papers.get_audio_path(paper_id, audio_id)
     if found is None:
         raise HTTPException(404, "音频不存在")
-    content, mime, name = found
-    return Response(
-        content=content,
+    path, mime, name = found
+    # 不返回绝对路径：响应里只有 MIME / 文件名 / 大小，由 FileResponse 流式发送
+    return FileResponse(
+        path,
         media_type=mime,
-        headers={"Content-Disposition": f'inline; filename="{name}"'},
+        headers={
+            "Content-Disposition": f'inline; filename="{name}"',
+            # 音频 id 是随机且内容不可变的，私有缓存 1 小时对 seek 友好
+            "Cache-Control": "private, max-age=3600",
+        },
     )

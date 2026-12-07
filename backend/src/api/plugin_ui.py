@@ -20,6 +20,18 @@
 签发 token 的 ``POST .../c6/{plugin_id}/index`` 仍走正常会话鉴权，并把 RPC token
 绑定到该登录会话 + 当前账号；``POST /api/v1/plugins-ui/c6/rpc`` 免会话，但端点内
 校验 RPC token 的会话仍有效且账号一致（登出/换号立即失效）。
+
+**M6 增量**：
+
+- **媒体签名 URL**：SDK 用已认证 RPC（``{op:"media", path}``）换 media token；
+  ``GET /api/v1/plugins-ui/c6/media/{plugin_id}/{token}/{path}`` 用 ``FileResponse``
+  服务图片/音频/视频（支持 Range/206），MIME 白名单与静态资源不同、带
+  ``Cache-Control: private, max-age=300``。media token 绑定 plugin + bundle 前缀 +
+  ≤300s 过期，与 static/rpc token 三种 kind 互斥，错误码 403。
+- **iframe 错误上报**：SDK 用 RPC token ``POST /api/v1/plugins-ui/c6/error``
+  （``{token,message,stack?,source?}``），端点校验 RPC token（插件 id 只来自签名
+  载荷）、限长（message ≤2KB / stack ≤8KB）、按「插件+sid」10 次/分钟限流，写插件
+  日志（``log_buffer``）与 audit（不记 token/正文），成功 204。
 """
 
 from __future__ import annotations
@@ -36,11 +48,11 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
 from ..core.errors import AppError
-from ..plugins import c6
+from ..plugins import c6, log_buffer
 from ..plugins.extensions import HOST_SLOTS
 from ..plugins.registry import plugin_registry
 
@@ -64,7 +76,13 @@ _RPC_SYNC_INFLIGHT = 0
 #: 超时后仍未回收的同步 handler 次数（可观测；不随请求重置）。
 _RPC_TIMEOUT_LEAKS = 0
 #: RPC 请求体允许的字段（严格白名单，未知字段直接 400）。
-_RPC_REQUEST_FIELDS = frozenset({"token", "route", "method", "body"})
+#: ``op`` / ``path`` 是 M6 的宿主能力调用（目前只有 ``{op:"media", path}``：
+#: 换媒体签名 URL）；普通插件调用只带 token/route/method/body。
+_RPC_REQUEST_FIELDS = frozenset({"token", "route", "method", "body", "op", "path"})
+#: ``op`` 目前只有媒体签名 URL 一种；未知 op 一律 400（协议外能力必须显式实现）。
+_RPC_MEDIA_OP = "media"
+#: C6 错误上报允许的字段（严格白名单；插件 id/page/sid 只从签名的 RPC token 取）。
+_ERROR_REQUEST_FIELDS = frozenset({"token", "message", "stack", "source"})
 #: JSON 嵌套深度上限：``json.loads`` 对深嵌套会抛 RecursionError（未鉴权 500），
 #: 先做廉价预检；32 层足够 C6 业务数据。
 _MAX_RPC_JSON_DEPTH = 32
@@ -236,10 +254,14 @@ def _c6_csp(request: Request) -> str:
     请求实际所在 origin 显式写进 CSP，并允许 inline（bundle 的首屏脚本通常内联）。
     允许的来源**只有这个 iframe 自己的同源地址**：没有外部域、没有 ``data:`` 脚本。
 
-    ``connect-src`` 从 v1 的 ``'none'`` 放宽为 ``'self'``（再加显式同源）：C6 SDK v2
+    ``connect-src`` 从 v1 的 ``'none'`` 放宽为 ``'self'``（再加显式同源）：C6 SDK
     的 RPC 走同源 ``POST /api/v1/plugins-ui/c6/rpc``，iframe 需要能 fetch；因为
     opaque origin 下 ``'self'`` 同样匹配不到，所以显式 origin 也列上。没有外部域，
     iframe 仍然只能连宿主自己的地址。
+
+    M6 新增 ``media-src``：媒体签名 URL 是宿主同源地址，``<audio>/<video>`` 需要
+    显式放行该 origin（opaque origin 下 ``'self'`` 不匹配）；依然没有外部域，也
+    没有 ``data:`` 媒体（避免 base64 大 payload 绕过签名 URL）。
 
     额外加了 ``sandbox allow-scripts`` 指令：CSP 的 sandbox 对**任何**加载方式
     生效（包括用户把 iframe URL 直接粘到浏览器标签页打开），保证 C6 bundle
@@ -247,6 +269,8 @@ def _c6_csp(request: Request) -> str:
     """
     origin = _request_origin(request)
     remote = f" {origin}" if origin else ""
+    # ``media-src ;``（空来源列表）是非法 CSP：没有 origin 时退回 ``'none'``。
+    media_src = f"media-src {origin}; " if origin else "media-src 'none'; "
     return (
         "sandbox allow-scripts; "
         "default-src 'none'; "
@@ -254,7 +278,8 @@ def _c6_csp(request: Request) -> str:
         f"style-src 'unsafe-inline'{remote}; "
         f"img-src data:{remote}; "
         f"font-src data:{remote}; "
-        f"connect-src 'self'{remote}; media-src 'none'; object-src 'none'; "
+        f"{media_src}"
+        f"connect-src 'self'{remote}; object-src 'none'; "
         "frame-src 'none'; child-src 'none'; worker-src 'none'; "
         "base-uri 'none'; form-action 'none'"
     )
@@ -415,6 +440,35 @@ def _audit_rpc(
         route or "-",
         method or "-",
         status,
+        duration_ms,
+    )
+
+
+def _audit_error(
+    plugin_id: str,
+    page: str,
+    source: str,
+    status: str,
+    started: float,
+    *,
+    message_chars: int = 0,
+    stack_chars: int = 0,
+) -> None:
+    """C6 iframe 错误上报的审计日志：只记 plugin/page/source/status/长度/耗时。
+
+    **不记 token，也不记 message/stack 正文**：正文只写插件自己的 ``log_buffer``
+    （设置页排障可见），审计日志保持可长期保存的元数据。
+    """
+    duration_ms = int((time.perf_counter() - started) * 1000)
+    _C6_AUDIT_LOGGER.info(
+        "c6.error plugin=%s page=%s source=%s status=%s message_chars=%d "
+        "stack_chars=%d duration_ms=%d",
+        plugin_id or "-",
+        page or "-",
+        source or "-",
+        status,
+        message_chars,
+        stack_chars,
         duration_ms,
     )
 
@@ -700,6 +754,69 @@ async def c6_rpc(request: Request) -> Response:
         _audit_rpc(plugin_id, page, "", "", "denied", started)
         return _rpc_error(403, "插件不可用或已停用", "PLUGIN_C6_RPC_DENIED")
 
+    # ---- 宿主能力 op（M6）：{op:"media", path} → 当前页面 bundle 内的媒体签名 URL ----
+    # token/限流/会话/插件门都已通过，这里只做"该页面 bundle 目录内 + 媒体 MIME"校验，
+    # 用 media token（kind=media，绑定 plugin + bundle 前缀 + ≤300s）换 URL。
+    raw_op = payload.get("op")
+    if raw_op is not None:
+        if raw_op != _RPC_MEDIA_OP:
+            _audit_rpc(plugin_id, page, "", "", "invalid_op", started)
+            return _rpc_error(
+                400,
+                f"不支持的宿主能力 op（只支持 {_RPC_MEDIA_OP}）",
+                "PLUGIN_C6_RPC_INVALID",
+            )
+        if set(payload) - {"token", "op", "path"}:
+            _audit_rpc(plugin_id, page, "", "", "invalid_op", started)
+            return _rpc_error(
+                400,
+                "媒体签名 URL 请求只能带 token/op/path",
+                "PLUGIN_C6_RPC_INVALID",
+            )
+        raw_media_path = payload.get("path")
+        normalized = c6.normalize_media_path(raw_media_path)
+        if normalized is None or c6.media_mime_type_for(normalized) is None:
+            _audit_rpc(plugin_id, page, "", "", "invalid_media_path", started)
+            return _rpc_error(
+                400,
+                "媒体路径必须是 bundle 内的相对路径且为图片/音频/视频类型",
+                "PLUGIN_C6_RPC_INVALID",
+            )
+        prefix = claims["d"]
+        if (not isinstance(prefix, str) or not prefix) or not normalized.startswith(
+            prefix + "/"
+        ):
+            _audit_rpc(plugin_id, page, "", "", "denied", started)
+            return _rpc_error(
+                403,
+                "媒体路径超出当前页面 bundle 目录",
+                "PLUGIN_C6_RPC_DENIED",
+            )
+        try:
+            media_token, media_expires_at = c6.issue_media_token(plugin_id, entry_bundle)
+        except AppError:  # pragma: no cover - 页面 bundle 已校验过
+            _audit_rpc(plugin_id, page, "", "", "denied", started)
+            return _rpc_error(403, "无法签发媒体地址", "PLUGIN_C6_RPC_DENIED")
+        url = c6.build_media_url(plugin_id, media_token, normalized)
+        _audit_rpc(plugin_id, page, "/__media__", "GET", "ok", started)
+        payload_out = json.dumps(
+            {
+                "ok": True,
+                "data": {
+                    "url": url,
+                    "expires_at": media_expires_at,
+                    "mime": c6.media_mime_type_for(normalized),
+                },
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        return Response(
+            content=payload_out,
+            media_type="application/json",
+            headers=_rpc_headers(),
+        )
+
     # ---- route / method ----
     raw_route = payload.get("route")
     if not _valid_rpc_route(raw_route):
@@ -832,6 +949,208 @@ async def c6_rpc(request: Request) -> Response:
         media_type="application/json",
         headers=_rpc_headers(),
     )
+
+
+#: 媒体响应的安全头（``Cache-Control`` 与 media token TTL 对齐）。
+#: ``Content-Security-Policy: ... sandbox`` 兜底：媒体端点同源、不在 sandbox iframe
+#: 里，SVG 等可执行文档被直接导航时也不允许脚本（媒体 MIME 已排除 html/js）。
+_MEDIA_SECURITY_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": c6.MEDIA_CACHE_CONTROL,
+    "Referrer-Policy": "no-referrer",
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+    "X-Frame-Options": "DENY",
+}
+
+
+@router.get("/c6/media/{plugin_id}/{token}/{path:path}")
+def serve_c6_media(plugin_id: str, token: str, path: str, request: Request) -> Response:
+    """服务 C6 插件 bundle 内的媒体文件（图片/音频/视频；**支持 Range**）。
+
+    token 由已认证 RPC（``{op:"media"}``）签发，绑定 plugin + bundle 目录前缀 +
+    ≤300s 过期；这里校验顺序与静态资源一致：路径语法 + **媒体 MIME 白名单**
+    （404）→ media token（签名/过期/跨插件/跨路径前缀/kind，统一 403）→ 插件级门
+    （仍加载 + ``ui_c6`` + 内置/verified/official，403）→ 真实路径解析（符号链接
+    逃逸/黑名单/不存在 404）。
+
+    响应由 ``FileResponse`` 实现 HTTP Range：单区间 206 + ``Content-Range``；
+    不可满足的区间 416；多区间 ``multipart/byteranges``。``Cache-Control:
+    private, max-age=300`` 与 token TTL 对齐（private 防共享缓存保存签名 URL），
+    并带 ``nosniff`` / CSP ``sandbox`` / ``Referrer-Policy: no-referrer``。
+    token 不写日志、不拼进错误文案。
+    """
+    rel_path = c6.normalize_media_path(path)
+    if rel_path is None:
+        raise HTTPException(status_code=404, detail="资源不存在")
+    media_type = c6.media_mime_type_for(rel_path)
+    if media_type is None:
+        raise HTTPException(status_code=404, detail="资源不存在")
+    try:
+        c6.verify_media_token(token, plugin_id, rel_path)
+    except AppError:
+        raise HTTPException(status_code=403, detail="C6 媒体不可用") from None
+    if not plugin_registry.c6_static_allowed(plugin_id):
+        raise HTTPException(status_code=403, detail="C6 媒体不可用")
+    file_path = c6.resolve_media_file(plugin_id, rel_path)
+    if file_path is None:
+        raise HTTPException(status_code=404, detail="资源不存在")
+    try:
+        if file_path.stat().st_size > c6.MAX_MEDIA_FILE_BYTES:
+            raise HTTPException(status_code=404, detail="资源不存在")
+    except OSError:
+        raise HTTPException(status_code=404, detail="资源不存在") from None
+    return FileResponse(
+        path=file_path,
+        media_type=media_type,
+        headers=dict(_MEDIA_SECURITY_HEADERS),
+    )
+
+
+@router.post("/c6/error")
+async def c6_report_error(request: Request) -> Response:
+    """C6 iframe 错误上报（SDK ``zhishi.reportError``；**凭 RPC token，无会话**）。
+
+    请求体（简单请求 ``text/plain``，避免 CORS 预检）::
+
+        {"token": "<RPC token>", "message": "播放失败", "stack": "...", "source": "player"}
+
+    安全边界：
+
+    1. body ≤16KB（流式累计；Content-Length 早拒 413）、JSON 对象、嵌套深度 ≤32、
+       字段白名单 ``token/message/stack/source``——**不接受插件 id 字段**，插件
+       id/page/sid 只从签名 RPC token 取（不能给任意插件伪造日志）；
+    2. RPC token：签名/过期/kind/绑定字段（``verify_rpc_token``）；坏 token 按来源
+       IP 记失败并 403（同 RPC），失败过多 429；
+    3. 限流：每「插件 + sid」10 次/分钟（token 校验后计数）；超限 429 + Retry-After；
+    4. 限长：message ≤2KB、stack ≤8KB、source ≤128 字符；控制字符（含换行）替换成
+       空格后再写日志（防日志注入），超长截断并追加固定标记；
+    5. 写入插件日志（``log_buffer``，设置页可见）与审计日志（``zhishi.c6.audit``：
+       只记 plugin/page/source/status/长度/耗时，**不记 token / message / stack**）。
+
+    成功返回 **204**（SDK 只看状态码）；token 无效 403；请求体非法 400；超限 413；
+    限流 429。
+    """
+    started = time.perf_counter()
+    client_key = _rpc_client_key(request)
+
+    def _fail_before_token(status_code: int, message: str, code: str) -> JSONResponse:
+        if not c6.rpc_failure_allowed(client_key):
+            _audit_error("", "", "", "rate_limited", started)
+            return _rpc_error(
+                429,
+                "C6 错误上报失败过于频繁，请稍后重试",
+                "PLUGIN_C6_RATE_LIMITED",
+                {"Retry-After": "60"},
+            )
+        return _rpc_error(status_code, message, code)
+
+    declared = request.headers.get("content-length")
+    if declared is not None:
+        try:
+            declared_bytes = int(declared)
+        except ValueError:
+            return _fail_before_token(
+                400, "Content-Length 不合法", "PLUGIN_C6_ERROR_INVALID"
+            )
+        if declared_bytes < 0:
+            return _fail_before_token(
+                400, "Content-Length 不合法", "PLUGIN_C6_ERROR_INVALID"
+            )
+        if declared_bytes > c6.MAX_ERROR_REQUEST_BYTES:
+            return _fail_before_token(
+                413, "C6 错误上报请求体过大", "PLUGIN_C6_ERROR_TOO_LARGE"
+            )
+    raw = await _read_limited_body(request, c6.MAX_ERROR_REQUEST_BYTES)
+    if raw is None:
+        return _fail_before_token(
+            413, "C6 错误上报请求体过大", "PLUGIN_C6_ERROR_TOO_LARGE"
+        )
+    if not raw:
+        return _fail_before_token(
+            400, "C6 错误上报请求体不能为空", "PLUGIN_C6_ERROR_INVALID"
+        )
+    if _json_nesting_too_deep(raw):
+        return _fail_before_token(
+            400, "C6 错误上报请求体嵌套过深", "PLUGIN_C6_ERROR_INVALID"
+        )
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return _fail_before_token(
+            400, "C6 错误上报请求体不是合法 JSON", "PLUGIN_C6_ERROR_INVALID"
+        )
+    if not isinstance(payload, dict):
+        return _fail_before_token(
+            400, "C6 错误上报请求体必须是 JSON 对象", "PLUGIN_C6_ERROR_INVALID"
+        )
+    unknown = set(payload) - _ERROR_REQUEST_FIELDS
+    if unknown:
+        return _fail_before_token(
+            400,
+            f"C6 错误上报请求含未知字段 {sorted(unknown)}",
+            "PLUGIN_C6_ERROR_INVALID",
+        )
+
+    try:
+        claims = c6.verify_rpc_token(payload.get("token"))
+    except AppError:
+        if not c6.rpc_failure_allowed(client_key):
+            _audit_error("", "", "", "rate_limited", started)
+            return _rpc_error(
+                429,
+                "C6 错误上报失败过于频繁，请稍后重试",
+                "PLUGIN_C6_RATE_LIMITED",
+                {"Retry-After": "60"},
+            )
+        _audit_error("", "", "", "invalid_token", started)
+        return _rpc_error(
+            403, "C6 调用令牌无效或已过期", "PLUGIN_C6_TOKEN_INVALID"
+        )
+    plugin_id = claims["p"]
+    page = claims["g"]
+    sid = claims["s"]
+
+    raw_message = payload.get("message")
+    if not isinstance(raw_message, str) or not raw_message.strip():
+        _audit_error(plugin_id, page, "", "invalid", started)
+        return _rpc_error(
+            400, "错误上报必须带非空字符串 message", "PLUGIN_C6_ERROR_INVALID"
+        )
+
+    if not c6.error_rate_allow(plugin_id, sid):
+        _audit_error(plugin_id, page, "", "rate_limited", started)
+        return _rpc_error(
+            429,
+            "C6 错误上报过于频繁（每插件每会话 10 次/分钟）",
+            "PLUGIN_C6_RATE_LIMITED",
+            {"Retry-After": "60"},
+        )
+
+    message = c6.sanitize_error_text(raw_message, c6.MAX_ERROR_MESSAGE_CHARS)
+    stack = c6.sanitize_error_text(payload.get("stack"), c6.MAX_ERROR_STACK_CHARS)
+    source = c6.sanitize_error_text(payload.get("source"), c6.MAX_ERROR_SOURCE_CHARS)
+    if not message:
+        message = "(空错误信息)"
+    # 插件日志（设置页排障用）：正文进 log_buffer；stack 作为 extra（buffer 会按
+    # 自身规则截断 extra 值）。审计只记长度，不落正文。
+    log_buffer.append(
+        plugin_id,
+        "error",
+        f"C6 iframe 错误：{message}",
+        page=page,
+        source=source or "-",
+        stack=stack[:2000] if stack else "-",
+    )
+    _audit_error(
+        plugin_id,
+        page,
+        source,
+        "reported",
+        started,
+        message_chars=len(message),
+        stack_chars=len(stack),
+    )
+    return Response(status_code=204, headers=_rpc_headers())
 
 
 @router.get("/c6/{plugin_id}/{token}/{path:path}")

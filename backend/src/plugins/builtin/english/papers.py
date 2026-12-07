@@ -70,6 +70,9 @@ _QUESTION_KEYS = (
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
+# 流式上传的临时文件目录（放在 papers 目录里，和最终文件同一文件系统，rename 不跨盘）
+STAGING_DIR_NAME = ".staging"
+
 
 # ---- 路径 ----
 
@@ -90,6 +93,21 @@ def _audio_dir(paper_id: str) -> Path:
     d = papers_dir() / paper_id / "audio"
     d.mkdir(parents=True, exist_ok=True)
     return d
+
+
+def _staging_dir() -> Path:
+    d = papers_dir() / STAGING_DIR_NAME
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def new_upload_path() -> Path:
+    """给流式上传准备一个临时文件路径。
+
+    放在 ``papers/.staging/`` 下：和最终音频目录同一文件系统，成功时可以直接
+    ``Path.replace`` 收编，不用把内容再读一遍/写一遍。
+    """
+    return _staging_dir() / f"{uuid.uuid4().hex}.part"
 
 
 def _now() -> str:
@@ -215,50 +233,130 @@ def _audio_out(paper_id: str, entry: dict) -> dict:
 def add_audio(
     paper_id: str, filename: str, content: bytes, label: str | None = None
 ) -> dict | None:
-    """给卷子加一段听力音频。卷子不存在返回 None；扩展名/大小不合法抛 ValueError。"""
-    paper = get_paper(paper_id)
-    if paper is None:
+    """兼容旧调用：整段 bytes 先写临时文件，再交给 ``add_audio_file`` 落盘。
+
+    HTTP 上传走 ``routes.upload_audio_route`` 的**流式**路径，不再调用这里。
+    卷子不存在返回 None；扩展名/大小不合法抛 ValueError。
+    """
+    if get_paper(paper_id) is None:
         return None
     if not content:
         raise ValueError("音频是空文件")
-    if len(content) > MAX_AUDIO_MB * 1024 * 1024:
-        raise ValueError(f"音频超过 {MAX_AUDIO_MB} MB")
+    if len(content) > max_audio_bytes():
+        raise ValueError(audio_size_error())
+    temp_path = new_upload_path()
+    try:
+        temp_path.write_bytes(content)
+        return add_audio_file(paper_id, filename, temp_path, len(content), label)
+    finally:
+        temp_path.unlink(missing_ok=True)
 
+
+def audio_extension(filename: str) -> str | None:
+    """文件名对应的合法音频扩展名（含点、小写）；不支持返回 None。"""
     ext = Path(filename or "").suffix.lower()
-    if ext not in _AUDIO_MIME:
-        raise ValueError("只支持 " + "、".join(sorted(e.lstrip(".") for e in _AUDIO_MIME)))
+    return ext if ext in _AUDIO_MIME else None
+
+
+def audio_format_error() -> str:
+    return "只支持 " + "、".join(sorted(e.lstrip(".") for e in _AUDIO_MIME))
+
+
+def max_audio_bytes() -> int:
+    return MAX_AUDIO_MB * 1024 * 1024
+
+
+def audio_size_error() -> str:
+    return f"音频超过 {MAX_AUDIO_MB} MB"
+
+
+def add_audio_file(
+    paper_id: str,
+    filename: str,
+    temp_path: str | Path,
+    size: int,
+    label: str | None = None,
+) -> dict | None:
+    """把「已经流式落盘」的临时文件收编成听力音频，**不把内容读进内存**。
+
+    调用方负责在失败时清理 ``temp_path``；成功 rename 之后临时文件自然消失。
+    卷子不存在返回 None；空文件/超出上限/扩展名不合法抛 ValueError。
+    """
+    paper = get_paper(paper_id)
+    if paper is None:
+        return None
+    if not size:
+        raise ValueError("音频是空文件")
+    if size > max_audio_bytes():
+        raise ValueError(audio_size_error())
+
+    ext = audio_extension(filename)
+    if ext is None:
+        raise ValueError(audio_format_error())
 
     audio_id = uuid.uuid4().hex[:12]
-    (_audio_dir(paper_id) / f"{audio_id}{ext}").write_bytes(content)
+    dest = _audio_dir(paper_id) / f"{audio_id}{ext}"
+    # 同文件系统 rename（原子），失败会把 OSError 往上抛（磁盘问题按 500 处理）。
+    Path(temp_path).replace(dest)
     entry = {
         "id": audio_id,
         "label": (label or "").strip() or Path(filename or "").stem or "听力",
         "file": f"{audio_id}{ext}",
         "mime": _AUDIO_MIME[ext],
-        "size": len(content),
+        "size": size,
         "created_at": _now(),
     }
     paper.setdefault("audio", []).append(entry)
-    _write(paper)
+    try:
+        _write(paper)
+    except Exception:
+        # 元数据没写成功就不能留下孤儿文件
+        dest.unlink(missing_ok=True)
+        raise
     return _audio_out(paper_id, entry)
 
 
-def get_audio(paper_id: str, audio_id: str) -> tuple[bytes, str, str] | None:
-    """读一段音频，返回 ``(内容, MIME, 文件名)``。"""
+def get_audio_path(paper_id: str, audio_id: str) -> tuple[Path, str, str] | None:
+    """定位一段音频：``(绝对路径, MIME, 文件名)``；不存在/校验失败返回 None。
+
+    只做归属、扩展名和路径穿越校验，**不读内容**——播放路由把路径交给
+    ``FileResponse``，由 Starlette 处理 Range/206。
+    """
     paper = get_paper(paper_id)
     if paper is None:
         return None
     for entry in paper.get("audio") or []:
-        if entry.get("id") != audio_id:
+        if not isinstance(entry, dict) or entry.get("id") != audio_id:
             continue
         name = str(entry.get("file") or "")
-        if not _ID_RE.match(name.rsplit(".", 1)[0]):
+        stem, dot, ext = name.rpartition(".")
+        ext = f".{ext.lower()}"
+        if not dot or not _ID_RE.match(stem) or ext not in _AUDIO_MIME:
             return None
-        path = papers_dir() / paper_id / "audio" / name
-        if not path.is_file():
+        folder = papers_dir() / paper_id / "audio"
+        try:
+            base = folder.resolve()
+            path = (folder / name).resolve()
+        except OSError:  # pragma: no cover - resolve 基本不抛
             return None
-        return path.read_bytes(), str(entry.get("mime") or "audio/mpeg"), name
+        # 纵深防御：文件名来自磁盘上的 JSON，万一被改过也不能跳出 audio 目录
+        if not path.is_relative_to(base) or not path.is_file():
+            return None
+        return path, _AUDIO_MIME[ext], name
     return None
+
+
+def get_audio(paper_id: str, audio_id: str) -> tuple[bytes, str, str] | None:
+    """读一段音频，返回 ``(内容, MIME, 文件名)``。
+
+    兼容旧调用（小文件/内部使用）；播放路由已改 ``get_audio_path`` + FileResponse，
+    不再整段读进内存。
+    """
+    found = get_audio_path(paper_id, audio_id)
+    if found is None:
+        return None
+    path, mime, name = found
+    return path.read_bytes(), mime, name
 
 
 # ---- 装配给前端的数据 ----

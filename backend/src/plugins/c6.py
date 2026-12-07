@@ -42,6 +42,21 @@ security 边界（实现时逐条落地，见本模块函数注释）：
    "插件自己能拿到 token" 审核；宿主只在预期的首次 load 注入一次，且刷新要求
    一次性 nonce（见 ``C6Frame``），被导航进来的第三方页面拿不到 token/nonce。
    静态资源 token 与 RPC token 是两种 kind，互相不能用。
+7. **媒体签名 URL**（M6）：新增第三种 **media token**（payload ``k="media"``，绑定
+   plugin + bundle 目录前缀 + 过期，TTL ≤300s）。SDK 的 ``zhishi.mediaUrl(path)``
+   走已认证 RPC（``{op:"media", path}``）向宿主换签名 URL——**前端不拼 token**；
+   路径必须落在该插件 bundle 目录前缀内。媒体端点
+   ``GET /api/v1/plugins-ui/c6/media/{plugin_id}/{token}/{path}`` 用 ``FileResponse``
+   服务图片/音频/视频（支持 Range → 206/Content-Range），MIME 白名单与静态资源
+   **不同**（不服务 html/js/css/json，避免宿主同源 XSS），响应带
+   ``Cache-Control: private, max-age=300`` + ``nosniff`` + CSP ``sandbox``。
+   media token 与 static/rpc token 三种 kind 严格互斥。
+8. **iframe 错误上报**（M6）：SDK 的 ``zhishi.reportError(error, meta?)`` 用 RPC token
+   直接 ``POST /api/v1/plugins-ui/c6/error``（``{token,message,stack?,source?}``）；
+   服务端校验 RPC token（插件 id 只来自签名载荷，不接受请求体指定）、限长
+   （message ≤2KB / stack ≤8KB）、按「插件+sid」10 次/分钟限流，写插件日志
+   （``log_buffer``）与 audit（不记 token/正文），成功 204。SDK 同时在
+   ``window.onerror`` / ``unhandledrejection`` 自动上报一次，上报失败静默（防循环）。
 
 密钥是**进程级随机**（``secrets.token_bytes``）：**服务进程重启**后旧 token 全部
 失效；``plugin_registry.reload()`` **不会**轮换密钥（避免正在显示的 iframe 子资源
@@ -83,6 +98,10 @@ MAX_HEIGHT = 2000
 MAX_TITLE_CHARS = 80
 #: 单个静态文件上限（超过按 404 处理，避免把大文件读进内存）。
 MAX_FILE_BYTES = 4 * 1024 * 1024
+#: 单个媒体文件上限（媒体端点走 FileResponse/流式 + Range，不整体读入内存，
+#: 但仍要有上限，防止签名 URL 变成任意大文件读取入口）。bundle 内的音视频
+#: 通常远小于此值。
+MAX_MEDIA_FILE_BYTES = 64 * 1024 * 1024
 
 #: RPC token 有效期（秒）。RPC token 只用于进程内调用，硬上限 300s；宿主在过期前
 #: 通过重新 index 刷新（SDK 遇到 401/403 会自动请求 ``c6.token`` 并重试一次）。
@@ -105,6 +124,25 @@ RPC_FAILURE_LIMIT_PER_MINUTE = 120
 #: ``u`` 是签发时进程账号 key（None → 空串）。RPC 每次校验会话仍有效且账号一致。
 _MAX_SID_OWNERS = 2048
 
+#: 媒体签名 URL 的 media token 默认/最大有效期（秒）。任务硬上限 300s；媒体响应
+#: 的浏览器缓存窗口也是 300s（token 与缓存同时过期，不会留下长期可读 URL）。
+MEDIA_TOKEN_TTL_SECONDS = 300
+#: 媒体响应 ``Cache-Control``：private 防共享缓存保存签名 URL，max-age=300 与 token
+#: TTL 对齐（播放器拖进度条时走浏览器缓存/304，不重复打宿主）。
+MEDIA_CACHE_CONTROL = "private, max-age=300"
+#: iframe 错误上报的单请求体上限（token + message≤2KB + stack≤8KB + JSON 余量）。
+MAX_ERROR_REQUEST_BYTES = 16 * 1024
+#: 错误上报字段截断上限：message 2KB、stack 8KB（栈只进插件日志，不进 audit）。
+MAX_ERROR_MESSAGE_CHARS = 2048
+MAX_ERROR_STACK_CHARS = 8 * 1024
+#: source 是 SDK/上报端给的短标签（如 "window.onerror"）。
+MAX_ERROR_SOURCE_CHARS = 128
+#: 错误上报限流：每「插件 + sid」每 60s 最多 10 次（在 RPC token 校验通过后计数）。
+ERROR_RATE_LIMIT_PER_MINUTE = 10
+ERROR_RATE_WINDOW_SECONDS = 60.0
+#: 控制字符（含换行）在写日志/审计前统一替换成空格：防止日志注入伪造行。
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
+
 #: 页面名：与 ``pages.PAGE_NAME_RE`` 一致（RPC token 会绑定页面）。
 _PAGE_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 #: 账号目录名：与 ``core.user_context._KEY_RE`` 一致（RPC token 的 ``u``）。
@@ -126,6 +164,29 @@ MIME_TYPES: dict[str, str] = {
 }
 #: C6 入口 bundle 必须是 HTML 文档（子资源再按上面 6 种 MIME 白名单）。
 ENTRY_SUFFIXES: frozenset[str] = frozenset({".html"})
+
+#: 媒体签名 URL 的 MIME 白名单（与静态资源**不同**）：只允许图片/音频/视频。
+#: **刻意不包含** html/js/css/json：媒体端点响应同源、无 sandbox iframe 包裹，
+#: 若允许 HTML 就能拿签名 URL 让浏览器以宿主 origin 渲染插件页面（同源 XSS）。
+#: SVG 虽然可含脚本，但媒体响应统一带 CSP ``sandbox``（无 allow-scripts）兜底。
+MEDIA_MIME_TYPES: dict[str, str] = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".avif": "image/avif",
+    ".svg": "image/svg+xml",
+    ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+    ".ogg": "audio/ogg",
+    ".oga": "audio/ogg",
+    ".wav": "audio/wav",
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".ogv": "video/ogg",
+}
 
 #: 插件 id 与 external.py 的目录名规则一致。
 _PLUGIN_ID_RE = re.compile(r"^[a-z0-9_-]{1,64}$")
@@ -151,10 +212,12 @@ _WINDOWS_RESERVED_STEMS: frozenset[str] = frozenset(
 #: **重启**进程后旧 token 全部失效；``registry.reload()`` 不轮换（见模块 docstring）。
 _SECRET: bytes = secrets.token_bytes(32)
 _TOKEN_VERSION = 1
-#: token 类型：静态资源 token（可放 iframe URL 路径段）与 RPC token（只经
-#: postMessage 注入、只用于调用插件自己的接口）严格区分，互相不能串用。
+#: token 类型：静态资源 token（可放 iframe URL 路径段）、RPC token（只经
+#: postMessage 注入、只用于调用插件自己的接口）与 media token（媒体签名 URL，
+#: 可放 URL 路径段、只读短期）严格区分，三者互相不能串用。
 _TOKEN_KIND_STATIC = "static"
 _TOKEN_KIND_RPC = "rpc"
+_TOKEN_KIND_MEDIA = "media"
 _B64_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
@@ -305,10 +368,28 @@ def normalize_static_path(raw: Any) -> Optional[str]:
         return None
 
 
+def normalize_media_path(raw: Any) -> Optional[str]:
+    """校验媒体资源请求路径（与 bundle 共用同一道路径入口）。
+
+    与静态资源用同一套 ``_normalize_path``（拒绝 ``..``/绝对路径/尾点/反斜杠/
+    URL 编码/非 ASCII 等）；非法返回 ``None``，端点按 404 处理。
+    """
+    try:
+        return _normalize_path(raw, what="媒体路径")
+    except AppError:
+        return None
+
+
 def mime_type_for(rel_path: str) -> Optional[str]:
     """按扩展名取 MIME；不在白名单（含无扩展名）返回 ``None`` → 端点 404。"""
     suffix = Path(rel_path).suffix.lower()
     return MIME_TYPES.get(suffix)
+
+
+def media_mime_type_for(rel_path: str) -> Optional[str]:
+    """媒体资源 MIME（图片/音频/视频白名单）；不在白名单返回 ``None`` → 404。"""
+    suffix = Path(rel_path).suffix.lower()
+    return MEDIA_MIME_TYPES.get(suffix)
 
 
 def bundle_prefix(bundle: str) -> str:
@@ -486,6 +567,92 @@ def verify_token(
     return payload
 
 
+def issue_media_token(
+    plugin_id: Any,
+    bundle: Any,
+    *,
+    ttl: int = MEDIA_TOKEN_TTL_SECONDS,
+    now: Optional[float] = None,
+) -> tuple[str, int]:
+    """签发一个短期媒体资源 token，返回 ``(token, expires_at)``。
+
+    payload：``{"v":1, "k":"media", "p":plugin_id, "d":bundle 目录前缀, "e":exp}``。
+    与 static/rpc token 是不同 kind，互相不能串用；``ttl`` 夹到
+    ``[1, MAX_TOKEN_TTL_SECONDS]``（即使调用方写错也不签发长寿命 token）。
+
+    只由已认证 RPC（``{op:"media"}``）签发，**前端不拼 token**；token 只在短期
+    签名 URL 里出现，按"可能被外带"的只读资源建模（绑定插件 + bundle 子目录）。
+    """
+    pid = ensure_plugin_id(plugin_id)
+    bundle_path = normalize_bundle_path(bundle)
+    try:
+        ttl_value = int(ttl)
+    except (TypeError, ValueError):
+        ttl_value = MEDIA_TOKEN_TTL_SECONDS
+    ttl_value = max(1, min(ttl_value, MAX_TOKEN_TTL_SECONDS))
+    current = int(time.time() if now is None else now)
+    expires_at = current + ttl_value
+    payload = {
+        "v": _TOKEN_VERSION,
+        "k": _TOKEN_KIND_MEDIA,
+        "p": pid,
+        "d": bundle_prefix(bundle_path),
+        "e": expires_at,
+    }
+    return _sign_payload(payload), expires_at
+
+
+def verify_media_token(
+    token: Any,
+    plugin_id: Any,
+    rel_path: Any,
+    *,
+    now: Optional[float] = None,
+) -> dict:
+    """校验媒体 token；通过返回 payload，任何失败都抛 403。
+
+    失败条件（全部 403，不区分细节）：格式/签名/版本/kind 不对、过期、跨插件、
+    跨 bundle 路径前缀、路径语法非法（在函数内再规范化一次，不依赖端点）。
+    """
+    pid = ensure_plugin_id(plugin_id)
+    rel = normalize_media_path(rel_path)
+    if rel is None:
+        _token_fail()
+    payload = _decode_signed_payload(token)
+    # static / RPC token 不能拿来当媒体 token（kind 严格区分）
+    if payload.get("k") != _TOKEN_KIND_MEDIA:
+        _token_fail()
+    if payload.get("p") != pid:
+        _token_fail()
+    prefix = payload.get("d")
+    if not isinstance(prefix, str) or not prefix:
+        _token_fail()
+    try:
+        if _normalize_path(prefix, what="token 路径前缀") != prefix:
+            _token_fail()
+    except AppError:
+        _token_fail()
+    _check_expiry(payload, ttl_cap=MAX_TOKEN_TTL_SECONDS, now=now)
+    if not rel.startswith(prefix + "/"):
+        _token_fail()
+    return payload
+
+
+def sanitize_error_text(raw: Any, max_chars: int) -> str:
+    """把 iframe 上报的错误文本规范化：控制字符（含换行）→ 空格、去首尾空白、截断。
+
+    目的：写插件日志/审计前保证**单行、无控制符、有长度上限**；不带任何 token
+    处理（调用方保证不把 token 放进 message/stack）。超长按 ``max_chars`` 截断并
+    追加固定标记。
+    """
+    if not isinstance(raw, str):
+        return ""
+    text = _CONTROL_CHARS_RE.sub(" ", raw).strip()
+    if max_chars > 0 and len(text) > max_chars:
+        text = text[:max_chars] + "…（已截断）"
+    return text
+
+
 def issue_rpc_token(
     plugin_id: Any,
     page: Any,
@@ -578,6 +745,8 @@ def verify_rpc_token(token: Any, *, now: Optional[float] = None) -> dict:
 _RPC_RATE_LOCK = threading.Lock()
 #: key = (plugin_id, sid) → 时间窗内的调用时刻（monotonic 秒）。
 _RPC_RATE: dict[tuple[str, str], list[float]] = {}
+#: 错误上报限流表：key = (plugin_id, sid) → 时间窗内的上报时刻。
+_ERROR_RATE: dict[tuple[str, str], list[float]] = {}
 #: sid → (session_hash, 过期 monotonic)：index 签发时登记，刷新只有在同一会话下
 #: 才能复用旧 sid（防止客户端随便换 sid 重置限流桶）。
 _RPC_SID_OWNERS: dict[str, tuple[str, float]] = {}
@@ -588,9 +757,10 @@ _MAX_RATE_KEYS = 2048
 
 
 def reset_rpc_rate_limits() -> None:
-    """清空 RPC 限流/sid 归属/失败计数表（测试用；生产不需要）。"""
+    """清空 RPC 限流/sid 归属/失败计数/错误上报限流表（测试用；生产不需要）。"""
     with _RPC_RATE_LOCK:
         _RPC_RATE.clear()
+        _ERROR_RATE.clear()
         _RPC_SID_OWNERS.clear()
         _RPC_FAILURES.clear()
 
@@ -695,6 +865,39 @@ def rpc_rate_allow(
         return True
 
 
+def error_rate_allow(
+    plugin_id: Any, sid: Any, *, now: Optional[float] = None
+) -> bool:
+    """错误上报限流：每「插件 + sid」每 60s 最多 10 次；超限返回 ``False``。
+
+    只在 RPC token 校验通过后调用：坏 token 的请求按来源 IP 走 ``rpc_failure_allowed``
+    计数，不占插件桶（也没有可信的 plugin/sid 可归桶）。``now`` 只给测试注入。
+    """
+    pid = ensure_plugin_id(plugin_id)
+    sid_value = ensure_rpc_sid(sid)
+    current = time.monotonic() if now is None else float(now)
+    key = (pid, sid_value)
+    with _RPC_RATE_LOCK:
+        stamps = [
+            stamp
+            for stamp in _ERROR_RATE.get(key, ())
+            if current - stamp < ERROR_RATE_WINDOW_SECONDS
+        ]
+        if len(stamps) >= ERROR_RATE_LIMIT_PER_MINUTE:
+            _ERROR_RATE[key] = stamps
+            return False
+        stamps.append(current)
+        _ERROR_RATE[key] = stamps
+        if len(_ERROR_RATE) > _MAX_RATE_KEYS:
+            for stale_key in [
+                item
+                for item, bucket in _ERROR_RATE.items()
+                if not bucket or current - bucket[-1] >= ERROR_RATE_WINDOW_SECONDS
+            ]:
+                _ERROR_RATE.pop(stale_key, None)
+        return True
+
+
 def build_static_url(plugin_id: str, token: str, rel_path: str) -> str:
     """拼静态资源 URL：**token 在路径段**（相对子资源会继承路径前缀）。"""
     from urllib.parse import quote
@@ -706,19 +909,36 @@ def build_static_url(plugin_id: str, token: str, rel_path: str) -> str:
     )
 
 
-def resolve_static_file(plugin_id: Any, rel_path: Any) -> Optional[Path]:
-    """把相对路径解析为插件目录内的真实文件；任何不安全/不存在返回 ``None``。
+def build_media_url(plugin_id: str, token: str, rel_path: str) -> str:
+    """拼媒体签名 URL（``/c6/media/...``，token 在路径段；只读短期）。
 
-    安全检查顺序：路径语法 → MIME 白名单 → 逐段拒绝符号链接 → ``resolve()``
-    后必须仍在插件目录内 → **对真实相对路径再判一次黑名单**（尾点别名/junction/
-    短名最终都会落到真实路径上）→ 必须是普通文件。调用方按 404 处理 ``None``。
+    与静态资源 URL 的区别：独立路径前缀（避免与静态路由歧义）、独立 MIME 白名单、
+    支持 Range/206、``Cache-Control: private, max-age=300``。SDK 只从 RPC 拿到
+    这个 URL，**不自己拼 token**。
     """
+    from urllib.parse import quote
+
+    safe_plugin = quote(ensure_plugin_id(plugin_id), safe="")
+    return (
+        f"/api/v1/plugins-ui/c6/media/{safe_plugin}/"
+        f"{quote(token, safe='-_')}/{quote(rel_path, safe='/')}"
+    )
+
+
+def _resolve_plugin_file(
+    plugin_id: Any, path_text: Optional[str]
+) -> Optional[Path]:
+    """按**已规范化**的相对路径解析插件目录内的真实文件（安全公共实现）。
+
+    安全检查：逐段拒绝符号链接 → ``resolve()`` 后必须仍在插件目录内 → 对真实
+    相对路径再判一次黑名单（尾点别名/junction/短名）→ 必须是普通文件。
+    调用方负责路径语法/MIME 白名单与 token 校验。
+    """
+    if not isinstance(path_text, str) or not path_text:
+        return None
     try:
         pid = ensure_plugin_id(plugin_id)
     except AppError:
-        return None
-    path_text = normalize_static_path(rel_path)
-    if path_text is None or mime_type_for(path_text) is None:
         return None
 
     # 延迟导入：external 依赖 core.config，c6 被 pages/api/registry 使用，避免环。
@@ -764,47 +984,80 @@ def resolve_static_file(plugin_id: Any, rel_path: Any) -> Optional[Path]:
     return resolved
 
 
-#: C6 SDK（v2）：由 ``GET /api/v1/plugins-ui/c6/sdk.js`` 原样下发（无构建、无依赖）。
+def resolve_static_file(plugin_id: Any, rel_path: Any) -> Optional[Path]:
+    """把相对路径解析为插件目录内的真实文件；任何不安全/不存在返回 ``None``。
+
+    安全检查顺序：路径语法 → MIME 白名单 → 逐段拒绝符号链接 → ``resolve()``
+    后必须仍在插件目录内 → **对真实相对路径再判一次黑名单**（尾点别名/junction/
+    短名最终都会落到真实路径上）→ 必须是普通文件。调用方按 404 处理 ``None``。
+    """
+    path_text = normalize_static_path(rel_path)
+    if path_text is None or mime_type_for(path_text) is None:
+        return None
+    return _resolve_plugin_file(plugin_id, path_text)
+
+
+def resolve_media_file(plugin_id: Any, rel_path: Any) -> Optional[Path]:
+    """媒体资源版：路径语法 → **媒体 MIME 白名单** → 与静态资源同一套真实路径解析。"""
+    path_text = normalize_media_path(rel_path)
+    if path_text is None or media_mime_type_for(path_text) is None:
+        return None
+    return _resolve_plugin_file(plugin_id, path_text)
+
+
+#: C6 SDK（v3）：由 ``GET /api/v1/plugins-ui/c6/sdk.js`` 原样下发（无构建、无依赖）。
 #:
 #: 设计约束（与 ``docs/plugin-c6-sdk.md`` 对齐）：
-#: - 只暴露 ``window.zhishi``（``call/refreshToken/toast/openRoute/context``）；
-#:   RPC token 放在闭包里、不挂到 ``window.zhishi``，但**postMessage 不是保密通道**：
-#:   iframe 文档内任意脚本都能监听 ``message`` 拿到宿主注入的 token。威胁模型按
-#:   "插件自己能拿到 token" 审核（token 只授权该插件自己的接口，且绑定会话/账号）；
+#: - 只暴露 ``window.zhishi``（``call/mediaUrl/reportError/refreshToken/toast/
+#:   openRoute/context``）；RPC token 放在闭包里、不挂到 ``window.zhishi``，但
+#:   **postMessage 不是保密通道**：iframe 文档内任意脚本都能监听 ``message`` 拿到
+#:   宿主注入的 token。威胁模型按 "插件自己能拿到 token" 审核（token 只授权该插件
+#:   自己的接口，且绑定会话/账号）；
 #: - RPC token 只从宿主 ``postMessage(c6.init)`` 拿（宿主只在**预期的首次 load**
 #:   注入一次）；过期/失效时向 parent 发 ``c6.token {nonce}`` 请求，宿主重新 index
 #:   后回 ``c6.token {token, nonce}`` 并**轮换 nonce**，SDK 自动重试一次；
+#: - ``mediaUrl(path)`` 走 RPC（``{op:"media", path}``）换短期签名 URL，**不在前端
+#:   拼 token**；``reportError`` 走 ``POST /c6/error``，自动挂 ``error`` /
+#:   ``unhandledrejection``，上报失败静默（防循环）；
 #: - 所有出站 postMessage 都带 ``type``；入站只认 ``event.source === parent``
 #:   且只处理 ``c6.init`` / ``c6.token`` 两种类型，未知消息直接忽略；
 #: - ``fetch`` 用 ``Content-Type: text/plain``（简单请求，**不触发 CORS 预检**；
 #:   服务进程的全局 CORS 白名单不放行 ``null``，预检会 400）。RPC 端点以
 #:   ``Access-Control-Allow-Origin: null`` 响应 opaque origin；这个头在 token 泄漏
 #:   时会把"可读响应"放大到任意 opaque origin，属已知取舍（见文档 §10）。
-SDK_JS = r"""/* 知拾 C6 SDK v2（无构建、无依赖；由 GET /api/v1/plugins-ui/c6/sdk.js 下发）。
+SDK_JS = r"""/* 知拾 C6 SDK v3（无构建、无依赖；由 GET /api/v1/plugins-ui/c6/sdk.js 下发）。
  *
  * 用法：<script src="/api/v1/plugins-ui/c6/sdk.js"></script>
  *   zhishi.call("/score").then(function (data) { ... })
  *   zhishi.call("/score", { method: "POST", body: { score: 128 } })
+ *   zhishi.mediaUrl("audio/song.mp3").then(function (url) { audio.src = url; })
+ *   zhishi.reportError(new Error("播放失败"), { source: "player" })
  *   zhishi.toast("新纪录！")
  *   zhishi.openRoute("/plugins/my-plugin/page/home")
  *
  * 安全：RPC token 只由宿主通过 postMessage(c6.init) 注入（宿主只在预期的首次
  * iframe load 注入一次，刷新要一次性 nonce），不写 URL、不写日志，也不暴露到
  * window.zhishi 上；但 postMessage 不是保密通道——本 iframe 文档内的脚本能监听
- * message 拿到它，威胁模型按"插件自己能拿到 token"审核。所有出站消息都带 type，
- * 入站只认 parent。
+ * message 拿到它，威胁模型按"插件自己能拿到 token"审核。媒体签名 URL 由宿主
+ * 通过 RPC 签发（前端不拼 token）；错误上报只带 RPC token、不重放业务数据。
+ * 所有出站消息都带 type，入站只认 parent。
  */
 (function () {
   "use strict";
 
-  var SDK_VERSION = "2";
+  var SDK_VERSION = "3";
   var API_VERSION = "1";
   var RPC_PATH = "/api/v1/plugins-ui/c6/rpc";
+  var ERROR_PATH = "/api/v1/plugins-ui/c6/error";
   var MAX_TOKEN_CHARS = 1024;
   var MAX_NONCE_CHARS = 128;
   var MAX_ROUTE_CHARS = 256;
+  var MAX_MEDIA_PATH_CHARS = 256;
   var MAX_TOAST_CHARS = 200;
   var MAX_OPEN_ROUTE_CHARS = 300;
+  var MAX_ERROR_MESSAGE_CHARS = 2048;
+  var MAX_ERROR_STACK_CHARS = 8192;
+  var MAX_ERROR_SOURCE_CHARS = 128;
   var INIT_TIMEOUT_MS = 8000;
   var TOKEN_TIMEOUT_MS = 5000;
 
@@ -993,8 +1246,8 @@ SDK_JS = r"""/* 知拾 C6 SDK v2（无构建、无依赖；由 GET /api/v1/plugi
     });
   }
 
-  function rpcRequest(text) {
-    return fetch(RPC_PATH, {
+  function postText(path, text) {
+    return fetch(path, {
       method: "POST",
       credentials: "omit",
       headers: { "Content-Type": "text/plain;charset=UTF-8" },
@@ -1009,6 +1262,10 @@ SDK_JS = r"""/* 知拾 C6 SDK v2（无构建、无依赖；由 GET /api/v1/plugi
         }
       );
     });
+  }
+
+  function rpcRequest(text) {
+    return postText(RPC_PATH, text);
   }
 
   function call(route, options) {
@@ -1074,6 +1331,180 @@ SDK_JS = r"""/* 知拾 C6 SDK v2（无构建、无依赖；由 GET /api/v1/plugi
     });
   }
 
+  /* ---- 媒体签名 URL ---- */
+
+  function isValidMediaPath(path) {
+    if (typeof path !== "string") return false;
+    if (path.length === 0 || path.length > MAX_MEDIA_PATH_CHARS) return false;
+    if (path.charAt(0) === "/" || path.indexOf("\\") >= 0) return false;
+    if (path.indexOf("?") >= 0 || path.indexOf("#") >= 0) return false;
+    return true;
+  }
+
+  /* 向宿主换一个短期媒体签名 URL。path 是相对插件 bundle 目录的路径
+   * （如 "audio/song.mp3"），必须落在宿主为当前页面登记的 bundle 前缀内；
+   * token 由宿主签发，SDK 不拼 token、也不把 token 放进 postMessage。 */
+  function mediaUrl(path) {
+    if (!isValidMediaPath(path)) {
+      return Promise.reject(
+        makeError(
+          "zhishi.mediaUrl 的 path 必须是插件 bundle 内的相对路径",
+          "C6_BAD_MEDIA_PATH"
+        )
+      );
+    }
+    function attempt(token, retried) {
+      var text;
+      try {
+        text = JSON.stringify({ token: token, op: "media", path: path });
+      } catch (err) {
+        return Promise.reject(makeError("zhishi.mediaUrl 的 path 不可序列化", "C6_BAD_MEDIA_PATH"));
+      }
+      return rpcRequest(text).then(function (out) {
+        var status = out.status;
+        var data = out.data;
+        if ((status === 401 || status === 403) && retried === 0) {
+          /* token 过期/被轮换：请求一次新 token，然后只重试一次。 */
+          return refreshToken().then(function (fresh) {
+            return attempt(fresh, 1);
+          });
+        }
+        if (!isObject(data)) {
+          throw makeError("C6 宿主返回了无效响应（HTTP " + status + "）", "C6_BAD_RESPONSE", status);
+        }
+        if (data.ok !== true) {
+          throw makeError(data.error, data.code, status);
+        }
+        var result = data.data;
+        if (
+          !isObject(result) ||
+          typeof result.url !== "string" ||
+          result.url.charAt(0) !== "/" ||
+          result.url.length > 1024
+        ) {
+          throw makeError("C6 宿主返回了无效的媒体地址", "C6_BAD_RESPONSE", status);
+        }
+        return result.url;
+      });
+    }
+    return ensureToken().then(function (token) {
+      return attempt(token, 0);
+    });
+  }
+
+  /* ---- 错误上报 ---- */
+
+  function extractErrorParts(error, meta) {
+    var message = "";
+    var stack = "";
+    if (error && typeof error === "object") {
+      if (typeof error.message === "string") message = error.message;
+      if (typeof error.stack === "string") stack = error.stack;
+      if (!message) {
+        try {
+          message = String(error);
+        } catch (err) {
+          message = "未知错误";
+        }
+      }
+    } else if (typeof error === "string") {
+      message = error;
+    } else {
+      try {
+        message = String(error);
+      } catch (err) {
+        message = "未知错误";
+      }
+    }
+    var source = "";
+    if (isObject(meta) && typeof meta.source === "string") source = meta.source;
+    message = sanitizeText(message).slice(0, MAX_ERROR_MESSAGE_CHARS);
+    stack = sanitizeText(stack).slice(0, MAX_ERROR_STACK_CHARS);
+    source = sanitizeText(source).slice(0, MAX_ERROR_SOURCE_CHARS);
+    if (!message) message = "未知错误";
+    return { message: message, stack: stack, source: source };
+  }
+
+  function sendErrorReport(token, parts) {
+    var text;
+    try {
+      text = JSON.stringify({
+        token: token,
+        message: parts.message,
+        stack: parts.stack,
+        source: parts.source
+      });
+    } catch (err) {
+      return Promise.resolve({ status: 0, ok: false });
+    }
+    return postText(ERROR_PATH, text).then(
+      function (out) {
+        return { status: out.status, ok: out.status >= 200 && out.status < 300 };
+      },
+      function () {
+        /* 上报失败静默（网络/CORS/宿主不可用）：绝不抛回页面，防上报循环 */
+        return { status: 0, ok: false };
+      }
+    );
+  }
+
+  /* 上报一个 iframe 运行时错误：永不 reject（失败静默），返回 Promise<boolean>。
+   * 只带 message/stack/source，不带业务数据；插件 id/page 由宿主的 RPC token 决定。
+   * 只有 401/403（token 失效）才刷新 token 重试一次；429/网络失败直接放弃，
+   * 避免限流时反复触发宿主 index。 */
+  function reportError(error, meta) {
+    var parts = extractErrorParts(error, meta);
+    return ensureToken()
+      .then(function (token) {
+        return sendErrorReport(token, parts).then(function (result) {
+          if (result.ok) return true;
+          if (result.status !== 401 && result.status !== 403) return false;
+          return refreshToken()
+            .then(function (fresh) {
+              return sendErrorReport(fresh, parts);
+            })
+            .then(
+              function (retry) {
+                return !!(retry && retry.ok);
+              },
+              function () {
+                return false;
+              }
+            );
+        });
+      })
+      .then(
+        function (ok) {
+          return !!ok;
+        },
+        function () {
+          return false;
+        }
+      );
+  }
+
+  var errorHooksInstalled = false;
+
+  /* 自动上报 window.onerror / unhandledrejection 各一次；上报失败静默。
+   * 资源加载失败（没有 message/error）不上报，避免噪音；reportError 自身不抛，
+   * 所以不会形成"上报失败 → 再次 unhandledrejection"的循环。 */
+  function installErrorHooks() {
+    if (errorHooksInstalled) return;
+    errorHooksInstalled = true;
+    try {
+      window.addEventListener("error", function (event) {
+        if (!event || (!event.error && !event.message)) return;
+        reportError(event.error || event.message, { source: "window.onerror" });
+      });
+      window.addEventListener("unhandledrejection", function (event) {
+        var reason = event && event.reason ? event.reason : "unhandledrejection";
+        reportError(reason, { source: "unhandledrejection" });
+      });
+    } catch (err) {
+      /* 老环境不支持 addEventListener：忽略（手动 reportError 仍可用） */
+    }
+  }
+
   /* ---- 宿主能力 ---- */
 
   function toast(message) {
@@ -1124,6 +1555,8 @@ SDK_JS = r"""/* 知拾 C6 SDK v2（无构建、无依赖；由 GET /api/v1/plugi
     sdkVersion: SDK_VERSION,
     apiVersion: API_VERSION,
     call: call,
+    mediaUrl: mediaUrl,
+    reportError: reportError,
     refreshToken: refreshToken,
     toast: toast,
     openRoute: openRoute,
@@ -1149,5 +1582,6 @@ SDK_JS = r"""/* 知拾 C6 SDK v2（无构建、无依赖；由 GET /api/v1/plugi
   }
   window.zhishi = api;
   window.addEventListener("message", onMessage);
+  installErrorHooks();
 })();
 """

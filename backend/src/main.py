@@ -167,6 +167,10 @@ _C6_STATIC_PREFIX = "/api/v1/plugins-ui/c6/"
 #: 只放行这一个精确路径的 POST；其它写接口、以及签发 token 的 index 仍要会话。
 _C6_RPC_PATH = "/api/v1/plugins-ui/c6/rpc"
 
+#: C6 iframe 错误上报端点（M6）：同样凭请求体里的 RPC token（无会话），只放行
+#: 这一个精确路径的 POST；插件 id/page 只从签名 token 取，不能伪造任意插件日志。
+_C6_ERROR_PATH = "/api/v1/plugins-ui/c6/error"
+
 #: C2 表单提交（带 ``X-Zhishi-Plugin-Form`` 头）的宿主侧硬约束。普通插件 POST
 #: 不带该头，行为完全不变（不误伤 english 的上传等既有写接口）。
 _FORM_GUARD_PATH_PREFIX = "/api/v1/plugins/"
@@ -301,11 +305,12 @@ async def _auth_guard(request: Request, call_next):
 
     # C6 的两个免会话通道：sandbox iframe 没有宿主 Cookie，鉴权在端点内用 HMAC
     # token 完成。**先放行再解析会话**，避免未认证请求白跑一次会话 DB 查询。
-    # - 静态资源 / sdk.js：只放行 GET，端点内验短期静态 token；
-    # - RPC：只放行精确路径 POST，端点内验 RPC token（会话/账号也由端点校验）。
+    # - 静态资源 / sdk.js / 媒体签名 URL：只放行 GET，端点内验短期 token；
+    # - RPC / 错误上报：只放行精确路径 POST，端点内验 RPC token（会话/账号也由
+    #   RPC 端点校验；错误上报只校验 token 本身）。
     if request.method == "GET" and path.startswith(_C6_STATIC_PREFIX):
         return await call_next(request)
-    if request.method == "POST" and path == _C6_RPC_PATH:
+    if request.method == "POST" and path in (_C6_RPC_PATH, _C6_ERROR_PATH):
         return await call_next(request)
 
     db = SessionLocal()
@@ -626,11 +631,15 @@ def _setup_file_logging() -> None:
         pass
 
 
-#: C6 静态资源的 token 在 URL 路径段里（sandbox iframe 相对子资源要继承它）。
-#: 访问日志（uvicorn.access）会打完整 URL，所以这里统一脱敏：**任何日志里都
-#: 不出现 token**。token 本身短期（≤300s）、只读、绑定插件，脱敏是纵深防御。
+#: C6 静态/媒体资源的 token 在 URL 路径段里（sandbox iframe 相对子资源要继承它，
+#: 媒体签名 URL 也把 media token 放路径段）。访问日志（uvicorn.access）会打完整
+#: URL，所以这里统一脱敏：**任何日志里都不出现 token**。token 本身短期
+#: （≤300s）、只读、绑定插件，脱敏是纵深防御。媒体路径形如
+#: ``/api/v1/plugins-ui/c6/media/{plugin_id}/{token}/{path}``，静态路径形如
+#: ``/api/v1/plugins-ui/c6/{plugin_id}/{token}/{path}``，两者都只保留 token 前的
+#: 前缀 + token 后的路径段，中间 token 换成 ``<redacted>``。
 _C6_TOKEN_IN_LOG_RE = re.compile(
-    r"(/api/v1/plugins-ui/c6/[^/\s]+/)[^/\s\"']+(/[^\s\"']*)?"
+    r"(/api/v1/plugins-ui/c6/(?:media/)?[^/\s]+/)[^/\s\"']+(/[^\s\"']*)?"
 )
 
 

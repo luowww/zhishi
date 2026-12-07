@@ -1,4 +1,4 @@
-"""C6 SDK v2：宿主 RPC（iframe → 插件自己的接口）后端定向测试。
+"""C6 SDK v3：宿主 RPC（iframe → 插件自己的接口）后端定向测试。
 
 覆盖（含对抗性审查后的加固点）：
 
@@ -20,7 +20,15 @@
 6. **main.py 中间件**：POST /c6/rpc 无会话可进端点（凭 RPC token），其它
    ``/api/v1`` 接口仍 401；
 7. **game-demo**：加载 + ``/score`` GET/POST 读写（登录态）、未登录可读错误、
-   两个账号的数据互不串且旧 token 换号即 403。
+   两个账号的数据互不串且旧 token 换号即 403；
+8. **M6 媒体签名 URL**：media token 绑定 plugin+bundle 前缀+≤300s、与 static/rpc
+   kind 互斥、伪造/过期/跨插件/跨前缀/穿越/尾点全部拒绝；媒体端点正确 bytes、
+   Range→206/Content-Range、416、MIME、``private, max-age=300``；RPC ``{op:"media"}``
+   换 URL 且路径限制在 bundle 内、坏路径 400/403；
+9. **M6 iframe 错误上报**：合法 204 + 写 ``log_buffer`` + 审计不记 token/正文、
+   超长截断/控制符净化、每插件+sid 10 次/分钟限流 429、坏 token 403、
+   请求体字段白名单（不能伪造任意插件 id）、``text/plain`` 简单请求可进、
+   main.py 中间件放行该精确路径而其它写路径仍 401。
 """
 
 from __future__ import annotations
@@ -51,7 +59,7 @@ from src.core.database import (
 from src.core.errors import AppError
 from src.core.user_context import account_key_for_email
 from src.models import AuthSession, AuthUser
-from src.plugins import c6, external
+from src.plugins import c6, external, log_buffer
 from src.plugins.registry import plugin_registry
 from src.services import auth as auth_service
 
@@ -60,6 +68,8 @@ _GAME_PLUGIN_ID = "game-demo"
 _GAME_SRC = pathlib.Path(__file__).resolve().parent.parent / "tests_plugins" / "game-demo"
 _SID = "sid-test-0001"
 _TOKEN_INVALID = "PLUGIN_C6_TOKEN_INVALID"
+#: 媒体测试文件的固定内容（Range 断言用；写进临时插件的 ui/media/song.mp3）。
+_MEDIA_PAYLOAD = "ID3" + "x" * 200
 #: 直接 issue_rpc_token 时使用的固定会话 hash（fixture 会建一条对应 AuthSession 行）。
 _KNOWN_SESSION_HASH = "a" * 64
 _SESSION_HASH = _KNOWN_SESSION_HASH
@@ -233,6 +243,10 @@ def rpc_plugin(monkeypatch):
         ),
         "__init__.py": _RPC_PLUGIN_INIT,
         "ui/index.html": "<!doctype html><html><body>rpc demo</body></html>",
+        # M6 媒体签名 URL：bundle 内的图片/音频（内容只需可预测的 ASCII 字节）
+        "ui/media/pic.png": "fake-png-bytes-0123456789",
+        "ui/media/song.mp3": _MEDIA_PAYLOAD,
+        "ui/media/other.mp3": "other-media-bytes",
     }
     with _write_plugin(monkeypatch, _RPC_PLUGIN_ID, files) as target:
         c6.reset_rpc_rate_limits()
@@ -336,6 +350,30 @@ def _assert_denied(response, code: str = _TOKEN_INVALID) -> None:
     data = response.json()
     assert data["ok"] is False
     assert data["code"] == code, data
+
+
+def _media_url(
+    plugin_id: str = _RPC_PLUGIN_ID,
+    bundle: str = "ui/index.html",
+    rel_path: str = "ui/media/song.mp3",
+) -> str:
+    """直接签发 media token 并拼媒体签名 URL（模拟 RPC 换 URL 的结果）。"""
+    token, _ = c6.issue_media_token(plugin_id, bundle)
+    return c6.build_media_url(plugin_id, token, rel_path)
+
+
+def _post_media(client: TestClient, token: str, path: object, **extra):
+    """调用 RPC 的媒体签名 URL 能力：``{token, op:"media", path}``。"""
+    payload = {"token": token, "op": "media", "path": path}
+    payload.update(extra)
+    return client.post("/api/v1/plugins-ui/c6/rpc", json=payload)
+
+
+def _post_error(client: TestClient, token: object, **body):
+    """调用 iframe 错误上报端点：``{token, message, stack?, source?}``。"""
+    payload = {"token": token}
+    payload.update(body)
+    return client.post("/api/v1/plugins-ui/c6/error", json=payload)
 
 
 # ---------------------------------------------------------------- RPC token 原语
@@ -923,6 +961,13 @@ def test_sdk_endpoint_serves_public_javascript(rpc_plugin):
         "nonce",
         "normalizeOpenRoute",
         "call: call",
+        "mediaUrl: mediaUrl",
+        "reportError: reportError",
+        "/api/v1/plugins-ui/c6/error",
+        "op: \"media\"",
+        "unhandledrejection",
+        "window.onerror",
+        "SDK_VERSION = \"3\"",
         "refreshToken",
         "openRoute",
         "toast",
@@ -1040,3 +1085,484 @@ def test_game_demo_score_is_scoped_to_token_account(game_plugin):
         assert _call(client, token_b, "/score").json()["data"]["best"] == 50
     finally:
         switch_user(None, persist=False)
+
+
+# ================================================================ M6：媒体签名 URL
+
+
+def test_issue_media_token_binds_plugin_bundle_prefix_and_ttl():
+    before = int(time.time())
+    token, expires_at = c6.issue_media_token(_RPC_PLUGIN_ID, "ui/index.html")
+    claims = c6.verify_media_token(token, _RPC_PLUGIN_ID, "ui/media/song.mp3")
+    assert claims["k"] == "media"
+    assert claims["p"] == _RPC_PLUGIN_ID
+    assert claims["d"] == "ui"
+    assert before <= claims["e"] <= before + c6.MEDIA_TOKEN_TTL_SECONDS + 1
+    assert 0 < expires_at - before <= c6.MEDIA_TOKEN_TTL_SECONDS
+    assert c6.MEDIA_TOKEN_TTL_SECONDS <= c6.MAX_TOKEN_TTL_SECONDS
+    # 错误文案/claims 都不回显 token 明文（claims 里本来就只有哈希后的绑定字段）
+    assert token not in repr(claims)
+
+
+def test_issue_media_token_ttl_is_clamped_to_300s():
+    token, expires_at = c6.issue_media_token(
+        _RPC_PLUGIN_ID, "ui/index.html", ttl=99_999
+    )
+    assert expires_at - int(time.time()) <= c6.MAX_TOKEN_TTL_SECONDS
+    assert c6.verify_media_token(token, _RPC_PLUGIN_ID, "ui/media/song.mp3")["k"] == "media"
+
+
+def test_media_token_cannot_be_mixed_with_static_or_rpc():
+    media_token, _ = c6.issue_media_token(_RPC_PLUGIN_ID, "ui/index.html")
+    static_token, _ = c6.issue_token(_RPC_PLUGIN_ID, "ui/index.html")
+    rpc_token = _token()
+    # media token 不能当 static / rpc token
+    with pytest.raises(AppError) as exc_info:
+        c6.verify_token(media_token, _RPC_PLUGIN_ID, "ui/index.html")
+    assert exc_info.value.code == _TOKEN_INVALID
+    with pytest.raises(AppError) as exc_info:
+        c6.verify_rpc_token(media_token)
+    assert exc_info.value.code == _TOKEN_INVALID
+    # static / rpc token 不能当 media token
+    for token in (static_token, rpc_token):
+        with pytest.raises(AppError) as exc_info:
+            c6.verify_media_token(token, _RPC_PLUGIN_ID, "ui/media/song.mp3")
+        assert exc_info.value.code == _TOKEN_INVALID
+
+
+def test_media_token_rejects_tampering_expiry_cross_plugin_and_prefix():
+    token, _ = c6.issue_media_token(_RPC_PLUGIN_ID, "ui/index.html")
+    tampered = token[:-1] + ("A" if token[-1] != "A" else "B")
+    for bad in (tampered, "", "not-a-token", "a.b.c", token + ".x", None, 123):
+        with pytest.raises(AppError) as exc_info:
+            c6.verify_media_token(bad, _RPC_PLUGIN_ID, "ui/media/song.mp3")
+        assert exc_info.value.status_code == 403
+        assert exc_info.value.code == _TOKEN_INVALID
+        assert token not in exc_info.value.message
+    # 过期
+    expired, _ = c6.issue_media_token(
+        _RPC_PLUGIN_ID, "ui/index.html", ttl=1, now=time.time() - 60
+    )
+    with pytest.raises(AppError):
+        c6.verify_media_token(expired, _RPC_PLUGIN_ID, "ui/media/song.mp3")
+    # 跨插件 / 跨 bundle 前缀 / 跨路径
+    with pytest.raises(AppError):
+        c6.verify_media_token(token, "other-plugin", "ui/media/song.mp3")
+    with pytest.raises(AppError):
+        c6.verify_media_token(token, _RPC_PLUGIN_ID, "other/media/song.mp3")
+    # 签名正确但绑定字段畸形（d 为空/尾点）也必须拒绝
+    for override in ({"d": ""}, {"d": "ui."}, {"e": int(time.time()) + 3600}):
+        payload = {
+            "v": 1,
+            "k": "media",
+            "p": _RPC_PLUGIN_ID,
+            "d": "ui",
+            "e": int(time.time()) + 60,
+            **override,
+        }
+        with pytest.raises(AppError):
+            c6.verify_media_token(
+                c6._sign_payload(payload), _RPC_PLUGIN_ID, "ui/media/song.mp3"
+            )
+
+
+def test_media_endpoint_serves_bytes_with_range_and_cache_headers(rpc_plugin):
+    client = _client()
+    expected = _MEDIA_PAYLOAD.encode("utf-8")
+    url = _media_url()
+    full = client.get(url)
+    assert full.status_code == 200, full.text
+    assert full.content == expected
+    assert full.headers["content-type"].startswith("audio/mpeg")
+    assert full.headers["accept-ranges"] == "bytes"
+    assert full.headers["cache-control"] == "private, max-age=300"
+    assert full.headers["x-content-type-options"] == "nosniff"
+    assert full.headers["referrer-policy"] == "no-referrer"
+    assert full.headers["x-frame-options"] == "DENY"
+    csp = full.headers["content-security-policy"]
+    assert "default-src 'none'" in csp and "sandbox" in csp
+    # Range：单区间 206 + Content-Range + 精确切片；不可满足区间 416
+    ranged = client.get(url, headers={"Range": "bytes=0-3"})
+    assert ranged.status_code == 206, ranged.text
+    assert ranged.content == expected[:4]
+    assert ranged.headers["content-range"] == f"bytes 0-3/{len(expected)}"
+    bad_range = client.get(url, headers={"Range": "bytes=99999-100000"})
+    assert bad_range.status_code == 416, bad_range.text
+    # 图片 MIME 按扩展名正确下发
+    png = client.get(_media_url(rel_path="ui/media/pic.png"))
+    assert png.status_code == 200
+    assert png.headers["content-type"].startswith("image/png")
+
+
+def test_media_endpoint_rejects_bad_expired_and_mixed_tokens(rpc_plugin):
+    client = _client()
+    pid = _RPC_PLUGIN_ID
+    assert (
+        client.get(f"/api/v1/plugins-ui/c6/media/{pid}/badtoken/ui/media/song.mp3").status_code
+        == 403
+    )
+    expired, _ = c6.issue_media_token(
+        pid, "ui/index.html", ttl=1, now=time.time() - 60
+    )
+    assert (
+        client.get(c6.build_media_url(pid, expired, "ui/media/song.mp3")).status_code
+        == 403
+    )
+    # 静态 token 混用：403（kind 严格区分），不是 200
+    static_token, _ = c6.issue_token(pid, "ui/index.html")
+    assert (
+        client.get(c6.build_media_url(pid, static_token, "ui/media/song.mp3")).status_code
+        == 403
+    )
+
+
+def test_media_endpoint_rejects_cross_plugin_and_out_of_prefix(rpc_plugin):
+    client = _client()
+    token, _ = c6.issue_media_token(_RPC_PLUGIN_ID, "ui/index.html")
+    # 跨插件
+    assert (
+        client.get(c6.build_media_url("other-plugin", token, "ui/media/song.mp3")).status_code
+        == 403
+    )
+    # 同一 token 只能读 bundle 目录；别的目录/父路径 403
+    assert (
+        client.get(c6.build_media_url(_RPC_PLUGIN_ID, token, "other/media/song.mp3")).status_code
+        == 403
+    )
+    sub_token, _ = c6.issue_media_token(_RPC_PLUGIN_ID, "ui/sub/index.html")
+    assert (
+        client.get(c6.build_media_url(_RPC_PLUGIN_ID, sub_token, "ui/media/song.mp3")).status_code
+        == 403
+    )
+
+
+def test_media_endpoint_rejects_bad_paths_and_non_media_mime(rpc_plugin):
+    client = _client()
+    token, _ = c6.issue_media_token(_RPC_PLUGIN_ID, "ui/index.html")
+    # 绝对路径在路径入口就被拒绝（端点无法表达 leading slash，直接测原语）
+    assert c6.normalize_media_path("/etc/passwd") is None
+    assert c6.normalize_media_path("C:/secret.png") is None
+    for rel_path in (
+        "../plugin.json",
+        "ui/../plugin.json",
+        "ui/../data/secret.png",
+        "data/secret.png",
+        "ui/media./song.mp3",
+        "ui/media /song.mp3",
+        "UI/media/song.mp3",
+        "ui/media/song.mp3?x=1",
+        "ui/media/song.mp3#frag",
+        "ui\\media\\song.mp3",
+    ):
+        response = client.get(c6.build_media_url(_RPC_PLUGIN_ID, token, rel_path))
+        assert response.status_code in (403, 404), (rel_path, response.status_code)
+    # URL 编码的 .. 进 path 参数后被路径语法检查拒绝 → 404（绝不读文件）
+    encoded = (
+        f"/api/v1/plugins-ui/c6/media/{_RPC_PLUGIN_ID}/{token}/ui/%2e%2e/plugin.json"
+    )
+    assert client.get(encoded).status_code == 404
+    # 媒体 MIME 白名单：html/js/json（哪怕文件存在）一律 404
+    for rel_path in ("ui/index.html", "ui/app.js", "ui/plugin.json"):
+        assert (
+            client.get(c6.build_media_url(_RPC_PLUGIN_ID, token, rel_path)).status_code
+            == 404
+        )
+    # 合法媒体类型但文件不存在 → 404
+    assert (
+        client.get(c6.build_media_url(_RPC_PLUGIN_ID, token, "ui/media/missing.mp3")).status_code
+        == 404
+    )
+
+
+def test_static_csp_allows_same_origin_media(rpc_plugin):
+    """M6：C6 iframe 的 CSP 必须放行同源媒体（否则 <audio>/<video> 被 media-src 拦）。"""
+    token, _ = c6.issue_token(_RPC_PLUGIN_ID, "ui/index.html")
+    response = _client().get(c6.build_static_url(_RPC_PLUGIN_ID, token, "ui/index.html"))
+    assert response.status_code == 200
+    csp = response.headers["content-security-policy"]
+    assert "media-src" in csp
+    assert "media-src 'none'" not in csp
+    assert "http://testserver" in csp
+
+
+def test_main_allows_c6_media_get_without_cookie(main_client):
+    response = main_client.get(_media_url())
+    assert response.status_code == 200, response.text
+    assert response.headers["cache-control"] == "private, max-age=300"
+
+
+def test_media_token_is_redacted_from_access_logs():
+    """媒体签名 URL 里的 token 也是 URL 路径段：访问日志必须脱敏（M6）。"""
+    from src.main import _redact_c6_token_url
+
+    token, _ = c6.issue_media_token(_RPC_PLUGIN_ID, "ui/index.html")
+    url = c6.build_media_url(_RPC_PLUGIN_ID, token, "ui/media/song.mp3")
+    redacted = _redact_c6_token_url(f'GET {url} HTTP/1.1')
+    assert token not in redacted
+    assert (
+        f"/api/v1/plugins-ui/c6/media/{_RPC_PLUGIN_ID}/<redacted>/ui/media/song.mp3"
+        in redacted
+    )
+
+
+# ================================================================ M6：RPC 换媒体 URL
+
+
+def test_rpc_media_op_returns_working_signed_url(rpc_plugin):
+    client = _client()
+    token = _token()
+    response = _post_media(client, token, "ui/media/song.mp3")
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["ok"] is True
+    result = data["data"]
+    url = result["url"]
+    prefix = f"/api/v1/plugins-ui/c6/media/{_RPC_PLUGIN_ID}/"
+    assert url.startswith(prefix)
+    assert url.endswith("/ui/media/song.mp3")
+    assert result["mime"] == "audio/mpeg"
+    assert 0 < result["expires_at"] - int(time.time()) <= c6.MEDIA_TOKEN_TTL_SECONDS
+    # RPC token 不进媒体 URL；媒体 URL 里的是 media token
+    assert token not in url
+    media_token = url[len(prefix) :].split("/", 1)[0]
+    claims = c6.verify_media_token(
+        media_token, _RPC_PLUGIN_ID, "ui/media/song.mp3"
+    )
+    assert claims["k"] == "media" and claims["d"] == "ui"
+    # RPC 响应本身不可缓存/防嗅探/opaque origin 可读
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["access-control-allow-origin"] == "null"
+    # 拿到的 URL 能直接服务（含 Range）
+    served = client.get(url)
+    assert served.status_code == 200
+    assert served.content == _MEDIA_PAYLOAD.encode("utf-8")
+    ranged = client.get(url, headers={"Range": "bytes=5-9"})
+    assert ranged.status_code == 206
+    assert ranged.headers["content-range"] == f"bytes 5-9/{len(_MEDIA_PAYLOAD)}"
+    # 图片也能换到正确的 MIME
+    png = _post_media(client, token, "ui/media/pic.png")
+    assert png.status_code == 200
+    assert png.json()["data"]["mime"] == "image/png"
+
+
+def test_rpc_media_op_rejects_bad_paths(rpc_plugin):
+    client = _client()
+    token = _token()
+    for bad_path in (
+        "../plugin.json",
+        "ui/../plugin.json",
+        "data/pic.png",
+        "/etc/passwd",
+        "ui/media./song.mp3",
+        "ui/index.html",  # 非媒体 MIME
+        "ui/media/song.mp3?x=1",
+        "UI/media/song.mp3",
+        "",
+    ):
+        response = _post_media(client, token, bad_path)
+        assert response.status_code == 400, (bad_path, response.text)
+        assert response.json()["ok"] is False
+    # bundle 前缀之外（路径合法但不在当前页面目录）→ 403
+    outside = _post_media(client, token, "other/media/song.mp3")
+    assert outside.status_code == 403, outside.text
+    assert outside.json()["code"] == "PLUGIN_C6_RPC_DENIED"
+    # 未知 op / 混带其它字段 / 缺 path → 400
+    for payload in (
+        {"token": token, "op": "shell", "path": "ui/media/song.mp3"},
+        {"token": token, "op": "media", "path": "ui/media/song.mp3", "route": "/ping"},
+        {"token": token, "op": "media"},
+    ):
+        response = client.post("/api/v1/plugins-ui/c6/rpc", json=payload)
+        assert response.status_code == 400, response.text
+        assert response.json()["ok"] is False
+
+
+def test_rpc_media_op_requires_valid_token_and_live_page(rpc_plugin):
+    client = _client()
+    _assert_denied(_post_media(client, "bogus", "ui/media/song.mp3"))
+    expired = c6.issue_rpc_token(
+        _RPC_PLUGIN_ID,
+        "demo",
+        _SID,
+        "ui/index.html",
+        user_key=None,
+        session_hash=_KNOWN_SESSION_HASH,
+        now=time.time() - 10_000,
+    )[0]
+    _assert_denied(_post_media(client, expired, "ui/media/song.mp3"))
+    static_token = c6.issue_token(_RPC_PLUGIN_ID, "ui/index.html")[0]
+    _assert_denied(_post_media(client, static_token, "ui/media/song.mp3"))
+    # 页面已不存在（token 绑定 page 但当前快照没有该页）→ 403
+    _assert_denied(
+        _post_media(client, _token(page="nope"), "ui/media/song.mp3"),
+        "PLUGIN_C6_RPC_DENIED",
+    )
+
+
+# ================================================================ M6：iframe 错误上报
+
+
+def _latest_plugin_log(plugin_id: str) -> dict:
+    rows = log_buffer.get(plugin_id)
+    assert rows, "插件日志为空"
+    return rows[-1]
+
+
+def test_report_error_returns_204_and_logs_without_token(rpc_plugin, caplog):
+    client = _client()
+    token = _token()
+    log_buffer.clear(_RPC_PLUGIN_ID)
+    with caplog.at_level(logging.INFO, logger="zhishi.c6.audit"):
+        response = _post_error(
+            client,
+            token,
+            message="播放失败：音频解码错误",
+            stack="Error: boom at app.js:42",
+            source="player",
+        )
+    assert response.status_code == 204, response.text
+    assert response.content == b""
+    # 204 也要带 opaque-origin 可读 / 不可缓存 / 防嗅探头
+    assert response.headers["access-control-allow-origin"] == "null"
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    # 插件日志（设置页可见）里有 message/source/page/stack
+    row = _latest_plugin_log(_RPC_PLUGIN_ID)
+    assert row["level"] == "error"
+    assert "播放失败：音频解码错误" in row["message"]
+    assert row["extra"]["source"] == "player"
+    assert row["extra"]["page"] == "demo"
+    assert "Error: boom at app.js:42" in row["extra"]["stack"]
+    # 审计只记元数据，不记 token/正文
+    audit = caplog.text
+    assert "c6.error" in audit
+    assert f"plugin={_RPC_PLUGIN_ID}" in audit
+    assert "page=demo" in audit
+    assert "status=reported" in audit
+    assert token not in audit
+    assert "播放失败" not in audit
+    assert "Error: boom" not in audit
+
+
+def test_report_error_truncates_and_sanitizes_long_fields(rpc_plugin):
+    client = _client()
+    token = _token()
+    log_buffer.clear(_RPC_PLUGIN_ID)
+    # 字段超过 2KB/8KB 但整体 body 仍在 16KB 上限内：应当截断而不是 413
+    response = _post_error(
+        client,
+        token,
+        message="M" * 3000 + "\n伪造日志行",
+        stack="S" * 9000,
+        source="x" * 500,
+    )
+    assert response.status_code == 204, response.text
+    row = _latest_plugin_log(_RPC_PLUGIN_ID)
+    # message 截断到 ≤2KB（+固定标记）；换行被替换成空格，不能伪造日志行
+    assert row["message"].count("M") <= c6.MAX_ERROR_MESSAGE_CHARS
+    assert "已截断" in row["message"]
+    assert "\n" not in row["message"]
+    # log_buffer 自身还会把 extra 值截到 500 字符（stack 只用于排障，不进审计）
+    assert len(row["extra"]["stack"]) <= 500
+    assert row["extra"]["source"].startswith("x")
+    assert len(row["extra"]["source"]) <= c6.MAX_ERROR_SOURCE_CHARS + 10
+
+
+def test_report_error_rate_limit_returns_429(rpc_plugin):
+    client = _client()
+    token = _token()
+    for index in range(c6.ERROR_RATE_LIMIT_PER_MINUTE):
+        assert (
+            _post_error(client, token, message=f"err-{index}").status_code == 204
+        ), index
+    limited = _post_error(client, token, message="one-too-many")
+    assert limited.status_code == 429, limited.text
+    assert limited.json()["code"] == "PLUGIN_C6_RATE_LIMITED"
+    assert limited.headers.get("retry-after")
+    # 另一个 sid 有独立桶
+    other = _token(sid="sid-test-0002")
+    assert _post_error(client, other, message="other sid").status_code == 204
+
+
+def test_report_error_rejects_bad_token_and_arbitrary_plugin_fields(rpc_plugin):
+    client = _client()
+    log_buffer.clear(_RPC_PLUGIN_ID)
+    _assert_denied(_post_error(client, "bogus", message="x"))
+    token = _token()
+    # 插件 id / page 只能来自签名 token：请求体里夹带一律 400
+    for extra in ({"plugin_id": "other-plugin"}, {"plugin": "other-plugin"}, {"page": "x"}):
+        response = client.post(
+            "/api/v1/plugins-ui/c6/error",
+            json={"token": token, "message": "x", **extra},
+        )
+        assert response.status_code == 400, response.text
+        assert response.json()["ok"] is False
+    # 坏 token 的请求不能写到任意插件日志（get 不会创建 buffer）
+    assert log_buffer.get("other-plugin") == []
+    assert log_buffer.get(_RPC_PLUGIN_ID) == []
+
+
+def test_report_error_validates_body_and_size(rpc_plugin):
+    client = _client()
+    token = _token()
+    assert _post_error(client, token).status_code == 400  # 缺 message
+    assert _post_error(client, token, message="").status_code == 400
+    assert _post_error(client, token, message=123).status_code == 400
+    # 空 body / 非法 JSON / 深嵌套
+    for raw in (b"", b"{bad", b"[" * 1000):
+        response = client.post(
+            "/api/v1/plugins-ui/c6/error",
+            content=raw,
+            headers={"content-type": "text/plain"},
+        )
+        assert response.status_code == 400, (raw[:10], response.status_code)
+    # 超过 16KB（Content-Length 早拒）→ 413
+    big = json.dumps({"token": token, "message": "x" * 20_000}).encode("utf-8")
+    assert len(big) > c6.MAX_ERROR_REQUEST_BYTES
+    response = client.post(
+        "/api/v1/plugins-ui/c6/error",
+        content=big,
+        headers={"content-type": "text/plain"},
+    )
+    assert response.status_code == 413, response.text
+    assert response.json()["code"] == "PLUGIN_C6_ERROR_TOO_LARGE"
+
+
+def test_report_error_accepts_sdk_simple_request_content_type(rpc_plugin):
+    """SDK 用 ``text/plain`` 简单请求（无 CORS 预检）：端点必须按原始字节解析。"""
+    client = _client()
+    token = _token()
+    body = json.dumps(
+        {"token": token, "message": "simple request", "source": "window.onerror"}
+    ).encode("utf-8")
+    response = client.post(
+        "/api/v1/plugins-ui/c6/error",
+        content=body,
+        headers={"content-type": "text/plain;charset=UTF-8"},
+    )
+    assert response.status_code == 204, response.text
+
+
+def test_main_allows_c6_error_post_without_session(main_client):
+    response = main_client.post(
+        "/api/v1/plugins-ui/c6/error",
+        json={"token": _token(), "message": "main app 错误"},
+    )
+    assert response.status_code == 204, response.text
+    # 坏 token 是 403（端点内鉴权），不是 401（会话中间件）
+    denied = main_client.post(
+        "/api/v1/plugins-ui/c6/error",
+        json={"token": "bad-token", "message": "x"},
+    )
+    assert denied.status_code == 403
+    # 放行范围没有扩大：其它写路径仍要会话
+    assert (
+        main_client.post(
+            "/api/v1/plugins-ui/c6/error/extra",
+            json={"token": "x", "message": "x"},
+        ).status_code
+        == 401
+    )
+    assert main_client.get("/api/v1/plugins-ui/pages").status_code == 401
+

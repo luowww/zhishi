@@ -27,7 +27,7 @@
 
 | # | 里程碑 | 内容 | 人天 | 验收 | 状态（2026-12-07） |
 |---|---|---|---|---|---|
-| **M0** | 音频 Range | 音频路由改 `FileResponse`；上传改流式落盘 | 1–2 | 长音频拖动能 seek；上传 200MB 不 OOM | ❌ 未交付：仍整段 `Response` + `await file.read()`（见验收报告 B-1） |
+| **M0** | 音频 Range | 音频路由改 `FileResponse`；上传改流式落盘 | 1–2 | 长音频拖动能 seek；上传 200MB 不 OOM | ✅ 已交付（2026-12-08）：播放走 `FileResponse`（Range→206 + `Content-Range`、越界 416、无 Range 200，`Accept-Ranges: bytes`）；上传 1MB 分块边读边写临时文件、成功后 rename、失败清理半成品；`papers.get_audio_path()` 做归属/扩展名/路径穿越校验。测试 `backend/tests/test_plugin_english_audio.py`（17 passed, 1 skipped=Windows 无符号链接权限，含真实 main.py 挂载 + 中间件下的 206 端到端用例）。验收报告 B-1 行待同步 |
 | **M1** | player 组件（实体扩展） | `components/player/` + `EntityExtensions` 加 `player` 键 | 4–5 | 卷子页能播、逐句跳、AB 循环、空态不白屏 | ❌ 未交付：无 `components/player/`、C2 无 player 布局（B-2） |
 | **M2** | C2 页面宿主 | `api.page(layout="player")` + `/plugins/:id/:page` 路由 + 侧栏入口 | 3–4 | 插件声明页面 → 出现在导航 → 打开可播 | ✅ C2 页面宿主/侧栏已交付；`layout="player"` 未做（随 M1） |
 | **M3** | 录音 | Electron permission handler；Android `RECORD_AUDIO` + `onPermissionRequest`；WAV 16k 转码 | 3–4 | 跟读录音可回放；拒绝权限只禁用录音，不影响播放 | ❌ 未交付：无 Electron 权限 handler / Android RECORD_AUDIO / WAV 转码（B-3） |
@@ -39,9 +39,10 @@
 
 **合计 49–63 人天**。M0–M3 可先上（不依赖 A1），M4/M5 是框架地基。
 
-> **状态口径（2026-12-07）**：以 `plugin-system-acceptance.md` 为准。
-> M0 / M1 / M3 未交付；M6 为 5/7；M5、M8 的「双实例/双设备」端到端尚未验证。
-> 对外表述应为「**插件系统框架 v1 可交付；英语媒体产品线（M0–M3）与进程隔离（E3）未交付**」。
+> **状态口径（2026-12-08）**：以 `plugin-system-acceptance.md` 为准（M0 交付后该报告的
+> B-1 行尚未同步）。
+> M0 已交付；M1 / M3 未交付；M6 为 5/7；M5、M8 的「双实例/双设备」端到端尚未验证。
+> 对外表述应为「**插件系统框架 v1 可交付；英语媒体产品线（M1–M3）与进程隔离（E3）未交付**」。
 
 ## 3. 文件级落点
 
@@ -49,8 +50,8 @@
 
 | 文件 | 动作 | 里程碑 |
 |---|---|---|
-| `plugins/builtin/english/papers.py` | 加 `get_audio_path()`（存在性+路径校验） | M0 |
-| `plugins/builtin/english/routes.py` | `Response` → `FileResponse`；上传改流式 | M0 |
+| `plugins/builtin/english/papers.py` | ✅ `get_audio_path()`（归属+扩展名+路径穿越）；顺带 `add_audio_file()`/`new_upload_path()` | M0 |
+| `plugins/builtin/english/routes.py` | ✅ `Response` → `FileResponse`（Range/206）；上传改 1MB 分块流式落盘 | M0 |
 | `plugins/api.py` | 加 `page()`、`data`、`state`；`data_dir` 改用户级 | M2/M4 |
 | `plugins/page.py` | 新增：page 注册与序列化 | M2 |
 | `plugins/data_store.py` | 新增：`plugin_data` 读写与校验 | M4 |

@@ -11,6 +11,7 @@ import { NoteEditorPage } from "@/features/notes/NoteEditorPage"
 import { DocumentViewPage } from "@/features/knowledge-base/DocumentViewPage"
 import { UploadPage } from "@/features/knowledge-base/UploadPage"
 import { LearningAnalyticsPage } from "@/features/learning/LearningAnalyticsPage"
+import { LearningReportPage } from "@/features/learning/LearningReportPage"
 import { TargetedTrainingPage } from "@/features/learning/TargetedTrainingPage"
 import { ProfilePage } from "@/features/profile/ProfilePage"
 import { SettingsPage } from "@/features/settings/SettingsPage"
@@ -133,6 +134,8 @@ export function AppRoutes() {
       <Route path="/knowledge/upload" element={<RequireServer><UploadPage /></RequireServer>} />
       <Route path="/tasks" element={<RequireServer><TasksPage /></RequireServer>} />
       <Route path="/analytics" element={<RequireServer><LearningAnalyticsPage /></RequireServer>} />
+      <Route path="/analytics/report" element={<RequireServer><LearningReportPage /></RequireServer>} />
+      <Route path="/analytics/report/:reportId" element={<RequireServer><LearningReportPage /></RequireServer>} />
       <Route path="/training/targeted/*" element={<RequireServer><TargetedTrainingPage /></RequireServer>} />
       <Route path="/achievements" element={<Navigate to="/analytics" replace />} />
       <Route path="/plans" element={<Navigate to="/" replace />} />

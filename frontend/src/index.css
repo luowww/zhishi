@@ -966,9 +966,115 @@
 }
 
 .prose,
-.zhishi-editor {
+.zhishi-editor,
+.md-report-reading {
   overflow-wrap: break-word;
 }
+
+/* ============================================================
+   学习报告长文阅读排版（1:1 对齐 zhishi-web .md-body--reading）
+   ============================================================ */
+.md-report-reading {
+  font-size: 16px;
+  line-height: 1.8;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+.md-report-reading > :first-child { margin-top: 0; }
+.md-report-reading > :last-child { margin-bottom: 0; }
+.md-report-reading > * + * { margin-top: 16px; }
+/* 阅读页由 PageHeader 承担一级标题，正文自带的首个 h1 不再重复一次 */
+.md-report-reading > h1:first-of-type { display: none; }
+.md-report-reading h1,
+.md-report-reading h2,
+.md-report-reading h3,
+.md-report-reading h4,
+.md-report-reading h5,
+.md-report-reading h6 {
+  margin: 0;
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.md-report-reading h1 { font-size: 26px; line-height: 1.4; }
+.md-report-reading h2 { font-size: 21px; }
+.md-report-reading h3 { font-size: 18px; }
+.md-report-reading h4 { font-size: 16px; }
+.md-report-reading h5,
+.md-report-reading h6 { font-size: 14px; color: var(--ink-soft); }
+.md-report-reading > * + h1 { margin-top: 36px; }
+.md-report-reading > * + h2 { margin-top: 32px; }
+.md-report-reading > * + h3 { margin-top: 26px; }
+.md-report-reading > * + h4 { margin-top: 20px; }
+.md-report-reading > :is(h1, h2, h3, h4) + * { margin-top: 12px; }
+.md-report-reading p { margin: 0; }
+.md-report-reading strong { font-weight: 600; color: var(--ink); }
+.md-report-reading a {
+  color: var(--sea);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.md-report-reading ul,
+.md-report-reading ol {
+  margin: 0;
+  padding-left: 24px;
+}
+.md-report-reading ul { list-style: disc; }
+.md-report-reading ol { list-style: decimal; }
+.md-report-reading li { margin-top: 8px; }
+.md-report-reading li::marker { color: var(--ink-disabled); }
+.md-report-reading blockquote {
+  margin: 0;
+  padding: 2px 0 2px 16px;
+  border-left: 3px solid rgb(var(--sea-bright-rgb) / 0.45);
+  color: var(--ink-soft);
+}
+.md-report-reading hr {
+  margin: 28px 0;
+  border: 0;
+  border-top: 1px solid var(--line-light);
+}
+.md-report-reading :not(pre) > code {
+  font-size: 0.875em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--surface-soft);
+  color: var(--sea);
+}
+.md-report-reading pre {
+  padding: 12px 14px;
+  overflow-x: auto;
+  border: 1px solid var(--line-light);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+.md-report-reading table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 14px;
+  line-height: 22px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.md-report-reading th,
+.md-report-reading td {
+  padding: 10px 14px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line-light);
+}
+.md-report-reading th {
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--ink);
+  background: var(--surface-soft);
+  border-bottom: 1px solid var(--line);
+}
+.md-report-reading tbody tr:last-child td { border-bottom: 0; }
+.md-report-reading tbody tr:hover { background: var(--surface-hover); }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-page-in,

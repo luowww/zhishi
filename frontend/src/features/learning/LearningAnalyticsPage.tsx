@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react"
-import { useNavigate } from "react-router-dom"
+import { Link, useNavigate } from "react-router-dom"
 import {
   BarChart3,
   FileText,
@@ -12,8 +12,6 @@ import {
   ArrowRight,
   Upload,
   PenLine,
-  Sparkles,
-  Target,
   Loader2,
   Trophy,
 } from "lucide-react"
@@ -22,32 +20,22 @@ import { PageHeader } from "@/components/blocks/PageHeader"
 import { SectionHeader } from "@/components/blocks/SectionHeader"
 import { StatCard } from "@/components/ui/stat-card"
 import { EmptyState } from "@/components/ui/empty-state"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { ProgressMeter } from "@/components/blocks/ProgressMeter"
-import { MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
-import { analyticsApi, reportsApi, achievementsApi } from "@/lib/api"
+import { analyticsApi, achievementsApi } from "@/lib/api"
 import { onPageSynced, usePageSync } from "@/hooks/usePageSync"
 import { formatAccuracy, splitTagLabels } from "@/lib/utils"
-import type { Achievement, LearningReport, LearningStats, TagStatsResult } from "@/types"
+import type { Achievement, LearningStats, TagStatsResult } from "@/types"
 import { AchievementCard } from "@/features/achievements/AchievementsPage"
-
-function formatDateTime(value?: string | null): string {
-  if (!value) return "—"
-  try {
-    const d = new Date(value)
-    if (Number.isNaN(d.getTime())) return value
-    return d.toLocaleString("zh-CN", {
-      month: "numeric",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    })
-  } catch {
-    return value
-  }
-}
+import {
+  LEARNING_REPORT_ROUTE,
+  formatReportTime,
+  reportExcerpt,
+  useLearningReport,
+} from "@/features/learning/useLearningReport"
 
 function answerStatusBadge(status: string) {
   if (status === "correct") return { label: "正确", variant: "success" as const }
@@ -68,57 +56,50 @@ export function LearningAnalyticsPage() {
   const [syncTick, setSyncTick] = useState(0)
   usePageSync(["quiz_answers", "chapter_study_plans", "chapter_study_plan_progress"])
   useEffect(() => onPageSynced(() => setSyncTick((n) => n + 1)), [])
+
+  const {
+    latest: latestReport,
+    reports,
+    loading: reportLoading,
+    busy: reportBusy,
+    error: reportError,
+    generate: generateReport,
+  } = useLearningReport({ syncTick })
+
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [stats, setStats] = useState<LearningStats | null>(null)
   const [tagStats, setTagStats] = useState<TagStatsResult | null>(null)
-  const [reports, setReports] = useState<LearningReport[]>([])
-  const [latestReport, setLatestReport] = useState<LearningReport | null>(null)
-  const [generatingReport, setGeneratingReport] = useState(false)
-  const [reportError, setReportError] = useState<string | null>(null)
   const [achievements, setAchievements] = useState<Achievement[]>([])
 
-  const loadReports = () => {
-    reportsApi
-      .list()
-      .then((res) => setReports(Array.isArray(res?.reports) ? res.reports : []))
-      .catch(() => setReports([]))
-    reportsApi
-      .getLatest()
-      .then((res) => setLatestReport(res && typeof res === "object" && res.id ? res : null))
-      .catch(() => setLatestReport(null))
-  }
-
   useEffect(() => {
+    let ignore = false
     Promise.all([analyticsApi.getStats(), analyticsApi.getTagStats()])
       .then(([s, tags]) => {
+        if (ignore) return
         setStats(s)
         setTagStats(tags)
       })
       .catch((err: unknown) => {
-        setError(err instanceof Error ? err.message : "加载失败")
+        if (!ignore) setError(err instanceof Error ? err.message : "加载失败")
       })
-      .finally(() => setLoading(false))
-    loadReports()
+      .finally(() => {
+        if (!ignore) setLoading(false)
+      })
     achievementsApi
       .list()
-      .then((res) => setAchievements(Array.isArray(res?.achievements) ? res.achievements : []))
-      .catch(() => setAchievements([]))
-  }, [syncTick])
-
-  const handleGenerateReport = async () => {
-    setGeneratingReport(true)
-    setReportError(null)
-    try {
-      const res = await reportsApi.generate()
-      setLatestReport(res.report)
-      loadReports()
-    } catch (err: unknown) {
-      setReportError(err instanceof Error ? err.message : "生成失败")
-    } finally {
-      setGeneratingReport(false)
+      .then((res) => {
+        if (!ignore) {
+          setAchievements(Array.isArray(res?.achievements) ? res.achievements : [])
+        }
+      })
+      .catch(() => {
+        if (!ignore) setAchievements([])
+      })
+    return () => {
+      ignore = true
     }
-  }
+  }, [syncTick])
 
   const docs = stats?.documents
   const questions = stats?.questions
@@ -126,8 +107,6 @@ export function LearningAnalyticsPage() {
   const documentProgress = Array.isArray(stats?.document_progress) ? stats.document_progress : []
   const recentSessions = Array.isArray(stats?.recent_sessions) ? stats.recent_sessions : []
   const recentAnswers = Array.isArray(stats?.recent_answers) ? stats.recent_answers : []
-  const validLatestReport = latestReport && latestReport.id ? latestReport : null
-  const latestReportMd = typeof validLatestReport?.content_md === "string" ? validLatestReport.content_md : ""
   const hasDocuments = (docs?.total ?? 0) > 0
   const hasQuestions = (questions?.total ?? 0) > 0
   const hasPractice = (questions?.answered ?? 0) > 0
@@ -137,13 +116,15 @@ export function LearningAnalyticsPage() {
   if (loading) {
     return (
       <AppShell maxWidth={1180}>
-        <PageHeader title="进度" subtitle="刷题表现和成就">
-          <Badge variant="primary" size="md">加载中</Badge>
+        <PageHeader title="进度" subtitle="刷题表现和薄弱点都在这里">
+          <Badge variant="primary" size="md">
+            加载中
+          </Badge>
         </PageHeader>
-        <div className="bg-surface border border-line-light rounded-2xl shadow-card p-12 flex items-center justify-center">
+        <div className="flex items-center justify-center rounded-2xl border border-line-soft bg-surface p-12 shadow-md">
           <div className="flex items-center gap-2 text-ink-tertiary">
-            <div className="w-5 h-5 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
-            <span className="text-body">加载中...</span>
+            <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary/30 border-t-primary" />
+            <span className="text-body">正在读取进度...</span>
           </div>
         </div>
       </AppShell>
@@ -153,10 +134,14 @@ export function LearningAnalyticsPage() {
   if (error) {
     return (
       <AppShell maxWidth={1180}>
-        <PageHeader title="进度" subtitle="刷题表现和成就" />
-        <Card className="p-8 text-center">
-          <p className="text-body text-danger mb-4">{error}</p>
-          <Button variant="secondary" className="self-center" onClick={() => window.location.reload()}>
+        <PageHeader title="进度" subtitle="薄弱点都在这里" />
+        <Card className="rounded-2xl p-8 text-center shadow-md">
+          <p className="mb-4 text-body text-danger">{error}</p>
+          <Button
+            variant="secondary"
+            className="self-center"
+            onClick={() => window.location.reload()}
+          >
             重试
           </Button>
         </Card>
@@ -166,98 +151,74 @@ export function LearningAnalyticsPage() {
 
   return (
     <AppShell maxWidth={1180}>
-      <PageHeader
-        title="进度"
-        subtitle="薄弱点和成就都在这里"
-      >
+      <PageHeader title="进度" subtitle="薄弱点都在这里">
         <Button variant="secondary" size="md" onClick={() => navigate("/quiz")}>
           去资料
         </Button>
       </PageHeader>
 
-      <div className="mb-8">
-        <SectionHeader title="学习报告" subtitle="AI 分析薄弱点，点报告即可开始针对训练">
+      <section className="mb-6">
+        <SectionHeader title="学习报告" subtitle="AI 分析薄弱点，完整报告单独一页阅读">
           <Button
             variant="primary"
             size="sm"
-            onClick={handleGenerateReport}
-            disabled={generatingReport}
+            onClick={() => void generateReport()}
+            disabled={reportBusy}
           >
-            {generatingReport ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                生成中…
-              </>
-            ) : (
-              <>
-                <Sparkles className="w-4 h-4" strokeWidth={2} />
-                生成学习报告
-              </>
-            )}
+            {reportBusy ? <Loader2 className="size-4 animate-spin" /> : null}
+            {reportBusy ? "生成中…" : "生成学习报告"}
           </Button>
         </SectionHeader>
 
-        {reportError && (
-          <Card className="p-4 mb-4 border-danger/30 text-danger text-body">{reportError}</Card>
-        )}
+        {reportError ? (
+          <Alert variant="destructive" className="mb-4">
+            <AlertDescription>{reportError}</AlertDescription>
+          </Alert>
+        ) : null}
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <Card className="p-5">
-            <h3 className="text-card-title font-semibold text-ink-primary mb-3">最新报告预览</h3>
-            {!validLatestReport ? (
-              <p className="text-body text-ink-tertiary py-4">
-                暂无报告，点击「生成学习报告」获取 AI 分析与建议。
-              </p>
-            ) : (
-              <>
-                <p className="text-small text-ink-tertiary mb-3">
-                  {validLatestReport.title || "学习报告"} · {formatDateTime(validLatestReport.created_at)}
-                </p>
-                <div className="max-h-64 overflow-y-auto scroll-thin text-body text-ink-secondary border border-line-soft rounded-md p-3">
-                  <MarkdownWithMath>{latestReportMd.slice(0, 2000)}</MarkdownWithMath>
-                  {latestReportMd.length > 2000 && (
-                    <p className="text-caption text-ink-tertiary mt-2">（内容已截断，完整版见笔记）</p>
-                  )}
+        {reportLoading ? (
+          <Card className="rounded-2xl px-6 py-5 shadow-md">
+            <p className="text-body text-ink-tertiary">正在读取报告…</p>
+          </Card>
+        ) : !latestReport ? (
+          <Card className="rounded-2xl px-6 py-5 shadow-md">
+            <p className="text-body text-ink-tertiary">
+              暂无报告，点击「生成学习报告」获取薄弱点分析与训练建议。
+            </p>
+          </Card>
+        ) : (
+          <Card className="overflow-hidden rounded-2xl shadow-md">
+            <Link
+              to={LEARNING_REPORT_ROUTE}
+              className="group flex flex-col items-start justify-between gap-3 px-6 py-5 transition-fine can-hover:hover:bg-surface-hover focus-ring sm:flex-row sm:items-center sm:gap-6"
+            >
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-card-title font-semibold text-ink-primary">学习分析报告</p>
+                  {reports.length > 1 ? (
+                    <Badge variant="neutral" size="sm">
+                      {reports.length} 个版本
+                    </Badge>
+                  ) : null}
                 </div>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  className="mt-3 self-start"
-                  onClick={() => navigate(`/training/targeted/report/${validLatestReport.id}`)}
-                >
-                  <Target className="w-4 h-4" strokeWidth={2} />
-                  针对训练
-                </Button>
-              </>
-            )}
+                <p className="mt-1 text-small text-ink-tertiary">
+                  生成于 {formatReportTime(latestReport.created_at)} · 数值为生成时快照
+                </p>
+                <p className="mt-2 line-clamp-2 text-body text-ink-secondary">
+                  {reportExcerpt(latestReport)}
+                </p>
+              </div>
+              <span className="flex shrink-0 items-center gap-1 text-small font-medium text-primary transition-fine group-hover:gap-2">
+                查看完整报告
+                <ArrowRight className="size-4" strokeWidth={2} />
+              </span>
+            </Link>
           </Card>
-
-          <Card className="p-5">
-            <h3 className="text-card-title font-semibold text-ink-primary mb-3">历史报告</h3>
-            {reports.length === 0 ? (
-              <p className="text-body text-ink-tertiary py-4">暂无历史报告</p>
-            ) : (
-              <ul className="space-y-2 max-h-64 overflow-y-auto scroll-thin">
-                {reports.map((r) => (
-                  <li key={r.id}>
-                    <button
-                      type="button"
-                      onClick={() => navigate(`/training/targeted/report/${r.id}`)}
-                      className="w-full flex items-center justify-between gap-2 py-2 border-b border-line-soft last:border-0 text-small text-left hover:text-sea transition-colors"
-                    >
-                      <span className="text-ink-primary truncate">{r.title}</span>
-                      <span className="text-ink-tertiary shrink-0">{formatDateTime(r.created_at)}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
-        </div>
-      </div>
+        )}
+      </section>
 
       {!hasDocuments && !hasQuestions ? (
-        <Card variant="elevated">
+        <Card className="rounded-2xl shadow-md">
           <EmptyState
             icon={BarChart3}
             title="还没有学习数据"
@@ -268,31 +229,30 @@ export function LearningAnalyticsPage() {
         </Card>
       ) : (
         <>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+          <div className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
             <StatCard
               icon={Library}
               label="知识库文档"
               value={docs?.total ?? 0}
               hint={`学习区 ${docs?.study_zone ?? 0} 份 · 已索引 ${docs?.indexed ?? 0}`}
               tone="primary"
+              className="rounded-2xl shadow-md"
             />
             <StatCard
               icon={FileText}
               label="已出题文档"
               value={docs?.with_questions ?? 0}
-              hint={
-                (docs?.processing ?? 0) > 0
-                  ? `${docs?.processing} 份处理中`
-                  : undefined
-              }
+              hint={(docs?.processing ?? 0) > 0 ? `${docs?.processing} 份处理中` : undefined}
               tone="info"
+              className="rounded-2xl shadow-md"
             />
             <StatCard
               icon={Brain}
               label="题库题目"
               value={questions?.total ?? 0}
-              hint={`已作答 ${questions?.answered ?? 0} 题`}
+              hint={hasPractice ? `已作答 ${questions?.answered ?? 0} 题` : "还没有作答"}
               tone="neutral"
+              className="rounded-2xl shadow-md"
             />
             <StatCard
               icon={CheckCircle2}
@@ -304,18 +264,19 @@ export function LearningAnalyticsPage() {
                   : "完成刷题后显示"
               }
               tone="success"
+              className="rounded-2xl shadow-md"
             />
           </div>
 
           {byTag.length > 0 && (
-            <div className="mb-8">
+            <section className="mb-6">
               <SectionHeader title="知识点 Tag 统计" subtitle="按 tag 聚合对错次数" />
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {byTag.slice(0, 9).map((t) => (
-                  <Card key={t.tag} className="p-4">
-                    <div className="flex flex-wrap gap-1 mb-1">
+                  <Card key={t.tag} className="rounded-2xl p-4 shadow-md">
+                    <div className="mb-1 flex flex-wrap gap-1">
                       {splitTagLabels(t.tag).map((label) => (
-                        <span key={label} className="font-medium text-ink-primary">
+                        <span key={label} className="text-body font-medium text-ink-primary">
                           {label}
                         </span>
                       ))}
@@ -327,18 +288,36 @@ export function LearningAnalyticsPage() {
                   </Card>
                 ))}
               </div>
-            </div>
+            </section>
           )}
 
           {hasPractice && (
-            <div className="grid grid-cols-3 gap-4 mb-8">
-              <StatCard icon={CheckCircle2} label="答对" value={questions?.correct ?? 0} tone="success" />
-              <StatCard icon={XCircle} label="答错" value={questions?.wrong ?? 0} tone="warning" />
-              <StatCard icon={HelpCircle} label="标记不会" value={questions?.unknown ?? 0} tone="neutral" />
+            <div className="mb-6 grid grid-cols-3 gap-4">
+              <StatCard
+                icon={CheckCircle2}
+                label="答对"
+                value={questions?.correct ?? 0}
+                tone="success"
+                className="rounded-2xl shadow-md"
+              />
+              <StatCard
+                icon={XCircle}
+                label="答错"
+                value={questions?.wrong ?? 0}
+                tone="warning"
+                className="rounded-2xl shadow-md"
+              />
+              <StatCard
+                icon={HelpCircle}
+                label="标记不会"
+                value={questions?.unknown ?? 0}
+                tone="neutral"
+                className="rounded-2xl shadow-md"
+              />
             </div>
           )}
 
-          <div className="mb-8">
+          <section className="mb-6">
             <SectionHeader
               title="按文档刷题进度"
               subtitle={hasQuestions ? "每份文档的题库规模与作答情况" : "暂无题目，请先在出题页生成题目"}
@@ -346,13 +325,13 @@ export function LearningAnalyticsPage() {
               {hasQuestions && (
                 <Button variant="ghost" size="sm" onClick={() => navigate("/quiz")}>
                   去资料
-                  <ArrowRight className="w-4 h-4" strokeWidth={2} />
+                  <ArrowRight className="h-4 w-4" strokeWidth={2} />
                 </Button>
               )}
             </SectionHeader>
 
             {!hasQuestions ? (
-              <Card>
+              <Card className="rounded-2xl shadow-md">
                 <EmptyState
                   icon={PenLine}
                   title="还没有题目"
@@ -362,7 +341,7 @@ export function LearningAnalyticsPage() {
                 />
               </Card>
             ) : documentProgress.length === 0 ? (
-              <Card className="p-8 text-center text-body text-ink-tertiary">
+              <Card className="rounded-2xl p-6 text-center text-body text-ink-tertiary shadow-md">
                 题目已生成，但尚未关联到具体文档
               </Card>
             ) : (
@@ -373,15 +352,16 @@ export function LearningAnalyticsPage() {
                       ? Math.round((doc.answered_count / doc.question_total) * 100)
                       : 0
                   return (
-                    <Card key={doc.document_id} className="p-5">
-                      <div className="flex items-start justify-between gap-4 mb-4">
+                    <Card key={doc.document_id} className="rounded-2xl p-5 shadow-md">
+                      <div className="mb-4 flex items-start justify-between gap-4">
                         <div className="min-w-0">
-                          <h3 className="text-body font-medium text-ink-primary truncate">
+                          <h3 className="truncate text-body font-medium text-ink-primary">
                             {doc.document_name}
                           </h3>
-                          <p className="text-small text-ink-tertiary mt-0.5">
+                          <p className="mt-0.5 text-small text-ink-tertiary">
                             {doc.question_total} 题 · 已做 {doc.answered_count} 题
-                            {doc.accuracy_rate != null && ` · 正确率 ${formatAccuracy(doc.accuracy_rate)}`}
+                            {doc.accuracy_rate != null &&
+                              ` · 正确率 ${formatAccuracy(doc.accuracy_rate)}`}
                           </p>
                         </div>
                         <Button
@@ -398,20 +378,20 @@ export function LearningAnalyticsPage() {
                 })}
               </div>
             )}
-          </div>
+          </section>
 
-          <div className="mb-4">
+          <section className="mb-4">
             <SectionHeader title="最近练习" subtitle="最近的刷题会话与作答记录">
               {!hasPractice && hasDocuments && (
                 <Button variant="ghost" size="sm" onClick={() => navigate("/quiz")}>
                   开始刷题
-                  <ArrowRight className="w-4 h-4" strokeWidth={2} />
+                  <ArrowRight className="h-4 w-4" strokeWidth={2} />
                 </Button>
               )}
             </SectionHeader>
 
             {!hasPractice ? (
-              <Card>
+              <Card className="rounded-2xl shadow-md">
                 <EmptyState
                   icon={Activity}
                   title="还没有练习记录"
@@ -434,24 +414,25 @@ export function LearningAnalyticsPage() {
                 />
               </Card>
             ) : (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <Card className="p-5">
-                  <h3 className="text-card-title font-semibold text-ink-primary mb-4">刷题会话</h3>
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                <Card className="rounded-2xl p-5 shadow-md">
+                  <h3 className="mb-4 text-card-title font-semibold text-ink-primary">刷题会话</h3>
                   {recentSessions.length === 0 ? (
-                    <p className="text-body text-ink-tertiary py-4 text-center">暂无会话记录</p>
+                    <p className="py-4 text-center text-body text-ink-tertiary">暂无会话记录</p>
                   ) : (
-                    <div className="space-y-3">
+                    <div className="space-y-1">
                       {recentSessions.map((session) => (
                         <div
                           key={session.id}
-                          className="flex items-center justify-between gap-3 py-2 border-b border-line-soft last:border-0"
+                          className="flex items-center justify-between gap-3 border-b border-line-soft py-2.5 last:border-0"
                         >
                           <div className="min-w-0">
-                            <p className="text-body text-ink-primary truncate">
+                            <p className="truncate text-body text-ink-primary">
                               {session.document_name || "未关联文档"}
                             </p>
                             <p className="text-small text-ink-tertiary">
-                              {formatDateTime(session.started_at)} · {session.answered_count}/{session.total_questions} 题
+                              {formatReportTime(session.started_at)} · {session.answered_count}/
+                              {session.total_questions} 题
                             </p>
                           </div>
                           <Badge
@@ -466,23 +447,26 @@ export function LearningAnalyticsPage() {
                   )}
                 </Card>
 
-                <Card className="p-5">
-                  <h3 className="text-card-title font-semibold text-ink-primary mb-4">最近作答</h3>
+                <Card className="rounded-2xl p-5 shadow-md">
+                  <h3 className="mb-4 text-card-title font-semibold text-ink-primary">最近作答</h3>
                   {recentAnswers.length === 0 ? (
-                    <p className="text-body text-ink-tertiary py-4 text-center">暂无作答记录</p>
+                    <p className="py-4 text-center text-body text-ink-tertiary">暂无作答记录</p>
                   ) : (
-                    <div className="space-y-3">
+                    <div className="space-y-1">
                       {recentAnswers.map((answer) => {
                         const badge = answerStatusBadge(answer.status)
                         return (
                           <div
                             key={`${answer.question_id}-${answer.answered_at}`}
-                            className="flex items-start justify-between gap-3 py-2 border-b border-line-soft last:border-0"
+                            className="flex items-start justify-between gap-3 border-b border-line-soft py-2.5 last:border-0"
                           >
                             <div className="min-w-0">
-                              <p className="text-body text-ink-primary line-clamp-2">{answer.stem}</p>
-                              <p className="text-small text-ink-tertiary mt-0.5">
-                                {answer.document_name || "未知文档"} · {formatDateTime(answer.answered_at)}
+                              <p className="line-clamp-2 text-body text-ink-primary">
+                                {answer.stem}
+                              </p>
+                              <p className="mt-0.5 text-small text-ink-tertiary">
+                                {answer.document_name || "未知文档"} ·{" "}
+                                {formatReportTime(answer.answered_at)}
                               </p>
                             </div>
                             <Badge variant={badge.variant} size="sm" className="shrink-0">
@@ -496,10 +480,10 @@ export function LearningAnalyticsPage() {
                 </Card>
               </div>
             )}
-          </div>
+          </section>
 
           {hasDocuments && !hasQuestions && (
-            <Card variant="elevated" className="mt-6">
+            <Card className="mt-6 rounded-2xl shadow-md">
               <EmptyState
                 icon={Upload}
                 title="文档已就绪，下一步：出题"
@@ -513,19 +497,19 @@ export function LearningAnalyticsPage() {
       )}
 
       {achievements.length > 0 && (
-        <div className="mt-10 mb-4">
+        <section className="mb-4 mt-8">
           <SectionHeader
             title="成就"
             subtitle={`已解锁 ${achievements.filter((a) => a.unlocked).length} / ${achievements.length}`}
           >
-            <Trophy className="w-4 h-4 text-warning" strokeWidth={2} />
+            <Trophy className="h-4 w-4 text-warning" strokeWidth={2} />
           </SectionHeader>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {achievements.map((a) => (
               <AchievementCard key={a.id} achievement={a} />
             ))}
           </div>
-        </div>
+        </section>
       )}
     </AppShell>
   )

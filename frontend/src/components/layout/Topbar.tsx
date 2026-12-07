@@ -35,6 +35,7 @@ function resolveTitle(pathname: string): string {
   if (pathname.startsWith("/quiz/question/")) return "题目详情"
   if (pathname.startsWith("/study/")) return "学习"
   if (pathname.startsWith("/english/")) return "英语卷子"
+  if (pathname.startsWith("/analytics/report")) return "学习报告"
   if (pathname.startsWith("/training/")) return "针对训练"
   return BRAND_CONFIG.name
 }
@@ -55,6 +56,7 @@ const HIDE_TOPBAR_TITLE_ROUTES = new Set([
 
 function shouldHideTopbarTitle(pathname: string): boolean {
   if (HIDE_TOPBAR_TITLE_ROUTES.has(pathname)) return true
+  if (pathname.startsWith("/analytics/report")) return true
   if (pathname.startsWith("/study/workspace/")) return true
   if (pathname.startsWith("/training/targeted")) return true
   return false

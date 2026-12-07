@@ -1,0 +1,461 @@
+# 知拾插件开发指南
+
+> 面向插件开发者。设计背景见 [plugin-extension-design.md](./plugin-extension-design.md)。
+>
+> **状态标记**：✅ 已实现（可直接用） / 📋 规划中（接口尚未实现，先不要依赖）。
+> 当前 `backend/src/plugins/api.py` 只有 `route` / `tool` / `on` / `prompt_section` / `config` / `data_dir` 六项，
+> 其余标 📋 的能力是设计目标。
+
+## 1. 最小插件
+
+目录：
+
+```
+my-plugin/
+├─ plugin.json
+└─ main.py
+```
+
+`plugin.json`：
+
+```json
+{
+  "id": "my-plugin",
+  "name": "我的插件",
+  "version": "0.1.0",
+  "api_version": "1",
+  "entry": "main.py",
+  "description": "一句话说明",
+  "author": "你",
+  "platforms": ["android", "desktop"],
+  "permissions": ["plugin_data"]
+}
+```
+
+`main.py`：
+
+```python
+PLUGIN = {"id": "my-plugin", "name": "我的插件"}
+
+def register(api):
+    @api.tool
+    def hello(name: str) -> str:
+        """向用户打个招呼。"""
+        return f"你好，{name}"
+
+    def ping():
+        return {"ok": True}
+
+    api.route("/ping", ping)      # 当前签名是 route(path, handler)，暂不支持装饰器
+```
+
+装到 `storage/plugins/my-plugin/`（或走安装接口），重载后 Tina 就能用工具。
+
+**工具名规则**：`<插件id>_<函数名>`，**不替换连字符** —— id 为 `my-plugin` 时工具名是
+`my-plugin_hello`。建议插件 id 直接用下划线（`my_plugin`），避免名字里出现连字符。
+📋 后续会在注册时把 `-` 归一化为 `_`。
+
+---
+
+## 2. manifest 字段（✅ 基础字段 / 📋 新增字段）
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `id` | ✅ | 唯一标识，只能小写字母/数字/`-`/`_`，与 `PLUGIN["id"]` 一致 |
+| `name` | ✅ | 显示名 |
+| `version` | ✅ | 语义化版本 |
+| `api_version` | ✅ | 当前固定 `"1"` |
+| `entry` | ✅ | 入口文件（相对路径） |
+| `description` | | 一句话 |
+| `author` / `homepage` | | 展示用 |
+| `official` | | 官方插件标记。**目标语义**：由服务端签发、客户端忽略包内声明。⚠️ 代码现状仍直接信任包内 `official`（`external.py:248/575`），**待改**；当前不要依赖它做安全判断 |
+| `platforms` | | `["android","desktop"]`，缺省全平台 |
+| `permissions` | | 见 §7 |
+| `settings` | | 设置项声明，设置页据此渲染表单 |
+| `depends` | | 依赖插件，见 §8 |
+| `data_usage` | | 收集哪些数据、用途，见 §9 |
+| `public_routes` | | 声明为公开的 route（需 `auth="public"`） |
+| `entities` | | 新题型/新实体，见 §10 |
+| `security.offline_grace_hours` | | 离线宽限，默认 72 |
+
+`settings` 示例：
+
+```json
+"settings": [
+  { "key": "max_words", "type": "number", "label": "每题最多几个生词", "default": 4 },
+  { "key": "mode", "type": "select", "label": "模式", "options": ["简洁", "详细"], "default": "简洁" },
+  { "key": "api_key", "type": "string", "label": "密钥", "secret": true, "default": "" }
+]
+```
+
+支持类型：`string` / `number` / `boolean` / `select`。`secret: true` 在列表里打码。
+
+---
+
+## 3. 数据 API（📋 两者都未实现）
+
+三种作用域，别混用：
+
+| API | 隔离级别 | 是否上云 | 用途 |
+|---|---|---|---|
+| `api.data` 📋 | 用户 + 插件 | 同步到云端 | 单词本、错题、设置 |
+| `api.state` 📋 | 用户 + 设备 | 不上云 | 外部 token、设备注册状态 |
+| `api.data_dir` | 用户 + 插件（文件） | ❌ | 音频、图片、大文件 |
+
+> ⚠️ **`api.data` / `api.state` 目前都还没实现**（`PluginAPI` 只有 `route`/`tool`/`on`/`prompt_section`/`config`/`data_dir`）。
+> 现在能用的持久化只有 `api.data_dir`（自己写文件）+ `api.config`（只读设置）。
+> 下面的 `api.data` 示例是**规划中的签名**，A1 落地后才能用。
+
+```python
+api.data.set("words", "hello", {"meaning": "你好", "wrong": 2})   # 📋 未实现
+api.data.get("words", "hello")            # -> dict | None
+api.data.list("words", limit=100)          # -> [{id, value}, ...]
+api.data.delete("words", "hello")
+
+api.state.set("auth", {"token": "xxx", "expires_at": "..."})
+api.state.get("auth")
+
+path = api.data_dir / "audio" / "u1.mp3"   # 自动创建
+```
+
+**限制**：单条 payload ≤ 64KB，单插件同步总量 ≤ 50MB。
+**冲突**：多端同时改同一条 → 服务端时间戳后写覆盖（LWW）。
+
+---
+
+## 4. 路由（✅ 基础 / 📋 auth=public）
+
+```python
+def lookup(word: str = ""):
+    return {"word": word}
+
+api.route("/dict", lookup, methods=("GET",))   # ✅ 当前签名：route(path, handler, methods)
+```
+
+- 路径最终是 `/api/v1/plugins/<插件id>/<path>` ✅
+- 目前**所有插件路由都要求登录**（全局中间件拦截）；`auth="public"` 📋 尚未实现
+- 官方插件 handler 可以用 `Depends(get_db)`；**社区插件目前也没有隔离**（见下方警告）
+
+> ⚠️ **现状说明**：社区插件当前在主进程内加载，能 `import` 主程序、能拿数据库连接。
+> E1（权限强制）与 E3（进程隔离）还没实现，**现阶段只应安装可信插件**。
+
+**关于数据库**：当前所有插件（含社区）都在主进程加载，都能拿 `Depends(get_db)`。
+「社区插件拿不到主库」是 E3 隔离落地后的目标语义（📋），现在并不成立。
+
+---
+
+## 5. Agent 工具（✅）
+
+```python
+@api.tool
+def lookup_word(word: str) -> str:
+    """查一个英文单词的中文释义。"""   # 文档字符串会作为工具描述
+    return "..."
+```
+
+工具名规则：`<plugin_id>_<函数名>`，**连字符不替换**（id 为 `my-plugin` 时是 `my-plugin_hello`）。Tina 会在需要时调用它。
+
+---
+
+## 6. 事件（✅ 现有四个 / 📋 其余）
+
+两种投递方式，**都不在 HTTP 请求线程里**：
+
+| 事件 | 投递 | 能改写数据 | 时机 | 状态 |
+|---|---|---|---|---|
+| `document.uploaded` | 线程池 | ❌ | 上传落盘后 | ✅ |
+| `document.parsed` | 线程池 | ❌ | 解析完成 | ✅ |
+| `answer.graded` | 线程池 | ❌ | 单题判分后 | ✅ |
+| `quiz.completed` | 线程池 | ❌ | 整场结束 | ✅ |
+| `question.presented` / `paper.presented` | 请求线程内联 | ✅ | 下发前 | ✅（**将废弃**，改用 `api.extensions`） |
+| `question.generated` | 后台任务内联 | ✅ | 题目入库前 | 📋 |
+| `paper.parsed` | 后台任务内联 | ✅ | 卷子入库前 | 📋 |
+| `learning_path.generated` | 线程池 | ❌ | 目录生成完 | 📋 |
+| `study_plan.completed` | 线程池 | ❌ | 学完一章 | 📋 |
+| `plugin.installed` / `plugin.enabled` | 线程池 | ❌ | 装好/启用 | 📋 |
+| `plugin.startup` / `plugin.shutdown` | 生命周期 | ❌ | 启动 / 退出 | 📋 |
+
+**真实 payload（以代码为准，已核对）**
+
+| 事件 | payload |
+|---|---|
+| `document.uploaded` | `{document_id, file_name, file_type, size, collection_id}` |
+| `document.parsed` | `{document_id, page_count, text_len, is_scanned}` |
+| `answer.graded` | `{question_id, status, user_answer, correct_answer, session_id}` |
+| `quiz.completed` | `{session_id, total, correct, wrong, unknown}` |
+
+> 上面没有 `tags` / `spent_seconds`。需要这些字段请在本地自行计算，或等 📋 事件补齐。
+
+```python
+@api.on("question.generated")
+def enrich(question):
+    question["extensions"] = {"audio": {"text": "...", "lang": "en"}}
+    return question        # 返回 dict 表示改写；返回 None 表示不改
+
+@api.on("answer.graded")
+def report(payload):
+    payload["question_id"], payload["status"], payload["session_id"]   # 实际字段：无 spent_seconds
+```
+
+**预算**：入库前改写 10s（超时用原始数据）；纯通知 30–60s；启动 10s；关闭 3s。
+事件可能重复投递，写外部系统要自己做幂等。
+
+---
+
+## 7. 权限（📋 未强制）
+
+在 `plugin.json` 声明，未声明就调用会被拒绝：
+
+| 权限 | 允许做什么 |
+|---|---|
+| `plugin_data` | `api.data` / `api.state` / `api.data_dir` |
+| `kb:read` | 读资料、分段 |
+| `kb:write` | `api.kb.import`（仅官方） |
+| `network` | `ctx.http` / 外部登录 |
+| `upload_source` | 注册上传入口（官方） |
+| `parser` | 接管解析（官方） |
+| `ui_bundle` | 前端插件包（仅审核通过） |
+
+社区插件默认没有 `network` / `parser` / `upload_source` / `ui_bundle`。
+
+---
+
+## 8. 依赖（📋）
+
+```json
+"depends": [
+  { "id": "dict-core", "version": ">=1.0.0 <2.0.0" },
+  { "id": "english", "version": "^1.2", "optional": true }
+]
+```
+
+- **硬依赖不满足 → 插件不可用**（不加载、不挂路由、不注册工具），设置页显示缺什么
+- 安装时会**连带安装/升级依赖**；升级依赖前会检查反向依赖兼容性
+- 依赖只能指向官方插件
+
+---
+
+## 9. 数据使用声明（📋）
+
+```json
+"data_usage": {
+  "collects": ["question.content", "answer.status", "answer.tags", "answer.spent_seconds"],
+  "purpose": "把作答结果同步到你所在学校的学习平台",
+  "retention": "30d",
+  "third_party": "https://ext.example.com"
+}
+```
+
+```python
+granted = api.consent.request("collects")   # 拉起政策页，返回 True/False
+if not granted:
+    api.disable("用户未同意数据使用")
+```
+
+拒绝后不能用相关数据；换版本或新增类型要重新确认。
+
+---
+
+## 10. 扩展数据（📋）
+
+```python
+# 路径 A：预计算（推荐，异步事件里写，读时只拼数据，不跑插件代码）
+api.extensions.set("question", question_id, {
+    "words": [{"word": "vector", "meaning": "向量"}],
+    "audio": {"text": "vector", "lang": "en"},
+})
+
+# 路径 B：按需（独立批量接口，适合查词这类实时场景）
+api.extensions.provider("question", lambda ids: {
+    qid: {"dict": {"word": qid, "meaning": "..."}} for qid in ids
+})
+```
+
+前端支持的渲染键（注意是 `links` 不是 `link`）：`audio` / `words` / `dict` / `paper` / `card` / `chart` / `links`。
+未知键会被忽略（不会报错）。
+
+---
+
+## 11. 提示词（✅ prompt_section / 📋 target+slot）
+
+```python
+api.prompt(
+    target="learning_path",      # chat.tina | chat.task | chat.tutor | learning_path
+                                 # question_gen | quiz.grade | report | study_plan.*
+    slot="output_format",        # identity | domain | tools | output_format | tail
+    mode="append",               # append | prepend | replace_section(仅官方)
+    text="额外输出 domain 字段，取值来自领域表",
+)
+```
+
+约束：单插件单 target ≤ 2000 字符；同 target 内按 `plugin_id` 排序拼接（保证提示词缓存稳定）。
+
+---
+
+## 12. 页面（📋）
+
+```python
+api.page(
+    id="wordbook", title="单词本", icon="book", group="main",
+    layout="list",                      # list | table | detail | form | chart
+    columns=[{"key": "word", "label": "单词"}, {"key": "wrong", "label": "错次"}],
+    data=lambda ctx: [{"word": "vector", "wrong": 3}],
+)
+```
+
+页面用主程序的组件渲染，视觉与原生一致。**不支持自带任意 UI**（那需要 `ui_bundle` + 审核）。
+
+---
+
+## 13. 上传源 / 解析器 / 资料入库（📋）
+
+```python
+api.upload_source(
+    id="english_paper", title="英语卷子", accept=".pdf,.zip",
+    fields=[{"key": "audio", "type": "file", "label": "听力音频", "required": False}],
+    handler=handle_paper_upload,
+)
+
+api.parser(kind="english_paper", fn=parse_paper)
+# fn(files, ctx) -> {"segments": [...], "questions": [...], "papers": [...]}
+```
+
+资料入库：
+
+```python
+doc_id = api.kb.import(source=path_or_bytes, kind="raw", name="xxx.pdf")
+doc_id = api.kb.import(source=zip_bytes, kind="parsed_bundle",
+                       meta={"bundle_id": "wd-ds-3e", "order_id": "..."})
+```
+
+`parsed_bundle` 结构：`manifest.json` + `segments.jsonl` + 可选 `toc.json` / `questions.jsonl` / `cover.png`。
+
+---
+
+## 14. 生命周期与外部账号（📋）
+
+```python
+@api.on_startup
+async def boot(ctx):
+    token = await ctx.http.post("https://ext.example.com/register", json={...})
+    api.state.set("auth", {"token": token["token"]})   # 📋 api.state / on_startup 尚未实现
+
+@api.on_shutdown
+async def bye(ctx): ...
+
+# 需要用户在外部服务登录（OAuth）时
+result = api.auth.external_login(url="https://ext.example.com/oauth", redirect_scheme="zhishi-plugin")
+# result: {"status": "ok", "code": "...", "state": "..."}
+```
+
+启动钩子超时 10s，失败只记日志、不阻塞启动。
+
+---
+
+## 15. 日志与排障（📋 api.log / ✅ reload 接口）
+
+```python
+api.log.info("处理了 %d 道题", n)
+api.log.error("外部接口失败：%s", err)
+```
+
+- 日志进入插件环形缓冲，用户可在「插件详情页 → 日志」查看
+- 接口：`GET /api/v1/plugins/{id}/logs?limit=200`
+- 本地调试：把插件目录放到 `storage/plugins/<id>/`，调用 `POST /api/v1/system/plugins/reload`
+
+---
+
+## 16. 错误码
+
+插件接口失败时返回：
+
+```json
+{ "error": { "code": "PLUGIN_TIMEOUT", "message": "…", "plugin_id": "english" } }
+```
+
+| 错误码 | 含义 | 客户端行为 |
+|---|---|---|
+| `PLUGIN_NOT_FOUND` | 未安装 | 提示安装 |
+| `PLUGIN_DISABLED` | 已停用 | 提示启用 |
+| `PLUGIN_BLOCKED_DEPENDENCY` | 依赖缺失/版本不符 | 展示缺失依赖 + 安装计划 |
+| `PLUGIN_VERSION_MISMATCH` | api_version 不兼容 | 提示升级客户端 |
+| `PLUGIN_PERMISSION_DENIED` | 未声明权限 | 提示重新安装并授权 |
+| `PLUGIN_CONSENT_REQUIRED` | 未同意数据使用 | 拉起政策页 |
+| `PLUGIN_ROUTE_UNAUTHORIZED` | route 未登录 | 跳登录页 |
+| `PLUGIN_TIMEOUT` | 插件超时 | 该块隐藏，其余正常 |
+| `PLUGIN_DATA_TOO_LARGE` | 数据超限 | 提示清理 |
+| `PLUGIN_INTERNAL_ERROR` | 插件抛异常 | 该块隐藏 + 报告入口 |
+
+---
+
+## 17. 本地调试（照做就能跑）
+
+1. 目录名**必须等于插件 id**：`storage/plugins/my_plugin/`
+2. `plugin.json` 放根目录；`entry` 相对路径指向入口文件
+3. 未签名的插件默认会被跳过。二选一：
+   - 走安装接口（会记入信任台账）：`POST /api/v1/system/plugins/install`（multipart `file=@my_plugin.zip` 或 JSON `{"path": "..."}`）
+   - 或在配置里开 `plugins.allow_unsigned: true`（仅本地调试）
+4. 重载：`POST /api/v1/system/plugins/reload`
+5. 看错误：`GET /api/v1/system/plugins` 里的 `errors` 字段（加载失败不会抛给你，只写这里）
+
+**常见失败原因**：目录名 ≠ id、`PLUGIN["id"]` ≠ `plugin.json` 的 id、与内置插件重名、
+`api_version` 不符、缺少 `plugin.json`、解压后超过大小上限、未签名且没开 `allow_unsigned`。
+
+现成样例可直接抄：`backend/tests_plugins/hello/`、`backend/storage/plugins/demo-lab/`、
+`backend/storage/plugins/english-ext/`。
+
+---
+
+## 18. 依赖：能用哪些库（📋 runtime 接口）
+
+### 18.1 先查内置清单
+
+客户端能用的库是**固定**的（安卓端无法在运行时安装新库）：
+
+```
+GET /api/v1/plugins/runtime
+→ { "python": "3.11.9", "platform": "android",
+    "native_extensions_allowed": false,
+    "packages": [{ "name": "httpx", "version": "0.27.0", "native": false }, ...] }
+```
+
+也可以在 `docs/bundled-dependencies.md` 里查（随版本发布）。
+
+### 18.2 自带依赖的规则
+
+| 依赖类型 | 能否自带 | 说明 |
+|---|---|---|
+| 纯 Python 库 | ✅ | 放进插件目录，主程序加载时加入 `sys.path` |
+| 原生扩展（`.pyd`/`.so`） | ❌ | 安卓 Chaquopy 不能运行时安装，装了也跑不起来 |
+| 系统命令 / 子进程 | ❌ | 社区插件禁止 |
+
+插件包里的第三方库必须**和 `requires` 声明一致**；带了未声明的库会被拒绝安装。
+
+```json
+"requires": ["httpx>=0.27", "jieba>=0.42"]
+```
+
+### 18.3 安全红线（会被扫描）
+
+以下写法会被标记，轻则人工审核、重则拒绝：
+
+- `eval` / `exec` / `compile` / 动态 `__import__`
+- `subprocess` / `os.system` / `ctypes`
+- 大段 base64 后解码执行
+- 运行时下载代码再执行
+- 访问未在 `network` 里声明的域名
+
+---
+
+## 19. 检查清单（提交前自查）
+
+- [ ] `plugin.json` 的 `id` 与 `PLUGIN["id"]` 一致
+- [ ] 声明了最小权限，没有多余权限
+- [ ] 涉及用户数据 → 写了 `data_usage` 并调用 `api.consent.request`
+- [ ] 公开 route 都登记在 `public_routes`，且不碰用户数据
+- [ ] 事件 handler 幂等、不阻塞（重活放线程池/后台）
+- [ ] 外部请求超时 + 失败降级
+- [ ] 依赖写清版本区间
+- [ ] 只用内置清单里的库（或自带纯 Python 库并在 `requires` 声明）
+- [ ] 没有 eval/exec/subprocess 等危险调用
+- [ ] 本地跑过 reload，日志无异常

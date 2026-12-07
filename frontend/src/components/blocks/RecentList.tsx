@@ -29,7 +29,7 @@ export function RecentList({ items, className }: RecentListProps) {
             {Icon && (
               <div
                 className={cn(
-                  "w-9 h-9 rounded-[4px] flex items-center justify-center shrink-0",
+                  "w-9 h-9 rounded-sm flex items-center justify-center shrink-0",
                   item.iconTone === "primary" ? "bg-sea-subtle text-sea" : "bg-paper-2 text-ink-soft"
                 )}
               >

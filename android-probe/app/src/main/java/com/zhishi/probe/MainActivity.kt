@@ -1,10 +1,15 @@
 package com.zhishi.probe
 
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.webkit.CookieManager
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
@@ -33,6 +38,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private val main = Handler(Looper.getMainLooper())
 
+    /** WebView 的 <input type="file"> 回调（onShowFileChooser 里存，onActivityResult 里用） */
+    private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,6 +52,48 @@ class MainActivity : AppCompatActivity() {
             // 本地回环是 http，需要放行明文（manifest 里也开了 usesCleartextTraffic）
             settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             webViewClient = WebViewClient()
+            // WebView 默认不支持 <input type="file">：不实现 onShowFileChooser 的话，
+            // 前端「上传资料」点下去毫无反应（fileInputRef.click() 被静默忽略）。
+            webChromeClient = object : WebChromeClient() {
+                // 把前端 console 打到 logcat：排查「流式没输出」这类问题时，
+                // 没有它就只能靠猜（前端报错在 WebView 里是看不见的）。
+                override fun onConsoleMessage(msg: android.webkit.ConsoleMessage): Boolean {
+                    Log.i(TAG, "webview console [${msg.messageLevel()}] ${msg.message()} @${msg.lineNumber()}")
+                    return true
+                }
+
+                override fun onShowFileChooser(
+                    webView: WebView?,
+                    filePathCallback: ValueCallback<Array<Uri>>?,
+                    fileChooserParams: FileChooserParams?,
+                ): Boolean {
+                    fileChooserCallback?.onReceiveValue(null)
+                    fileChooserCallback = filePathCallback
+                    val intent = fileChooserParams?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }
+                    return try {
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(intent, FILE_CHOOSER_REQUEST)
+                        true
+                    } catch (e: Exception) {
+                        Log.w(TAG, "打开文件选择器失败", e)
+                        fileChooserCallback = null
+                        false
+                    }
+                }
+            }
+        }
+
+        // 登录态靠 Set-Cookie: zhishi_session 维持。WebView 默认接受 cookie，
+        // 但「进程内 cookie 同步 + 持久化」必须显式打开，否则：
+        //   POST /auth/zhixu/login 返回 200 且带 Set-Cookie，
+        //   紧接着的 GET /auth/status 却不带 Cookie
+        //   → 前端判定「云端登录成功，但本地会话没建立」。
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(webView, true)
         }
 
         // Android 15+ 强制 edge-to-edge：应用全屏绘制，内容会顶到状态栏/导航栏下面。
@@ -123,6 +173,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
+     * 文件选择器回来了：把结果交回 WebView（否则 `<input type="file">` 永远等不到值）。
+     */
+    @Deprecated("WebView 的文件选择仍走 startActivityForResult")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == FILE_CHOOSER_REQUEST) {
+            val result = if (resultCode == RESULT_OK && data != null) {
+                WebChromeClient.FileChooserParams.parseResult(resultCode, data)
+            } else {
+                null
+            }
+            fileChooserCallback?.onReceiveValue(result)
+            fileChooserCallback = null
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    /**
      * 轮询 /health，通了就加载页面。
      *
      * **整个过程必须在后台线程**：Android 3.0+ 禁止主线程做网络请求，
@@ -175,5 +243,8 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val TAG = "zhishi-android"
+
+        /** WebView <input type="file"> 的选择请求码 */
+        private const val FILE_CHOOSER_REQUEST = 1001
     }
 }

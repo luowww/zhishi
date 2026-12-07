@@ -21,6 +21,7 @@ import {
   setApiBase,
   checkServerHealth,
   getThumbnailUrl,
+  readSseStream,
 } from "./api"
 
 const BASE = "http://127.0.0.1:8765"
@@ -53,6 +54,85 @@ function installFetchMock() {
   })
   vi.stubGlobal("fetch", mock)
   return { calls, mock, record }
+}
+
+type XhrCall = {
+  method: string
+  url: string
+  body?: unknown
+  withCredentials: boolean
+  headers: Record<string, string>
+}
+
+/**
+ * 装一个假的 XMLHttpRequest —— postSse 的传输层就是它。
+ *
+ * `chunks` 模拟真流式（每段触发一次 onprogress）；
+ * `buffered` 模拟 Android WebView 把响应整段缓冲（onprogress 一次都不触发，onload 才给全文）。
+ */
+function installXhrMock(plan: {
+  status?: number
+  chunks?: string[]
+  buffered?: string
+}) {
+  const calls: XhrCall[] = []
+
+  class FakeXhr {
+    status = 0
+    responseText = ""
+    withCredentials = false
+    timeout = 0
+    onprogress: (() => void) | null = null
+    onload: (() => void) | null = null
+    onerror: (() => void) | null = null
+    ontimeout: (() => void) | null = null
+    onabort: (() => void) | null = null
+    private current: XhrCall | null = null
+    private headers: Record<string, string> = {}
+
+    open(method: string, url: string) {
+      this.current = { method, url, withCredentials: false, headers: {} }
+      calls.push(this.current)
+    }
+
+    setRequestHeader(key: string, value: string) {
+      this.headers[key] = value
+    }
+
+    abort() {
+      this.onabort?.()
+    }
+
+    send(body: string) {
+      const call = this.current
+      if (call) {
+        try {
+          call.body = JSON.parse(body)
+        } catch {
+          call.body = body
+        }
+        call.withCredentials = this.withCredentials
+        call.headers = { ...this.headers }
+      }
+      void (async () => {
+        await Promise.resolve()
+        this.status = plan.status ?? 200
+        if (plan.chunks) {
+          for (const piece of plan.chunks) {
+            this.responseText += piece
+            this.onprogress?.()
+            await Promise.resolve()
+          }
+        } else if (plan.buffered !== undefined) {
+          this.responseText = plan.buffered
+        }
+        this.onload?.()
+      })()
+    }
+  }
+
+  vi.stubGlobal("XMLHttpRequest", FakeXhr)
+  return { calls }
 }
 
 afterEach(() => {
@@ -96,28 +176,72 @@ describe("chatApi", () => {
     expect(calls[0].body).toMatchObject({ content: "hi", stream: false })
   })
 
-  it("sendStream 使用 POST /api/v1/chat 并传 stream:true", async () => {
-    const { calls, mock, record } = installFetchMock()
-    setApiBase(BASE)
-    // 模拟 SSE 响应
-    mock.mockImplementationOnce(async (input, init) => {
-      record(input, init)
-      const stream = new ReadableStream({
-        start(controller) {
-          controller.enqueue(new TextEncoder().encode(`data: {"content":"你"}\n\n`))
-          controller.enqueue(new TextEncoder().encode(`data: {"content":"好"}\n\n`))
-          controller.close()
-        },
-      })
-      return new Response(stream, {
-        status: 200,
-        headers: { "Content-Type": "text/event-stream" },
-      })
+  it("sendStream 走 POST /api/v1/chat 并传 stream:true（XHR 逐段交付）", async () => {
+    const { calls } = installXhrMock({
+      chunks: ['data: {"content":"你"}\n\n', 'data: {"content":"好"}\n\n'],
     })
-    const full = await chatApi.sendStream({ content: "hi" })
+    setApiBase(BASE)
+    const seen: string[] = []
+    const full = await chatApi.sendStream({
+      content: "hi",
+      onChunk: (c) => {
+        if (typeof c.content === "string") seen.push(c.content)
+      },
+    })
+    expect(calls[0].method).toBe("POST")
     expect(calls[0].url).toBe(`${BASE}/api/v1/chat`)
+    expect(calls[0].withCredentials).toBe(true)
     expect((calls[0].body as Record<string, unknown>).stream).toBe(true)
+    expect(seen).toEqual(["你", "好"])
     expect(full).toBe("你好")
+  })
+
+  it("sendStream 在 WebView 整段缓冲（onprogress 不触发）时也能拿到全文", async () => {
+    installXhrMock({
+      buffered: 'data: {"content":"你"}\n\ndata: {"content":"好"}\n\ndata: [DONE]\n\n',
+    })
+    setApiBase(BASE)
+    const seen: string[] = []
+    const full = await chatApi.sendStream({
+      content: "hi",
+      onChunk: (c) => {
+        if (typeof c.content === "string") seen.push(c.content)
+      },
+    })
+    expect(seen).toEqual(["你", "好"])
+    expect(full).toBe("你好")
+  })
+
+  it("sendStream 能拼回被 chunk 切断的 JSON", async () => {
+    installXhrMock({ chunks: ['data: {"cont', 'ent":"你好"}\n\n'] })
+    setApiBase(BASE)
+    await expect(chatApi.sendStream({ content: "hi" })).resolves.toBe("你好")
+  })
+
+  it("sendStream 非 2xx 时抛出后端 detail", async () => {
+    installXhrMock({ status: 500, buffered: '{"detail":"模型额度用完了"}' })
+    setApiBase(BASE)
+    await expect(chatApi.sendStream({ content: "hi" })).rejects.toThrow(/模型额度用完了/)
+  })
+
+  it("readSseStream 遇到永不吐 chunk 的 reader 会超时报错，不会挂住", async () => {
+    // 复现平板上那个「光标一直闪、一个字都不出来」：WebView 的 reader 永远不 resolve。
+    vi.useFakeTimers()
+    try {
+      const res = {
+        body: { getReader: () => ({ read: () => new Promise(() => {}) }) },
+      } as unknown as Response
+      const settled = readSseStream(res).then(
+        () => new Error("不该成功"),
+        (e: unknown) => e as Error
+      )
+      await vi.advanceTimersByTimeAsync(6000)
+      const err = await settled
+      expect(err).toBeInstanceOf(Error)
+      expect(err.message).toMatch(/超时/)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("getHistory 使用 GET /api/v1/chat/history", async () => {
@@ -451,22 +575,11 @@ describe("trainingApi", () => {
 })
 
 describe("companionApi", () => {
-  it("sendStream 使用 POST /api/v1/companion/chat 并带页码上下文", async () => {
-    const { calls, mock, record } = installFetchMock()
-    setApiBase(BASE)
-    mock.mockImplementationOnce(async (input, init) => {
-      record(input, init)
-      const stream = new ReadableStream({
-        start(controller) {
-          controller.enqueue(new TextEncoder().encode(`data: {"content":"好"}\n\n`))
-          controller.close()
-        },
-      })
-      return new Response(stream, {
-        status: 200,
-        headers: { "Content-Type": "text/event-stream" },
-      })
+  it("sendStream 走 POST /api/v1/companion/chat 并带页码上下文", async () => {
+    const { calls } = installXhrMock({
+      chunks: ['data: {"content":"好"}\n\n'],
     })
+    setApiBase(BASE)
     await companionApi.sendStream({
       document_id: "d1",
       content: "这页讲了什么",

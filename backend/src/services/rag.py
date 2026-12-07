@@ -161,6 +161,73 @@ class ChromaStore:
             except Exception:
                 pass
 
+    # ---- 同步导出/导入（多端复用向量，换设备不用重算）----
+
+    def export_vectors(self, doc_id: str) -> list[dict]:
+        """导出某文档的全部向量：[{index, content, vector(base64)}]。"""
+        import base64
+
+        with self._lock:
+            try:
+                col = self._get_client().get_collection(self._collection_name(doc_id))
+            except Exception:
+                return []
+            try:
+                got = col.get(include=["embeddings", "documents"])
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("导出向量失败 doc=%s: %s", doc_id, exc)
+                return []
+
+        embeddings = got.get("embeddings")
+        documents = got.get("documents")
+        if embeddings is None or documents is None:
+            return []
+        out: list[dict] = []
+        for i, (emb, doc) in enumerate(zip(embeddings, documents)):
+            arr = np.asarray(emb, dtype=np.float32)
+            out.append(
+                {
+                    "index": i,
+                    "content": str(doc or ""),
+                    "vector": base64.b64encode(arr.tobytes()).decode("ascii"),
+                }
+            )
+        return out
+
+    def import_vectors(
+        self, doc_id: str, chunks: list[dict], *, model: str = "", dim: int = 0
+    ) -> int:
+        """把服务器上的向量写回本地（先删后建，重建语义）。"""
+        import base64
+
+        if not chunks:
+            return 0
+        name = self._collection_name(doc_id)
+        ids: list[str] = []
+        embs: list[list[float]] = []
+        docs: list[str] = []
+        for c in chunks:
+            raw = base64.b64decode(str(c.get("vector") or ""))
+            ids.append(f"{doc_id}:{int(c.get('index') or 0)}")
+            embs.append(np.frombuffer(raw, dtype=np.float32).tolist())
+            docs.append(str(c.get("content") or ""))
+        with self._lock:
+            client = self._get_client()
+            try:
+                client.delete_collection(name)
+            except Exception:
+                pass
+            col = client.create_collection(name)
+            col.add(ids=ids, embeddings=embs, documents=docs)
+        logger.info(
+            "向量导入完成 doc=%s chunks=%d model=%s dim=%s",
+            doc_id,
+            len(ids),
+            model or "?",
+            dim or "?",
+        )
+        return len(ids)
+
     # ---- 检索（供代码直接调用） ----
 
     def search_document(
@@ -446,6 +513,21 @@ class FtsVectorStore:
                 conn.commit()
             finally:
                 conn.close()
+
+    # ---- 同步导出/导入 ----
+    #
+    # FTS5 是关键词索引，没有向量可导出。多端同步时这份数据由
+    # OnnxVectorStore / ChromaStore 负责；这里返回空，让调用方跳过。
+
+    def export_vectors(self, doc_id: str) -> list[dict]:
+        """关键词库没有向量，返回空。"""
+        return []
+
+    def import_vectors(
+        self, doc_id: str, chunks: list[dict], *, model: str = "", dim: int = 0
+    ) -> int:
+        """关键词库不收向量，返回 0。"""
+        return 0
 
     # ---- 检索（供代码直接调用） ----
 
@@ -918,6 +1000,65 @@ class OnnxVectorStore:
             conn = self._connect()
             conn.execute("DELETE FROM vector_chunks WHERE document_id = ?", (str(doc_id),))
             conn.commit()
+
+    # ---- 同步导出/导入（多端复用向量，换设备不用重算）----
+
+    def export_vectors(self, doc_id: str) -> list[dict]:
+        """导出某文档的全部向量：[{index, content, vector(base64)}]。"""
+        import base64
+
+        with self._lock:
+            conn = self._connect()
+            rows = conn.execute(
+                "SELECT chunk_index, raw, vector FROM vector_chunks "
+                "WHERE document_id = ? ORDER BY chunk_index",
+                (str(doc_id),),
+            ).fetchall()
+        return [
+            {
+                "index": int(r[0]),
+                "content": str(r[1] or ""),
+                "vector": base64.b64encode(bytes(r[2])).decode("ascii"),
+            }
+            for r in rows
+        ]
+
+    def import_vectors(
+        self, doc_id: str, chunks: list[dict], *, model: str = "", dim: int = 0
+    ) -> int:
+        """把服务器上的向量写回本地（先删后插，重建语义）。"""
+        import base64
+
+        if not chunks:
+            return 0
+        rows = []
+        for c in chunks:
+            raw = base64.b64decode(str(c.get("vector") or ""))
+            rows.append(
+                (
+                    str(doc_id),
+                    int(c.get("index") or 0),
+                    str(c.get("content") or ""),
+                    raw,
+                )
+            )
+        with self._lock:
+            conn = self._connect()
+            conn.execute("DELETE FROM vector_chunks WHERE document_id = ?", (str(doc_id),))
+            conn.executemany(
+                "INSERT INTO vector_chunks(document_id, chunk_index, raw, vector) "
+                "VALUES (?, ?, ?, ?)",
+                rows,
+            )
+            conn.commit()
+        logger.info(
+            "向量导入完成 doc=%s chunks=%d model=%s dim=%s",
+            doc_id,
+            len(rows),
+            model or "?",
+            dim or "?",
+        )
+        return len(rows)
 
     # ---- 检索 ----
 

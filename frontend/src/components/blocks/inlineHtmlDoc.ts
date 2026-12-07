@@ -17,7 +17,7 @@ export const HEIGHT_MESSAGE = "zhishi-inline-html-height"
  * 内容超过可用宽/高时按比例缩小到装下，**不出现滚动条**——
  * 内联小图出现滚动条体验很差，宁可整体缩一点。
  */
-export function wrapInlineHtml(fragment: string, maxHeight: number): string {
+export function wrapInlineHtml(fragment: string, maxHeight: number, dark = false): string {
   const fitScript = `(function(){
   var root=document.getElementById('zhishi-inline-fit');
   if(!root) return;
@@ -114,6 +114,9 @@ export function wrapInlineHtml(fragment: string, maxHeight: number): string {
   setTimeout(refit, 400);
 })();`
 
+  const fg = dark ? "#F3F5F6" : "#11181C"
+  const scheme = dark ? "dark" : "light"
+
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -121,8 +124,8 @@ export function wrapInlineHtml(fragment: string, maxHeight: number): string {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="${CSP}">
 <style>
-  html,body{margin:0;padding:0;overflow:hidden;background:transparent;color:#14212B;
-    font-family:ui-sans-serif,system-ui,sans-serif;font-size:14px;line-height:1.5;}
+  html,body{margin:0;padding:0;overflow:hidden;color-scheme:${scheme};background:transparent;color:${fg};
+    font-family:"Inter","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;font-size:14px;line-height:1.5;}
   #zhishi-inline-fit{display:inline-block;vertical-align:top;}
   img,svg,canvas{max-width:100%;height:auto;display:block;margin:0 auto;}
   table{border-collapse:collapse;} td,th{padding:2px 6px;}

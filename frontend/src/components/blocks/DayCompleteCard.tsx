@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from "react"
-import { ChevronDown } from "lucide-react"
-import { SealMark } from "@/components/decor/PaperMotifs"
+import { CheckCircle2, ChevronDown } from "lucide-react"
 import { TaskAgentWriting } from "@/components/blocks/TaskAgentWriting"
 import { TodayTaskCard, TaskSpine } from "@/components/blocks/TodayTaskCard"
 import { cn } from "@/lib/utils"
@@ -9,20 +8,22 @@ import type { DailyTaskItem } from "@/types"
 export function DayCompleteCard({ compact }: { compact?: boolean }) {
   if (compact) {
     return (
-      <div className="relative overflow-hidden rounded-2xl border border-sea/35 bg-sea-subtle px-3.5 py-3.5 text-center">
-        <p className="text-caption font-medium text-sea">任务完成！</p>
-        <p className="text-[11px] text-ink-soft mt-0.5">你离目标又近了一步</p>
+      <div className="rounded-2xl border border-primary/25 bg-primary-soft/60 px-3.5 py-3 text-center">
+        <div className="inline-flex items-center gap-1.5 text-caption font-semibold text-primary">
+          <CheckCircle2 className="w-4 h-4 animate-check-pop" strokeWidth={2.2} />
+          今日任务已完成
+        </div>
+        <p className="text-micro text-ink-soft mt-0.5">离学习目标又近了一步</p>
       </div>
     )
   }
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-sea/35 bg-paper px-5 py-8 text-center shadow-[0_4px_20px_-2px_rgba(20,33,43,0.05)]">
-      <div className="paper-grain pointer-events-none absolute inset-0 opacity-40" />
-      <div className="relative">
-        <SealMark className="mx-auto mb-3 w-14 h-14 text-sea" />
-        <p className="font-display text-[1.35rem] text-ink">任务完成！</p>
-        <p className="text-body text-ink-soft mt-1.5">你离目标又近了一步</p>
+    <div className="rounded-2xl border border-primary/25 bg-primary-soft/60 px-5 py-6 text-center shadow-sm">
+      <div className="mx-auto mb-3 w-11 h-11 rounded-full bg-surface text-primary flex items-center justify-center shadow-xs animate-check-pop">
+        <CheckCircle2 className="w-6 h-6" strokeWidth={2} />
       </div>
+      <p className="text-card-title font-semibold text-ink">今日任务已全部验收</p>
+      <p className="text-caption text-ink-soft mt-1">保持节奏，离目标又近了一步</p>
     </div>
   )
 }
@@ -31,7 +32,7 @@ export function TaskRefillHint({ compact }: { compact?: boolean }) {
   return (
     <TaskAgentWriting
       compact={compact}
-      title="Tina 正在看还要不要再给任务"
+      title="Tina 正在评估是否补充新任务"
     />
   )
 }
@@ -50,24 +51,25 @@ export function TodayTasksDoneSummary({
   if (!done.length) return null
 
   return (
-    <div className="rounded-2xl border border-line bg-paper/80 overflow-hidden">
+    <div className="rounded-2xl border border-line-soft bg-surface overflow-hidden shadow-sm">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         className={cn(
-          "w-full flex items-center justify-between gap-2 text-left transition-colors hover:bg-paper-2/60",
-          compact ? "px-3.5 py-2.5" : "px-4 py-3",
+          "w-full flex items-center justify-between gap-2 text-left transition-fine can-hover:hover:bg-surface-hover",
+          compact ? "px-3.5 py-2.5" : "px-4 py-3.5",
         )}
       >
-        <span className={compact ? "text-caption text-ink-soft" : "text-body text-ink-soft"}>
-          今天完成了 {done.length} 件
+        <span className={cn("inline-flex items-center gap-2 font-medium text-ink-soft tabular-nums", compact ? "text-caption" : "text-sm")}>
+          <CheckCircle2 className="w-4 h-4 text-primary shrink-0" strokeWidth={2} />
+          今天已完成 {done.length} 项
         </span>
         <ChevronDown
-          className={cn("w-4 h-4 text-ink-disabled shrink-0 transition-transform", open && "rotate-180")}
+          className={cn("w-4 h-4 text-ink-disabled shrink-0 transition-transform duration-160", open && "rotate-180")}
         />
       </button>
       {open ? (
-        <div className={cn("border-t border-line", compact ? "p-2 space-y-2" : "p-3")}>
+        <div className={cn("border-t border-line-soft bg-paper/60", compact ? "p-2 space-y-2" : "p-3")}>
           {compact ? (
             <div className="space-y-2">
               {done.map((task, i) => (

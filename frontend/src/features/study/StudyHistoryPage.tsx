@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from "react"
+import { useEffect, useState } from "react"
 import { useNavigate, useParams } from "react-router-dom"
 import { CheckCircle2, ChevronLeft, Clock, Loader2, XCircle } from "lucide-react"
 import { AppShell } from "@/components/layout/AppShell"
@@ -7,6 +7,7 @@ import { Card } from "@/components/ui/card"
 import { MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
 import { studyPlanApi, type StudyPlanHistory } from "@/lib/api"
 import { cn } from "@/lib/utils"
+import { onPageSynced, usePageSync } from "@/hooks/usePageSync"
 
 /** 秒 → 「2 分 30 秒」 */
 function formatSpent(seconds: number): string {
@@ -38,6 +39,10 @@ export function StudyHistoryPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
+  usePageSync(["quiz_answers", "chapter_study_plan_progress"])
+  const [syncTick, setSyncTick] = useState(0)
+  useEffect(() => onPageSynced(() => setSyncTick((n) => n + 1)), [])
+
   useEffect(() => {
     if (!planId) return
     let cancelled = false
@@ -56,7 +61,7 @@ export function StudyHistoryPage() {
     return () => {
       cancelled = true
     }
-  }, [planId])
+  }, [planId, syncTick])
 
   return (
     <AppShell>
@@ -89,35 +94,33 @@ export function StudyHistoryPage() {
           {data.levels.map((lv) => {
             const done = lv.questions.filter((q) => q.status === "correct").length
             return (
-              <Card key={lv.index} className="overflow-hidden">
-                <div className="flex items-center justify-between gap-3 border-b border-line-light bg-paper-2/40 px-4 py-2.5">
+              <Card key={lv.index} className="p-5">
+                <div className="flex items-center justify-between gap-3 mb-2">
                   <div className="flex min-w-0 items-center gap-2">
                     <span className="shrink-0 text-caption tabular-nums text-ink-tertiary">
                       第 {lv.index + 1} 关
                     </span>
-                    <span className="min-w-0 truncate text-small font-medium text-ink-primary">
+                    <span className="min-w-0 truncate text-card-title font-semibold text-ink-primary">
                       {lv.title}
                     </span>
                   </div>
-                  <span className="shrink-0 text-caption text-ink-tertiary">
+                  <span className="shrink-0 text-caption text-ink-tertiary tabular-nums">
                     {done} / {lv.questions.length} 题答对
                   </span>
                 </div>
 
                 {lv.points.length > 0 && (
-                  <div className="border-b border-line-light/60 px-4 py-2">
-                    <p className="text-caption leading-6 text-ink-tertiary">
-                      {lv.points.join(" · ")}
-                    </p>
-                  </div>
+                  <p className="mb-3 text-caption leading-6 text-ink-tertiary">
+                    {lv.points.join(" · ")}
+                  </p>
                 )}
 
-                <ul className="divide-y divide-line-light/60">
+                <ul className="divide-y divide-line-light/70">
                   {lv.questions.map((q, i) => {
                     const ok = q.status === "correct"
                     const wrong = q.status === "wrong" || q.status === "unknown"
                     return (
-                      <li key={q.question_id} className="flex items-start gap-3 px-4 py-2.5">
+                      <li key={q.question_id} className="flex items-start gap-3 py-3 first:pt-2 last:pb-0">
                         <span className="mt-0.5 w-5 shrink-0 text-right text-caption tabular-nums text-ink-disabled">
                           {i + 1}
                         </span>
@@ -147,7 +150,7 @@ export function StudyHistoryPage() {
                           <span
                             className={cn(
                               "mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-caption",
-                              ok && "bg-emerald-50 text-emerald-700",
+                              ok && "bg-success-soft text-success",
                               wrong && "bg-danger-soft text-danger",
                               !ok && !wrong && "bg-paper-2 text-ink-tertiary",
                             )}

@@ -115,8 +115,24 @@ def list_documents(
     collection_id: Optional[str] = None,
     group_id: Optional[str] = None,
     ungrouped_only: bool = Query(False),
+    zone: Optional[str] = None,
     db: Session = Depends(get_db),
 ):
+    # 读侧走远端：解析结果已经在云端，列表以云端为准（不可用时自动回退本地）
+    from ..services import cloud_read
+
+    cloud = cloud_read.list_documents(
+        db,
+        page=page,
+        limit=limit,
+        collection_id=collection_id,
+        group_id=group_id,
+        ungrouped_only=ungrouped_only,
+        zone=zone,
+    )
+    if cloud is not None:
+        return cloud
+
     data = kb_service.list_documents(
         db,
         page=page,
@@ -124,6 +140,7 @@ def list_documents(
         collection_id=collection_id,
         group_id=group_id,
         ungrouped_only=ungrouped_only,
+        zone=zone,
     )
     docs = []
     for d in data["documents"]:
@@ -161,14 +178,25 @@ def document_status(doc_id: str, db: Session = Depends(get_db)):
     else:
         ocr_status = None
     from ..services.task import evaluate
+    from ..services.kb import read_ocr_progress
+
     completed = evaluate(db) if doc.indexing_status == "completed" else []
+    # OCR 进度：解析期间写进 documents 目录下的 progress.json，这里读出来给前端。
+    # 之前界面只能显示「OCR 识别中…」，用户不知道还要等多久（实测 800 页要 10 分钟）。
+    progress = read_ocr_progress(doc.id) if ocr_status == "processing" else None
+    # blocked / failed 都是终态：必须把原因带出去，否则前端只能显示
+    # 「正在索引 0/0」一直转圈（实测踩过：扫描件超过云端 OCR 上限就卡在这里）。
+    terminal = doc.indexing_status in {"blocked", "failed", "error"}
     return kb_schemas.DocumentStatus(
         batch_id=doc.id,
         status=doc.indexing_status,
-        error_message=None,
+        error_message=doc.parse_reason if terminal else None,
+        parse_reason=doc.parse_reason,
         completed_segments=None,
         total_segments=None,
         ocr_status=ocr_status,
+        ocr_current_page=progress[0] if progress else None,
+        ocr_total_pages=progress[1] if progress else None,
         completed_tasks=completed or None,
     )
 
@@ -299,15 +327,29 @@ def fetch_document_file(doc_id: str, db: Session = Depends(get_db)):
 
 @router.get("/documents/{doc_id}/thumbnail")
 def fetch_thumbnail(doc_id: str, db: Session = Depends(get_db)):
-    doc = kb_service.get_document(db, doc_id)
-    cached = storage.read_thumbnail(doc.id)
-    if cached:
-        return Response(content=cached, media_type="image/png")
-    content = storage.read_original(doc.id)
-    if content and doc.file_type == "pdf":
-        png = thumb_service.ensure_thumbnail(doc.id, content)
-        if png:
-            return Response(content=png, media_type="image/png")
+    if not doc_id or "/" in doc_id or "\\" in doc_id or ".." in doc_id or "\x00" in doc_id:
+        raise HTTPException(400, "非法文档标识")
+    # 不强制本地存在：云端专属的资料本机没有副本，也要能出封面
+    doc = db.query(Document).filter(Document.id == doc_id).first()
+    if doc is not None:
+        cached = storage.read_thumbnail(doc.id)
+        if cached:
+            return Response(content=cached, media_type="image/png")
+        content = storage.read_original(doc.id)
+        if content and doc.file_type == "pdf":
+            png = thumb_service.ensure_thumbnail(doc.id, content)
+            if png:
+                return Response(content=png, media_type="image/png")
+    # 本地没有 → 回源云端（客户端导入的资料封面只存在云端），拿到就缓存
+    from ..services import cloud_read
+
+    cloud = cloud_read.fetch_thumbnail(db, doc_id)
+    if cloud:
+        try:
+            storage.save_thumbnail(doc_id, cloud)
+        except Exception:  # noqa: BLE001 - 缓存失败不影响返回
+            pass
+        return Response(content=cloud, media_type="image/png")
     return Response(status_code=404)
 
 
@@ -336,6 +378,8 @@ def list_document_images(
 
 @router.get("/documents/{doc_id}/images/{filename}")
 def fetch_image(doc_id: str, filename: str, db: Session = Depends(get_db)):
+    if not filename or "/" in filename or "\\" in filename or ".." in filename or "\x00" in filename:
+        raise HTTPException(400, "非法图片文件名")
     kb_service.get_document(db, doc_id)
     data = storage.read_image(doc_id, filename)
     if not data:
@@ -348,6 +392,12 @@ def fetch_image(doc_id: str, filename: str, db: Session = Depends(get_db)):
 
 @router.get("/documents/{doc_id}/segments", response_model=kb_schemas.DocumentSegmentList)
 def document_segments(doc_id: str, db: Session = Depends(get_db)):
+    # 读侧走远端（云端有就再也不依赖本地副本）
+    from ..services import cloud_read
+
+    cloud = cloud_read.list_segments(db, doc_id)
+    if cloud is not None:
+        return cloud
     kb_service.get_document(db, doc_id)
     segs = db.query(DocumentSegment).filter(DocumentSegment.document_id == doc_id).order_by(DocumentSegment.order_index).all()
     return kb_schemas.DocumentSegmentList(
@@ -514,6 +564,17 @@ async def import_doc(
     return kb_schemas.ImportPackageResult(status=job["status"], job_id=job["id"])
 
 
+def _as_optional_page(value) -> int | None:
+    """把目录里的页码收成正整数；None / 非法值一律 None（宁可不填，也不瞎填）。"""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        page = int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    return page if page > 0 else None
+
+
 def _learning_path_out(doc_id: str, rec: DocumentLearningPath | None) -> kb_schemas.LearningPathResult:
     if rec is None:
         return kb_schemas.LearningPathResult(document_id=doc_id, status="missing")
@@ -542,6 +603,11 @@ def _learning_path_out(doc_id: str, rec: DocumentLearningPath | None) -> kb_sche
             order=order,
             key_points=clean_key_points(ch.get("key_points") or []),
             learned=bool(ch.get("learned")),
+            # 页码一定要透出：库里/目录 Agent 已经算好的 start_page、end_page，
+            # 之前这里漏传，schema 默认 None —— 前端永远拿不到页码，表现为
+            # 「目录没有页码」，而数据库里其实是有值的。
+            start_page=_as_optional_page(ch.get("start_page")),
+            end_page=_as_optional_page(ch.get("end_page")),
         ))
     chapters.sort(key=lambda c: c.order)
     return kb_schemas.LearningPathResult(
@@ -554,6 +620,12 @@ def _learning_path_out(doc_id: str, rec: DocumentLearningPath | None) -> kb_sche
 
 @router.get("/documents/{doc_id}/learning-path", response_model=kb_schemas.LearningPathResult)
 def get_learning_path(doc_id: str, db: Session = Depends(get_db)):
+    # 读侧走远端：目录以云端 document_tocs 为准
+    from ..services import cloud_read
+
+    cloud = cloud_read.get_learning_path(db, doc_id)
+    if cloud is not None:
+        return cloud
     kb_service.get_document(db, doc_id)
     rec = db.query(DocumentLearningPath).filter_by(document_id=doc_id).first()
     return _learning_path_out(doc_id, rec)

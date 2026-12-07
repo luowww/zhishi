@@ -27,7 +27,7 @@ export const recommendation = {
 export const recentItems = [
   {
     id: "1",
-    title: "知拾食用指南",
+    title: "竹渐食用指南",
     meta: "Markdown · 软件说明 · 2 小时前",
   },
   {

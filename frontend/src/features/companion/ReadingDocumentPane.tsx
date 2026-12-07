@@ -4,6 +4,7 @@ import mammoth from "mammoth"
 import { MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
 import { getApiBase, kbApi } from "@/lib/api"
 import { cn } from "@/lib/utils"
+import { sanitizeHtml } from "@/lib/sanitizeHtml"
 import type { DocumentPage } from "@/types"
 
 export type ReadingViewMode = "pdf" | "docx" | "markdown" | "text"
@@ -168,7 +169,7 @@ export function ReadingDocumentPane({
         }
         const buffer = await blob.arrayBuffer()
         const result = await mammoth.convertToHtml({ arrayBuffer: buffer })
-        if (!cancelled) setDocxHtml(result.value || "<p>（空白文档）</p>")
+        if (!cancelled) setDocxHtml(sanitizeHtml(result.value || "") || "<p>（空白文档）</p>")
       })
       .catch((err: Error) => {
         if (!cancelled) setFileError(err.message || "无法打开原文件")
@@ -229,7 +230,7 @@ export function ReadingDocumentPane({
       <iframe
         title="PDF 阅读"
         src={blobUrl}
-        className={cn("w-full h-full min-h-[70dvh] rounded-md border border-line-light bg-paper-2", className)}
+        className={cn("w-full h-full min-h-[70dvh] rounded-lg border border-line bg-surface-soft shadow-xs", className)}
       />
     )
   }

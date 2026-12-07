@@ -1,6 +1,8 @@
 import { memo, useState } from "react"
 import { ChevronDown, ChevronRight, Wrench } from "lucide-react"
 import type { ChatMessage as ChatMessageType, Citation } from "@/types"
+import { humanizeStreamErrorText, type ErrorAction } from "@/lib/errors"
+import { InlineErrorCard } from "@/components/blocks/InlineErrorCard"
 import { CitationCard } from "@/components/blocks/CitationCard"
 import { ChatQuestionCard, type ChatQuestionWidget } from "@/features/chat/ChatQuestionCard"
 import { ChatTipCard } from "@/features/chat/ChatTipCard"
@@ -235,18 +237,23 @@ export const ChatMessage = memo(function ChatMessage({
   const glitch = Boolean(message.glitch)
   const blocks = !isUser && !glitch ? resolveChatBlocks(message) : null
   // 「本章关卡已排好」这类结构化消息单独渲染成卡片（后端 payload.type 标记）
-  const rawPayload = message.payload as { type?: string } | undefined
+  const rawPayload = message.payload as { type?: string; error_action?: ErrorAction } | undefined
   const studyPlanPayload =
     !isUser && rawPayload?.type === "study_plan"
       ? (rawPayload as StudyPlanMessagePayload)
       : null
+  const streamError =
+    !isUser && !glitch && !streaming && !studyPlanPayload
+      ? humanizeStreamErrorText(message.content || "")
+      : null
+  const errorAction = rawPayload?.error_action ?? streamError?.action
 
   if (isUser) {
     const images = message.attachments || []
     return (
-      <div className={cn("animate-msg-in", className)}>
+      <div className={cn("animate-msg-in flex justify-end", className)}>
         {/* break-words：用户贴长链接/长串时别把气泡撑出屏幕 */}
-        <div className="bg-sea text-paper rounded-[4px] px-4 py-2.5 text-body leading-relaxed space-y-2 break-words">
+        <div className="max-w-[88%] sm:max-w-[78%] rounded-lg rounded-br-xs bg-action text-action-foreground dark:bg-paper-2 dark:text-ink dark:border dark:border-line px-4 py-2.5 text-body leading-relaxed space-y-2 break-words shadow-xs">
           {images.length > 0 && <MessageImages ids={images} />}
           {message.content}
         </div>
@@ -270,6 +277,8 @@ export const ChatMessage = memo(function ChatMessage({
           <div className="text-danger whitespace-pre-wrap break-all leading-relaxed">
             {message.content}
           </div>
+        ) : streamError ? (
+          <InlineErrorCard message={streamError.message} action={errorAction} />
         ) : studyPlanPayload ? (
           <StudyPlanMessageCard payload={studyPlanPayload} text={message.content} />
         ) : blocks ? (

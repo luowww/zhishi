@@ -101,22 +101,19 @@ export function QuizQuestionReflection({
   questionId: string
   documentId?: string | null
 }) {
-  const [notes, setNotes] = useState<QuestionNote[]>([])
-  const [loading, setLoading] = useState(true)
+  const [loaded, setLoaded] = useState<{ qid: string; notes: QuestionNote[] } | null>(null)
+  const loading = loaded?.qid !== questionId
+  const notes = loading ? [] : loaded.notes
 
   useEffect(() => {
     let cancelled = false
-    setLoading(true)
     quizApi
       .listQuestionNotes(questionId)
       .then((res) => {
-        if (!cancelled) setNotes(res.notes || [])
+        if (!cancelled) setLoaded({ qid: questionId, notes: res.notes || [] })
       })
       .catch(() => {
-        if (!cancelled) setNotes([])
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
+        if (!cancelled) setLoaded({ qid: questionId, notes: [] })
       })
     return () => {
       cancelled = true
@@ -148,7 +145,13 @@ export function QuizQuestionReflection({
       <ReflectionComposer
         questionId={questionId}
         documentId={documentId}
-        onCreated={(note) => setNotes((prev) => [...prev, note])}
+        onCreated={(note) =>
+          setLoaded((prev) => ({
+            qid: questionId,
+            // 切题目后旧列表不属于当前题，直接用新数组
+            notes: [...(prev && prev.qid === questionId ? prev.notes : []), note],
+          }))
+        }
       />
     </div>
   )

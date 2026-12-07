@@ -97,6 +97,9 @@ class DocumentStatus(BaseModel):
     batch_id: str
     status: str
     error_message: Optional[str] = None
+    # 解析/阻断原因（例如「等待 OCR：文件超过大小上限」）。blocked 时前端要显示它，
+    # 否则界面只能显示「正在索引 0/0」，用户会以为卡死。
+    parse_reason: Optional[str] = None
     completed_segments: Optional[int] = None
     total_segments: Optional[int] = None
     ocr_status: Optional[str] = None

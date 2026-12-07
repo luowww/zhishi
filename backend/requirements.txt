@@ -1,13 +1,17 @@
 # Web 框架
-fastapi==0.109.0
-uvicorn==0.27.0
+# 0.165.1：旧 pin 0.109.0 要求 starlette<0.36，和 mcp(2.3.0)→sse-starlette(3.5.0)
+# →starlette>=0.49 冲突（有人把 starlette 升到 1.10 后，import src.main 直接
+# TypeError: Router.__init__() got an unexpected keyword argument 'on_startup'）。
+# 0.140+ 起不再给 starlette 设上限，跟 1.x 配套；`@app.on_event` 已换成 lifespan。
+fastapi==0.165.1
+uvicorn==0.54.0
 
 # 数据 / 配置
 sqlalchemy==2.0.25
-pydantic==2.5.3
-pydantic-settings==2.1.0
+pydantic>=2.12.0          # mcp 2.3.0 要求 >=2.12（原来是 2.5.3，装不上 mcp）
+pydantic-settings>=2.2.1  # chromadb / pdftext 需要；漏装会让 RAG 起不来
 python-dotenv==1.0.1
-PyYAML>=6.0
+PyYAML>=6.0.3
 jinja2>=3.1.0
 
 # 文件上传 / HTTP

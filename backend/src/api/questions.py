@@ -51,6 +51,20 @@ def list_questions(
     chapter_id: Optional[str] = None,
     db: Session = Depends(get_db),
 ):
+    # 读侧走远端：题目以云端为准（未登录/不可用自动回退本地）
+    from ..services import cloud_read
+
+    cloud = cloud_read.list_questions(
+        db,
+        document_id=document_id,
+        collection_id=collection_id,
+        group_id=group_id,
+        keyword=keyword,
+        chapter_id=chapter_id,
+    )
+    if cloud is not None:
+        return _apply_question_extensions(cloud)
+
     data = question_service.list_questions(
         db,
         document_id=document_id,
@@ -132,6 +146,16 @@ async def generate_stream(body: q_schemas.GenerateRequest):
                 yield f"data: {_json.dumps(ev, ensure_ascii=False)}\n\n"
             except asyncio.TimeoutError:
                 continue
+        if task.done() and not task.cancelled():
+            exc = task.exception()
+            if exc is not None:
+                from ..core.llm import format_agent_error
+
+                # 前端读的是 content；detail 保留给日志/调试。两边都给，避免详情丢失。
+                message = format_agent_error(exc)
+                yield f"data: {_json.dumps({'event': 'error', 'content': message, 'detail': message}, ensure_ascii=False)}\n\n"
+                yield "data: [DONE]\n\n"
+                return
         from ..core.database import SessionLocal
         from ..services.task import evaluate
         check_db = SessionLocal()
@@ -155,6 +179,20 @@ def list_generation_jobs():
 @router.websocket("/jobs/{job_id}/stream")
 async def job_stream(websocket: WebSocket, job_id: str):
     """旁路观看出题 Agent：先回放缓冲，再推 on_stream_chunk。"""
+    from ..core.database import SessionLocal
+    from ..services import auth as auth_service
+
+    auth_db = SessionLocal()
+    try:
+        user = auth_service.resolve_session(
+            auth_db, websocket.cookies.get(auth_service.SESSION_COOKIE)
+        )
+    finally:
+        auth_db.close()
+    if user is None:
+        await websocket.close(code=1008)
+        return
+
     await websocket.accept()
     sub = question_gen_jobs.subscribe(job_id)
     if not sub:
@@ -181,6 +219,12 @@ async def job_stream(websocket: WebSocket, job_id: str):
 
 @router.get("/{question_id}")
 def get_question(question_id: str, db: Session = Depends(get_db)):
+    if db.get(GlobalQuestion, question_id) is None:
+        from ..services import cloud_read
+
+        cloud = cloud_read.get_question(db, question_id)
+        if cloud is not None:
+            return _apply_question_extensions(cloud)
     return _apply_question_extensions(question_service.get_question(db, question_id))
 
 

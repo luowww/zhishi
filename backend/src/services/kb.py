@@ -10,6 +10,8 @@ import gc
 import json
 import logging
 import re
+import shutil
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -40,11 +42,110 @@ from ..models import (
 )
 from ..utils import image_file_name, sha256_hex
 from . import parser
-from .mineru import MineruUnavailable, mineru_service
+from .mineru import MineruUnavailable, ParseCancelled, mineru_service
 from .question_gen_jobs import question_gen_jobs
 from .rag import chroma_store
 
 logger = logging.getLogger(__name__)
+
+
+def _enqueue_collection(db: Session, col: KBCollection) -> None:
+    """把分区投进同步 outbox（多端分区 id 必须一致）。"""
+    try:
+        from .sync import sync_service
+
+        sync_service.enqueue(
+            db,
+            "kb_collections",
+            col.id,
+            "upsert",
+            {
+                "id": col.id,
+                "user_id": col.user_id,
+                "name": col.name,
+                "zone": col.zone,
+                "description": col.description,
+                "is_default": col.is_default,
+                "created_at": col.created_at.isoformat() if col.created_at else None,
+            },
+        )
+    except Exception:  # noqa: BLE001
+        logger.warning(
+            "enqueue kb_collections 失败 id=%s", getattr(col, "id", "?"), exc_info=True
+        )
+
+
+def _enqueue_document(db: Session, doc: Document) -> None:
+    """把资料元数据投进同步 outbox。
+
+    多端同步后，另一台设备能看到「这本书」的条目（名称/页数/状态），
+    但**没有原文件**——原 PDF 不上传。
+    """
+    try:
+        from .sync import sync_service
+
+        sync_service.enqueue(
+            db,
+            "documents",
+            doc.id,
+            "upsert",
+            {
+                "id": doc.id,
+                "user_id": doc.user_id,
+                "collection_id": doc.collection_id,
+                "group_id": doc.group_id,
+                "display_name": doc.display_name,
+                "zone": doc.zone,
+                "content_hash": doc.content_hash,
+                "file_type": doc.file_type,
+                "pdf_page_count": doc.pdf_page_count,
+                "is_scanned_pdf": doc.is_scanned_pdf,
+                "indexing_status": doc.indexing_status,
+                "segment_status": doc.segment_status,
+                "question_gen_status": doc.question_gen_status,
+                "created_at": doc.created_at.isoformat() if doc.created_at else None,
+                "updated_at": doc.updated_at.isoformat() if doc.updated_at else None,
+            },
+        )
+    except Exception:  # noqa: BLE001 - 同步失败不能影响解析
+        logger.warning(
+            "enqueue documents 失败 id=%s", getattr(doc, "id", "?"), exc_info=True
+        )
+
+
+def _enqueue_segments(db: Session, doc_id: str) -> int:
+    """把该文档的所有分段投进同步 outbox（多端可见目录/正文）。"""
+    try:
+        from ..models import DocumentSegment
+        from .sync import sync_service
+
+        segs = (
+            db.query(DocumentSegment)
+            .filter(DocumentSegment.document_id == doc_id)
+            .all()
+        )
+        for seg in segs:
+            sync_service.enqueue(
+                db,
+                "document_segments",
+                seg.id,
+                "upsert",
+                {
+                    "id": seg.id,
+                    "document_id": seg.document_id,
+                    "order_index": seg.order_index,
+                    "title": seg.title,
+                    "content": seg.content,
+                    "char_start": seg.char_start,
+                    "char_end": seg.char_end,
+                },
+            )
+        return len(segs)
+    except Exception:  # noqa: BLE001
+        logger.warning(
+            "enqueue document_segments 失败 doc=%s", doc_id, exc_info=True
+        )
+        return 0
 
 _IMAGE_RE = re.compile(r"!\[[^\]]*\]\(([^)]+)\)")
 
@@ -60,6 +161,8 @@ def _resolve_pdf_parse(
 
     返回 (use_mineru, parse_method, reason, inspection)。
     - 扫描件（无文本层）→ MinerU，parse_method=auto；
+    - **图多字少**（有文本层但大部分页只剩页眉）→ MinerU，parse_method=ocr；
+      这类 PDF 的文本层是假的，不 OCR 出来就是「目录页 + 一堆图片引用」；
     - 有文本层但公式/结构缺失（可疑）或策略=all → MinerU，parse_method=ocr；
     - 否则 → PyMuPDF。
     """
@@ -73,6 +176,10 @@ def _resolve_pdf_parse(
         )
     if inspection.is_scanned:
         return True, "auto", "扫描件（无文本层）", inspection
+    # 「图多字少」跟策略无关：scanned_only 的意图是「纯文本书别浪费 OCR 额度」，
+    # 而这类 PDF 本来就不是能用的纯文本 PDF。
+    if inspection.sparse_text:
+        return True, "ocr", inspection.sparse_reason, inspection
     policy = config.pdf_parse_policy
     if policy == "all":
         return True, "ocr", "策略：全部 PDF 走 MinerU", inspection
@@ -307,6 +414,62 @@ def _page_of(value) -> int | None:
     return page if page > 0 else None
 
 
+def _ocr_progress_path(doc_id: str) -> Path:
+    return storage.document_dir(doc_id) / "ocr_parts" / "progress.json"
+
+
+#: 已请求取消解析的 doc_id。后台线程在每段 OCR 之间检查一次，
+#: 发现命中就立刻退出 —— 删掉文档后不能再继续烧云端 OCR 额度。
+_CANCELLED_PARSE: set[str] = set()
+_CANCEL_LOCK = threading.Lock()
+
+
+def _cancel_parse(doc_id: str) -> None:
+    """请求取消某文档的后台解析（解析线程会在下一个分片边界退出）。"""
+    with _CANCEL_LOCK:
+        _CANCELLED_PARSE.add(doc_id)
+
+
+def _parse_cancelled(doc_id: str) -> bool:
+    with _CANCEL_LOCK:
+        return doc_id in _CANCELLED_PARSE
+
+
+def _clear_cancel(doc_id: str) -> None:
+    with _CANCEL_LOCK:
+        _CANCELLED_PARSE.discard(doc_id)
+
+
+def _write_ocr_progress(doc_id: str, done_pages: int, total_pages: int) -> None:
+    """把 OCR 进度写成 progress.json，状态接口据此显示「已 OCR x/y 页」。
+
+    不用 DB 列：documents 表没有这两个字段，加列要动迁移；
+    而进度本来就是「解析期间的临时状态」，跟着分段缓存放一起最合适，
+    整本解析成功后会随缓存目录一起删掉。
+    """
+    path = _ocr_progress_path(doc_id)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({"done": int(done_pages), "total": int(total_pages)}),
+            encoding="utf-8",
+        )
+    except Exception:  # noqa: BLE001 - 进度写失败不能影响解析
+        logger.debug("写 OCR 进度失败 doc=%s", doc_id, exc_info=True)
+
+
+def read_ocr_progress(doc_id: str) -> tuple[int, int] | None:
+    """读回 (已完成页数, 总页数)；没有进度返回 None。"""
+    path = _ocr_progress_path(doc_id)
+    try:
+        if not path.is_file():
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return int(data.get("done") or 0), int(data.get("total") or 0)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _background_parse(doc_id: str, filename: str, content: bytes, collection_id: Optional[str], force_scanned: bool) -> None:
     """后台线程执行文档解析（MinerU 可能耗时数分钟）。
 
@@ -314,13 +477,22 @@ def _background_parse(doc_id: str, filename: str, content: bytes, collection_id:
     """
     from ..core.database import SessionLocal
 
+    # 新的一轮解析开始：清掉上一轮可能残留的取消标记
+    _clear_cancel(doc_id)
+
     # 重活先在无 Session 下做：扫描 PDF 的 MinerU 可能长达数十分钟
     pre_mineru: dict | None = None
     pre_reason: str | None = None
     blocked_reason: str | None = None
+    # 分段 OCR 结果缓存：一段 200 页约 2 分钟，超时/断网后重试要能从断点继续，
+    # 而不是把整本书重跑一遍（实测重跑一次白烧 200 页额度）。
+    ocr_cache_dir = storage.document_dir(doc_id) / "ocr_parts"
     ext = parser.file_extension(filename)
     try:
         if ext in parser.PDF_EXTENSIONS:
+            if _parse_cancelled(doc_id):
+                logger.info("解析已取消（文档已删除）doc=%s", doc_id)
+                return
             use_mineru, parse_method, reason, _insp = _resolve_pdf_parse(
                 content, force_scanned=force_scanned
             )
@@ -332,8 +504,19 @@ def _background_parse(doc_id: str, filename: str, content: bytes, collection_id:
                         parse_method,
                         reason,
                     )
-                    pre_mineru = mineru_service.parse_pdf(content, parse_method=parse_method)
+                    pre_mineru = mineru_service.parse_pdf(
+                        content,
+                        parse_method=parse_method,
+                        filename=filename,
+                        progress=lambda done, total: _write_ocr_progress(doc_id, done, total),
+                        cache_dir=ocr_cache_dir,
+                        should_cancel=lambda: _parse_cancelled(doc_id),
+                    )
                     pre_reason = reason
+                except ParseCancelled:
+                    logger.info("解析被取消（文档已删除）doc=%s", doc_id)
+                    shutil.rmtree(str(ocr_cache_dir), ignore_errors=True)
+                    return
                 except MineruUnavailable as exc:
                     # 需要 OCR 但本机不可用：排队等待，不算失败
                     blocked_reason = f"{reason}（等待 OCR：{exc.message}）"
@@ -391,12 +574,46 @@ def _background_parse(doc_id: str, filename: str, content: bytes, collection_id:
         # 平板上白白占着内存（实测解析后 PSS 多 189 MB）。
         del content
         gc.collect()
+        # 整本解析成功：分段缓存可以清掉了（它只为「断点续跑」存在）
+        shutil.rmtree(str(ocr_cache_dir), ignore_errors=True)
         doc.indexing_status = "completed"
         doc.pdf_page_count = len(storage.list_pages(doc_id))
         kb.segment_document(db, doc)
         doc.segment_status = "completed"
         doc.updated_at = datetime.now(timezone.utc)
         db.commit()
+        # 多端同步：资料元数据 + 全部分段（笔记本端没有原文件也能看目录/正文）
+        _enqueue_document(db, doc)
+        _enqueue_segments(db, doc_id)
+
+        # 读侧走远端之后，解析结果必须尽快出现在云端：解析完成即上传
+        # （幂等；失败只记日志，下一轮同步会再次上传）
+        try:
+            from .cloud_import import push_thumbnail, upload_document
+            from .sync import _access_token
+
+            token = _access_token(db)
+            uploaded = upload_document(db, doc_id, token)
+            if not uploaded.get("ok"):
+                logger.info("解析结果未上传（%s）doc=%s", uploaded.get("error"), doc_id)
+            else:
+                # 封面也一起传：其他端没有本机缩略图，不上传就只能显示占位图。
+                # 缩略图是懒生成的（以前只在前端请求时才生成），这里先主动生成。
+                try:
+                    from .thumbnail import thumb_service
+
+                    original = storage.read_original(doc_id)
+                    if original and (doc.file_type or "").lower() == "pdf":
+                        thumb_service.ensure_thumbnail(doc_id, original)
+                    thumb = push_thumbnail(db, doc_id, token)
+                    if not thumb.get("ok"):
+                        logger.info(
+                            "封面未上传（%s）doc=%s", thumb.get("error"), doc_id
+                        )
+                except Exception:  # noqa: BLE001
+                    logger.warning("封面上传失败 doc=%s", doc_id, exc_info=True)
+        except Exception:  # noqa: BLE001 - 上传失败不能影响本地解析结果
+            logger.warning("解析结果上传失败 doc=%s", doc_id, exc_info=True)
         parsed_text = storage.read_parsed(doc_id) or ""
         # 插件钩子：document.parsed（已 commit，插件另开连接能看到 completed）
         _emit_document_parsed(doc, text_len=len(parsed_text))
@@ -405,6 +622,20 @@ def _background_parse(doc_id: str, filename: str, content: bytes, collection_id:
                 chroma_store.index_document(doc_id, parsed_text)
             except Exception as ie:
                 logger.warning("向量化失败 doc=%s: %s", doc_id, ie)
+            # 索引建好后把向量推给 zhixu（多端复用，换设备不用重算）。
+            # _background_parse 跑在独立线程里，可以安全地新开事件循环。
+            try:
+                import asyncio
+
+                from .sync import sync_service
+
+                loop = asyncio.new_event_loop()
+                try:
+                    loop.run_until_complete(sync_service.push_vectors(db, doc_id))
+                finally:
+                    loop.close()
+            except Exception as se:
+                logger.warning("推送向量失败 doc=%s: %s", doc_id, se)
         logger.info("后台解析完成 doc=%s", doc_id)
         try:
             from .task import evaluate
@@ -450,13 +681,115 @@ def _spawn_background(fn, *args) -> None:
     jobs.spawn(fn, *args)
 
 
+DEFAULT_STUDY_COLLECTION_ID = "default-study"
+DEFAULT_LIFE_COLLECTION_ID = "default-life"
+
+
 def ensure_default_collections(db: Session) -> None:
-    """确保默认学习区/生活区存在。"""
-    if db.query(KBCollection).first() is None:
-        study = KBCollection(name="学习区", zone="study", is_default=True)
-        life = KBCollection(name="生活区", zone="life")
-        db.add_all([study, life])
+    """确保默认**学习区**存在。
+
+    **ID 必须固定**（不用随机 UUID）：两台设备各自生成 UUID 的话，
+    平板上传的资料挂在平板的分区下，笔记本默认选中自己的分区就看不到
+    （数据同步过来了，但按 collection_id 过滤时对不上）。
+
+    **不再建「生活区」**：产品上资料一律归学习区（生活区只在检索/对话里用，
+    不需要独立分区）。老库里残留的 zone=life 分区由
+    :func:`merge_collections_into_study` 迁移时清掉。
+    """
+    if db.query(KBCollection).first() is not None:
+        return
+
+    study = KBCollection(
+        id=DEFAULT_STUDY_COLLECTION_ID, name="学习区", zone="study", is_default=True
+    )
+    db.add(study)
+    db.commit()
+    _enqueue_collection(db, study)
+
+
+def merge_collections_into_study(db: Session) -> dict:
+    """把历史遗留的重复分区合并进 ``default-study``，并清掉 zone=life。
+
+    老版本用随机 UUID 建默认分区，两台设备同步后会出现
+    「学习区/生活区/学习区/生活区」四个同名标签；产品上又不需要生活区。
+    这里做一次性收口：
+
+    1. 所有 zone=life 的资料 → zone=study、collection_id=default-study
+    2. 所有非 default-study 的 study 分区 → 其资料的 collection_id 改成 default-study
+    3. 删掉除 default-study 外的所有分区
+    4. 被改过的资料 enqueue 到同步 outbox（推到 zhixu + 其他设备）
+    """
+    from ..models import Document, DocumentGroup
+
+    study = db.get(KBCollection, DEFAULT_STUDY_COLLECTION_ID)
+    if study is None:
+        # 老库里可能已经有一个同名「学习区」（老版本用随机 UUID 建的默认分区）。
+        # 这时直接插 default-study 会撞 UNIQUE(user_id, name) —— 先把老分区改个名让出位置，
+        # 下面的合并会把它的资料重新指到 default-study，最后再把它删掉。
+        legacy = db.query(KBCollection).filter(KBCollection.name == "学习区").first()
+        if legacy is not None:
+            legacy.name = f"学习区（旧-{str(legacy.id)[:8]}）"
+            db.flush()
+        study = KBCollection(
+            id=DEFAULT_STUDY_COLLECTION_ID, name="学习区", zone="study", is_default=True
+        )
+        db.add(study)
         db.commit()
+
+    others = (
+        db.query(KBCollection)
+        .filter(KBCollection.id != DEFAULT_STUDY_COLLECTION_ID)
+        .all()
+    )
+    other_ids = [c.id for c in others]
+
+    moved = 0
+    if other_ids:
+        # 资料：分区改成 default-study，生活区的一并改成 study
+        docs = (
+            db.query(Document)
+            .filter(Document.collection_id.in_(other_ids))
+            .all()
+        )
+        for doc in docs:
+            doc.collection_id = DEFAULT_STUDY_COLLECTION_ID
+            doc.zone = "study"
+            moved += 1
+        # 资料组也归到学习区（GlobalDocument 是全局去重表，不分分区，不用动）
+        db.query(DocumentGroup).filter(
+            DocumentGroup.collection_id.in_(other_ids)
+        ).update(
+            {DocumentGroup.collection_id: DEFAULT_STUDY_COLLECTION_ID},
+            synchronize_session=False,
+        )
+        # 生活区但 collection_id 已经是 default-study 的（理论上没有）也顺手清 zone
+        db.query(Document).filter(Document.zone == "life").update(
+            {Document.zone: "study"}, synchronize_session=False
+        )
+
+    # 删掉多余分区
+    removed = 0
+    for col in others:
+        db.delete(col)
+        removed += 1
+
+    db.commit()
+
+    # 被改过的资料要同步出去，否则其他设备还挂在老分区下
+    if moved:
+        for doc in db.query(Document).filter(
+            Document.collection_id == DEFAULT_STUDY_COLLECTION_ID
+        ).all():
+            _enqueue_document(db, doc)
+
+    if removed or moved:
+        logger.warning(
+            "分区合并完成：移走 %s 本资料、删掉 %s 个多余分区（统一到 %s）",
+            moved,
+            removed,
+            DEFAULT_STUDY_COLLECTION_ID,
+        )
+    return {"documents_moved": moved, "collections_removed": removed}
 
 
 def _existing_tables(db: Session) -> set[str]:
@@ -646,6 +979,7 @@ class KnowledgeBaseService:
         db.add(col)
         db.commit()
         db.refresh(col)
+        _enqueue_collection(db, col)
         return col
 
     def update_collection(self, db: Session, collection_id: str, name: Optional[str], description: Optional[str]) -> KBCollection:
@@ -658,6 +992,7 @@ class KnowledgeBaseService:
             col.description = description
         db.commit()
         db.refresh(col)
+        _enqueue_collection(db, col)
         return col
 
     # ---- 文档上传 ----
@@ -732,6 +1067,9 @@ class KnowledgeBaseService:
 
         doc.indexing_status = "completed"
         db.commit()
+        # 解析工坊 / md.zip 与普通上传共用同一条多端同步出口。
+        _enqueue_document(db, doc)
+        _enqueue_segments(db, doc.id)
         return doc
 
     def ingest_upload(
@@ -838,6 +1176,12 @@ class KnowledgeBaseService:
 
         doc.updated_at = datetime.now(timezone.utc)
         db.commit()
+        # 多端同步：资料元数据 + 全部分段。
+        # 后台解析（PDF）在 `_background_parse` 里入队；**同步解析这条路（md / txt /
+        # docx 等）以前漏了文档这一条** —— 结果云端只有分段、没有 documents 行，
+        # 另一台设备拉下来就是一堆指向不存在文档的孤儿分段（2026-12-04 平板上实测）。
+        _enqueue_document(db, doc)
+        _enqueue_segments(db, doc.id)
         return doc
 
     def reparse_document(
@@ -928,7 +1272,11 @@ class KnowledgeBaseService:
             text, pages = inspection.text, inspection.pages
             if use_mineru:
                 try:
-                    mineru = mineru_service.parse_pdf(content, parse_method=parse_method)
+                    mineru = mineru_service.parse_pdf(
+                        content,
+                        parse_method=parse_method,
+                        filename=doc.display_name or "document.pdf",
+                    )
                 except MineruUnavailable as exc:
                     doc.indexing_status = "blocked"
                     doc.parse_reason = f"{reason}（等待 OCR：{exc.message}）"
@@ -1267,10 +1615,16 @@ class KnowledgeBaseService:
         *,
         group_id: Optional[str] = None,
         ungrouped_only: bool = False,
+        zone: Optional[str] = None,
     ) -> dict:
         q = db.query(Document)
         if collection_id:
             q = q.filter(Document.collection_id == collection_id)
+        # 按区（study/life）过滤而不是按 collection_id：
+        # 多端同步后可能同时存在多个「学习区」（历史遗留的随机 UUID），
+        # 用 zone 过滤才不会因为分区 id 对不上而看不到资料。
+        if zone:
+            q = q.filter(Document.zone == zone)
         if group_id:
             q = q.filter(Document.group_id == group_id)
         elif ungrouped_only:
@@ -1316,7 +1670,28 @@ class KnowledgeBaseService:
 
     def delete_document(self, db: Session, doc_id: str) -> None:
         """删除资料及其全部关联：分段/图片、题库引用、刷题会话、伴学、Tip、学习路径、文件与向量。"""
-        doc = self.get_document(db, doc_id)
+        local = db.query(Document).filter(Document.id == doc_id).first()
+        if local is None:
+            # 读侧走远端后，很多资料本地根本没有副本（云端专属）。
+            # 这时只需要删云端，别再抛「文档不存在」。
+            try:
+                from .cloud_import import delete_document_cloud
+                from .sync import _access_token
+
+                cloud = delete_document_cloud(db, doc_id, _access_token(db))
+                if not cloud.get("ok"):
+                    raise NotFoundError("文档不存在")
+                return
+            except NotFoundError:
+                raise
+            except Exception:  # noqa: BLE001
+                logger.warning("云端删除失败 doc=%s", doc_id, exc_info=True)
+                raise NotFoundError("文档不存在")
+        doc = local
+
+        # 先叫停后台解析线程：不然删了它还在继续 OCR，白烧云端额度
+        # （实测：删掉一本 800 页的书后，线程又跑了 4 段 200 页）。
+        _cancel_parse(doc_id)
 
         # 刷题会话 → 答题 / 会话题目
         session_ids = [
@@ -1429,6 +1804,17 @@ class KnowledgeBaseService:
         db.delete(doc)
         db.commit()
 
+        # 删除必须入队墓碑（契约 §3.6.5）：否则云端还留着这本资料，
+        # 下次 pull 会把资料（连同目录/题目引用）**复活**。
+        # 只推 documents 一条：分段/题目可能有上千条，逐条推太重；
+        # 资料没了，那些孤儿分段在别的设备上也读不到（无害）。
+        from .sync import sync_service
+
+        try:
+            sync_service.enqueue(db, "documents", doc_id, "delete")
+        except Exception:  # noqa: BLE001 - 入队失败不能影响删除本身
+            logger.warning("资料删除入队失败 doc=%s", doc_id, exc_info=True)
+
         try:
             question_gen_jobs.discard_by_document(doc_id)
         except Exception as je:
@@ -1440,6 +1826,17 @@ class KnowledgeBaseService:
             chroma_store.delete_document_index(doc_id)
         except Exception as ie:
             logger.warning("删除向量索引失败 doc=%s: %s", doc_id, ie)
+
+        # 读侧已经走远端：云端也必须删掉，否则下一次读列表它又回来了
+        try:
+            from .cloud_import import delete_document_cloud
+            from .sync import _access_token
+
+            cloud = delete_document_cloud(db, doc_id, _access_token(db))
+            if not cloud.get("ok"):
+                logger.info("云端删除未完成 doc=%s：%s", doc_id, cloud.get("error"))
+        except Exception:  # noqa: BLE001 - 云端删失败不能挡住本地删除
+            logger.warning("云端删除异常 doc=%s", doc_id, exc_info=True)
 
 
 # 模块级单例：调用方仍用 kb_service.xxx()

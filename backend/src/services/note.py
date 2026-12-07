@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import Optional
 
@@ -12,6 +13,50 @@ from ..models import Document, NoteFolder, UserNote
 from ..utils import parse_tags
 
 _MD_FENCE = re.compile(r"^```(?:markdown|md)?\s*\r?\n([\s\S]*?)\r?\n```\s*$", re.I)
+
+
+def _note_payload(note: UserNote) -> dict:
+    """笔记的可同步快照（字段名和本地表一致，zhixu 那边原样存 JSONB）。"""
+    return {
+        "id": note.id,
+        "user_id": note.user_id,
+        "collection_id": note.collection_id,
+        "document_id": note.document_id,
+        "question_id": note.question_id,
+        "page_number": note.page_number,
+        "title": note.title,
+        "content_md": note.content_md,
+        "note_type": note.note_type,
+        "folder": note.folder,
+        "is_draft": note.is_draft,
+        "user_tags": note.user_tags,
+        "created_at": note.created_at.isoformat() if note.created_at else None,
+        "updated_at": (
+            note.updated_at.isoformat() if getattr(note, "updated_at", None) else None
+        ),
+    }
+
+
+def _enqueue_note(db: Session, note: UserNote, *, deleted: bool = False) -> None:
+    """把笔记变更投进同步 outbox。
+
+    在业务 commit **之后**调用（`enqueue` 自己会 commit）。
+    失败只记日志，绝不打断业务——离线优先，同步是附加能力。
+    """
+    try:
+        from .sync import sync_service
+
+        sync_service.enqueue(
+            db,
+            "user_notes",
+            note.id,
+            "delete" if deleted else "upsert",
+            None if deleted else _note_payload(note),
+        )
+    except Exception:  # noqa: BLE001 - 同步失败不能影响笔记保存
+        logging.getLogger(__name__).warning(
+            "enqueue user_notes 失败 id=%s", getattr(note, "id", "?"), exc_info=True
+        )
 
 
 def unwrap_markdown_fence(text: str) -> str:
@@ -106,6 +151,7 @@ class NoteService:
         )
         db.add(note)
         db.commit()
+        _enqueue_note(db, note)
         db.refresh(note)
         return note
 
@@ -166,6 +212,7 @@ class NoteService:
         )
         db.add(note)
         db.commit()
+        _enqueue_note(db, note)
         db.refresh(note)
         return note
 
@@ -211,6 +258,7 @@ class NoteService:
         _register_folder(db, note.folder)
         db.add(note)
         db.commit()
+        _enqueue_note(db, note)
         db.refresh(note)
         return note
 
@@ -249,6 +297,7 @@ class NoteService:
         if is_draft is not None:
             note.is_draft = bool(is_draft)
         db.commit()
+        _enqueue_note(db, note)
         db.refresh(note)
         return note
 
@@ -258,6 +307,7 @@ class NoteService:
             return False
         db.delete(note)
         db.commit()
+        _enqueue_note(db, note, deleted=True)
         return True
 
     def list_folders(self, db: Session) -> list[dict]:
@@ -427,6 +477,7 @@ class NoteService:
         )
         db.add(note)
         db.commit()
+        _enqueue_note(db, note)
         db.refresh(note)
         return note
 

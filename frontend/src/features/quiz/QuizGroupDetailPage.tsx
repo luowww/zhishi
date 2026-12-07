@@ -234,7 +234,6 @@ export function QuizGroupDetailPage() {
                 variant="primary"
                 size="lg"
                 className="w-full"
-                style={{ color: "#FFFFFF" }}
                 disabled={starting}
                 onClick={() => setStartOpen(true)}
               >

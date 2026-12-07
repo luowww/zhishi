@@ -23,6 +23,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { useKbDocuments } from "@/hooks/useKbDocuments"
+import { usePageSync, onPageSynced } from "@/hooks/usePageSync"
 import { kbApi, questionsApi, quizApi } from "@/lib/api"
 import { toast } from "sonner"
 import { QuizBookCard, type BookCardStats } from "./QuizBookCard"
@@ -42,6 +43,10 @@ export function QuizBookListPage() {
     loadingCollections,
     refreshDocuments,
   } = useKbDocuments({ preferZone: "study", ungroupedOnly: true })
+
+  // 切到资料页时拉一次云端数据（分区 + 资料 + 分段），拉完刷新列表
+  usePageSync(["kb_collections", "documents", "document_segments"])
+  useEffect(() => onPageSynced(() => refreshDocuments()), [refreshDocuments])
 
   const [statsMap, setStatsMap] = useState<Record<string, BookCardStats>>({})
   const [loadingStats, setLoadingStats] = useState(false)
@@ -271,23 +276,28 @@ export function QuizBookListPage() {
           ) : null}
           <QuestionGenJobsBanner jobs={genJobs} />
           <ParsingTasksBanner />
-          {collections.length > 1 && (
-            <div className="flex flex-wrap gap-2">
-              {collections.map((coll) => (
-                <button
-                  key={coll.id}
-                  type="button"
-                  onClick={() => setSelectedCollectionId(coll.id === selectedCollectionId ? "" : coll.id)}
-                  className={`px-3 py-1.5 rounded-lg text-small font-medium transition-colors
-                    ${
-                      coll.id === selectedCollectionId
-                        ? "bg-primary text-white"
-                        : "bg-surface-soft text-ink-secondary hover:bg-surface-soft/80 border border-line-soft"
-                    }`}
-                >
-                  {coll.name}
-                </button>
-              ))}
+          {/* 分区 Tab：只列学习区。产品上不做「生活区」（资料一律归学习区），
+              历史库里可能还残留 zone=life 的分区，这里过滤掉。 */}
+          {collections.filter((c) => c.zone !== "life").length > 1 && (
+            <div className="inline-flex self-start w-fit max-w-full overflow-x-auto items-center gap-1 rounded-full border border-line-light bg-paper-2 p-1">
+              {collections
+                .filter((c) => c.zone !== "life")
+                .map((coll) => (
+                  <button
+                    key={coll.id}
+                    type="button"
+                    aria-pressed={coll.id === selectedCollectionId}
+                    onClick={() => setSelectedCollectionId(coll.id === selectedCollectionId ? "" : coll.id)}
+                    className={`h-8 px-3.5 whitespace-nowrap shrink-0 rounded-full text-caption font-medium transition-fine focus-ring
+                      ${
+                        coll.id === selectedCollectionId
+                          ? "bg-surface text-primary shadow-sm"
+                          : "text-ink-soft can-hover:hover:text-ink"
+                      }`}
+                  >
+                    {coll.name}
+                  </button>
+                ))}
             </div>
           )}
 
@@ -335,7 +345,7 @@ export function QuizBookListPage() {
             <DialogTitle>新建资料组</DialogTitle>
           </DialogHeader>
           <input
-            className="w-full h-10 px-3 rounded-lg border border-line-soft bg-surface text-body"
+            className="w-full h-10 px-3.5 rounded-sm border border-line bg-surface text-body text-ink focus:outline-none focus:border-sea-bright/60 focus:ring-2 focus:ring-sea-bright/15"
             placeholder="例如：英语真题"
             value={newGroupName}
             onChange={(e) => setNewGroupName(e.target.value)}
@@ -351,7 +361,6 @@ export function QuizBookListPage() {
               variant="primary"
               onClick={() => void handleCreateGroup()}
               disabled={creating || !newGroupName.trim()}
-              style={{ color: "#FFFFFF" }}
             >
               {creating ? "创建中..." : "创建"}
             </Button>

@@ -10,6 +10,7 @@ import { EmptyState } from "@/components/ui/empty-state"
 import { useKbDocuments } from "@/hooks/useKbDocuments"
 import { studyPlanApi } from "@/lib/api"
 import { QuizBookCard } from "@/features/quiz/QuizBookCard"
+import { onPageSynced, usePageSync } from "@/hooks/usePageSync"
 import { planMetaLine, planStage, planTitle, STAGE_LABEL } from "./studyPlanDisplay"
 import type { StudyPlanListItem } from "./types"
 
@@ -61,6 +62,10 @@ export function StudyHomePage() {
     setOngoingFolded(next)
     writeOngoingFolded(next)
   }, [ongoingFolded])
+
+  // 切到学习页先拉云端（计划/进度本机视角看不到别人做的）
+  usePageSync(["chapter_study_plans", "chapter_study_plan_progress", "quiz_answers"])
+  useEffect(() => onPageSynced(() => setReloadKey((n) => n + 1)), [])
 
   const fetchPlans = useCallback(async () => {
     setLoading(true)
@@ -128,7 +133,7 @@ export function StudyHomePage() {
             正在翻学习记录…
           </div>
         ) : error ? (
-          <div className="flex items-center justify-between gap-3 rounded-[4px] border border-danger/25 bg-danger-soft px-4 py-3">
+          <div className="flex items-center justify-between gap-3 rounded-md border border-danger/25 bg-danger-soft px-4 py-3">
             <p className="min-w-0 text-small text-danger">
               学习记录加载失败：{error}
             </p>
@@ -170,7 +175,7 @@ export function StudyHomePage() {
                       <button
                         type="button"
                         onClick={() => openPlan(plan)}
-                        className="flex w-full items-center gap-3 rounded-[4px] border border-line-light bg-paper px-4 py-3 text-left transition-colors hover:border-primary/45"
+                        className="flex w-full items-center gap-3 rounded-xl border border-line-light bg-surface px-4 py-3 text-left transition-all duration-160 shadow-card can-hover:hover:border-primary/45 can-hover:hover:shadow-md focus-ring"
                       >
                         <Play className="h-4 w-4 shrink-0 text-primary" strokeWidth={2} />
                         <span className="min-w-0 flex-1">

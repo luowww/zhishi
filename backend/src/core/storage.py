@@ -1,6 +1,7 @@
-"""文件存储服务（单用户）。
+"""文件存储服务。
 
-布局：
+布局（每个 zhixu 账号一份，根目录随 ``database.switch_user()`` 变）：
+
   storage_dir/
     documents/{doc_id}/          # 每文档独立文件夹
       original.{ext}             # 原始上传文件
@@ -9,6 +10,10 @@
       pages/page_001.md ...      # 按页解析产物（出题/伴学的真源）
       images/                    # 该文档的图片（图床引用目录）
     thumbnails/{doc_id}.png      # 文档封面缩略图
+
+匿名（未登录 zhixu）用 ``config.yml`` 的 ``storage_dir``；
+登录后是 ``<data>/users/<account_key>/storage``。插件/skill 例外，它们是设备级的
+（``config.device_storage_dir``）。
 
 图床说明：
 - 所有 md 图片统一以相对路径 images/{file_name} 引用
@@ -30,6 +35,20 @@ _PAGE_HEAD_RE = re.compile(r"^#{1,3}\s*第\s*(\d+)\s*页\b")
 _UPLOAD_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9]+$")
 
 
+def _safe_child(parent: Path, name: str) -> Path | None:
+    """将单个路径段解析到 parent 下，阻止目录穿越（.. / 分隔符 / 空字节 / 软链逃逸）。"""
+    raw = str(name or "").strip()
+    if not raw or raw in (".", "..") or "/" in raw or "\\" in raw or "\x00" in raw:
+        return None
+    root = parent.resolve()
+    candidate = (root / raw).resolve()
+    try:
+        candidate.relative_to(root)
+    except ValueError:
+        return None
+    return candidate
+
+
 def _with_page_heading(num: int, text: str) -> str:
     body = (text or "").strip()
     m = _PAGE_HEAD_RE.match(body)
@@ -41,16 +60,34 @@ def _with_page_heading(num: int, text: str) -> str:
 
 
 class StorageService:
-    """文件存储门面，操作均基于 config.storage_dir。"""
+    """文件存储门面。
 
-    def __init__(self, base_dir: str | None = None) -> None:
-        self.base = Path(base_dir or config.storage_dir).resolve()
-        self.base.mkdir(parents=True, exist_ok=True)
+    根目录**不是固定的**：默认取 ``config.storage_dir``，而 ``config.storage_dir``
+    会跟着 ``database.switch_user()`` 变（每个 zhixu 账号一个 storage）。
+    所以 ``storage`` 这个模块级单例换账号后自动指向新账号的目录，不用重建。
+
+    传 ``base_dir`` 可以钉死一个目录（测试/导出用，不跟账号切换）。
+    """
+
+    def __init__(self, base_dir: str | Path | None = None) -> None:
+        self._fixed_base = Path(base_dir).resolve() if base_dir else None
+
+    @property
+    def base(self) -> Path:
+        """当前用户的 storage 根目录（随切库变化，自动创建）。"""
+        d = self._fixed_base or Path(config.storage_dir)
+        d = Path(d).resolve()
+        d.mkdir(parents=True, exist_ok=True)
+        return d
 
     # ---- 文档文件夹 ----
 
     def document_dir(self, doc_id: str) -> Path:
-        d = self.base / "documents" / doc_id
+        docs_root = self.base / "documents"
+        docs_root.mkdir(parents=True, exist_ok=True)
+        d = _safe_child(docs_root, doc_id)
+        if d is None:
+            raise ValueError("非法文档路径")
         d.mkdir(parents=True, exist_ok=True)
         return d
 
@@ -156,13 +193,19 @@ class StorageService:
 
     def save_image(self, doc_id: str, file_name: str, content: bytes) -> Path:
         """保存图片到文档 images 目录。"""
-        path = self.images_dir(doc_id) / file_name
+        path = _safe_child(self.images_dir(doc_id), file_name)
+        if path is None:
+            raise ValueError("非法图片文件名")
         path.write_bytes(content)
         return path
 
     def read_image(self, doc_id: str, file_name: str) -> bytes | None:
-        path = self.images_dir(doc_id) / file_name
-        if path.is_file():
+        try:
+            images = self.images_dir(doc_id)
+        except ValueError:
+            return None
+        path = _safe_child(images, file_name)
+        if path is not None and path.is_file():
             return path.read_bytes()
         return None
 
@@ -223,13 +266,15 @@ class StorageService:
         return d
 
     def save_thumbnail(self, doc_id: str, content: bytes) -> Path:
-        path = self.thumbnail_dir() / f"{doc_id}.png"
+        path = _safe_child(self.thumbnail_dir(), f"{doc_id}.png")
+        if path is None:
+            raise ValueError("非法缩略图路径")
         path.write_bytes(content)
         return path
 
     def read_thumbnail(self, doc_id: str) -> bytes | None:
-        path = self.thumbnail_dir() / f"{doc_id}.png"
-        if path.is_file():
+        path = _safe_child(self.thumbnail_dir(), f"{doc_id}.png")
+        if path is not None and path.is_file():
             return path.read_bytes()
         return None
 
@@ -243,8 +288,8 @@ class StorageService:
         return False
 
     def delete_thumbnail(self, doc_id: str) -> bool:
-        path = self.thumbnail_dir() / f"{doc_id}.png"
-        if path.exists():
+        path = _safe_child(self.thumbnail_dir(), f"{doc_id}.png")
+        if path is not None and path.exists():
             path.unlink()
             return True
         return False

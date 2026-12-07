@@ -6,6 +6,7 @@ QuizService 持有刷题领域逻辑；判题纯函数保留为模块级工具�
 from __future__ import annotations
 
 import json
+import logging
 import random
 import re
 from datetime import datetime, timezone
@@ -117,6 +118,51 @@ _TYPE_ORDER = [
     "application",
     "custom",
 ]
+
+
+logger = logging.getLogger(__name__)
+
+
+def _enqueue_answer(db: Session, answer: QuizAnswer) -> None:
+    """把作答投进同步 outbox（失败不影响判题）。
+
+    在业务 commit **之后**调用（`enqueue` 自己会 commit）。
+    离线优先：同步失败只记日志，判题结果照常返回。
+    """
+    try:
+        from .sync import sync_service
+
+        sync_service.enqueue(
+            db,
+            "quiz_answers",
+            answer.id,
+            "upsert",
+            {
+                "id": answer.id,
+                "user_id": answer.user_id,
+                "session_id": answer.session_id,
+                "question_id": answer.question_id,
+                "user_answer": answer.user_answer,
+                "status": answer.status,
+                "grade_method": answer.grade_method,
+                "string_match_status": answer.string_match_status,
+                "ai_reason": answer.ai_reason,
+                "time_spent_seconds": answer.time_spent_seconds,
+                "attachments": answer.attachments,
+                "answered_at": answer.answered_at.isoformat() if answer.answered_at else None,
+            },
+        )
+    except Exception:  # noqa: BLE001 - 同步失败不能影响判题
+        logger.warning(
+            "enqueue quiz_answers 失败 id=%s", getattr(answer, "id", "?"), exc_info=True
+        )
+    # B 方案：做题记录直接写云端（失败不影响判题）
+    try:
+        from .cloud_progress import push_progress_safe
+
+        push_progress_safe(db)
+    except Exception:  # noqa: BLE001
+        logger.warning("做题记录上云失败", exc_info=True)
 
 
 class QuizService:
@@ -1211,6 +1257,7 @@ class QuizService:
             just_completed = True
 
         db.commit()
+        _enqueue_answer(db, answer)
 
         if just_completed:
             # 答完最后一题即收卷：同样通知插件（和 complete_session 走同一个 helper）
@@ -1266,6 +1313,7 @@ class QuizService:
             ans.grade_method = grade_method
             ans.string_match_status = string_match_status
             ans.ai_reason = ai_reason
+            _enqueue_answer(db, ans)
             self.update_ref_stats(db, ans.question_id, ref_doc_id, status)
             graded += 1
             # 插件钩子：answer.graded。统一结算的每一题都要通知 —— 只在即时作答

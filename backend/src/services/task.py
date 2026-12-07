@@ -155,6 +155,87 @@ def get_active_goal(db: Session) -> Optional[Goal]:
     )
 
 
+def _enqueue_daily_task(db: Session, row: DailyTask) -> None:
+    """把今日任务投进同步 outbox。
+
+    不同步的话两台设备各生成一套任务，进度对不上。
+    """
+    try:
+        from .sync import sync_service
+
+        sync_service.enqueue(
+            db,
+            "daily_tasks",
+            row.id,
+            "upsert",
+            {
+                "id": row.id,
+                "user_id": row.user_id,
+                "goal_id": row.goal_id,
+                "for_date": (
+                    row.for_date.isoformat() if row.for_date else None
+                ),
+                "title": row.title,
+                "description": row.description,
+                "kind": row.kind,
+                "payload_json": row.payload_json,
+                "checker": row.checker,
+                "fingerprint": row.fingerprint,
+                "status": row.status,
+                "href": row.href,
+                "due_at": row.due_at.isoformat() if row.due_at else None,
+                "completed_at": (
+                    row.completed_at.isoformat() if row.completed_at else None
+                ),
+                "expired_at": (
+                    row.expired_at.isoformat() if row.expired_at else None
+                ),
+                "evidence_json": row.evidence_json,
+                "created_at": (
+                    row.created_at.isoformat() if row.created_at else None
+                ),
+            },
+        )
+    except Exception:  # noqa: BLE001 - 同步失败不能影响派任务
+        logging.getLogger(__name__).warning(
+            "enqueue daily_tasks 失败 id=%s", getattr(row, "id", "?"), exc_info=True
+        )
+
+
+def _enqueue_goal(db: Session, row: Goal) -> None:
+    """把目标投进同步 outbox（多端目标一致）。
+
+    没有这一步：平板设了目标，笔记本首页还是「写下这段时间要学什么」。
+    """
+    try:
+        from .sync import sync_service
+
+        sync_service.enqueue(
+            db,
+            "goals",
+            row.id,
+            "upsert",
+            {
+                "id": row.id,
+                "user_id": row.user_id,
+                "text": row.text,
+                "attributes_json": row.attributes_json,
+                "valid_until": (
+                    row.valid_until.isoformat() if row.valid_until else None
+                ),
+                "status": row.status,
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+                "completed_at": (
+                    row.completed_at.isoformat() if row.completed_at else None
+                ),
+            },
+        )
+    except Exception:  # noqa: BLE001 - 同步失败不能影响目标设置
+        logging.getLogger(__name__).warning(
+            "enqueue goals 失败 id=%s", getattr(row, "id", "?"), exc_info=True
+        )
+
+
 def upsert_active_goal(
     db: Session,
     text: str,
@@ -176,6 +257,7 @@ def upsert_active_goal(
     db.add(row)
     db.commit()
     db.refresh(row)
+    _enqueue_goal(db, row)
     return row
 
 
@@ -861,6 +943,7 @@ def complete_learn_task_by_tina(
         marked, mark_msg = set_chapters_learned(db, doc_id, chapter_ids, learned=True)
     _mark_completed(row, evidence)
     db.commit()
+    _enqueue_daily_task(db, row)
     if needs_refill(db):
         start_refill_async()
     extra = f" {mark_msg}。" if marked else ""
@@ -923,6 +1006,7 @@ def _add_task(
         row.href = href_for(kind, payload, task_id=row.id)
         db.commit()
         db.refresh(row)
+    _enqueue_daily_task(db, row)
     return row
 
 
@@ -1379,6 +1463,10 @@ def evaluate(db: Session) -> list[dict[str, str]]:
         newly.append({"id": task.id, "title": task.title})
     if newly:
         db.commit()
+        for item in newly:
+            task_row = db.get(DailyTask, item["id"])
+            if task_row is not None:
+                _enqueue_daily_task(db, task_row)
     if needs_refill(db):
         start_refill_async()
     return newly
@@ -1410,6 +1498,7 @@ def restore_task(db: Session, task_id: str) -> tuple[DailyTask, list[dict[str, s
         newly.append({"id": row.id, "title": row.title})
     db.commit()
     db.refresh(row)
+    _enqueue_daily_task(db, row)
     if needs_refill(db):
         start_refill_async()
     return row, newly

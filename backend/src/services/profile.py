@@ -15,6 +15,46 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _enqueue_profile(db: Session, row: UserProfile) -> None:
+    """把档案变更投进同步 outbox（引导状态、昵称、Tina 风格等跨设备一致）。
+
+    没有这一步的话：平板走完引导（onboarding_status=done），笔记本还是
+    pending，用户要重走一遍引导。
+    """
+    try:
+        from .sync import sync_service
+
+        sync_service.enqueue(
+            db,
+            "user_profiles",
+            str(row.user_id),
+            "upsert",
+            {
+                "user_id": row.user_id,
+                "nickname": row.nickname,
+                "role": row.role,
+                "onboarding_status": row.onboarding_status,
+                "onboarding_session_id": row.onboarding_session_id,
+                "tina_style": row.tina_style,
+                "study_tier": row.study_tier,
+                "task_max_daily_count": row.task_max_daily_count,
+                "task_max_study_minutes": row.task_max_study_minutes,
+                "tina_memory_json": row.tina_memory_json,
+                "updated_at": (
+                    row.updated_at.isoformat() if row.updated_at else None
+                ),
+            },
+        )
+    except Exception:  # noqa: BLE001 - 同步失败不能影响档案更新
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "enqueue user_profiles 失败 user_id=%s",
+            getattr(row, "user_id", "?"),
+            exc_info=True,
+        )
+
+
 def get_or_create_profile(db: Session) -> UserProfile:
     row = db.get(UserProfile, USER_ID)
     if row:
@@ -119,4 +159,5 @@ def update_profile(
     row.updated_at = _now()
     db.commit()
     db.refresh(row)
+    _enqueue_profile(db, row)
     return row

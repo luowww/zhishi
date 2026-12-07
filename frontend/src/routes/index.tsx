@@ -11,6 +11,7 @@ import { NoteEditorPage } from "@/features/notes/NoteEditorPage"
 import { DocumentViewPage } from "@/features/knowledge-base/DocumentViewPage"
 import { UploadPage } from "@/features/knowledge-base/UploadPage"
 import { LearningAnalyticsPage } from "@/features/learning/LearningAnalyticsPage"
+import { LearningReportPage } from "@/features/learning/LearningReportPage"
 import { TargetedTrainingPage } from "@/features/learning/TargetedTrainingPage"
 import { ProfilePage } from "@/features/profile/ProfilePage"
 import { SettingsPage } from "@/features/settings/SettingsPage"
@@ -18,6 +19,7 @@ import { PromptsPage } from "@/features/settings/PromptsPage"
 import { PluginsPage } from "@/features/settings/PluginsPage"
 import { ServerSetupPage } from "@/features/setup/ServerSetupPage"
 import { LoginPage } from "@/features/auth/LoginPage"
+import { RegisterPage } from "@/features/auth/RegisterPage"
 import { AuthScaffold } from "@/components/layout/AuthScaffold"
 import { QuizBookListPage } from "@/features/quiz/QuizBookListPage"
 import { QuizDocDetailPage } from "@/features/quiz/QuizDocDetailPage"
@@ -53,20 +55,20 @@ function RequireServer({ children }: { children: React.ReactElement }) {
   }, [checkServer])
 
   if (!isServerConfigured()) return <Navigate to="/setup" replace />
-  if (status === "checking" || authPhase === "unknown") {
+  if (status === "fail") {
     return (
-      <AuthScaffold>
-        <div className="text-center text-body text-mist">正在检测服务器连接...</div>
+      <AuthScaffold layout="centered">
+        <div className="text-center">
+          <div className="text-body font-medium text-ink mb-4">无法连接服务器</div>
+          <a href="/setup" onClick={(e) => { e.preventDefault(); window.location.href = "/setup" }} className="text-sea underline underline-offset-4">重新配置服务器地址</a>
+        </div>
       </AuthScaffold>
     )
   }
-  if (status === "fail") {
+  if (status === "checking" || authPhase === "unknown") {
     return (
-      <AuthScaffold>
-        <div className="text-center">
-          <div className="text-body text-mist mb-4">无法连接服务器</div>
-          <a href="/setup" onClick={(e) => { e.preventDefault(); window.location.href = "/setup" }} className="text-sea underline">重新配置服务器地址</a>
-        </div>
+      <AuthScaffold layout="centered">
+        <div className="text-center text-body text-ink-soft">正在检测服务器连接...</div>
       </AuthScaffold>
     )
   }
@@ -95,6 +97,7 @@ export function AppRoutes() {
     <Routes>
       <Route path="/setup" element={<ServerSetupPage />} />
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/register" element={<RegisterPage />} />
       <Route path="/onboarding" element={<RequireServer><OnboardingPage /></RequireServer>} />
       <Route path="/" element={<RequireServer><DashboardPage /></RequireServer>} />
       <Route path="/chat" element={<RequireServer><ChatPage /></RequireServer>} />
@@ -107,6 +110,8 @@ export function AppRoutes() {
       <Route path="/knowledge/upload" element={<RequireServer><UploadPage /></RequireServer>} />
       <Route path="/tasks" element={<RequireServer><TasksPage /></RequireServer>} />
       <Route path="/analytics" element={<RequireServer><LearningAnalyticsPage /></RequireServer>} />
+      <Route path="/analytics/report" element={<RequireServer><LearningReportPage /></RequireServer>} />
+      <Route path="/analytics/report/:reportId" element={<RequireServer><LearningReportPage /></RequireServer>} />
       <Route path="/training/targeted/*" element={<RequireServer><TargetedTrainingPage /></RequireServer>} />
       <Route path="/achievements" element={<Navigate to="/analytics" replace />} />
       <Route path="/plans" element={<Navigate to="/" replace />} />

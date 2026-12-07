@@ -83,7 +83,7 @@ export function NoteDetailPage() {
       <button
         type="button"
         onClick={() => navigate(backTo)}
-        className="text-small text-ink-soft hover:text-sea mb-6"
+        className="rounded-sm text-small text-ink-soft focus-ring can-hover:hover:text-sea mb-6 transition-colors"
       >
         ← 返回{isTip ? " tip" : "笔记"}
       </button>
@@ -94,22 +94,22 @@ export function NoteDetailPage() {
           打开笔记…
         </div>
       ) : missing || !note ? (
-        <div className="rounded-2xl border border-line bg-paper p-8 text-center text-ink-soft">
+        <div className="rounded-2xl border border-line-light bg-surface shadow-card p-8 text-center text-ink-soft">
           找不到这条笔记。
           <div className="mt-3">
-            <Link to="/notes" className="text-sea hover:underline">
+            <Link to="/notes" className="text-sea can-hover:hover:underline">
               回笔记页
             </Link>
           </div>
         </div>
       ) : (
-        <article className="rounded-2xl border border-line bg-paper p-6 md:p-8 shadow-[0_4px_20px_-2px_rgba(20,33,43,0.05)]">
+        <article className="rounded-2xl border border-line-light bg-surface p-6 md:p-8 shadow-card">
           <div className="flex items-start justify-between gap-3 mb-3">
-            <h1 className="font-display text-[1.6rem] leading-snug text-ink">{note.title || "无标题"}</h1>
+            <h1 className="font-display text-[1.6rem] font-semibold leading-snug text-ink">{note.title || "无标题"}</h1>
             {isManual ? (
               <div className="flex items-center gap-2 shrink-0">
                 {note.is_draft ? (
-                  <span className="inline-flex items-center h-6 px-2 rounded-full bg-amber-100 text-amber-700 text-[11px] font-medium">
+                  <span className="inline-flex items-center h-6 px-2.5 rounded-full bg-warning-soft text-warning text-[11px] font-medium">
                     草稿
                   </span>
                 ) : null}

@@ -13,7 +13,8 @@ import { History, Plus, X } from "lucide-react"
 import { useNavigate } from "react-router-dom"
 import { useKeyboardInset } from "@/hooks/useKeyboardInset"
 import { ChatCitationSidebar } from "@/components/blocks/ChatCitationSidebar"
-import { chatApi, kbApi, normalizeChatHistory } from "@/lib/api"
+import { authApi, chatApi, kbApi, normalizeChatHistory } from "@/lib/api"
+import { onPageSynced, usePageSync } from "@/hooks/usePageSync"
 import type { ChatQuestionWidget } from "@/features/chat/ChatQuestionCard"
 import type { ChatTipPayload } from "@/features/chat/ChatTipCard"
 import {
@@ -39,6 +40,7 @@ import { ChatFunctionPlot, type ChatPlotPayload } from "@/features/chat/ChatFunc
 import { QuizRunnerPanel } from "@/features/chat/QuizRunnerPanel"
 import { createSmoothStream } from "@/features/chat/smoothStream"
 import { cn } from "@/lib/utils"
+import { humanizeError } from "@/lib/errors"
 import { GLITCH_THINK, isGlitchCmd, playTinaGlitch } from "@/features/chat/tinaGlitch"
 import { parseTinaBursts, TINA_MOODS, type TinaMood } from "@/features/chat/tinaBursts"
 import { TinaFacePanel } from "@/features/chat/TinaFacePanel"
@@ -403,6 +405,9 @@ export function TinaPanel({
     }
   }
 
+  // 切到 Tina 页时拉一次云端会话/消息，拉完刷新会话列表
+  usePageSync(["chat_sessions", "chat_messages"])
+
   useEffect(() => {
     kbApi
       .listCollections()
@@ -478,10 +483,52 @@ export function TinaPanel({
     [active, commitSessionId, escaping],
   )
 
+  // 云端拉完必须**重新加载当前对话**，只刷会话列表是不够的：
+  // 页面先渲染本地旧记录，pull 写回新消息后对话区不重绘，刷新几次都还是旧的。
+  useEffect(
+    () =>
+      onPageSynced((detail) => {
+        const tables: string[] = detail?.tables || []
+        if (!tables.some((t) => t.startsWith("chat"))) return
+        void loadSessions()
+        if (activeSessionId && !streamingRef.current) {
+          void applySession(activeSessionId)
+        }
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeSessionId],
+  )
+
   const handleSelectSession = (s: TinaSessionItem) => {
     if (s.id === activeSessionId) return
     void applySession(s.id)
   }
+
+  // 对话页开着时自动拉云端增量：
+  // usePageSync 只在挂载时拉一次（30 秒节流），另一端说了话这边看不到，
+  // 必须切页面才刷新。这里补上「窗口获得焦点 + 每 20 秒」两种触发。
+  useEffect(() => {
+    const refresh = async () => {
+      if (!activeSessionId || streamingRef.current) return
+      try {
+        await authApi.zhixuPull(["chat_sessions", "chat_messages"])
+      } catch {
+        return
+      }
+      // 拉取期间用户可能刚开始发消息，别把正在生成的对话刷掉
+      if (streamingRef.current) return
+      if (activeSessionId) await applySession(activeSessionId)
+      void loadSessions()
+    }
+    const onFocus = () => void refresh()
+    window.addEventListener("focus", onFocus)
+    const timer = window.setInterval(() => void refresh(), 20_000)
+    return () => {
+      window.removeEventListener("focus", onFocus)
+      window.clearInterval(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSessionId])
 
   // 进入 Tina：受控就按外部给的会话，非受控按 initialSessionId > 上次 > 最近一条
   useEffect(() => {
@@ -642,11 +689,17 @@ export function TinaPanel({
           }, alive)
           await persist
         } catch (err: unknown) {
-          const msg = err instanceof Error ? err.message : "请稍后重试"
+          const h = humanizeError(err, { context: "chat" })
           if (alive()) {
             setMessages((prev) =>
               prev.map((m) =>
-                m.id === assistantId ? { ...m, content: m.content || `❌ 发送失败：${msg}` } : m,
+                m.id === assistantId
+                  ? {
+                      ...m,
+                      content: m.content || `发送失败：${h.message}`,
+                      payload: h.action ? { ...(m.payload || {}), error_action: h.action } : m.payload,
+                    }
+                  : m,
               ),
             )
           }
@@ -847,8 +900,12 @@ export function TinaPanel({
           if (collected.trim()) onAssistantDoneRef.current?.(collected)
         }
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : "请稍后重试"
-        patchAssistant((m) => ({ ...m, content: `❌ 发送失败：${msg}` }))
+        const h = humanizeError(err, { context: "chat" })
+        patchAssistant((m) => ({
+          ...m,
+          content: `发送失败：${h.message}`,
+          payload: h.action ? { ...(m.payload || {}), error_action: h.action } : m.payload,
+        }))
       } finally {
         streamingRef.current = false
         setIsStreaming(false)
@@ -1330,7 +1387,7 @@ export function TinaPanel({
       {showHistory && mobileHistoryOpen && (
         <div className="lg:hidden fixed inset-0 z-[75]">
           <div
-            className="absolute inset-0 bg-ink/40 backdrop-blur-[2px]"
+            className="absolute inset-0 bg-black/45 backdrop-blur-[2px]"
             onClick={() => setMobileHistoryOpen(false)}
           />
           <div className="absolute inset-y-0 left-0 w-[82%] max-w-[320px] bg-paper border-r border-line shadow-xl flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">

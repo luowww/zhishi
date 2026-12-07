@@ -22,6 +22,8 @@ from ..core.llm import create_agent
 from ..models import DocumentLearningPath
 from ..plugins.agent_tools import plugin_agent_kwargs
 from ..tools.learning_path_tools import (
+    SEARCH_TOOL_NAME,
+    SUBMIT_TOOL_NAME,
     build_learning_path_tools,
     ensure_chapter_ids,
     get_generated_path,
@@ -29,6 +31,9 @@ from ..tools.learning_path_tools import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: 喂给模型的页数上限（目录区 + 封面，见 pick_front_pages）
+_FRONT_PAGE_LIMIT = 8
 
 PROMPT = """你是知识整理专家。给定一本书/文档的前几页内容和检索工具，找出这本书的目录结构和学习顺序。
 
@@ -45,7 +50,7 @@ key_points 的硬性要求（它会被当作知识点 tag 使用，必须是短�
   → key_points: ["世界的物质性", "发展规律", "唯物论", "辩证法", "物质与意识", "时空观"]
 
 页码范围 start_page / end_page 怎么给（**必须查，不许猜**）：
-- 对每一章，先调用 `search_document_pages("章节标题")` 在全书正文里定位它出现在哪几页；
+- 对每一章，先调用 `{search_tool}("章节标题")` 在全书正文里定位它出现在哪几页；
   这个工具按字面匹配，返回「第 N 页 + 该页片段」，比向量检索准。
 - `start_page` 取命中的**第一页**；如果命中的页明显是目录页（一页里列了好几章），
   跳过它，取正文里第一次出现的那一页。
@@ -53,10 +58,10 @@ key_points 的硬性要求（它会被当作知识点 tag 使用，必须是短�
 - **查不到就把 start_page / end_page 都留空**（或者整条不写），绝对不要凭感觉填一个数字。
   页码填错比不填更糟：下游会按它切章节、挂题目。
 
-最终调用 submit_learning_path 工具提交结构化结果。
+最终调用 {submit_tool} 工具提交结构化结果。
 如果你找不到目录，就根据开头内容合理推断章节划分。
 
-只调用 submit_learning_path 一次并提交完整结果。"""
+只调用 {submit_tool} 一次并提交完整结果。"""
 
 
 async def generate_learning_path(document_id: str) -> dict:
@@ -77,14 +82,40 @@ async def generate_learning_path(document_id: str) -> dict:
         db.close()
 
     from ..core.storage import storage
+    from ..tools.learning_path_tools import pick_front_pages, printed_page_span
 
-    front_pages = ""
-    for _num, p in storage.list_pages(document_id)[:8]:
-        front_pages += p.read_text(encoding="utf-8") + "\n\n"
+    page_texts: list[tuple[int, str]] = []
+    for num, page_path in storage.list_pages(document_id):
+        try:
+            page_texts.append((int(num), page_path.read_text(encoding="utf-8")))
+        except OSError:
+            continue
+
+    # 喂「目录页 + 封面」而不是死磕前 8 页：完整教材的目录常在 3~15 页，
+    # 前面还夹着封面/版权/序言，固定 [:8] 容易把目录切掉，模型只能列前几章。
+    picked = set(pick_front_pages(page_texts, limit=_FRONT_PAGE_LIMIT))
+    front_pages = "\n\n".join(text for num, text in page_texts if num in picked)
+
+    # 摘录识别：目录点线里的印刷页码远大于实际页数 → 这只是整本书的节选。
+    printed_max = printed_page_span(page_texts)
+    total_pages = len(page_texts)
+    excerpt_hint = ""
+    if printed_max and total_pages and printed_max > total_pages * 1.5:
+        excerpt_hint = (
+            f"\n\n注意：这份 PDF 只有 {total_pages} 页，但目录里的页码最大到印刷页 "
+            f"{printed_max} —— 说明它是整本书的**摘录/节选**。这种文档：\n"
+            "- chapters 只列摘录里**真实出现**的章节，不要照抄全书目录；\n"
+            "- 目录上写的页码是**整本书的印刷页码**，不能直接抄；\n"
+            f"- 但 `{SEARCH_TOOL_NAME}` 返回的是**本 PDF 的页码**，能搜到就照常填 "
+            "start_page / end_page；搜不到再留空。"
+        )
 
     tools = build_learning_path_tools(document_id)
     agent = create_agent(
-        system_prompt=PROMPT,
+        # 提示词里必须用**模型真正看到的工具名**（tina 会加组名前缀）
+        system_prompt=PROMPT.format(
+            search_tool=SEARCH_TOOL_NAME, submit_tool=SUBMIT_TOOL_NAME
+        ),
         # 目录编排 Agent 最怕被多余工具干扰，插件工具默认不注入
         **plugin_agent_kwargs(tools),
     )
@@ -92,6 +123,7 @@ async def generate_learning_path(document_id: str) -> dict:
     instruction = (
         f"文档ID: {document_id}\n以下是文档开头内容（前几页）：\n\n"
         f"{front_pages or '（无可提供的前几页，请用检索工具了解内容）'}"
+        f"{excerpt_hint}"
     )
 
     produced = {"ok": False}
@@ -174,6 +206,46 @@ async def generate_learning_path(document_id: str) -> dict:
                     rec.path_json = json.dumps(path, ensure_ascii=False)
                     rec.model = "deepseek-v4-flash"
                     db.commit()
+                    # 目录结构要同步：另一台设备的资料页靠它渲染章节/知识点
+                    try:
+                        from ..services.sync import sync_service
+
+                        sync_service.enqueue(
+                            db,
+                            "document_learning_paths",
+                            rec.id,
+                            "upsert",
+                            {
+                                "id": rec.id,
+                                "document_id": rec.document_id,
+                                "path_json": rec.path_json,
+                                "status": rec.status,
+                                "model": rec.model,
+                                "created_at": (
+                                    rec.created_at.isoformat() if rec.created_at else None
+                                ),
+                                "updated_at": (
+                                    rec.updated_at.isoformat() if rec.updated_at else None
+                                ),
+                            },
+                        )
+                    except Exception:  # noqa: BLE001
+                        logger.warning("enqueue document_learning_paths 失败", exc_info=True)
+
+                    # 目录变了，云端那份也要跟着更新（读侧走远端）
+                    try:
+                        from ..services.cloud_import import upload_document
+                        from ..services.sync import _access_token
+
+                        uploaded = upload_document(db, document_id, _access_token(db))
+                        if uploaded.get("ok"):
+                            logger.info(
+                                "目录已同步到云端 doc=%s chapters=%s",
+                                document_id,
+                                uploaded.get("toc_chapters"),
+                            )
+                    except Exception:  # noqa: BLE001 - 上传失败不影响本地目录
+                        logger.warning("目录上传云端失败 doc=%s", document_id, exc_info=True)
 
                     # 题目 chapter_id 迁移到新目录（不迁的话老题全变孤儿）
                     try:

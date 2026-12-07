@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { systemApi, type PluginItem, type PluginsStatus } from "@/lib/api"
 import { cn } from "@/lib/utils"
+import { isSafeExternalUrl } from "@/lib/sanitizeHtml"
 
 /** MCP 服务在左栏的伪插件 id（它不是插件，但要在同一个界面里看） */
 const MCP_KEY = "__mcp__"
@@ -70,8 +71,21 @@ export function PluginsPage() {
     void load()
   }, [load])
 
-  const builtin = status?.builtin ?? []
-  const external = status?.external ?? []
+  const [query, setQuery] = useState("")
+  const needle = query.trim().toLowerCase()
+  const matchesQuery = useCallback(
+    (p: PluginItem) => {
+      if (!needle) return true
+      return (
+        (p.name || "").toLowerCase().includes(needle) ||
+        p.plugin_id.toLowerCase().includes(needle) ||
+        (p.description || "").toLowerCase().includes(needle)
+      )
+    },
+    [needle],
+  )
+  const builtin = useMemo(() => (status?.builtin ?? []).filter(matchesQuery), [status?.builtin, matchesQuery])
+  const external = useMemo(() => (status?.external ?? []).filter(matchesQuery), [status?.external, matchesQuery])
   const mcp = status?.mcp
   const errors = status?.errors ?? []
   const all = useMemo(() => [...builtin, ...external], [builtin, external])
@@ -189,14 +203,16 @@ export function PluginsPage() {
         type="button"
         onClick={() => setSelected(key)}
         className={cn(
-          "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors",
-          active ? "bg-sea-subtle text-sea" : "hover:bg-paper-2",
+          "flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-fine focus-ring",
+          active
+            ? "bg-black/[0.06] dark:bg-white/[0.08] text-ink"
+            : "text-ink-soft can-hover:hover:bg-black/[0.04] dark:can-hover:hover:bg-white/[0.05] can-hover:hover:text-ink",
         )}
       >
         <div
           className={cn(
-            "flex h-7 w-7 shrink-0 items-center justify-center rounded",
-            active ? "bg-sea/15 text-sea" : "bg-paper-2 text-ink-soft",
+            "flex h-7 w-7 shrink-0 items-center justify-center rounded-sm",
+            active ? "bg-black/[0.06] dark:bg-white/[0.08] text-ink" : "bg-paper-2 text-ink-soft",
           )}
         >
           {isExternal ? (
@@ -239,7 +255,7 @@ export function PluginsPage() {
     return (
       <div className="p-5">
         <div className="flex items-start gap-3">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-sea-subtle text-sea">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-black/[0.06] dark:bg-white/[0.08] text-ink">
             {isExternal ? (
               <PackagePlus className="h-5 w-5" strokeWidth={2} />
             ) : (
@@ -267,14 +283,18 @@ export function PluginsPage() {
               {plugin.homepage ? (
                 <>
                   {" · "}
-                  <a
-                    href={plugin.homepage}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-sea hover:underline"
-                  >
-                    {plugin.homepage}
-                  </a>
+                  {isSafeExternalUrl(plugin.homepage) ? (
+                    <a
+                      href={plugin.homepage}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-sea hover:underline"
+                    >
+                      {plugin.homepage}
+                    </a>
+                  ) : (
+                    <span>{plugin.homepage}</span>
+                  )}
                 </>
               ) : null}
             </p>
@@ -542,31 +562,37 @@ export function PluginsPage() {
         subtitle="按领域扩展 Tina 的能力：发音、词典、判题器、复习算法……"
       />
 
-      {/* 顶上一行：占位搜索框 + 安装 / 重新加载 */}
-      <div className="flex items-center gap-2 pb-3">
-        <div className="flex-1">
-          <SearchInput placeholder="搜索插件（暂未实现）" disabled />
-        </div>
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => fileRef.current?.click()}
-          disabled={installing}
-        >
-          {installing ? (
-            <RefreshCw className="w-3.5 h-3.5 mr-1 animate-spin" strokeWidth={2} />
-          ) : (
-            <PackagePlus className="w-3.5 h-3.5 mr-1" strokeWidth={2} />
-          )}
-          {installing ? "安装中…" : "安装插件"}
-        </Button>
-        <Button variant="ghost" size="sm" onClick={() => void reload()} disabled={busy === "*"}>
-          <RefreshCw
-            className={cn("w-3.5 h-3.5 mr-1", busy === "*" && "animate-spin")}
-            strokeWidth={2}
+      {/* 顶上一行：插件筛选搜索 + 安装 / 重新加载（移动端自动折为两行避免搜索框被压窄） */}
+      <div className="flex flex-col sm:flex-row sm:items-center gap-2 pb-3">
+        <div className="flex-1 min-w-0">
+          <SearchInput
+            placeholder="搜索已安装插件…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
           />
-          重新加载
-        </Button>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => fileRef.current?.click()}
+            disabled={installing}
+          >
+            {installing ? (
+              <RefreshCw className="w-3.5 h-3.5 mr-1 animate-spin" strokeWidth={2} />
+            ) : (
+              <PackagePlus className="w-3.5 h-3.5 mr-1" strokeWidth={2} />
+            )}
+            {installing ? "安装中…" : "安装插件"}
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => void reload()} disabled={busy === "*"}>
+            <RefreshCw
+              className={cn("w-3.5 h-3.5 mr-1", busy === "*" && "animate-spin")}
+              strokeWidth={2}
+            />
+            重新加载
+          </Button>
+        </div>
         <input
           ref={fileRef}
           type="file"
@@ -580,9 +606,9 @@ export function PluginsPage() {
         />
       </div>
 
-      <div className="flex h-[calc(100vh-230px)] min-h-[460px] gap-3">
-        {/* 左：插件列表 */}
-        <aside className="w-[260px] shrink-0 overflow-y-auto scroll-thin rounded-lg border border-line-light bg-paper p-1.5">
+      <div className="flex flex-col md:flex-row md:h-[calc(100dvh-220px)] md:min-h-[460px] gap-3">
+        {/* 左：插件列表（窄屏自然顶部折叠排布，桌面/平板固定 252px） */}
+        <aside className="w-full md:w-[252px] shrink-0 max-h-[240px] md:max-h-none overflow-y-auto scroll-thin rounded-2xl border border-line-light bg-surface shadow-card p-2">
           {loading ? (
             <p className="px-2.5 py-4 text-small text-ink-tertiary">加载中…</p>
           ) : all.length === 0 && !mcp ? (
@@ -608,15 +634,17 @@ export function PluginsPage() {
                 type="button"
                 onClick={() => setSelected(MCP_KEY)}
                 className={cn(
-                  "flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors",
-                  activeKey === MCP_KEY ? "bg-sea-subtle text-sea" : "hover:bg-paper-2",
+                  "flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left transition-fine focus-ring",
+                  activeKey === MCP_KEY
+                    ? "bg-black/[0.06] dark:bg-white/[0.08] text-ink"
+                    : "text-ink-soft can-hover:hover:bg-black/[0.04] dark:can-hover:hover:bg-white/[0.05] can-hover:hover:text-ink",
                 )}
               >
                 <div
                   className={cn(
-                    "flex h-7 w-7 shrink-0 items-center justify-center rounded",
+                    "flex h-7 w-7 shrink-0 items-center justify-center rounded-sm",
                     activeKey === MCP_KEY
-                      ? "bg-sea/15 text-sea"
+                      ? "bg-black/[0.06] dark:bg-white/[0.08] text-ink"
                       : "bg-paper-2 text-ink-soft",
                   )}
                 >
@@ -638,17 +666,17 @@ export function PluginsPage() {
         </aside>
 
         {/* 右：详情 */}
-        <section className="min-w-0 flex-1 overflow-y-auto scroll-thin rounded-lg border border-line-light bg-paper">
+        <section className="min-w-0 flex-1 min-h-[320px] overflow-y-auto scroll-thin rounded-2xl border border-line-light bg-surface shadow-card">
           {activeKey === MCP_KEY ? (
             mcpDetail()
           ) : current ? (
             detail(current, current.source === "external")
           ) : (
-            <div className="flex h-full items-center justify-center px-6 text-center">
+            <div className="flex min-h-[240px] md:h-full items-center justify-center px-6 text-center">
               <div>
                 <Plug className="mx-auto h-6 w-6 text-ink-disabled" strokeWidth={2} />
                 <p className="mt-2 text-small text-ink-tertiary">
-                  左边选一个插件看详情
+                  选择一个插件查看详情
                 </p>
               </div>
             </div>

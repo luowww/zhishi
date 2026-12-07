@@ -36,12 +36,12 @@ export default defineConfig({
       injectRegister: false,
       includeAssets: ["logo.png", "logo.jpg"],
       manifest: {
-        name: "知拾",
-        short_name: "知拾",
-        description: "自学习伙伴 — 上传资料、自动出题、刷题与苏格拉底式辅导",
+        name: "竹渐",
+        short_name: "竹渐",
+        description: "可验证的个人认知学习工作台 — 资料伴读、智能出题、关卡刷题与 Tina 辅导",
         lang: "zh-CN",
-        theme_color: "#1F5C5A",
-        background_color: "#F3EFE6",
+        theme_color: "#7B9C9A",
+        background_color: "#FAF9F8",
         display: "standalone",
         orientation: "any",
         start_url: "/",
@@ -70,13 +70,22 @@ export default defineConfig({
         skipWaiting: true,
         clientsClaim: true,
         cleanupOutdatedCaches: true,
-        // 富文本编辑器（Tiptap）使主包超过默认 2 MiB 预缓存上限
+        // 富文本编辑器（Tiptap）使主包超过默认 2 MiB 预缓存上限；大体积本地可变字体改走运行时缓存
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         globPatterns: ["**/*.{js,css,html,png,jpg,jpeg,svg,ico,woff2}"],
+        globIgnores: ["fonts/noto-sans-sc/**"],
         navigateFallback: "index.html",
         // 后端 API / 清缓存入口走网络，不做缓存
         navigateFallbackDenylist: [/^\/api\//, /\/api\//, /^\/health$/],
         runtimeCaching: [
+          {
+            urlPattern: /\/fonts\/.*\.woff2$/i,
+            handler: "CacheFirst",
+            options: {
+              cacheName: "local-fonts",
+              expiration: { maxEntries: 8, maxAgeSeconds: 60 * 60 * 24 * 365 },
+            },
+          },
           {
             urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
             handler: "CacheFirst",

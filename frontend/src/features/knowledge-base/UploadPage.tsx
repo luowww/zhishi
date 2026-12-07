@@ -28,6 +28,31 @@ import type { DocumentGroupItem, KbCollection } from "@/types"
 const SUPPORTED_EXTENSIONS = [".txt", ".md", ".csv", ".json", ".html", ".htm", ".pdf", ".docx"]
 const SUPPORTED_LABEL = "TXT, MD, CSV, JSON, HTML, PDF, DOCX"
 
+/**
+ * 把「文档状态」翻译成任务提示：返回非 null 表示**终态**，轮询应当停止。
+ *
+ * 背景（实测踩过）：扫描件上传后后端会给文档打 `blocked`（需要 OCR 但云端不可用，
+ * 例如超过大小上限、或当日 OCR 页数额度用完）。早期实现只认 completed/error，
+ * 其余一律当「还在索引」，界面于是永远显示「正在索引 0/0」，用户以为卡死。
+ * 收敛成纯函数，顺便让未知状态也不再无限转圈。
+ */
+export function terminalErrorMessage(
+  res: { status?: string; error_message?: string; parse_reason?: string } | null | undefined,
+  status: string,
+): string | null {
+  const reason = res?.error_message || res?.parse_reason || ""
+  if (status === "blocked") {
+    return reason || "需要 OCR，但当前不可用（可换小一点的 PDF，或先在设置里装 MinerU）"
+  }
+  if (status === "error" || status === "failed") {
+    return reason || "索引失败"
+  }
+  if (status !== "processing" && status !== "pending" && status !== "queued") {
+    return reason || `文档状态：${status}`
+  }
+  return null
+}
+
 interface UploadTask {
   id: string // batch_id
   documentId: string
@@ -187,9 +212,13 @@ export function UploadPage() {
           )
           return
         }
-        if (status === "error") {
+        // 终态（error / failed / blocked / 未知状态）：立刻停下轮询并显示原因。
+        // blocked 是实测最容易踩的：扫描件超过云端 OCR 大小上限或当日页数额度时，
+        // 后端会停在这个状态；早期版本把它当「还在索引」，界面永远显示「正在索引 0/0」。
+        const terminal = terminalErrorMessage(res, status)
+        if (terminal !== null) {
           setTasks((prev) =>
-            prev.map((t) => (t.id === task.id ? { ...t, status: "error", errorMessage: res.error_message || "索引失败" } : t))
+            prev.map((t) => (t.id === task.id ? { ...t, status: "error", errorMessage: terminal } : t))
           )
           return
         }
@@ -526,7 +555,7 @@ export function UploadPage() {
             <div>
               <div className="text-small text-ink-tertiary mb-2">可选：加入资料组</div>
               <select
-                className="h-10 px-3 rounded-lg border border-line-soft bg-surface text-body min-w-[220px]"
+                className="h-10 px-3 rounded-sm border border-line bg-surface text-body w-full sm:w-auto sm:min-w-[220px]"
                 value={selectedGroupId}
                 onChange={(e) => setSelectedGroupId(e.target.value)}
               >
@@ -543,7 +572,7 @@ export function UploadPage() {
       )}
 
       {/* 流程条 */}
-      <div className="bg-surface border border-line-soft rounded-lg shadow-xs p-5 mb-8">
+      <div className="bg-surface border border-line-light rounded-2xl shadow-card p-5 mb-8">
         <div className="flex items-center justify-between max-w-2xl mx-auto">
           {[
             { label: "上传", icon: UploadCloud, done: tasks.length > 0 },
@@ -557,9 +586,9 @@ export function UploadPage() {
                   className={cn(
                     "w-10 h-10 rounded-full flex items-center justify-center transition-colors",
                     step.done
-                      ? "bg-success text-white"
+                      ? "bg-success text-primary-foreground"
                       : step.active
-                        ? "bg-primary text-white"
+                        ? "bg-primary text-primary-foreground"
                         : "bg-surface-soft text-ink-tertiary border border-line-soft"
                   )}
                 >
@@ -595,18 +624,19 @@ export function UploadPage() {
         {uploadMethods.map((m) => (
           <button
             key={m.id}
+            type="button"
             onClick={() => setActive(m.id)}
             className={cn(
-              "text-left bg-surface border rounded-lg p-5 transition-all duration-160",
+              "text-left bg-surface border rounded-xl p-5 transition-all duration-160 focus-ring",
               active === m.id
                 ? "border-primary/40 shadow-primary bg-card-elevated"
-                : "border-line-soft shadow-xs hover:-translate-y-0.5 hover:shadow-md hover:border-primary/30"
+                : "border-line-light shadow-card can-hover:hover:-translate-y-0.5 can-hover:hover:shadow-md can-hover:hover:border-primary/30"
             )}
           >
             <div
               className={cn(
                 "w-11 h-11 rounded-md flex items-center justify-center mb-3 transition-colors",
-                active === m.id ? "bg-primary text-white" : "bg-primary-soft text-primary"
+                active === m.id ? "bg-primary text-primary-foreground" : "bg-primary-soft text-primary"
               )}
             >
               <m.icon className="w-5 h-5" strokeWidth={2} />
@@ -688,10 +718,10 @@ export function UploadPage() {
           else fileInputRef.current?.click()
         }}
         className={cn(
-          "border-2 border-dashed rounded-lg p-10 text-center transition-all duration-160 cursor-pointer",
+          "border-2 border-dashed rounded-2xl p-10 text-center transition-all duration-160 cursor-pointer",
           dragging
             ? "border-primary bg-primary-soft/50 scale-[1.01]"
-            : "border-line bg-surface hover:border-primary/40 hover:bg-surface-soft/50"
+            : "border-line bg-surface can-hover:hover:border-primary/40 can-hover:hover:bg-surface-soft/50"
         )}
       >
         {busy ? (
@@ -748,7 +778,7 @@ export function UploadPage() {
           )}
         </SectionHeader>
         {tasks.length > 0 ? (
-          <div className="bg-surface border border-line-soft rounded-lg shadow-xs p-5">
+          <div className="bg-surface border border-line-light rounded-2xl shadow-card p-5">
             {tasks.map((task, i) => (
               <TimelineStep
                 key={task.id}
@@ -787,7 +817,7 @@ export function UploadPage() {
             ))}
           </div>
         ) : (
-          <div className="bg-surface border border-line-soft rounded-lg shadow-xs">
+          <div className="bg-surface border border-line-light rounded-2xl shadow-card">
             <EmptyState
               icon={FileUp}
               title="还没有上传任务"

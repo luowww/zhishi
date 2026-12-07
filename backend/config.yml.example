@@ -16,6 +16,31 @@ pdf_parse_policy: smart
 # MinerU 独立安装目录（留空 = ~/.zhishi/mineru）；空闲多少秒后自动释放 mineru-api 进程
 mineru_install_dir: ""
 mineru_idle_seconds: 600
+# 扫描件优先走 zhixu 网关的 /v1/ocr（登录 zhixu 后就不用手动配 MinerU token）。
+# 关掉则直接走上面的本地 mineru-api / mineru.net；网关失败会自动回退本地。
+ocr_via_gateway: true
+# 网关用的模型名（zhixu 注册表里的 model_id）。网关只认注册表里的 id，
+# 想换模型改这里（或环境变量 ZHIXU_GATEWAY_MODEL）。
+gateway_model: deepseek-flash
+# 网关流式兜底：zhixu 网关的 /v1/chat/completions 在 stream=true 时**不转发
+# delta.tool_calls**（非流式正常），而知拾全链路走流式，导致 Agent 拿不到工具
+# 调用、Tina 一句话都不说（引导页卡死就是这么来的）。开着时，一旦整轮流里
+# 「既没有正文也没有工具调用」，就用非流式补取一次。
+# 网关侧修好后可以关掉（false）或删掉这段；排查时也可用环境变量
+# ZHISHI_GATEWAY_STREAM_GUARD=0 做 A/B 对比。
+gateway_stream_guard: true
+
+# ── zhixu（云端服务器）─────────────────────────────────────
+# 本地后端把登录/注册/同步请求代理到这台服务器（见 docs/zhixu-sync-contract.md）。
+# 未登录云端也能用本地全部功能（离线优先）。
+#
+# 登录 zhixu 后，服务端会下发 LLM 网关凭据（api_key + llm_base_url，存在本地库的
+# zhixu_accounts 表里）：对话/出题/编排走网关模型，扫描件走网关 OCR，
+# 用户不用再自己配 DeepSeek key / MinerU token。
+# 没登录（或网关不可用）时才回落到 tina.env 里的 LLM_API_KEY / BASE_URL / MODEL_NAME。
+zhixu:
+  base_url: "http://127.0.0.1:8765"   # 用户可在设置页改
+  timeout_seconds: 15
 
 # ── 插件 ──────────────────────────────────────────────────
 # 两种来源，都是本机单用户、不做沙箱（等同于自己 pip install）：

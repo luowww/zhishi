@@ -10,7 +10,7 @@ export type ChatPlotPayload = {
   x_max: number
 }
 
-const COLORS = ["#1F5C5A", "#C45C26", "#2A3A47"]
+const COLORS = ["var(--sea-bright)", "var(--ember)", "var(--info)"]
 const SAMPLES = 480
 
 function niceNum(span: number, round: boolean): number {
@@ -192,31 +192,31 @@ export function ChatFunctionPlot({
       <svg
         ref={svgRef}
         viewBox={`0 0 ${W} ${H}`}
-        className="w-full h-auto rounded-[12px] bg-paper border border-line"
+        className="w-full h-auto rounded-lg bg-surface border border-line-light"
         onMouseMove={onMove}
         onMouseLeave={() => setHover(null)}
       >
         {xTicks.map((t) => (
           <g key={`x-${t}`}>
-            <line x1={sx(t)} y1={padT} x2={sx(t)} y2={padT + ih} stroke="rgba(20,33,43,0.08)" strokeWidth="1" />
-            <text x={sx(t)} y={H - 10} textAnchor="middle" fill="#8C9398" fontSize="11">
+            <line x1={sx(t)} y1={padT} x2={sx(t)} y2={padT + ih} stroke="var(--line-light)" strokeWidth="1" />
+            <text x={sx(t)} y={H - 10} textAnchor="middle" fill="var(--ink-disabled)" fontSize="11">
               {fmtTick(t)}
             </text>
           </g>
         ))}
         {yTicks.map((t) => (
           <g key={`y-${t}`}>
-            <line x1={padL} y1={sy(t)} x2={padL + iw} y2={sy(t)} stroke="rgba(20,33,43,0.08)" strokeWidth="1" />
-            <text x={padL - 6} y={sy(t) + 4} textAnchor="end" fill="#8C9398" fontSize="11">
+            <line x1={padL} y1={sy(t)} x2={padL + iw} y2={sy(t)} stroke="var(--line-light)" strokeWidth="1" />
+            <text x={padL - 6} y={sy(t) + 4} textAnchor="end" fill="var(--ink-disabled)" fontSize="11">
               {fmtTick(t)}
             </text>
           </g>
         ))}
         {box.xMin <= 0 && box.xMax >= 0 && (
-          <line x1={sx(0)} y1={padT} x2={sx(0)} y2={padT + ih} stroke="rgba(20,33,43,0.28)" strokeWidth="1.2" />
+          <line x1={sx(0)} y1={padT} x2={sx(0)} y2={padT + ih} stroke="var(--line-strong)" strokeWidth="1.2" />
         )}
         {box.yMin <= 0 && box.yMax >= 0 && (
-          <line x1={padL} y1={sy(0)} x2={padL + iw} y2={sy(0)} stroke="rgba(20,33,43,0.28)" strokeWidth="1.2" />
+          <line x1={padL} y1={sy(0)} x2={padL + iw} y2={sy(0)} stroke="var(--line-strong)" strokeWidth="1.2" />
         )}
         {series.map((s) =>
           polylines(s).map((d, i) => (
@@ -238,7 +238,8 @@ export function ChatFunctionPlot({
               y1={padT}
               x2={sx(hover.x)}
               y2={padT + ih}
-              stroke="rgba(31,92,90,0.45)"
+              stroke="var(--sea-bright)"
+              strokeOpacity="0.5"
               strokeDasharray="4 3"
             />
             {hover.ys.map((item) => (

@@ -1,13 +1,12 @@
 import { useLayoutEffect, useRef, useState } from "react"
 import { ArrowUp } from "lucide-react"
-import { Button } from "@/components/ui/button"
 import {
-  AttachImageButton,
+  AttachMenuButton,
   AttachmentThumbnails,
-  CaptureImageButton,
 } from "@/components/blocks/ImageAttachments"
 import { useImageAttachments } from "@/hooks/useImageAttachments"
 import { cn } from "@/lib/utils"
+import { isPlainEnterSubmit } from "@/lib/sanitizeHtml"
 import { SLASH_COMMANDS, isGlitchCmd } from "@/features/chat/tinaGlitch"
 
 export interface TinaComposerProps {
@@ -41,18 +40,21 @@ export function TinaComposer({
   const attachments = useImageAttachments()
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
-  // 多行输入自动长高（上限 200px）
+  // 多行输入自动长高（上限 200px，单行隐藏滚动条保持胶囊纯净）
   useLayoutEffect(() => {
     const el = inputRef.current
     if (!el) return
     el.style.height = "0px"
-    el.style.height = `${Math.min(el.scrollHeight, 200)}px`
+    const next = Math.min(el.scrollHeight, 200)
+    el.style.height = `${Math.max(next, 36)}px`
+    el.style.overflowY = el.scrollHeight > 200 ? "auto" : "hidden"
   }, [input])
 
   const slashQuery = input.startsWith("/") ? input.trim() : ""
   // 只保留「指令以输入为前缀」：输入 /tina 时同时出现 /tina 与 /tina?
   const slashHits = slashQuery ? SLASH_COMMANDS.filter((c) => c.cmd.startsWith(slashQuery)) : []
   const slashOpen = slashHits.length > 0 && !disabled
+  const canSend = (Boolean(input.trim()) || attachments.ids.length > 0) && !disabled && !attachments.uploading
 
   const handleSend = () => {
     if (disabled || attachments.uploading) return
@@ -66,10 +68,10 @@ export function TinaComposer({
   return (
     <div className={cn("px-4 sm:px-8 pt-3 pb-3", className)}>
       <div className="mx-auto" style={{ maxWidth }}>
-        <div className="relative rounded-[24px] border border-line bg-surface shadow-xs focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/10 transition-all">
+        <div className="relative rounded-[28px] border border-line bg-surface shadow-xs focus-within:border-line-strong focus-within:shadow-card transition-fine">
           {slashOpen && (
-            <div className="absolute left-0 right-0 bottom-full mb-2 rounded-[4px] border border-line bg-paper shadow-sm overflow-hidden z-20">
-              <div className="px-3 py-1.5 text-caption text-ink-disabled border-b border-line-light">
+            <div className="absolute left-0 right-0 bottom-full mb-2 rounded-2xl border border-line bg-popover shadow-float overflow-hidden z-20 animate-in fade-in-0 zoom-in-95 duration-150">
+              <div className="px-3.5 py-1.5 text-small font-medium text-ink-disabled border-b border-line-light">
                 指令
               </div>
               {slashHits.map((item, i) => (
@@ -82,8 +84,10 @@ export function TinaComposer({
                     setSlashIndex(0)
                   }}
                   className={cn(
-                    "w-full flex items-center gap-3 px-3 py-2.5 text-left text-small",
-                    i === slashIndex ? "bg-danger-soft text-danger" : "text-ink-soft hover:bg-paper-2",
+                    "w-full flex items-center gap-3 px-3.5 py-2.5 text-left text-small transition-colors",
+                    i === slashIndex
+                      ? "bg-black/[0.06] dark:bg-white/[0.08] text-ink font-medium"
+                      : "text-ink-soft can-hover:hover:bg-paper-2",
                   )}
                 >
                   <span className="font-mono">{item.cmd}</span>
@@ -99,16 +103,10 @@ export function TinaComposer({
               className="px-4 pt-3"
             />
           )}
-          <div className="flex items-end gap-2 pl-4 pr-2 py-2">
-            <CaptureImageButton
+          <div className="flex items-end gap-2.5 p-2">
+            <AttachMenuButton
               onFiles={attachments.addFiles}
               disabled={disabled || attachments.uploading}
-              className="lg:hidden mb-0.5"
-            />
-            <AttachImageButton
-              onFiles={attachments.addFiles}
-              disabled={disabled || attachments.uploading}
-              className="mb-0.5"
             />
             <textarea
               ref={inputRef}
@@ -138,7 +136,7 @@ export function TinaComposer({
                   setInput(slashHits[slashIndex]?.cmd || slashHits[0].cmd)
                   return
                 }
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (isPlainEnterSubmit(e)) {
                   e.preventDefault()
                   if (slashOpen && !isGlitchCmd(input) && input.trim() !== slashHits[slashIndex]?.cmd) {
                     setInput(slashHits[slashIndex]?.cmd || slashHits[0].cmd)
@@ -149,22 +147,24 @@ export function TinaComposer({
               }}
               placeholder={placeholder}
               rows={1}
-              className="flex-1 resize-none bg-transparent py-2 text-body text-ink-primary placeholder:text-ink-tertiary focus:outline-none leading-relaxed"
-              style={{ maxHeight: "200px", overflowY: "auto" }}
+              className="flex-1 min-h-[36px] resize-none bg-transparent py-1.5 text-[16px] lg:text-[15px] text-ink placeholder:text-ink-disabled focus:outline-none leading-6"
+              style={{ maxHeight: "200px", overflowY: "hidden" }}
               disabled={disabled}
             />
-            <Button
-              variant={(input.trim() || attachments.ids.length > 0) && !disabled ? "primary" : "secondary"}
-              size="icon"
+            <button
+              type="button"
               onClick={handleSend}
-              disabled={
-                (!input.trim() && attachments.ids.length === 0) || disabled || attachments.uploading
-              }
+              disabled={!canSend}
               aria-label="发送"
-              className="shrink-0 rounded-full mb-0.5"
+              className={cn(
+                "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-fine focus-ring active:scale-[0.96]",
+                canSend
+                  ? "bg-action text-action-foreground can-hover:hover:bg-action-hover"
+                  : "bg-paper-2/90 text-ink-disabled cursor-not-allowed",
+              )}
             >
-              <ArrowUp className="w-[18px] h-[18px]" strokeWidth={2} />
-            </Button>
+              <ArrowUp className="h-[18px] w-[18px]" strokeWidth={2} />
+            </button>
           </div>
         </div>
         {attachments.error && (

@@ -1,5 +1,6 @@
-import { useEffect, useState, type DragEvent, type HTMLAttributes, type ReactNode } from "react"
+import { useEffect, useRef, useState, type DragEvent, type HTMLAttributes, type ReactNode } from "react"
 import {
+  ArrowUp,
   BookOpen,
   ChevronDown,
   Lightbulb,
@@ -7,7 +8,6 @@ import {
   Loader2,
   MessageSquare,
   Plus,
-  Send,
   Sparkles,
   type LucideIcon,
 } from "lucide-react"
@@ -25,6 +25,7 @@ import {
   type NoteItem,
 } from "@/lib/api"
 import { cn } from "@/lib/utils"
+import { isPlainEnterSubmit, syncTextareaHeight } from "@/lib/sanitizeHtml"
 
 type TabKey = "tina" | "tip" | "question" | "material" | "outline"
 
@@ -240,6 +241,11 @@ export function NoteSidebar({ documentId, onInsert }: NoteSidebarProps) {
   const [msgs, setMsgs] = useState<Array<{ role: string; content: string }>>([])
   const [tinaInput, setTinaInput] = useState("")
   const [busy, setBusy] = useState(false)
+  const tinaInputRef = useRef<HTMLTextAreaElement>(null)
+
+  useEffect(() => {
+    syncTextareaHeight(tinaInputRef.current, 110)
+  }, [tinaInput])
 
   useEffect(() => {
     let cancelled = false
@@ -316,24 +322,28 @@ export function NoteSidebar({ documentId, onInsert }: NoteSidebarProps) {
   const tabs = documentId ? [...TABS, { key: "outline" as TabKey, label: "目录" }] : TABS
 
   return (
-    <aside className="flex flex-col rounded-2xl border border-line bg-paper min-h-0 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)]">
-      <div className="flex rounded-t-2xl border-b border-line-light bg-paper-2/60 p-0.5 text-[12px] shrink-0">
-        {tabs.map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            onClick={() => {
-              setTab(t.key)
-              setOpenId(null)
-            }}
-            className={cn(
-              "flex-1 px-1.5 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap",
-              tab === t.key ? "bg-sea text-paper" : "text-ink-soft hover:text-sea",
-            )}
-          >
-            {t.label}
-          </button>
-        ))}
+    <aside className="flex flex-col rounded-2xl border border-line-light bg-surface shadow-card min-h-0 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)]">
+      <div className="p-2.5 pb-1.5 shrink-0">
+        <div role="tablist" className="flex items-center gap-0.5 rounded-full border border-line-light bg-paper-2 p-1 text-[12px]">
+          {tabs.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.key}
+              onClick={() => {
+                setTab(t.key)
+                setOpenId(null)
+              }}
+              className={cn(
+                "flex-1 h-7 px-2 rounded-full font-medium transition-fine focus-ring whitespace-nowrap",
+                tab === t.key ? "bg-surface text-primary shadow-sm" : "text-ink-soft can-hover:hover:text-ink",
+              )}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {tab !== "tina" && tab !== "outline" ? (
@@ -359,7 +369,7 @@ export function NoteSidebar({ documentId, onInsert }: NoteSidebarProps) {
                     className={cn(
                       "h-6 px-2 rounded-full border font-medium",
                       tipStyle === s.key
-                        ? "bg-sea text-paper border-sea"
+                        ? "bg-black/[0.06] dark:bg-white/[0.08] text-ink border-line-light"
                         : "border-line text-ink-soft hover:border-sea/40",
                     )}
                   >
@@ -375,7 +385,7 @@ export function NoteSidebar({ documentId, onInsert }: NoteSidebarProps) {
                     className={cn(
                       "h-6 px-2 rounded-full border text-[11px] font-medium",
                       tagFilter.length === 0
-                        ? "bg-sea text-paper border-sea"
+                        ? "bg-black/[0.06] dark:bg-white/[0.08] text-ink border-line-light"
                         : "border-line text-ink-soft hover:border-sea/40",
                     )}
                   >
@@ -391,7 +401,7 @@ export function NoteSidebar({ documentId, onInsert }: NoteSidebarProps) {
                         className={cn(
                           "h-6 px-2 rounded-full border text-[11px] font-medium",
                           on
-                            ? "bg-sea text-paper border-sea"
+                            ? "bg-black/[0.06] dark:bg-white/[0.08] text-ink border-line-light"
                             : "border-line text-ink-soft hover:border-sea/40",
                         )}
                       >
@@ -413,7 +423,7 @@ export function NoteSidebar({ documentId, onInsert }: NoteSidebarProps) {
                   className={cn(
                     "h-6 px-2 rounded-full border text-[11px] font-medium",
                     statusFilter === s.key
-                      ? "bg-sea text-paper border-sea"
+                      ? "bg-black/[0.06] dark:bg-white/[0.08] text-ink border-line-light"
                       : "border-line text-ink-soft hover:border-sea/40",
                   )}
                 >
@@ -558,29 +568,41 @@ export function NoteSidebar({ documentId, onInsert }: NoteSidebarProps) {
                 </div>
               ) : null}
             </div>
-            <div className="mt-2 flex items-end gap-2 shrink-0">
-              <textarea
-                value={tinaInput}
-                onChange={(e) => setTinaInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey) {
-                    e.preventDefault()
-                    void sendTina()
-                  }
-                }}
-                placeholder="问 Tina…"
-                rows={2}
-                className="flex-1 resize-none rounded-md border border-line-light bg-paper-2/50 px-2 py-1.5 text-caption focus:outline-none focus:border-sea"
-              />
-              <button
-                type="button"
-                onClick={() => void sendTina()}
-                disabled={busy || !tinaInput.trim()}
-                className="h-8 w-8 shrink-0 grid place-items-center rounded-full bg-ink text-paper hover:bg-sea disabled:opacity-40"
-                aria-label="发送"
-              >
-                <Send className="w-3.5 h-3.5" strokeWidth={2} />
-              </button>
+            <div className="mt-2 shrink-0 rounded-[28px] border border-line bg-surface shadow-xs focus-within:border-line-strong focus-within:shadow-card transition-fine">
+              <div className="flex items-end gap-2 pl-3.5 pr-1.5 py-1.5">
+                <textarea
+                  ref={tinaInputRef}
+                  value={tinaInput}
+                  onChange={(e) => {
+                    setTinaInput(e.target.value)
+                    syncTextareaHeight(e.currentTarget, 110)
+                  }}
+                  onKeyDown={(e) => {
+                    if (isPlainEnterSubmit(e)) {
+                      e.preventDefault()
+                      void sendTina()
+                    }
+                  }}
+                  placeholder="问 Tina…"
+                  rows={1}
+                  style={{ overflowY: "hidden" }}
+                  className="flex-1 min-h-[32px] max-h-[110px] resize-none bg-transparent py-1 text-caption text-ink placeholder:text-ink-disabled focus:outline-none leading-5"
+                />
+                <button
+                  type="button"
+                  onClick={() => void sendTina()}
+                  disabled={busy || !tinaInput.trim()}
+                  className={cn(
+                    "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-fine focus-ring active:scale-[0.96]",
+                    !busy && tinaInput.trim()
+                      ? "bg-action text-action-foreground can-hover:hover:bg-action-hover"
+                      : "bg-paper-2/90 text-ink-disabled cursor-not-allowed",
+                  )}
+                  aria-label="发送"
+                >
+                  <ArrowUp className="h-4 w-4" strokeWidth={2} />
+                </button>
+              </div>
             </div>
           </div>
         )}

@@ -41,6 +41,20 @@ def pytest_sessionfinish(session, exitstatus):  # noqa: ARG001
     shutil.rmtree(_TMP_DIR, ignore_errors=True)
 
 
+@pytest.fixture(autouse=True)
+def _reset_current_user():
+    """每个用例结束后切回匿名库。
+
+    多用户隔离（B 方案）里 `switch_user()` 是**进程级**状态：用例里登录了 zhixu
+    账号就会切到账号库，不切回来的话后面的用例会用错库。这里统一兜底。
+    """
+    yield
+    from src.core.database import current_user_key, switch_user
+
+    if current_user_key() is not None:
+        switch_user(None, persist=False)
+
+
 @pytest.fixture(scope="session")
 def engine():
     """测试用的 SQLite 引擎（每个用例前重建表）。"""

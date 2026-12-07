@@ -20,11 +20,11 @@ const serverUrl = (process.env.CAP_SERVER_URL || "").trim().replace(/\/+$/, "")
 
 const config: CapacitorConfig = {
   appId: "com.zhishi.app",
-  appName: "知拾",
+  appName: "竹渐",
   webDir: "dist",
   android: {
-    // 与 PWA 一致的纸色，避免启动/回弹时闪白
-    backgroundColor: "#F3EFE6",
+    // 与 PWA 一致的暖白背景色，避免启动/回弹时闪白
+    backgroundColor: "#FAF9F8",
   },
 }
 

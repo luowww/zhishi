@@ -3,17 +3,18 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 
 /**
- * 知拾 Chip 标签 · 对应设计第 10.4 节
- * 用于筛选、模式切换、标签展示。
+ * 竹渐筛选 Chip · 保持利落胶囊与双模高对比
  */
 const chipVariants = cva(
-  "inline-flex items-center gap-1.5 rounded-full font-medium transition-all duration-160 cursor-pointer select-none whitespace-nowrap [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-3.5",
+  "inline-flex items-center gap-1.5 rounded-full font-medium transition-all duration-160 ease-ease-out-expo cursor-pointer select-none whitespace-nowrap active:scale-[0.98] [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-3.5",
   {
     variants: {
       variant: {
-        default: "bg-paper-2 text-ink-soft border border-line-light hover:bg-paper-deep",
+        default:
+          "bg-surface text-ink-soft border border-line shadow-xs can-hover:hover:border-line-strong can-hover:hover:text-ink",
         selected: "bg-sea-subtle text-sea border border-sea/30",
-        filter: "bg-paper-2 text-ink-soft border border-line-light hover:border-sea/40 hover:text-sea",
+        filter:
+          "bg-surface text-ink-soft border border-line shadow-xs can-hover:hover:border-sea/40 can-hover:hover:text-sea",
       },
       size: {
         sm: "h-7 px-3 text-small",

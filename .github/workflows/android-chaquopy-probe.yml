@@ -1,4 +1,4 @@
-﻿name: Android Chaquopy 探测
+name: Android Chaquopy 探测
 
 # 验证「Python 后端能不能装进 APK」：
 # 1. Chaquopy 能不能把 CPython 3.12 打进 APK
@@ -11,6 +11,11 @@
 
 on:
   workflow_dispatch:
+    inputs:
+      zhixu_base_url:
+        description: "预置的云端地址（如 http://1.2.3.4:8769；留空则用本机默认 127.0.0.1:8765）"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -74,14 +79,26 @@ jobs:
           echo "前端产物：" && du -sh android-probe/app/src/main/python/web
           ls android-probe/app/src/main/python/web | head -10
 
-      # 真后端源码 + 提示词模板：和 Python 代码一起打进 APK。
+      # 预置云端地址：写进 python 包里的 _build_config.py，
+      # 首启生成的 config.yml 就带上它（App 内没有改云端地址的入口）。
+      - name: 注入预置云端地址
+        env:
+          ZHIXU_BASE_URL: ${{ inputs.zhixu_base_url }}
+        run: |
+          TARGET=android-probe/app/src/main/python/_build_config.py
+          {
+            echo "# 由 CI 生成，勿手改"
+            echo "ZHIXU_BASE_URL = \"${ZHIXU_BASE_URL}\""
+          } > "$TARGET"
+          cat "$TARGET"      # 真后端源码 + 提示词模板：和 Python 代码一起打进 APK。
       # paths.py 的 resource_dir() 在 Android 上就是 python/，所以 src/ 和 prompts/
       # 要放在这一层（和 server.py 同级）。
       - name: 复制后端源码和提示词到 python 包
         run: |
-          rm -rf android-probe/app/src/main/python/src android-probe/app/src/main/python/prompts
+          rm -rf android-probe/app/src/main/python/src android-probe/app/src/main/python/prompts android-probe/app/src/main/python/skills
           cp -r backend/src android-probe/app/src/main/python/src
           cp -r backend/prompts android-probe/app/src/main/python/prompts
+          if [ -d backend/skills ]; then cp -r backend/skills android-probe/app/src/main/python/skills; fi
           find android-probe/app/src/main/python -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
           echo "python 包内容：" && du -sh android-probe/app/src/main/python/*
 

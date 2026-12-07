@@ -1,19 +1,45 @@
-"""鉴权 API：单账号 status / setup / login / logout / me。
+"""鉴权 API：单账号 status / setup / login / logout / me + zhixu（云端）账号代理。
 
 - `/auth/status|setup|login` 是公开接口（main.py 的中间件白名单）
 - 其余 `/api/v1/*` 由中间件校验会话，未登录返回 401
+- `/auth/zhixu/*` 是云端账号代理：登录/注册/发验证码/状态。
+  **这四个接口也必须在白名单里**（登录页此时还没有本地会话），
+  见本模块的 :func:`zhixu_public_paths`；main.py 合并时把它并进 ``_PUBLIC_API``。
 """
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
+from ..core.config import config
 from ..core.database import get_db
+from ..core.errors import AppError
+from ..core.zhixu_client import ZhixuClient, ZhixuError
+from ..models import AuthUser
 from ..schemas import auth as auth_schemas
 from ..services import auth as auth_service
+from ..services import gateway as gateway_service
+from ..services import zhixu_auth as zhixu_accounts
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
+
+# 未登录也必须能访问的 zhixu 接口（登录页/注册页在登录前就要调）
+ZHIXU_PUBLIC_PATHS = (
+    "/api/v1/auth/zhixu/status",
+    "/api/v1/auth/zhixu/login",
+    "/api/v1/auth/zhixu/register",
+    "/api/v1/auth/zhixu/send-code",
+)
+
+
+def zhixu_public_paths() -> set[str]:
+    """给 main.py 用：``_PUBLIC_API |= zhixu_public_paths()``。"""
+    return set(ZHIXU_PUBLIC_PATHS)
 
 
 def _request_is_secure(request: Request) -> bool:
@@ -101,7 +127,11 @@ def logout(
     response: Response,
     db: Session = Depends(get_db),
 ):
+    from ..core.user_context import current_user_key
+
     auth_service.delete_session(db, request.cookies.get(auth_service.SESSION_COOKIE))
+    if zhixu_accounts.get_account(db) is not None or current_user_key() is not None:
+        zhixu_accounts.clear_account(db)
     _clear_session_cookie(response)
     return {"ok": True}
 
@@ -112,3 +142,216 @@ def me(request: Request):
     if user is None:
         raise HTTPException(status_code=401, detail="未登录")
     return {"username": user.username}
+
+
+# ---- zhixu（云端账号）代理 ----
+
+
+def _zhixu_client() -> ZhixuClient:
+    """按当前配置造客户端（测试里替换成 MockTransport 版本）。"""
+    return zhixu_accounts.build_client()
+
+
+def _as_app_error(
+    exc: ZhixuError, *, auth_failed_detail: str | None = None
+) -> AppError:
+    """ZhixuError → AppError（前端只看 detail）。
+
+    - 连不上 / 超时：保留 502 / 504
+    - 账号密码错：给一句人话，仍返回 400（不是 401，避免前端误判本地会话失效）
+    - 其余 4xx / 5xx：透传 zhixu 的 detail
+    """
+    if exc.status_code in (502, 504):
+        return AppError(exc.detail, status_code=exc.status_code)
+    if auth_failed_detail and exc.status_code in (401, 403):
+        return AppError(auth_failed_detail, status_code=400)
+    return AppError(exc.detail, status_code=400)
+
+
+def _ensure_local_user(db: Session, username: str, password: str) -> AuthUser:
+    """拿到承载会话的本地账号。
+
+    单用户模式：已有本地账号就用它（云端账号只是附加能力，不改本地账号）。
+    还没有本地账号（跳过了 /setup 直接用云端账号登录）：用 zhixu 的邮箱/密码
+    建一个，这样本地登录也能用同一套凭据，不会把人锁在外面。
+    """
+    user = auth_service.get_user(db)
+    if user is not None:
+        return user
+    return auth_service.create_user(db, (username or "").strip()[:64] or "zhixu", password)
+
+
+@router.post("/zhixu/login")
+async def zhixu_login(
+    body: auth_schemas.ZhixuLoginIn,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    """用 zhixu 账号登录：拿 JWT 存本地，同时建本地会话（前端 AuthContext 不用改）。"""
+    username = (body.username or "").strip()
+    key = _client_key(request, username)
+    locked = auth_service.login_locked(key)
+    if locked > 0:
+        raise HTTPException(status_code=429, detail=f"尝试过于频繁，请 {locked} 秒后再试")
+
+    client = _zhixu_client()
+    try:
+        data = await client.login(username, body.password)
+    except ZhixuError as exc:
+        if exc.status_code in (401, 403):
+            auth_service.record_login_failure(key)
+        raise _as_app_error(exc, auth_failed_detail="邮箱或密码错误") from exc
+
+    token = str((data or {}).get("access_token") or "").strip()
+    if not token:
+        raise AppError("zhixu 未返回 access_token，请检查服务器地址是否正确", status_code=502)
+
+    # LLM 网关凭据：首次登录 zhixu 给 api_key 明文，之后只给 api_key_prefix（api_key=null）。
+    # save_account 对空值保留本地旧值，所以这里无脑传即可。
+    payload = data or {}
+    gateway_key = str(payload.get("api_key") or "").strip()
+    gateway_base = str(payload.get("llm_base_url") or "").strip()
+
+    # 先切库并保存账号凭据，确保检查的是目标账号库而非上一个账号的库。
+    account = zhixu_accounts.save_account(
+        db,
+        email=username,
+        access_token=token,
+        base_url=client.base_url,
+        api_key=gateway_key,
+        llm_base_url=gateway_base,
+    )
+
+    # 目标账号本地也没有 key（新设备 / 旧版本升级上来的）→ 主动建一把。
+    # zhixu 的 api_key 是账号级的，明文只在创建时返回一次；第二台设备登录
+    # 只会拿到 api_key_prefix，拿不到明文。不主动建的话这台设备永远用不了网关。
+    if not gateway_key and not account.api_key:
+        try:
+            created = await client.create_api_key(token, name="zhishi 客户端")
+            gateway_key = str((created or {}).get("api_key") or "").strip()
+            if gateway_key:
+                zhixu_accounts.save_account(
+                    db,
+                    email=username,
+                    access_token=token,
+                    base_url=client.base_url,
+                    api_key=gateway_key,
+                    llm_base_url=gateway_base,
+                )
+                logger.info("已为本设备新建 LLM 网关 key")
+        except Exception:  # noqa: BLE001 - 建 key 失败不影响登录
+            logger.warning("新建 LLM 网关 key 失败", exc_info=True)
+    # 重新登录成功：清掉「被踢下线」标记
+    try:
+        from ..services.zhixu_auth import clear_revoked
+
+        clear_revoked(db)
+    except Exception:  # noqa: BLE001
+        pass
+    user = _ensure_local_user(db, username, body.password)
+    session_token = auth_service.create_session(db, user)
+    auth_service.clear_login_failures(key)
+    _set_session_cookie(response, request, session_token)
+    logger.info("zhixu 登录成功：%s @ %s", username, client.base_url)
+    # 登录后：拉云端全量 + 补推本地历史数据（用户不用点任何按钮）
+    try:
+        from ..services.sync import sync_service
+
+        result = await sync_service.bootstrap(db)
+        logger.info(
+            "登录后 bootstrap：拉取 %s 条，补推入队 %s",
+            (result.get("pull") or {}).get("pulled"),
+            result.get("enqueued"),
+        )
+    except Exception:  # noqa: BLE001 - 同步失败不影响登录
+        logger.warning("登录后 bootstrap 失败", exc_info=True)
+
+    # 切库之后（登录会把库切到 data/users/<hash>/）再跑一次分区合并：
+    # 启动时跑的是匿名库，账号库里如果还残留老分区（随机 UUID / 生活区），
+    # 不在这里收口的话，一登录又会看到「学习区/生活区/学习区/生活区」。
+    try:
+        from ..services.kb import merge_collections_into_study
+
+        merge_collections_into_study(db)
+    except Exception:  # noqa: BLE001 - 迁移失败不影响登录
+        logger.warning("登录后分区合并失败", exc_info=True)
+
+    return {
+        "ok": True,
+        "username": user.username,
+        "zhixu": True,
+        "email": username,
+        "base_url": client.base_url,
+        # 网关是否就绪（前端可以据此提示「已使用云端模型/OCR」）
+        "gateway": bool(gateway_key or gateway_base),
+    }
+
+
+@router.post("/zhixu/register")
+async def zhixu_register(body: auth_schemas.ZhixuRegisterIn):
+    """注册 zhixu 账号（注册完前端再调 /zhixu/login）。"""
+    client = _zhixu_client()
+    email = (body.email or "").strip()
+    try:
+        data = await client.register(
+            email,
+            body.password,
+            (body.verification_code or "").strip(),
+            confirmed_adult=bool(body.confirmed_adult),
+            agreed_terms=bool(body.agreed_terms),
+            agreed_privacy=bool(body.agreed_privacy),
+        )
+    except ZhixuError as exc:
+        raise _as_app_error(exc) from exc
+    return {"ok": True, "email": email, "user": data}
+
+
+@router.post("/zhixu/send-code")
+async def zhixu_send_code(body: auth_schemas.ZhixuSendCodeIn):
+    """发邮箱验证码。"""
+    client = _zhixu_client()
+    email = (body.email or "").strip()
+    try:
+        data = await client.send_verification(email)
+    except ZhixuError as exc:
+        raise _as_app_error(exc) from exc
+    return {"ok": True, "email": email, "detail": "验证码已发送", "result": data}
+
+
+@router.get("/zhixu/status")
+def zhixu_status(db: Session = Depends(get_db)):
+    """云端账号状态：服务器地址 + 是否已登录（只读本地表，不调网络）。"""
+    base_url = config.zhixu_base_url
+    account = zhixu_accounts.get_account(db)
+    # 登录时存的是**绝对地址**；用户改了 zhixu.base_url 后要让这里反映当前真正会用的地址
+    llm_base = gateway_service.aligned_llm_base(account)
+    revoked = bool(account is not None and getattr(account, "revoked_at", None))
+    return {
+        "configured": bool(base_url),
+        "base_url": base_url,
+        # 被踢下线 = 云端 token 已失效，界面上等同「未登录」，但文案不一样
+        "logged_in": account is not None and not revoked,
+        "email": account.email if account is not None else None,
+        "account_base_url": account.base_url if account is not None else None,
+        # 账号在别处登录被踢：前端提示「你已经在其他地方登录了，请重新登录」
+        "revoked": revoked,
+        "revoked_message": "你已经在其他地方登录了，请重新登录" if revoked else None,
+        # 换了服务器地址但还没重新登录：前端可以提示「请重新登录云端账号」
+        "stale": bool(account is not None and account.base_url != base_url),
+        # LLM 网关：登录了 zhixu 就有（api_key + llm_base_url），LLM / OCR 都走它
+        "gateway_ready": bool(account is not None and account.api_key and llm_base),
+        "llm_base_url": llm_base if account is not None else None,
+        # 只给前缀（sk-zhixu-****abcd），明文不出接口
+        "api_key_hint": _mask_key(account.api_key) if account is not None else "",
+    }
+
+
+def _mask_key(key: str | None) -> str:
+    """脱敏：sk-zhixu-xxxxxxxxabcd → sk-zhixu****abcd。"""
+    value = str(key or "").strip()
+    if not value:
+        return ""
+    if len(value) <= 8:
+        return "****"
+    return f"{value[:8]}****{value[-4:]}"

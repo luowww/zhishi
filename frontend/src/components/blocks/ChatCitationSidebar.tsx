@@ -16,7 +16,7 @@ export function ChatCitationSidebar({ open, onOpenChange, citation }: ChatCitati
     <>
       {open && (
         <div
-          className="lg:hidden fixed inset-0 z-[65] bg-ink/40 backdrop-blur-[2px]"
+          className="lg:hidden fixed inset-0 z-[65] bg-black/45 backdrop-blur-[2px]"
           onClick={() => onOpenChange(false)}
         />
       )}

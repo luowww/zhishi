@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import os
 from typing import Literal, Optional
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
+from ..core import tina_env
 from ..core.config import config
+from ..core.database import get_db
 from ..core.errors import AppError
 from ..services.mineru import mineru_service
 
@@ -80,6 +84,8 @@ class MineruSettingsOut(BaseModel):
     api_base: str = "https://mineru.net"
     model_version: Literal["pipeline", "vlm"] = "vlm"
     pdf_parse_policy: Literal["smart", "all", "scanned_only"] = "smart"
+    # 扫描件是否优先走 zhixu 网关的 /v1/ocr（默认开；关掉回本地 mineru-api）
+    ocr_via_gateway: bool = True
     config_path: str = ""
     # 运行时状态
     installed: bool = False
@@ -94,12 +100,15 @@ class MineruSettingsUpdate(BaseModel):
     api_base: Optional[str] = Field(default=None, description="如 https://mineru.net")
     model_version: Optional[Literal["pipeline", "vlm"]] = None
     pdf_parse_policy: Optional[Literal["smart", "all", "scanned_only"]] = None
+    ocr_via_gateway: Optional[bool] = None
 
 
-# ---- LLM（tina.env）----
+# ---- LLM（zhixu 网关 优先 / tina.env 兜底）----
 #
-# Android / 单机部署时用户拿不到 backend/tina.env，只能通过设置页填。
-# 这里读写的是 `tina.env`（llm.py 每次创建客户端都重新读它），改完下次对话就生效。
+# 登录了 zhixu 的用户不用配 key：网关凭据（sk-zhixu-xxx + https://xxx/v1）在登录时
+# 存进本地表，LLM 与扫描件 OCR 都走它（见 services/gateway.py）。
+# 没登录 / 没拿到网关 key 时才回落到 `tina.env`（Android 上用户拿不到这个文件，
+# 只能通过设置页填）。
 
 
 class LlmSettingsOut(BaseModel):
@@ -108,12 +117,21 @@ class LlmSettingsOut(BaseModel):
     base_url: str = ""
     model_name: str = ""
     env_path: str = ""
+    # 「现在是哪条路」：gateway=zhixu 云端网关；tina_env=本地配置文件
+    provider: Literal["gateway", "tina_env"] = "tina_env"
+    gateway_ready: bool = False
+    gateway_email: Optional[str] = None
+    # tina.env 里有没有用户自己填的 key（网关挂了好回退）
+    local_key_set: bool = False
+    # 扫描件是否用云端 OCR（网关）—— 和 MinerU 设置里的是同一个开关
+    ocr_via_gateway: bool = True
 
 
 class LlmSettingsUpdate(BaseModel):
     api_key: Optional[str] = None
     base_url: Optional[str] = None
     model_name: Optional[str] = None
+    ocr_via_gateway: Optional[bool] = None
 
 
 def _mask_key(key: str) -> str:
@@ -126,67 +144,27 @@ def _mask_key(key: str) -> str:
     return f"{value[:3]}****{value[-4:]}"
 
 
-def _read_tina_env() -> dict:
-    """解析 tina.env（KEY=VALUE，支持 # 注释和空行）。"""
-    from ..core.paths import tina_env_path
-
-    path = tina_env_path()
-    out: dict = {}
-    if path.is_file():
-        try:
-            for line in path.read_text(encoding="utf-8").splitlines():
-                text = line.strip()
-                if not text or text.startswith("#") or "=" not in text:
-                    continue
-                key, _, value = text.partition("=")
-                out[key.strip()] = value.strip().strip("'\"")
-        except OSError:
-            pass
-    return out
-
-
 def _write_tina_env(updates: dict) -> None:
     """更新 tina.env 里指定的键，保留注释和顺序；新键追加到末尾。"""
-    from ..core.paths import tina_env_path
-
-    path = tina_env_path()
-    lines: list[str] = []
-    if path.is_file():
-        try:
-            lines = path.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            lines = []
-
-    seen: set[str] = set()
-    merged: list[str] = []
-    for line in lines:
-        text = line.strip()
-        if text and not text.startswith("#") and "=" in text:
-            key = text.split("=", 1)[0].strip()
-            if key in updates:
-                merged.append(f"{key}={updates[key]}")
-                seen.add(key)
-                continue
-        merged.append(line)
-    for key, value in updates.items():
-        if key not in seen:
-            merged.append(f"{key}={value}")
-
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(merged).rstrip() + "\n", encoding="utf-8")
+    tina_env.write_env(updates)
 
 
-def _llm_out() -> LlmSettingsOut:
-    from ..core.paths import tina_env_path
+def _llm_out(db: Optional[Session] = None) -> LlmSettingsOut:
+    """LLM 配置视图：登录了网关就显示网关（key 脱敏），否则显示 tina.env。"""
+    from ..services import gateway
 
-    data = _read_tina_env()
-    key = data.get("LLM_API_KEY") or data.get("DEEPSEEK_API_KEY") or ""
+    status = gateway.gateway_status(db)
     return LlmSettingsOut(
-        api_key=_mask_key(key),
-        api_key_set=bool(key),
-        base_url=data.get("BASE_URL") or "",
-        model_name=data.get("MODEL_NAME") or "",
-        env_path=str(tina_env_path()),
+        api_key=status["api_key"] or _mask_key(tina_env.llm_key()),
+        api_key_set=bool(status["api_key"] or tina_env.llm_key()),
+        base_url=status["base_url"],
+        model_name=status["model"],
+        env_path=str(tina_env.env_path()),
+        provider="gateway" if status["active"] else "tina_env",
+        gateway_ready=bool(status["active"]),
+        gateway_email=status["email"],
+        local_key_set=bool(status["has_local_key"]),
+        ocr_via_gateway=bool(status["ocr_via_gateway"]),
     )
 
 
@@ -224,14 +202,21 @@ def mineru_release():
 
 
 @router.get("/llm", response_model=LlmSettingsOut)
-def get_llm_settings() -> LlmSettingsOut:
-    """LLM 配置（tina.env）：api_key 只返回打码后的，用于判断"有没有配"。"""
-    return _llm_out()
+def get_llm_settings(db: Session = Depends(get_db)) -> LlmSettingsOut:
+    """LLM 配置：登录了 zhixu 就显示网关（key 脱敏），否则显示 tina.env。"""
+    return _llm_out(db)
 
 
 @router.put("/llm", response_model=LlmSettingsOut)
-def put_llm_settings(body: LlmSettingsUpdate) -> LlmSettingsOut:
-    """保存 LLM 配置到 tina.env。llm.py 每次创建客户端都重读，下次对话即生效。"""
+def put_llm_settings(
+    body: LlmSettingsUpdate, db: Session = Depends(get_db)
+) -> LlmSettingsOut:
+    """保存 LLM 配置。
+
+    - ``api_key`` / ``base_url`` / ``model_name`` 写进 ``tina.env``（**兜底**配置；
+      走网关时这些不生效，但网关挂了能自动回落）
+    - ``ocr_via_gateway`` 写进 ``config.yml``（扫描件是否优先走网关 OCR）
+    """
     updates: dict = {}
     data = (
         body.model_dump(exclude_unset=True)
@@ -253,7 +238,22 @@ def put_llm_settings(body: LlmSettingsUpdate) -> LlmSettingsOut:
             _write_tina_env(updates)
         except OSError as e:
             raise AppError(f"写入 tina.env 失败: {e}") from e
-    return _llm_out()
+
+    if "ocr_via_gateway" in data and data["ocr_via_gateway"] is not None:
+        try:
+            config.update_values({"ocr_via_gateway": bool(data["ocr_via_gateway"])})
+        except OSError as e:
+            raise AppError(f"写入配置文件失败: {e}") from e
+
+    return _llm_out(db)
+
+
+@router.get("/ocr")
+def get_ocr_status(db: Session = Depends(get_db)):
+    """扫描件解析现在走哪条路：gateway（zhixu 云端 OCR）/ mineru（本地或 mineru.net）。"""
+    from ..services import gateway
+
+    return gateway.ocr_source(db)
 
 
 @router.put("/mineru", response_model=MineruSettingsOut)
@@ -276,13 +276,16 @@ def put_mineru_settings(body: MineruSettingsUpdate) -> MineruSettingsOut:
         updates["mineru_model_version"] = data["model_version"]
     if "pdf_parse_policy" in data and data["pdf_parse_policy"] is not None:
         updates["pdf_parse_policy"] = data["pdf_parse_policy"]
+    if "ocr_via_gateway" in data and data["ocr_via_gateway"] is not None:
+        updates["ocr_via_gateway"] = bool(data["ocr_via_gateway"])
 
     if not updates:
         return _mineru_out()
 
     mode = updates.get("mineru_mode", config.mineru_mode)
     token = updates.get("mineru_api_token", config.mineru_api_token)
-    if mode == "cloud" and not token:
+    # 只在这个请求真的动了「模式 / token」时才校验，免得单独改开关被无关报错挡住
+    if ("mineru_mode" in updates or "mineru_api_token" in updates) and mode == "cloud" and not token:
         raise AppError("云端模式需要填写 MinerU API Token（在 mineru.net 管理页创建）")
 
     try:
@@ -349,6 +352,21 @@ def set_plugin_enabled(plugin_id: str, body: PluginToggle) -> dict:
     return plugin_registry.status()
 
 
+_SECRET_PLACEHOLDER = "••••••"
+
+
+def _mask_plugin_values(manifest: dict, values: dict) -> dict:
+    masked: dict = {}
+    for item in manifest.get("settings") or []:
+        key = str(item.get("key") or "")
+        value = values.get(key)
+        if item.get("secret") and value:
+            masked[key] = _SECRET_PLACEHOLDER
+        else:
+            masked[key] = value
+    return masked
+
+
 @router.get("/plugins/{plugin_id}/config")
 def get_plugin_config(plugin_id: str) -> dict:
     """读一个外部插件的设置：返回声明（settings）+ 当前值（secret 打码）。
@@ -364,18 +382,10 @@ def get_plugin_config(plugin_id: str) -> dict:
 
     values = external.resolved_config(manifest, external.read_config(plugin_id))
     declared = {str(item.get("key")) for item in manifest.get("settings") or []}
-    masked: dict = {}
-    for item in manifest.get("settings") or []:
-        key = str(item.get("key") or "")
-        value = values.get(key)
-        if item.get("secret") and value:
-            masked[key] = "••••••"
-        else:
-            masked[key] = value
     return {
         "plugin_id": plugin_id,
         "settings": manifest.get("settings") or [],
-        "values": masked,
+        "values": _mask_plugin_values(manifest, values),
         "declared_keys": sorted(declared),
     }
 
@@ -402,11 +412,16 @@ def put_plugin_config(plugin_id: str, body: dict) -> dict:
     declared = {
         str(item.get("key") or ""): item for item in manifest.get("settings") or []
     }
+    existing = external.read_config(plugin_id)
     clean: dict = {}
     for key, value in raw.items():
         item = declared.get(str(key))
         if item is None:
             continue  # 没声明过的键直接忽略（别让前端塞垃圾进来）
+        if item.get("secret") and str(value or "").strip() == _SECRET_PLACEHOLDER:
+            if key in existing:
+                clean[key] = existing[key]
+            continue
         kind = str(item.get("type") or "string")
         try:
             if kind == "number":
@@ -428,11 +443,53 @@ def put_plugin_config(plugin_id: str, body: dict) -> dict:
 
     external.write_config(plugin_id, clean)
     plugin_registry.reload()
+    resolved = external.resolved_config(manifest, clean)
     return {
         "ok": True,
         "plugin_id": plugin_id,
-        "values": external.resolved_config(manifest, clean),
+        "values": _mask_plugin_values(manifest, resolved),
     }
+
+
+# ---- skill 浏览 ----
+#
+# skill 是自然语言，模型会照着做，写歪了**不会报错**，只会让 Tina 变得很怪。
+# 所以必须有一个「我现在生效的 skill 到底写了什么」的只读入口（复用 /prompts 的思路）。
+
+
+@router.get("/skills")
+def list_skills() -> dict:
+    """当前生效的 skill 列表（只有摘要，正文用下面的接口看）。"""
+    from ..plugins import skills as skills_mod
+    from ..plugins.registry import plugin_registry
+
+    plugin_registry.ensure_skills_loaded()
+    return {
+        "skills": skills_mod.skill_registry.status(),
+        "errors": skills_mod.skill_registry.errors(),
+        "user_dir": str(skills_mod.user_skills_root()),
+        "bundled_dir": str(skills_mod.bundled_skills_root()),
+    }
+
+
+@router.get("/skills/{skill_id}")
+def get_skill(skill_id: str) -> dict:
+    """读一个 skill 的 ``SKILL.md`` 原文（原样返回，不渲染、不裁）。"""
+    from ..plugins import skills as skills_mod
+    from ..plugins.registry import plugin_registry
+
+    plugin_registry.ensure_skills_loaded()
+    skill = skills_mod.skill_registry.get((skill_id or "").strip())
+    if skill is None:
+        available = "、".join(s.skill_id for s in skills_mod.skill_registry.skills())
+        raise AppError(f"没有这个技能：{skill_id}。当前可用：{available or '（没有）'}")
+    content = ""
+    if skill.path is not None:
+        try:
+            content = skill.path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:  # pragma: no cover - 文件刚被删
+            raise AppError(f"读取 skill 失败：{exc}") from None
+    return {"skill": skill.summary(), "content": content}
 
 
 @router.get("/prompts")
@@ -541,6 +598,13 @@ async def install_plugin(request: Request) -> dict:
     tmp_dir: Optional[Path] = None
     try:
         if "application/json" in ctype:
+            client_host = request.client.host if request.client else ""
+            allow_local_path = (
+                client_host in ("127.0.0.1", "::1", "testclient")
+                or os.environ.get("ZHISHI_ALLOW_LOCAL_PLUGIN_PATH") == "1"
+            )
+            if not allow_local_path:
+                raise AppError("仅允许本机通过目录路径安装插件，远程请上传 .zip 插件包", status_code=403)
             try:
                 body = await request.json()
             except Exception as e:  # noqa: BLE001 - 前端传错 body 要给中文提示
@@ -555,7 +619,7 @@ async def install_plugin(request: Request) -> dict:
             if not target.is_absolute():
                 # 相对路径以 backend/ 为基准，和 storage_dir 的解析规则一致
                 target = (backend_dir() / target).resolve()
-            if not target.exists():
+            if not target.exists() or not target.is_dir():
                 raise AppError(f"目录不存在：{target}")
             result = external.install_from_directory(
                 target, source="local", expected_sha256=expected

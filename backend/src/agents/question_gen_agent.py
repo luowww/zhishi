@@ -21,7 +21,7 @@ from ..core.llm import create_agent
 from ..core.prompts import render_prompt
 from ..models import Document, DocumentLearningPath
 from ..plugins.agent_tools import plugin_agent_kwargs
-from ..services.question import question_service
+from ..services.question import _enqueue_question, question_service
 from ..services.question_gen_jobs import question_gen_jobs
 from ..tools.learning_path_tools import ensure_chapter_ids
 from ..tools.question_gen_tools import QuestionGenTools
@@ -263,6 +263,7 @@ def _store_questions(document_id: str, questions: list) -> tuple[int, int]:
             try:
                 _gq, is_new = question_service.store_question(db, document, q)
                 db.commit()
+                _enqueue_question(db, _gq)
                 if is_new:
                     created += 1
                 else:
@@ -522,6 +523,29 @@ async def generate_for_document(
             "questions_reused": reused,
             "total_questions": len(submitted_all),
         })
+
+    # 出题完成 → 立刻上传云端：读侧已经走远端，不上传另一台设备就看不到新题
+    if submitted_all:
+        try:
+            from ..services.cloud_import import upload_questions
+            from ..services.sync import _access_token
+
+            up_db = SessionLocal()
+            try:
+                up = upload_questions(up_db, document_id, _access_token(up_db))
+            finally:
+                up_db.close()
+            if up.get("ok"):
+                logger.info(
+                    "题目已上传云端 doc=%s created=%s updated=%s",
+                    document_id,
+                    up.get("created"),
+                    up.get("updated"),
+                )
+            else:
+                logger.info("题目未上传（%s）doc=%s", up.get("error"), document_id)
+        except Exception:  # noqa: BLE001 - 上传失败不影响本地出题结果
+            logger.warning("题目上传云端失败 doc=%s", document_id, exc_info=True)
 
     result = {
         "questions_created": created,

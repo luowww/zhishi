@@ -55,10 +55,15 @@ function repoRoot() {
 }
 function iconPath() {
     const candidates = [
-        path.join(__dirname, "..", "..", "public", "logo.png"),
+        // 打包后：electron-builder 把 logo.png 放进 resources/
         path.join(process.resourcesPath || "", "logo.png"),
+        // 开发态：构建好的 ico / 前端 public 的 logo / 仓库资源目录
+        path.join(__dirname, "..", "build", "icon.ico"),
+        path.join(__dirname, "..", "..", "..", "frontend", "public", "logo.png"),
+        path.join(__dirname, "..", "..", "..", "resources", "logo.png"),
+        path.join(__dirname, "..", "..", "public", "logo.png"),
     ];
-    return candidates.find((p) => fs.existsSync(p)) || candidates[0];
+    return candidates.find((p) => p && fs.existsSync(p)) || candidates[0];
 }
 function resolveLogFile(cwd) {
     return path.join(cwd, "zhishi-backend.log");
@@ -373,6 +378,10 @@ async function createWindow() {
     mainWindow.on("closed", () => {
         mainWindow = null;
     });
+}
+// Windows 任务栏身份：不设置的话任务栏/通知都显示 Electron，自定义图标也不生效
+if (process.platform === "win32") {
+    electron_1.app.setAppUserModelId("com.zhishi.app");
 }
 const gotLock = electron_1.app.requestSingleInstanceLock();
 if (!gotLock) {

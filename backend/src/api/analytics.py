@@ -75,6 +75,10 @@ def create_note(body: ai_schemas.NoteCreate, db: Session = Depends(get_db)):
         tags=body.tags,
         is_draft=body.is_draft,
     )
+    # 写侧上云：读侧走远端，不上传另一台设备就看不到这条笔记
+    from ..services.cloud_note import push_note
+
+    push_note(db, note.id)
     return note_service.note_to_item(db, note)
 
 
@@ -86,6 +90,20 @@ def list_notes(
     limit: int = 100,
     db: Session = Depends(get_db),
 ):
+    # 读侧走远端：笔记以云端为准（未登录/不可用自动回退本地）
+    from ..services import cloud_read
+
+    cloud = cloud_read.list_notes(db, limit=0)
+    if cloud is not None:
+        notes = cloud["notes"]
+        if document_id:
+            notes = [n for n in notes if n.get("document_id") == document_id]
+        if note_type:
+            notes = [n for n in notes if n.get("note_type") == note_type]
+        if folder:
+            notes = [n for n in notes if (n.get("folder") or "我的笔记") == folder]
+        return {"notes": notes[:limit], "total": len(notes)}
+
     return note_service.list_notes(
         db, document_id=document_id, note_type=note_type, folder=folder, limit=limit
     )
@@ -93,12 +111,40 @@ def list_notes(
 
 @router.get("/notes/tip-tags", response_model=ai_schemas.TipTagList)
 def list_tip_tags(db: Session = Depends(get_db)):
+    from ..services import cloud_read
+
+    cloud = cloud_read.list_notes(db, limit=0)
+    if cloud is not None:
+        tags: list[str] = []
+        seen: set[str] = set()
+        for note in cloud["notes"]:
+            if note.get("note_type") not in ("tip", "question_reflection"):
+                continue
+            for tag in note.get("tags") or []:
+                if tag not in seen:
+                    seen.add(tag)
+                    tags.append(tag)
+        return {"tags": tags}
     return {"tags": note_service.list_tip_tags(db)}
 
 
 @router.get("/notes/folders", response_model=ai_schemas.NoteFolderList)
 def list_note_folders(db: Session = Depends(get_db)):
-    return {"folders": note_service.list_folders(db)}
+    from ..services import cloud_read
+
+    local_folders = note_service.list_folders(db)
+    cloud = cloud_read.list_notes(db, limit=0)
+    if cloud is None:
+        return {"folders": local_folders}
+    counts: dict[str, int] = {}
+    for note in cloud["notes"]:
+        if note.get("note_type") in ("tip", "question_reflection"):
+            continue
+        name = note.get("folder") or "我的笔记"
+        counts[name] = counts.get(name, 0) + 1
+    names = {item["name"] for item in local_folders} | set(counts) | {"我的笔记"}
+    ordered = sorted(names, key=lambda name: (-counts.get(name, 0), name))
+    return {"folders": [{"name": name, "count": counts.get(name, 0)} for name in ordered]}
 
 
 @router.post("/notes/folders")
@@ -112,6 +158,17 @@ def create_note_folder(body: ai_schemas.NoteFolderCreate, db: Session = Depends(
 
 @router.get("/notes/tips/{document_id}", response_model=ai_schemas.NoteListResult)
 def list_tips(document_id: str, db: Session = Depends(get_db)):
+    from ..services import cloud_read
+
+    cloud = cloud_read.list_notes(db, limit=0)
+    if cloud is not None:
+        items = [
+            n for n in cloud["notes"]
+            if n.get("document_id") == document_id
+            and n.get("note_type") in ("tip", "question_reflection")
+        ]
+        note_service._attach_question_brief(db, items)
+        return {"notes": items, "total": len(items)}
     return note_service.list_tips(db, document_id)
 
 
@@ -129,19 +186,59 @@ def update_note(note_id: str, body: ai_schemas.NoteUpdate, db: Session = Depends
         is_draft=body.is_draft,
     )
     if not note:
-        raise HTTPException(status_code=404, detail="笔记不存在")
+        # 本地没有（另一台设备刚建的笔记）→ 直接改云端
+        from ..services.cloud_note import update_note_cloud
+
+        merged = update_note_cloud(
+            db,
+            note_id,
+            {
+                "title": body.title,
+                "content_md": body.content_md,
+                "folder": body.folder,
+                "document_id": body.document_id,
+                "page_number": body.page_number,
+                "tags": body.tags,
+                "is_draft": body.is_draft,
+            },
+        )
+        if merged is None:
+            raise HTTPException(status_code=404, detail="笔记不存在")
+        return merged
+    from ..services.cloud_note import push_note
+
+    push_note(db, note.id)
     return note_service.note_to_item(db, note)
 
 
 @router.delete("/notes/{note_id}")
 def delete_note(note_id: str, db: Session = Depends(get_db)):
-    if not note_service.delete_note(db, note_id):
+    from ..services import cloud_read
+    from ..services.cloud_import import push_notes
+    from ..services.cloud_note import push_note
+    from ..services.sync import _access_token
+
+    if note_service.delete_note(db, note_id):
+        push_note(db, note_id, deleted=True)
+        return {"ok": True}
+
+    # 本地没有（另一台设备建的笔记）→ 只删云端
+    if cloud_read.get_note(db, note_id) is None:
         raise HTTPException(status_code=404, detail="笔记不存在")
+    token = _access_token(db)
+    if not token:
+        raise HTTPException(status_code=404, detail="笔记不存在")
+    push_notes(db, deleted_ids=[note_id], token=token)
     return {"ok": True}
 
 
 @router.get("/notes/{note_id}", response_model=ai_schemas.NoteItem)
 def get_note(note_id: str, db: Session = Depends(get_db)):
+    from ..services import cloud_read
+
+    cloud = cloud_read.get_note(db, note_id)
+    if cloud is not None:
+        return cloud
     note = note_service.get_note(db, note_id)
     if not note:
         raise HTTPException(status_code=404, detail="笔记不存在")

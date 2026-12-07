@@ -11,6 +11,7 @@ import logging
 import os
 import sys
 import time
+from contextlib import asynccontextmanager
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
@@ -42,8 +43,9 @@ from .api.system import router as system_router
 from .api.auth import router as auth_router
 from .api.uploads import router as uploads_router
 from .api.jobs import router as jobs_router
+from .api.sync import router as sync_router
 from .core.config import config
-from .core.database import SessionLocal, init_db
+from .core.database import SessionLocal, init_db, migrate_legacy_data, restore_active_user
 from .core.errors import AppError
 from .core.paths import frontend_dist_dir, is_frozen, runtime_dir
 from .services import auth as auth_service
@@ -53,7 +55,24 @@ logger = logging.getLogger(__name__)
 
 _FRONTEND_DIST = frontend_dist_dir()
 
-app = FastAPI(title="知拾", version="0.1.0")
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    """启动/关闭钩子。
+
+    用 lifespan 而不是 ``@app.on_event("startup")``：后者在 FastAPI 0.165 已标
+    废弃（会打 DeprecationWarning），下个大版本会直接删掉。两个启动步骤的顺序
+    保持原样：先同步初始化（建库 / 恢复账号库 / 收口分区 / 续跑解析），再起后台轮询。
+
+    ``_on_startup`` / ``_start_task_poll`` 定义在文件后面：Python 在**调用时**才
+    解析名字，所以这里提前引用没问题。
+    """
+    _on_startup()
+    await _start_task_poll()
+    yield
+
+
+app = FastAPI(title="知拾", version="0.1.0", lifespan=_lifespan)
 
 # 插件接口必须在开始服务前挂上（内置插件是纯 Python 注册，毫秒级；
 # MCP 走 warmup_async 在后台连，不拖慢启动）
@@ -66,9 +85,14 @@ _plugin_registry.mount_routes(app)
 async def _app_error_handler(request: Request, exc: AppError):
     return JSONResponse(status_code=exc.status_code, content={"detail": exc.message})
 
+_DEFAULT_CORS_ORIGIN_REGEX = (
+    r"^https?://(localhost|127\.0\.0\.1|10\.\d+\.\d+\.\d+|"
+    r"192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+)(:\d+)?$"
+    r"|^capacitor://localhost$"
+)
 app.add_middleware(
     CORSMiddleware,
-    allow_origin_regex=".*",
+    allow_origin_regex=os.environ.get("ZHISHI_CORS_ORIGIN_REGEX", _DEFAULT_CORS_ORIGIN_REGEX),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -79,6 +103,11 @@ _PUBLIC_API = {
     "/api/v1/auth/status",
     "/api/v1/auth/setup",
     "/api/v1/auth/login",
+    # 云端账号（zhixu）：登录页此时还没有本地会话，必须放行
+    "/api/v1/auth/zhixu/status",
+    "/api/v1/auth/zhixu/login",
+    "/api/v1/auth/zhixu/register",
+    "/api/v1/auth/zhixu/send-code",
     "/api/v1/pwa-reset",
 }
 
@@ -118,6 +147,21 @@ async def _auth_guard(request: Request, call_next):
     return await call_next(request)
 
 
+@app.middleware("http")
+async def _sse_no_buffering(request: Request, call_next):
+    """给所有 SSE 响应打上「别缓冲、别压缩」的头。
+
+    流式回复必须边生成边到达客户端，否则前端只能等整段结束才看到字
+    （平板上表现为「光标一直闪、一个字都不出来」）。
+    `no-transform` 挡压缩型反代，`X-Accel-Buffering` 挡 nginx 一类缓冲。
+    """
+    response = await call_next(request)
+    if response.headers.get("content-type", "").startswith("text/event-stream"):
+        response.headers["Cache-Control"] = "no-cache, no-transform"
+        response.headers["X-Accel-Buffering"] = "no"
+    return response
+
+
 app.include_router(auth_router)
 app.include_router(kb_router)
 app.include_router(questions_router)
@@ -136,6 +180,7 @@ app.include_router(onboarding_router)
 app.include_router(system_router)
 app.include_router(uploads_router)
 app.include_router(jobs_router)
+app.include_router(sync_router)
 
 _START_TIME = time.time()
 
@@ -149,13 +194,38 @@ def health() -> dict:
     }
 
 
-@app.on_event("startup")
 def _on_startup() -> None:
+    """同步启动逻辑（由 :func:`_lifespan` 调用）。"""
     config.ensure_dirs()
+    # 多用户：先把匿名库建好（迁移要读它的表），再按 active_user.json 切回上次
+    # 登录的账号库；升级上来的老单用户库（匿名库里还挂着 zhixu 账号）在第一次
+    # 启动时自动搬到对应账号库。
     init_db()
+    try:
+        restored = restore_active_user()
+        if restored:
+            logger.info("已恢复上次登录的账号库：%s", restored)
+        else:
+            migrated = migrate_legacy_data()
+            if migrated:
+                logger.warning("单用户数据已迁移到账号库：%s", migrated)
+    except Exception:
+        logger.exception("恢复/迁移账号库失败，继续用匿名库启动")
+    config.ensure_dirs()  # 当前账号的 storage 目录
     db = SessionLocal()
     try:
         ensure_default_collections(db)
+        # 一次性收口：老版本用随机 UUID 建的默认分区 → 统一到 default-study，
+        # 并清掉「生活区」（产品上不做）。幂等：没有多余分区时什么都不做。
+        try:
+            from .services.kb import merge_collections_into_study
+
+            merge_collections_into_study(db)
+        except Exception:
+            logger.warning("分区合并失败，跳过", exc_info=True)
+            # 合并中途失败会把 session 留成 pending-rollback 状态，
+            # 不 rollback 的话后面任何查询都会抛 PendingRollbackError，整个启动就挂了。
+            db.rollback()
         requeued, failed = resume_interrupted_parses(db)
         if requeued or failed:
             logger.warning(
@@ -183,9 +253,54 @@ async def _poll_task_completion() -> None:
             db.close()
 
 
-@app.on_event("startup")
+async def _poll_sync() -> None:
+    """每 5 分钟把本地 outbox 推给 zhixu（未登录时静默跳过）。
+
+    启动时先跑一次 bootstrap：补推「从没推过」的表（升级前创建的历史数据），
+    用户不需要手动点任何按钮。
+    """
+    from .services.sync import sync_service
+
+    # 启动先补推一次（已登录才有意义；未登录时内部直接返回）
+    db = SessionLocal()
+    try:
+        result = await sync_service.bootstrap(db)
+        if result.get("enqueued"):
+            logger.info("启动补推：%s", result.get("enqueued"))
+    except Exception:
+        logger.warning("启动补推失败", exc_info=True)
+    finally:
+        db.close()
+
+    # 一次性全量重推（契约 §3.6.2）：把「历史上没推成功 / 服务端静默丢了」的
+    # 孤儿行补上。只跑一次（sync_state 留哨兵），重活放线程里别卡事件循环。
+    try:
+        counts = await asyncio.to_thread(sync_service.repush_once_detached)
+        if counts:
+            logger.warning("一次性全量重推入队：%s", counts)
+    except Exception:
+        logger.warning("一次性全量重推失败（不影响同步）", exc_info=True)
+
+    while True:
+        await asyncio.sleep(300)
+        db = SessionLocal()
+        try:
+            # 每次定时也检查一遍「有没有从没推过的表」（比如升级后新加的表）
+            # enqueue_all 是同步重活，放线程里跑，别卡住事件循环（见 enqueue_all_detached）
+            await asyncio.to_thread(sync_service.enqueue_all_detached)
+            result = await sync_service.push(db)
+            if result.get("pushed"):
+                logger.info("定时同步：推送 %s 条", result.get("pushed"))
+        except Exception:
+            logger.warning("定时同步失败", exc_info=True)
+        finally:
+            db.close()
+
+
 async def _start_task_poll() -> None:
+    """起后台轮询任务（由 :func:`_lifespan` 调用）。"""
     asyncio.create_task(_poll_task_completion())
+    asyncio.create_task(_poll_sync())
 
 
 _NO_STORE = {

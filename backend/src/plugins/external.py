@@ -84,12 +84,12 @@ _ledger_lock = threading.Lock()
 
 
 def plugins_root() -> Path:
-    """外部插件根目录：``<storage_dir>/plugins``。"""
-    return Path(config.storage_dir) / "plugins"
+    """外部插件根目录：``<device_storage_dir>/plugins``（设备级，不随账号切换）。"""
+    return Path(config.device_storage_dir) / "plugins"
 
 
 def plugin_dir(plugin_id: str) -> Path:
-    """某个外部插件的安装目录：``<storage_dir>/plugins/<plugin_id>``。"""
+    """某个外部插件的安装目录：``<device_storage_dir>/plugins/<plugin_id>``。"""
     return plugins_root() / plugin_id
 
 

@@ -12,6 +12,7 @@ from pathlib import Path
 import yaml
 
 from .paths import backend_dir, is_frozen, runtime_dir
+from .user_context import current_user_key
 
 # backend/ 目录（config.yml 所在位置）作为相对路径基准
 _BACKEND_DIR = backend_dir()
@@ -33,6 +34,9 @@ _DEFAULTS = {
     # MinerU 独立安装目录（留空则用 ~/.zhishi/mineru）；闲时自动释放进程
     "mineru_install_dir": "",
     "mineru_idle_seconds": 600,
+    # 扫描件优先走 zhixu 网关的 /v1/ocr（登录 zhixu 后就不用自己配 MinerU token）；
+    # 关掉则回到本地 mineru-api / mineru.net。网关失败会自动回退本地。
+    "ocr_via_gateway": True,
 }
 
 class Config:
@@ -103,10 +107,32 @@ class Config:
 
     @property
     def storage_dir(self) -> Path:
+        """**当前用户**的 storage 根目录。
+
+        - 匿名（未登录 zhixu）：``config.yml`` 里的 ``storage_dir``（老布局，兼容）
+        - 已登录：``<data>/users/<account_key>/storage``
+
+        随 ``database.switch_user()`` 变化，所以全项目直接用 ``config.storage_dir``
+        的地方（documents / uploads / RAG 索引 / 缓存）天然按账号隔离。
+        """
+        key = current_user_key()
+        if key:
+            return self.user_storage_dir(key)
+        return self._resolve(self._data["storage_dir"])
+
+    @property
+    def device_storage_dir(self) -> Path:
+        """**设备级** storage 根目录（不随账号切换）。
+
+        放「装在设备上的东西」：插件、skill。换账号不该让已装插件消失。
+        """
         return self._resolve(self._data["storage_dir"])
 
     @property
     def image_base_dir(self) -> Path:
+        key = current_user_key()
+        if key:
+            return self.user_storage_dir(key) / "images"
         return self._resolve(self._data["image_base_dir"])
 
     @property
@@ -116,6 +142,43 @@ class Config:
             rel = url.replace("sqlite:///./", "")
             return f"sqlite:///{runtime_dir() / rel}"
         return url
+
+    @property
+    def database_path(self) -> Path | None:
+        """默认（匿名）SQLite 库的文件路径；非 SQLite / 内存库返回 None。"""
+        url = self.database_url
+        prefix = "sqlite:///"
+        if not url.startswith(prefix):
+            return None
+        raw = url[len(prefix):]
+        if not raw or raw == ":memory:" or raw.startswith("file:"):
+            return None
+        path = Path(raw)
+        return path if path.is_absolute() else path.resolve()
+
+    @property
+    def data_dir(self) -> Path:
+        """多用户隔离的根目录：默认库所在目录（默认就是仓库的 ``data/``）。"""
+        db_path = self.database_path
+        return db_path.parent if db_path is not None else (runtime_dir() / "data")
+
+    @property
+    def users_root(self) -> Path:
+        """``<data>/users``：每个 zhixu 账号一个子目录。"""
+        return self.data_dir / "users"
+
+    def user_dir(self, account_key: str) -> Path:
+        """某个账号的本地环境目录 ``<data>/users/<account_key>``。"""
+        return self.users_root / account_key
+
+    def user_storage_dir(self, account_key: str) -> Path:
+        """某个账号的 storage 根目录。"""
+        return self.user_dir(account_key) / "storage"
+
+    @property
+    def active_user_path(self) -> Path:
+        """「当前是哪个账号」的持久化标记（重启后据此切库）。"""
+        return self.data_dir / "active_user.json"
 
     @property
     def max_concurrency(self) -> int:
@@ -190,6 +253,59 @@ class Config:
             return 600
 
     @property
+    def ocr_via_gateway(self) -> bool:
+        """扫描件是否优先走 zhixu 网关的 ``/v1/ocr``（默认 **True**）。
+
+        默认开着的理由：登录 zhixu 后用户已经拿到了网关凭据，不用再自己装
+        MinerU / 申请 mineru.net token。关掉就回到本地 mineru-api（或 mineru.net）。
+        网关失败会自动回退本地，所以这个开关只决定「先试谁」。
+        """
+        raw = os.environ.get("OCR_VIA_GATEWAY")
+        if raw is None:
+            raw = self._data.get("ocr_via_gateway", True)
+        if isinstance(raw, bool):
+            return raw
+        if isinstance(raw, (int, float)):
+            return bool(raw)
+        return str(raw).strip().lower() in {"1", "true", "yes", "on"}
+
+    @property
+    def gateway_model(self) -> str:
+        """zhixu 网关用的模型名（网关注册表里的 ``model_id``，默认 ``deepseek-flash``）。
+
+        网关只认注册表里的 id，改这个值就能换模型，不用改代码：
+        ``ZHIXU_GATEWAY_MODEL`` 环境变量 或 ``config.yml`` 的 ``gateway_model``。
+        """
+        raw = (
+            os.environ.get("ZHIXU_GATEWAY_MODEL")
+            or self._data.get("gateway_model")
+            or "deepseek-flash"
+        )
+        return str(raw).strip() or "deepseek-flash"
+
+    @property
+    def zhixu_base_url(self) -> str:
+        """zhixu 服务器地址（config.yml 的 ``zhixu.base_url``，默认 http://127.0.0.1:8765）。"""
+        raw = self._data.get("zhixu") or {}
+        if isinstance(raw, dict):
+            value = str(raw.get("base_url") or "").strip()
+            if value:
+                return value.rstrip("/")
+        return "http://127.0.0.1:8765"
+
+    @property
+    def zhixu_timeout(self) -> float:
+        """调 zhixu 的超时秒数（config.yml 的 ``zhixu.timeout_seconds``，默认 15）。"""
+        raw = self._data.get("zhixu") or {}
+        if isinstance(raw, dict):
+            try:
+                value = float(raw.get("timeout_seconds") or 15)
+            except (TypeError, ValueError):
+                return 15.0
+            return value if value > 0 else 15.0
+        return 15.0
+
+    @property
     def plugins(self) -> dict:
         """插件配置（config.yml 的 ``plugins`` 段）。
 
@@ -212,8 +328,12 @@ class Config:
 
     @property
     def plugins_dir(self) -> Path:
-        """外部插件安装目录：``<storage_dir>/plugins``（每个插件一个子目录）。"""
-        return self.storage_dir / "plugins"
+        """外部插件安装目录：``<device_storage_dir>/plugins``（每个插件一个子目录）。
+
+        **设备级**，不随 zhixu 账号切换：插件是「装在这台机器上的软件」，
+        换账号后还得能用。
+        """
+        return self.device_storage_dir / "plugins"
 
     @property
     def plugins_allow_unsigned(self) -> bool:
@@ -263,6 +383,7 @@ class Config:
             "api_base": self.mineru_api_base,
             "model_version": self.mineru_model_version,
             "pdf_parse_policy": self.pdf_parse_policy,
+            "ocr_via_gateway": self.ocr_via_gateway,
             "config_path": str(self.config_path()),
         }
 
@@ -275,9 +396,12 @@ class Config:
         return p.resolve()
 
     def ensure_dirs(self) -> None:
+        """建好运行需要的目录（设备级 + 当前用户的 storage）。"""
+        self.device_storage_dir.mkdir(parents=True, exist_ok=True)
+        self._resolve(self._data["image_base_dir"]).mkdir(parents=True, exist_ok=True)
         self.storage_dir.mkdir(parents=True, exist_ok=True)
         self.image_base_dir.mkdir(parents=True, exist_ok=True)
-        (runtime_dir() / "data").mkdir(parents=True, exist_ok=True)
+        self.data_dir.mkdir(parents=True, exist_ok=True)
 
 
 config = Config()

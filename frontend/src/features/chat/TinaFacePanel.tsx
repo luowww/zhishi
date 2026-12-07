@@ -247,9 +247,9 @@ export function TinaFacePanel({
       <div
         className={cn(
           "relative flex flex-col items-center justify-center py-5 px-4",
-          "rounded-b-[20px] border-b border-x border-line/80",
+          "rounded-b-xl border-b border-x border-line/80",
           "bg-gradient-to-b from-paper-2/90 to-surface/60",
-          "shadow-[0_8px_24px_-12px_rgba(40,50,70,0.18)]",
+          "shadow-md",
         )}
       >
         <div

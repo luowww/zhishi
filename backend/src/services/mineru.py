@@ -22,7 +22,7 @@ import uuid
 import zipfile
 from pathlib import Path
 from shutil import which
-from typing import Optional
+from typing import Callable, Iterator, Optional
 
 import requests
 
@@ -34,6 +34,24 @@ logger = logging.getLogger(__name__)
 
 class MineruUnavailable(AppError):
     """本机 MinerU 未安装/未就绪（需要 OCR 但当前不可用）。"""
+
+
+class ParseCancelled(Exception):
+    """解析被主动取消（文档被删除）。
+
+    只在分片边界检查，已经发出去的那一段会跑完；但下一段不会再发，
+    也不会再花额度 —— 删了文档之后后台线程必须停下来。
+    """
+
+
+def _friendly_error(exc: BaseException) -> str:
+    """网关 OCR 失败的说明（AppError 有 ``message``，其它用类型名兜底）。"""
+    message = getattr(exc, "message", None)
+    if isinstance(message, str) and message.strip():
+        return message.strip()
+    text = str(exc).strip()
+    return text or type(exc).__name__
+
 
 _BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 
@@ -47,6 +65,188 @@ _CLOUD_APPLY_RETRIES = 3
 _CLOUD_SEGMENT_RETRIES = 3
 _CLOUD_DOWNLOAD_RETRIES = 5
 _CLOUD_PUT_RETRIES = 3
+
+#: 网关 OCR 单次请求的页数上限。zhixu 侧按整份 PDF 的页数扣当日额度，
+#: 整本发送会让「>500 页的书」永远失败，所以按这个粒度分页请求再合并。
+_GATEWAY_CHUNK_PAGES = 200
+
+
+def _pdf_page_count(content: bytes) -> int:
+    """PDF 页数：PyMuPDF 优先，装不上时退回 pypdf（纯 Python，Android 上有）。"""
+    try:
+        import fitz  # type: ignore
+
+        doc = fitz.open(stream=content, filetype="pdf")
+        try:
+            return int(doc.page_count or 0)
+        finally:
+            doc.close()
+    except Exception:  # noqa: BLE001 - 没装/读不了都退回 pypdf
+        pass
+    try:
+        from pypdf import PdfReader
+
+        return len(PdfReader(io.BytesIO(content)).pages)
+    except Exception as e:  # noqa: BLE001
+        raise AppError(f"无法读取 PDF: {e}") from e
+
+
+def _extract_pdf_pages(content: bytes, start: int, end: int) -> bytes:
+    """抽出 ``[start, end)`` 页（0-based）另存为一份小 PDF。"""
+    try:
+        import fitz  # type: ignore
+
+        doc = fitz.open(stream=content, filetype="pdf")
+        try:
+            part = fitz.open()
+            try:
+                part.insert_pdf(doc, from_page=start, to_page=end - 1)
+                return part.tobytes(deflate=True, garbage=3)
+            finally:
+                part.close()
+        finally:
+            doc.close()
+    except Exception:  # noqa: BLE001 - Android 上没有 fitz，走 pypdf
+        pass
+
+    from pypdf import PdfReader, PdfWriter
+
+    reader = PdfReader(io.BytesIO(content))
+    writer = PdfWriter()
+    for i in range(start, end):
+        writer.add_page(reader.pages[i])
+    buf = io.BytesIO()
+    writer.write(buf)
+    return buf.getvalue()
+
+
+def _chunk_cache_path(cache_dir: Optional[Path], start: int, end: int) -> Optional[Path]:
+    if cache_dir is None:
+        return None
+    return Path(cache_dir) / f"ocr_{start:05d}_{end:05d}.json"
+
+
+def _load_chunk_cache(
+    cache_dir: Optional[Path], start: int, end: int
+) -> Optional[list[dict]]:
+    """读回已完成的分段结果；没有/损坏都当未完成。"""
+    path = _chunk_cache_path(cache_dir, start, end)
+    if path is None or not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        pages = data.get("page_mds")
+        return pages if isinstance(pages, list) and pages else None
+    except Exception:  # noqa: BLE001
+        logger.debug("分段缓存损坏，忽略：%s", path, exc_info=True)
+        return None
+
+
+def _save_chunk_cache(
+    cache_dir: Optional[Path], start: int, end: int, page_mds: list[dict]
+) -> None:
+    """把一段 OCR 结果落盘。写失败不影响主流程（最多是不能续跑）。"""
+    path = _chunk_cache_path(cache_dir, start, end)
+    if path is None or not page_mds:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({"page_mds": page_mds}, ensure_ascii=False), encoding="utf-8"
+        )
+    except Exception:  # noqa: BLE001
+        logger.warning("分段 OCR 结果落盘失败（无法续跑）：%s", path, exc_info=True)
+
+
+def _iter_split_pdf(
+    content: bytes, *, max_pages: int, max_bytes: int
+) -> Iterator[tuple[int, int, bytes]]:
+    """**惰性**切分 PDF：一次只在内存里留一段，避免整本书的分段同时驻留。
+
+    实测教训：600+ 页的书一次性把 3 段（每段 200 页）都切出来，平板上
+    Python 内存直接顶到 OOM，App 被系统杀掉（第 4 段请求 499）。
+    改成生成器后，调用方处理完一段就能把它释放掉。
+    """
+    n = _pdf_page_count(content)
+    if n <= 0:
+        raise AppError("PDF 没有可解析的页面")
+    if n <= max_pages and len(content) <= max_bytes:
+        yield (1, n, content)
+        return
+
+    # 整本只解析一次；pypdf 的 Reader 复用，避免每段都重新解析一遍文件
+    reader = None
+    extractor = None
+    try:
+        import fitz  # type: ignore
+
+        doc = fitz.open(stream=content, filetype="pdf")
+
+        def extractor(s0: int, e0: int) -> bytes:  # type: ignore[misc]
+            part = fitz.open()
+            try:
+                part.insert_pdf(doc, from_page=s0, to_page=e0 - 1)
+                return part.tobytes(deflate=True, garbage=3)
+            finally:
+                part.close()
+
+    except Exception:  # noqa: BLE001 - Android 上没有 fitz，走 pypdf
+        from pypdf import PdfReader, PdfWriter
+
+        reader = PdfReader(io.BytesIO(content))
+
+        def extractor(s0: int, e0: int) -> bytes:  # type: ignore[misc]
+            writer = PdfWriter()
+            for i in range(s0, e0):
+                writer.add_page(reader.pages[i])
+            buf = io.BytesIO()
+            writer.write(buf)
+            return buf.getvalue()
+
+    emitted = 0
+
+    def emit(s0: int, e0: int):
+        nonlocal emitted
+        if e0 <= s0:
+            return
+        data = extractor(s0, e0)
+        if (e0 - s0) <= max_pages and len(data) <= max_bytes:
+            emitted += 1
+            yield (s0 + 1, e0, data)
+            return
+        if (e0 - s0) <= 1:
+            raise AppError(
+                f"第 {s0 + 1} 页单独仍超过云端 {max_bytes // (1024 * 1024)}MB 限制，"
+                "请压缩扫描件后重试，或改用本地 MinerU"
+            )
+        mid = (s0 + e0) // 2
+        yield from emit(s0, mid)
+        yield from emit(mid, e0)
+
+    try:
+        for s0 in range(0, n, max_pages):
+            yield from emit(s0, min(n, s0 + max_pages))
+    finally:
+        if reader is not None:
+            try:
+                reader.close()
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            doc.close()  # type: ignore[name-defined]
+        except Exception:  # noqa: BLE001
+            pass
+
+    if not emitted:
+        raise AppError("PDF 拆分后没有可上传的分段")
+
+
+def _split_pdf(
+    content: bytes, *, max_pages: int, max_bytes: int
+) -> list[tuple[int, int, bytes]]:
+    """一次性拿走所有分段（mineru.net 链路用；那條路会重试，需要多次访问）。"""
+    return list(_iter_split_pdf(content, max_pages=max_pages, max_bytes=max_bytes))
+
 
 
 def _venv_exe(venv_dir: Path, name: str) -> Path:
@@ -281,12 +481,161 @@ class MineruService:
         lang: str = "ch",
         formula_enable: bool = True,
         parse_method: str = "auto",
+        filename: str = "document.pdf",
+        progress: Optional[Callable[[int, int], None]] = None,
+        cache_dir: Optional[Path] = None,
+        should_cancel: Optional[Callable[[], bool]] = None,
     ) -> dict:
         """提交 PDF 解析，返回 {total_pages, page_mds, images}。
 
         parse_method（本地 mineru-api）：auto=自动 / txt=只用文本层 / ocr=强制渲染+OCR。
         文本型但公式丢失的 PDF 应传 "ocr"，否则会沿用坏掉的文本层。
+
+        ``progress``：``(已完成页数, 总页数)`` 回调，每完成一个 OCR 分段调一次，
+        供调用方把进度写进 DB（前端据此显示「已 OCR x/y 页」）。
+        ``cache_dir``：分段结果缓存目录。OCR 一段要 2 分钟，中途超时/断网后
+        重试能从断点继续，而不是把整本书重跑一遍。
+
+        **优先 zhixu 网关**：登录了 zhixu（有 api_key + llm_base_url）且设置页的
+        「扫描件用云端 OCR」开着时，先打 ``POST /v1/ocr``；未登录 / 开关关闭 /
+        网关报错（含 429 额度用完）都**回退**本地 mineru-api（或 mineru.net），
+        回退失败时把网关那边的失败原因一并带出来，用户才知道到底卡在哪。
         """
+        gateway_error = ""
+        try:
+            via_gateway = self._parse_pdf_via_gateway(
+                content,
+                filename=filename,
+                progress=progress,
+                cache_dir=cache_dir,
+                should_cancel=should_cancel,
+            )
+            if via_gateway is not None:
+                return via_gateway
+        except Exception as exc:  # noqa: BLE001 - 网关挂了不能挡住解析
+            gateway_error = _friendly_error(exc)
+            logger.warning("网关 OCR 失败，回退本地 MinerU：%s", gateway_error)
+
+        try:
+            return self._parse_pdf_local_or_cloud(
+                content,
+                port=port,
+                lang=lang,
+                formula_enable=formula_enable,
+                parse_method=parse_method,
+            )
+        except MineruUnavailable as exc:
+            if gateway_error:
+                raise MineruUnavailable(
+                    f"云端 OCR 不可用（{gateway_error}）；{exc.message}"
+                ) from exc
+            raise
+
+    def _parse_pdf_via_gateway(
+        self,
+        content: bytes,
+        *,
+        filename: str,
+        progress: Optional[Callable[[int, int], None]] = None,
+        cache_dir: Optional[Path] = None,
+        should_cancel: Optional[Callable[[], bool]] = None,
+    ) -> Optional[dict]:
+        """走 zhixu 网关 OCR；**没启用时返回 None**（不报错，交给调用方走本地）。
+
+        返回结构与 MinerU 完全一致（``total_pages`` / ``page_mds`` / ``images``），
+        所以 kb.py 里落盘、改写图片引用、分段那些逻辑一行都不用改。
+        """
+        from . import gateway as gateway_service
+
+        if not gateway_service.ocr_via_gateway_enabled():
+            logger.debug("扫描件不用云端 OCR（设置页开关已关闭）")
+            return None
+        creds = gateway_service.gateway_credentials()
+        if creds is None:
+            logger.debug("扫描件不用云端 OCR（未登录 zhixu / 没有网关凭据）")
+            return None
+        api_key, llm_base_url = creds
+
+        # 整本发送的问题：zhixu 按整份 PDF 的页数扣当日额度（500 页/天），
+        # >500 页的书一次请求就必然 429（实测：「今日 OCR 页数已达上限（0/500 页）」）。
+        # 按 _GATEWAY_CHUNK_PAGES 分页请求再合并，单次请求才可能落在额度内。
+        # 注意：数不出页数（畸形/加密 PDF）时不要卡住，按原样发一次，让上游给准确错误。
+        try:
+            pages = _pdf_page_count(content)
+        except AppError:
+            pages = 0
+        if pages <= 0 or (pages <= _GATEWAY_CHUNK_PAGES and len(content) <= _CLOUD_MAX_BYTES):
+            return gateway_service.ocr_via_gateway_sync(
+                api_key, llm_base_url, content, filename
+            )
+
+        # 用**惰性**生成器：一次只在内存里留一段 PDF。整本 600 页的书如果先把
+        # 3 段全切出来，平板 Python 内存会直接 OOM（实测第 4 段请求 499、进程被杀）。
+        logger.info("网关 OCR 分页提交（共 %d 页，每段 ≤%d 页）", pages, _GATEWAY_CHUNK_PAGES)
+        merged: list[dict] = []
+        chunks_done = 0
+        reused = 0
+        for start, end, data in _iter_split_pdf(
+            content, max_pages=_GATEWAY_CHUNK_PAGES, max_bytes=_CLOUD_MAX_BYTES
+        ):
+            # 分片边界检查取消：删了文档之后不能继续烧 OCR 额度
+            if should_cancel is not None and should_cancel():
+                raise ParseCancelled(f"解析已取消（已完成 {len(merged)} 页）")
+            # 断点续跑：这一段以前成功过就直接复用，不再花额度、不再等 2 分钟
+            cached = _load_chunk_cache(cache_dir, start, end)
+            if cached is not None:
+                page_mds = cached
+                reused += 1
+                logger.info("复用已完成的 OCR 分段 %d–%d（%d 页）", start, end, len(page_mds))
+            else:
+                try:
+                    part = gateway_service.ocr_via_gateway_sync(
+                        api_key, llm_base_url, data, filename
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    raise AppError(
+                        f"第 {start}–{end} 页云端 OCR 失败：{_friendly_error(exc)}"
+                    ) from exc
+                page_mds = part.get("page_mds") or []
+                _save_chunk_cache(cache_dir, start, end, page_mds)
+                del part
+            # 这一段已经发完/复用完毕，立刻放掉，别和下一段同时驻留
+            del data
+            for pm in page_mds:
+                merged.append(
+                    {
+                        "page": int(pm.get("page") or 1) + start - 1,
+                        "markdown": pm.get("markdown") or "",
+                    }
+                )
+            del page_mds
+            chunks_done += 1
+            logger.info("网关 OCR 进度：%d 页（第 %d–%d 页完成）", len(merged), start, end)
+            if progress is not None:
+                try:
+                    progress(len(merged), pages)
+                except Exception:  # noqa: BLE001 - 进度写失败不能影响解析
+                    logger.debug("OCR 进度回调失败", exc_info=True)
+        logger.info(
+            "网关 OCR 分段完成：%d 段（复用 %d 段），共 %d 页",
+            chunks_done,
+            reused,
+            len(merged),
+        )
+        if not merged:
+            raise AppError("云端 OCR 没有返回任何页面")
+        return {"total_pages": len(merged), "page_mds": merged, "images": {}}
+
+    def _parse_pdf_local_or_cloud(
+        self,
+        content: bytes,
+        *,
+        port: int,
+        lang: str,
+        formula_enable: bool,
+        parse_method: str,
+    ) -> dict:
+        """原来的两条路：云端 mineru.net 或本地 mineru-api。"""
         if config.mineru_mode == "cloud":
             return self._parse_pdf_cloud(content, lang=lang, formula_enable=formula_enable)
         return self._parse_pdf_local(
@@ -552,62 +901,13 @@ class MineruService:
         }
 
     def _split_pdf_for_cloud(self, content: bytes) -> list[tuple[int, int, bytes]]:
-        """拆成多段 (start_page_1based, end_page_1based, pdf_bytes)，满足云端页数/体积上限。"""
-        import fitz
+        """拆成多段 (start_page_1based, end_page_1based, pdf_bytes)，满足云端页数/体积上限。
 
-        try:
-            doc = fitz.open(stream=content, filetype="pdf")
-        except Exception as e:
-            raise AppError(f"无法读取 PDF: {e}") from e
-
-        try:
-            n = int(doc.page_count or 0)
-            if n <= 0:
-                raise AppError("PDF 没有可解析的页面")
-
-            # 页数与体积都未超限：整本一次上传
-            if n <= _CLOUD_MAX_PAGES and len(content) <= _CLOUD_MAX_BYTES:
-                return [(1, n, content)]
-
-            chunks: list[tuple[int, int, bytes]] = []
-
-            def extract(s0: int, e0: int) -> bytes:
-                """半开区间 [s0, e0)。"""
-                part = fitz.open()
-                try:
-                    part.insert_pdf(doc, from_page=s0, to_page=e0 - 1)
-                    return part.tobytes(deflate=True, garbage=3)
-                finally:
-                    part.close()
-
-            def emit(s0: int, e0: int) -> None:
-                if e0 <= s0:
-                    return
-                data = extract(s0, e0)
-                pages = e0 - s0
-                if pages <= _CLOUD_MAX_PAGES and len(data) <= _CLOUD_MAX_BYTES:
-                    chunks.append((s0 + 1, e0, data))
-                    return
-                if pages <= 1:
-                    raise AppError(
-                        f"第 {s0 + 1} 页单独仍超过云端 {_CLOUD_MAX_BYTES // (1024 * 1024)}MB 限制，"
-                        "请压缩扫描件后重试，或改用本地 MinerU"
-                    )
-                mid = (s0 + e0) // 2
-                if mid <= s0:
-                    raise AppError(f"无法继续拆分第 {s0 + 1}–{e0} 页以满足云端体积限制")
-                emit(s0, mid)
-                emit(mid, e0)
-
-            # 先按 200 页切窗，体积过大再对窗口二分
-            for s0 in range(0, n, _CLOUD_MAX_PAGES):
-                emit(s0, min(n, s0 + _CLOUD_MAX_PAGES))
-
-            if not chunks:
-                raise AppError("PDF 拆分后没有可上传的分段")
-            return chunks
-        finally:
-            doc.close()
+        **优先 PyMuPDF，装不上时退回 pypdf**：Android（Chaquopy）上没有 fitz，
+        而 pypdf 是纯 Python、已经在 APK 里。以前这里第一行就 ``import fitz``，
+        在平板上直接 ImportError，扫描件永远走不到云端 OCR。
+        """
+        return _split_pdf(content, max_pages=_CLOUD_MAX_PAGES, max_bytes=_CLOUD_MAX_BYTES)
 
     def _cloud_parse_one_file(
         self,

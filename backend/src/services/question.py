@@ -6,6 +6,7 @@ QuestionService 持有题目领域逻辑；纯函数（规范化/hash/输出）�
 from __future__ import annotations
 
 import json
+import logging
 from typing import Optional
 
 from sqlalchemy import func
@@ -194,6 +195,76 @@ def _question_out(
         "user_answer_status": user_status,
         "attempt_count": ref.attempt_count if ref else 0,
     }
+
+
+logger = logging.getLogger(__name__)
+
+
+def _enqueue_question(db: Session, gq: GlobalQuestion) -> None:
+    """把题目投进同步 outbox（失败不影响出题）。
+
+    在业务 commit **之后**调用（`enqueue` 自己会 commit）。
+    """
+    try:
+        from .sync import sync_service
+
+        sync_service.enqueue(
+            db,
+            "global_questions",
+            gq.id,
+            "upsert",
+            {
+                "id": gq.id,
+                "content_hash": gq.content_hash,
+                "stem": gq.stem,
+                "question_type": gq.question_type,
+                "options": gq.options,
+                "answer": gq.answer,
+                "explanation": gq.explanation,
+                "tags": gq.tags,
+                "source_type": gq.source_type,
+                "difficulty": gq.difficulty,
+                "html_content": gq.html_content,
+                "answer_params": gq.answer_params,
+                "material_id": gq.material_id,
+                "sub_index": gq.sub_index,
+            },
+        )
+        # 溯源也要同步：没有它，另一台设备虽然能在题库里看到题，
+        # 但 `list_questions(document_id=...)` 查不到，资料页显示「未出题」。
+        for prov in (
+            db.query(QuestionProvenance)
+            .filter(QuestionProvenance.question_id == gq.id)
+            .all()
+        ):
+            sync_service.enqueue(
+                db,
+                "question_provenance",
+                prov.id,
+                "upsert",
+                {
+                    "id": prov.id,
+                    "question_id": prov.question_id,
+                    "document_id": prov.document_id,
+                    "excerpt": prov.excerpt,
+                    "page_number": prov.page_number,
+                    "chapter_id": prov.chapter_id,
+                },
+            )
+    except Exception:  # noqa: BLE001 - 同步失败不能影响出题
+        logger.warning(
+            "enqueue global_questions 失败 id=%s", getattr(gq, "id", "?"), exc_info=True
+        )
+
+
+def _enqueue_provenance_delete(db: Session, provenance_id: str) -> None:
+    """删除溯源的云端墓碑；否则云优先题目列表会在刷新后复活。"""
+    try:
+        from .sync import sync_service
+
+        sync_service.enqueue(db, "question_provenance", provenance_id, "delete")
+    except Exception:  # noqa: BLE001 - 本地删除不被同步故障打断
+        logger.warning("enqueue question_provenance 删除失败 id=%s", provenance_id, exc_info=True)
 
 
 class QuestionService:
@@ -398,8 +469,13 @@ class QuestionService:
         group_id: Optional[str] = None,
         chapter_id: Optional[str] = None,
     ) -> dict:
-        """列出题目（带文档级统计）。``chapter_id`` 给了就只取那一章的题。"""
-        q = db.query(GlobalQuestion).join(
+        """列出题目（带文档级统计）。``chapter_id`` 给了就只取那一章的题。
+
+        用 **outerjoin** 而不是 join：多端同步来的题只有 global_questions、
+        没有 question_provenance（不知道来自哪本书哪一页）。INNER JOIN 会把
+        这些题整批过滤掉，导致「题库」列表空白（详情接口却能查到）。
+        """
+        q = db.query(GlobalQuestion).outerjoin(
             QuestionProvenance,
             QuestionProvenance.question_id == GlobalQuestion.id,
         )
@@ -543,11 +619,14 @@ class QuestionService:
 
     def delete_by_document(self, db: Session, document_id: str) -> int:
         provs = db.query(QuestionProvenance).filter_by(document_id=document_id).all()
+        provenance_ids = [p.id for p in provs]
         question_ids = {p.question_id for p in provs}
         db.query(QuestionProvenance).filter_by(document_id=document_id).delete()
         db.query(QuestionRef).filter_by(document_id=document_id).delete()
         db.query(QuestionMaterial).filter_by(document_id=document_id).delete()
         db.commit()
+        for provenance_id in provenance_ids:
+            _enqueue_provenance_delete(db, provenance_id)
         return len(question_ids)
 
     def delete_bulk(

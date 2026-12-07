@@ -11,6 +11,7 @@ import type {
   DocumentPageList,
   PageQuestionResult,
 } from "@/types"
+import { humanizeError, toApiError, type ErrorContext } from "@/lib/errors"
 
 const API_BASE_STORAGE_KEY = "zhishi_api_base"
 const NICKNAME_STORAGE_KEY = "zhishi_nickname"
@@ -126,7 +127,7 @@ export async function checkServerHealth(
     if (e?.name === "AbortError") {
       return { ok: false, status: "error", message: "连接超时，请检查地址与网络" }
     }
-    return { ok: false, status: "error", message: `无法连接服务器：${e?.message || "未知错误"}` }
+    return { ok: false, status: "error", message: humanizeError(e).message }
   }
 }
 
@@ -144,6 +145,75 @@ export interface AuthStatus {
 
 /** 会话失效事件：AuthContext 监听后跳登录页 */
 export const UNAUTHORIZED_EVENT = "zhishi-unauthorized"
+
+// ─── 云端账号（zhixu）─────────────────────────────────────
+// 前端只跟本地后端说话，本地后端再代理到 zhixu 服务器（见 docs/zhixu-sync-contract.md）。
+// 所以这里的请求地址都是本地后端，只是语义上是「云端账号」。
+
+/** GET /api/v1/auth/zhixu/status */
+export interface ZhixuStatus {
+  /** 服务器地址是否已配置 */
+  configured: boolean
+  /** zhixu 服务器地址（来自后端 config.yml 的 zhixu.base_url） */
+  base_url: string
+  /** 是否已用 zhixu 账号登录过 */
+  logged_in: boolean
+  /** 已登录的 zhixu 账号邮箱 */
+  email: string | null
+  /** 账号在别处登录被踢下线（云端 token 已失效） */
+  revoked?: boolean
+  /** 被踢下线时的提示文案 */
+  revoked_message?: string | null
+}
+
+/** POST /api/v1/auth/zhixu/login（成功后后端会建立本地会话，前端 refreshAuth 即可） */
+export interface ZhixuLoginResult {
+  ok: boolean
+  username?: string
+  email?: string
+}
+
+/** POST /api/v1/auth/zhixu/register */
+export interface ZhixuRegisterResult {
+  ok?: boolean
+  email?: string
+  [key: string]: unknown
+}
+
+/** GET /api/v1/sync/status */
+export interface ZhixuSyncStatus {
+  /** 待推送（outbox 里没发出去的）条数 */
+  pending: number
+  last_pull_at: string | null
+  last_push_at: string | null
+}
+
+/** POST /api/v1/sync/run */
+export interface ZhixuSyncResult {
+  push?: {
+    pushed: number
+    failed: number
+    pending: number
+  }
+  pull?: {
+    pulled: number
+    failed?: number
+  }
+  /** 兼容旧版后端的扁平响应 */
+  pushed?: number
+  pulled?: number
+  failed?: number
+  conflicts?: unknown[]
+  [key: string]: unknown
+}
+
+/** POST /api/v1/sync/pull（可按表拉） */
+export interface ZhixuPullResult {
+  pulled: number
+  tables: Record<string, number>
+  skipped?: string[]
+  server_time?: string
+}
 
 export const authApi = {
   status() {
@@ -167,6 +237,73 @@ export const authApi = {
   me() {
     return request<{ username: string }>("GET", "/api/v1/auth/me")
   },
+
+  // ─── 云端账号（zhixu）───────────────────────────────────
+  /** 云端连接状态：服务器地址 + 已登录的邮箱 */
+  zhixuStatus() {
+    return request<ZhixuStatus>("GET", "/api/v1/auth/zhixu/status")
+  },
+  /** 用 zhixu 账号登录（zhixu 拿邮箱当 username） */
+  zhixuLogin(data: { username: string; password: string }) {
+    return request<ZhixuLoginResult>("POST", "/api/v1/auth/zhixu/login", data)
+  },
+  /** 注册 zhixu 账号（需要邮箱验证码）
+   *
+   * zhixu 服务端**硬性要求** `confirmed_adult === true`（协议 V1.6 §1.3：
+   * 「未勾选不能完成注册」，没有降级分支），缺了直接 422 ADULT_CONFIRM_REQUIRED。
+   * 这里把三个同意字段显式列出来，避免调用方漏传。
+   */
+  zhixuRegister(data: {
+    email: string
+    password: string
+    verification_code: string
+    confirmed_adult: boolean
+    agreed_terms?: boolean
+    agreed_privacy?: boolean
+  }) {
+    return request<ZhixuRegisterResult>("POST", "/api/v1/auth/zhixu/register", data)
+  },
+  /** 发邮箱验证码 */
+  zhixuSendCode(data: { email: string }) {
+    return request<{ ok?: boolean; message?: string }>(
+      "POST",
+      "/api/v1/auth/zhixu/send-code",
+      data,
+    )
+  },
+  /** 手动触发一轮同步（push + pull） */
+  zhixuSync() {
+    return request<ZhixuSyncResult>("POST", "/api/v1/sync/run")
+  },
+  /** 按表拉取（页面切换时用，只拉当前页需要的表） */
+  zhixuPull(tables?: string[]) {
+    const qs = tables && tables.length ? `?tables=${encodeURIComponent(tables.join(","))}` : ""
+    return request<ZhixuPullResult>("POST", `/api/v1/sync/pull${qs}`)
+  },
+  /** 按需拉某本文档的向量（打开资料时调，本地已有会自动跳过） */
+  zhixuPullVectors(documentId: string) {
+    return request<{ pulled: number; skipped?: string; error?: string }>(
+      "POST",
+      `/api/v1/sync/pull-vectors?document_id=${encodeURIComponent(documentId)}`,
+    )
+  },
+  /** 同步状态：待同步条数 + 上次拉取/推送时间 */
+  zhixuSyncStatus() {
+    return request<ZhixuSyncStatus>("GET", "/api/v1/sync/status")
+  },
+}
+
+function errorContextForPath(path: string): ErrorContext {
+  if (path.startsWith("/api/v1/auth/zhixu/sync") || path.startsWith("/api/v1/sync")) return "sync"
+  if (path.startsWith("/api/v1/auth/")) return "auth"
+  if (
+    path.startsWith("/api/v1/chat") ||
+    path.startsWith("/api/v1/tutor") ||
+    path.startsWith("/api/v1/companion")
+  ) {
+    return "chat"
+  }
+  return "general"
 }
 
 export async function request<T = any>(
@@ -182,12 +319,18 @@ export async function request<T = any>(
     headers["Content-Type"] = "application/json"
   }
 
-  const res = await fetch(url, {
-    method,
-    headers,
-    credentials: "include",
-    body: isFormData ? (body as BodyInit) : body ? JSON.stringify(body) : undefined,
-  })
+  let res: Response
+  try {
+    res = await fetch(url, {
+      method,
+      headers,
+      credentials: "include",
+      body: isFormData ? (body as BodyInit) : body ? JSON.stringify(body) : undefined,
+    })
+  } catch (err) {
+    const h = humanizeError(err, { context: errorContextForPath(path) })
+    throw toApiError(h.message, 0, errorContextForPath(path))
+  }
 
   if (!res.ok) {
     if (res.status === 401 && !path.startsWith("/api/v1/auth/")) {
@@ -197,11 +340,13 @@ export async function request<T = any>(
     let detail = errText
     try {
       const errJson = JSON.parse(errText)
-      detail = errJson.detail || errText
+      detail = errJson.detail !== undefined
+        ? (typeof errJson.detail === "string" ? errJson.detail : JSON.stringify(errJson.detail))
+        : errText
     } catch {
       /* not JSON */
     }
-    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail))
+    throw toApiError(detail, res.status, errorContextForPath(path))
   }
 
   if (res.status === 204) {
@@ -213,56 +358,263 @@ export async function request<T = any>(
 
 async function requestBlob(path: string): Promise<Blob> {
   const url = `${getApiBase()}${path}`
-  const res = await fetch(url, { method: "GET", credentials: "include" })
+  let res: Response
+  try {
+    res = await fetch(url, { method: "GET", credentials: "include" })
+  } catch (err) {
+    const h = humanizeError(err)
+    throw toApiError(h.message, 0)
+  }
 
   if (!res.ok) {
+    if (res.status === 401 && !path.startsWith("/api/v1/auth/")) {
+      window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+    }
     const errText = await res.text()
     let detail = errText
     try {
       const errJson = JSON.parse(errText)
-      detail = errJson.detail || errText
+      detail = errJson.detail !== undefined
+        ? (typeof errJson.detail === "string" ? errJson.detail : JSON.stringify(errJson.detail))
+        : errText
     } catch {
       /* not JSON */
     }
-    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail))
+    throw toApiError(detail, res.status, errorContextForPath(path))
   }
 
   return res.blob()
 }
 
-/** 解析 SSE 流，逐条回调 JSON data */
+/** 把 SSE 文本里**已经完整**的那些行切出来逐条回调，返回剩下不完整的尾巴。
+ *
+ * 之所以要「留尾巴」：流式读的时候一次 chunk 很可能切在半条 JSON 中间，
+ * 必须等下一次数据拼上再解析，否则会丢掉最后一条（甚至整段）内容。
+ */
+function _drainSseLines(
+  buffer: string,
+  onEvent: (json: Record<string, unknown>) => void
+): string {
+  const lines = buffer.split("\n")
+  const rest = lines.pop() ?? ""
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith("data:")) continue
+    const payload = trimmed.slice(5).trim()
+    if (!payload || payload === "[DONE]") continue
+    try {
+      onEvent(JSON.parse(payload) as Record<string, unknown>)
+    } catch {
+      /* 忽略解析错误 */
+    }
+  }
+  return rest
+}
+
+function _consumeSseText(
+  text: string,
+  emit: (json: Record<string, unknown>) => void
+): void {
+  _drainSseLines(text, emit)
+}
+
+/** 首块等待上限：超过就认为这个环境不支持流式读取 */
+const FIRST_CHUNK_TIMEOUT_MS = 4000
+/** 整段兜底超时：到点一定失败，绝不让 UI 永远转圈 */
+const SSE_HARD_TIMEOUT_MS = 180_000
+
+/** 给任意 promise 套一个超时；超时返回 "timeout"（不会把原 promise 挂住） */
+function _raceTimeout<T>(p: Promise<T>, ms: number): Promise<T | "timeout"> {
+  return new Promise<T | "timeout">((resolve, reject) => {
+    const timer = setTimeout(() => resolve("timeout"), ms)
+    p.then(
+      (v) => {
+        clearTimeout(timer)
+        resolve(v)
+      },
+      (e) => {
+        clearTimeout(timer)
+        reject(e)
+      }
+    )
+  })
+}
+
+/**
+ * POST 一个 SSE 接口，逐条回调 `data:` 里的 JSON，返回拼起来的正文。
+ *
+ * **为什么用 XHR 而不是 fetch**：Android WebView 的 `fetch` 不支持真正的流式响应
+ * —— `res.body.getReader()` 要么直接不存在，要么能拿到 reader 但永远不吐 chunk
+ * （整段响应被缓冲到结束才给）。表现就是「Tina 光标一直闪、但一个字都不出来」。
+ *
+ * XHR 的 `onprogress` 在 WebView 里是可靠的：真流式就边收边回调；
+ * 就算环境把响应整段缓冲了，`onload` 时也能把整段 responseText 一次性交出来。
+ * 两种情况下内容都不丢，而且 XHR 一定有 `loadend`，不会像 fetch 的 reader 那样挂死。
+ */
+export function postSse(
+  path: string,
+  body: unknown,
+  onChunk?: (data: Record<string, unknown>) => void,
+  timeoutMs: number = SSE_HARD_TIMEOUT_MS
+): Promise<string> {
+  const url = `${getApiBase()}${path}`
+  let fullContent = ""
+  const emit = (json: Record<string, unknown>) => {
+    if (typeof json.content === "string" && !json.reasoning_content) {
+      fullContent += json.content
+    }
+    onChunk?.(json)
+  }
+
+  // 没有 XMLHttpRequest 的极端环境（SSR / 单测）：退回 fetch 整段读
+  if (typeof XMLHttpRequest === "undefined") {
+    return fetch(url, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      body: JSON.stringify(body),
+    }).then(async (res) => {
+      const text = await res.text()
+      if (!res.ok) {
+        if (res.status === 401 && !path.startsWith("/api/v1/auth/")) {
+          window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+        }
+        throw toApiError(text || `请求失败（HTTP ${res.status}）`, res.status, errorContextForPath(path))
+      }
+      _consumeSseText(text, emit)
+      return fullContent
+    })
+  }
+
+  return new Promise<string>((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    let seen = 0
+    let tail = ""
+    let settled = false
+    let watchdog: ReturnType<typeof setTimeout> | undefined
+
+    const finish = (err?: Error) => {
+      if (settled) return
+      settled = true
+      if (watchdog) clearTimeout(watchdog)
+      if (err) reject(err)
+      else resolve(fullContent)
+    }
+
+    /** 把 responseText 里新增的部分切出来解析（可以重复调用） */
+    const pump = () => {
+      let text = ""
+      try {
+        text = xhr.responseText || ""
+      } catch {
+        return
+      }
+      if (text.length <= seen) return
+      tail += text.slice(seen)
+      seen = text.length
+      tail = _drainSseLines(tail, emit)
+    }
+
+    xhr.onprogress = pump
+    xhr.onload = () => {
+      // 整段缓冲的环境里 onprogress 可能一次都没触发，这里补最后一次
+      pump()
+      if (xhr.status >= 200 && xhr.status < 300) {
+        if (seen === 0) {
+          // 一个字节都没收到才可疑：方便在平板上用 logcat 看到底卡在哪一步
+          // （MainActivity 会把前端 console 打到 logcat）
+          console.warn("[sse] 响应体是空的", { path, status: xhr.status })
+        }
+        finish()
+        return
+      }
+      if (xhr.status === 401 && !path.startsWith("/api/v1/auth/")) {
+        window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+      }
+      let detail = ""
+      try {
+        detail = xhr.responseText || ""
+      } catch {
+        /* ignore */
+      }
+      finish(toApiError(detail || `请求失败（HTTP ${xhr.status}）`, xhr.status, errorContextForPath(path)))
+    }
+    xhr.onerror = () => finish(new Error("连不上服务器，请检查网络或服务器地址后重试"))
+    xhr.ontimeout = () => finish(new Error("等 Tina 回话超时了，请重试"))
+    xhr.onabort = () => finish(new Error("请求被中断，请重试"))
+
+    xhr.open("POST", url, true)
+    xhr.withCredentials = true
+    xhr.timeout = timeoutMs
+    xhr.setRequestHeader("Content-Type", "application/json")
+    xhr.setRequestHeader("Accept", "text/event-stream")
+
+    // XHR 自己的 timeout 之外再加一道保险：个别 WebView 里 timeout 不生效
+    watchdog = setTimeout(() => {
+      try {
+        xhr.abort()
+      } catch {
+        /* ignore */
+      }
+      finish(new Error("等 Tina 回话超时了，请重试"))
+    }, timeoutMs + 5000)
+
+    try {
+      xhr.send(JSON.stringify(body))
+    } catch {
+      finish(new Error("请求发送失败，请检查服务器地址"))
+    }
+  })
+}
+
+/**
+ * 从 fetch 的 Response 里读 SSE —— 只保留给旧调用方/单测。
+ *
+ * 新代码请用 `postSse`：fetch 的 reader 在 Android WebView 里会被整段缓冲，
+ * 表现就是「光标一直闪但不出字」。这里的每个 await 都有超时兜底：
+ * 宁可返回半截内容或抛错，也绝不挂住（挂住会让 UI 的 streaming 永远不复位）。
+ */
 export async function readSseStream(
   res: Response,
   onChunk?: (data: Record<string, unknown>) => void
 ): Promise<string> {
-  const reader = res.body?.getReader()
-  if (!reader) throw new Error("无法建立流式连接")
+  let fullContent = ""
+  const emit = (json: Record<string, unknown>) => {
+    if (typeof json.content === "string") {
+      fullContent += json.content
+    }
+  }
+
+  const reader = res.body?.getReader?.()
+  if (!reader) {
+    // 环境压根不支持流式：整段读回来解析
+    _consumeSseText(await res.text(), emit)
+    return fullContent
+  }
 
   const decoder = new TextDecoder()
-  let fullContent = ""
   let buffer = ""
 
   while (true) {
-    const { done, value } = await reader.read()
+    const chunk = await _raceTimeout(reader.read(), FIRST_CHUNK_TIMEOUT_MS)
+
+    if (chunk === "timeout") {
+      // 首块超时 → 这个环境把响应缓冲了（reader 永远不吐 chunk）。
+      // 这里**不能**再 `reader.cancel()` + `res.text()`：body 已经被 lock，
+      // 这两步在 WebView 里会一直挂着，之前就是死在这儿 ——
+      // 于是 sendStream 永不 settle，UI 的 streaming/busy 也永远不复位。
+      if (!fullContent) throw new Error("流式响应超时，请重试")
+      return fullContent
+    }
+
+    const { done, value } = chunk
     if (done) break
 
     buffer += decoder.decode(value, { stream: true })
-    const lines = buffer.split("\n")
-    buffer = lines.pop() || ""
-
-    for (const line of lines) {
-      if (line.startsWith("data: ")) {
-        try {
-          const json = JSON.parse(line.slice(6)) as Record<string, unknown>
-          if (typeof json.content === "string") {
-            fullContent += json.content
-          }
-          onChunk?.(json)
-        } catch {
-          /* 忽略解析错误 */
-        }
-      }
-    }
+    buffer = _drainSseLines(buffer, (json) => {
+      emit(json)
+      onChunk?.(json)
+    })
   }
 
   return fullContent
@@ -344,13 +696,10 @@ export const chatApi = {
 
   async sendStream(options: ChatStreamOptions): Promise<string> {
     const { content, session_id, collection_id, crisis, remaining_pages, kickoff, attachments, onChunk } = options
-    const res = await fetch(`${getApiBase()}/api/v1/chat`, {
-      method: "POST",
-      credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
+    // 走 XHR：Android WebView 的 fetch 会把 SSE 整段缓冲，读不到逐字流（见 postSse 注释）
+    return postSse(
+      "/api/v1/chat",
+      {
         content,
         session_id,
         collection_id,
@@ -359,15 +708,9 @@ export const chatApi = {
         kickoff: Boolean(kickoff),
         attachments: attachments ?? undefined,
         stream: true,
-      }),
-    })
-
-    if (!res.ok) {
-      const err = await res.text()
-      throw new Error(err)
-    }
-
-    return readSseStream(res, onChunk)
+      },
+      onChunk
+    )
   },
 
   getHistory(sessionId: string) {
@@ -449,11 +792,12 @@ export const kbApi = {
     return request<any>("POST", "/api/v1/kb/upload", formData, true)
   },
 
-  listDocuments(page = 1, limit = 20, collectionId?: string, opts?: { groupId?: string; ungroupedOnly?: boolean }) {
+  listDocuments(page = 1, limit = 20, collectionId?: string, opts?: { groupId?: string; ungroupedOnly?: boolean; zone?: string }) {
     const params = new URLSearchParams({ page: String(page), limit: String(limit) })
     if (collectionId) params.set("collection_id", collectionId)
     if (opts?.groupId) params.set("group_id", opts.groupId)
     if (opts?.ungroupedOnly) params.set("ungrouped_only", "true")
+    if (opts?.zone) params.set("zone", opts.zone)
     return request<any>("GET", `/api/v1/kb/documents?${params}`)
   },
 
@@ -791,38 +1135,12 @@ export const questionsApi = {
     page_numbers: number[]
     questions_per_page?: number
   }, onChunk: (chunk: { event: string; content?: string; questions?: any[] }) => void): Promise<void> {
-    return fetch(`${getApiBase()}/api/v1/questions/generate-stream`, {
-      method: "POST",
-      credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(data),
-    }).then(async (res) => {
-      if (!res.ok) {
-        const err = await res.text()
-        throw new Error(err)
-      }
-      const reader = res.body?.getReader()
-      if (!reader) return
-      const decoder = new TextDecoder()
-      let buffer = ""
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split("\n")
-        buffer = lines.pop() || ""
-        for (const line of lines) {
-          if (line.startsWith("data: ")) {
-            try {
-              const chunk = JSON.parse(line.slice(6))
-              onChunk(chunk)
-            } catch { /* ignore parse errors */ }
-          }
-        }
-      }
-    })
+    // 同样走 XHR：WebView 里 fetch 的 reader 读不到流
+    return postSse(
+      "/api/v1/questions/generate-stream",
+      data,
+      onChunk as (chunk: Record<string, unknown>) => void
+    ).then(() => undefined)
   },
 
   get(questionId: string) {
@@ -1048,13 +1366,11 @@ export const tutorApi = {
     onChunk?: (data: Record<string, unknown>) => void,
     attachments?: string[]
   ): Promise<string> {
-    const res = await tutorApi.sendMessage(sessionId, content, true, attachments)
-    if (!(res instanceof Response)) throw new Error("流式请求失败")
-    if (!res.ok) {
-      const err = await res.text()
-      throw new Error(err)
-    }
-    return readSseStream(res, onChunk)
+    return postSse(
+      `/api/v1/tutor/sessions/${sessionId}/messages`,
+      { content, stream: true, attachments: attachments ?? [] },
+      onChunk
+    )
   },
 }
 
@@ -1144,12 +1460,35 @@ export type MineruSettings = {
   api_base: string
   model_version: "pipeline" | "vlm"
   pdf_parse_policy: "smart" | "all" | "scanned_only"
+  /** 扫描件是否优先走 zhixu 网关的 /v1/ocr（默认开；关掉回本地 mineru-api） */
+  ocr_via_gateway?: boolean
   config_path?: string
   /** 运行时状态 */
   installed?: boolean
   available?: boolean
   installing?: boolean
   install_dir?: string
+}
+
+/** LLM 配置视图：登录了 zhixu 就是 gateway（云端网关），否则是 tina_env（本地配置） */
+export type LlmSettings = {
+  api_key: string
+  api_key_set: boolean
+  base_url: string
+  model_name: string
+  env_path: string
+  provider?: "gateway" | "tina_env"
+  gateway_ready?: boolean
+  gateway_email?: string | null
+  local_key_set?: boolean
+  ocr_via_gateway?: boolean
+}
+
+/** 扫描件解析现在走哪条路 */
+export type OcrStatus = {
+  ocr_via_gateway: boolean
+  gateway_ready: boolean
+  effective: "gateway" | "mineru"
 }
 
 export type MineruInstallStatus = {
@@ -1160,19 +1499,17 @@ export type MineruInstallStatus = {
 }
 
 export const systemApi = {
-  /** LLM 配置（tina.env）：Android 上用户拿不到配置文件，只能在这里填 */
+  /** LLM 配置：登录了 zhixu 走云端网关（provider=gateway），否则读 tina.env */
   getLlm() {
-    return request<{ api_key: string; api_key_set: boolean; base_url: string; model_name: string; env_path: string }>(
-      "GET",
-      "/api/v1/system/llm",
-    )
+    return request<LlmSettings>("GET", "/api/v1/system/llm")
   },
-  putLlm(data: { api_key?: string; base_url?: string; model_name?: string }) {
-    return request<{ api_key: string; api_key_set: boolean; base_url: string; model_name: string; env_path: string }>(
-      "PUT",
-      "/api/v1/system/llm",
-      data,
-    )
+  putLlm(data: { api_key?: string; base_url?: string; model_name?: string; ocr_via_gateway?: boolean }) {
+    return request<LlmSettings>("PUT", "/api/v1/system/llm", data)
+  },
+
+  /** 扫描件现在走网关 OCR 还是本地 MinerU */
+  getOcrStatus() {
+    return request<OcrStatus>("GET", "/api/v1/system/ocr")
   },
 
   getMineru() {
@@ -1556,13 +1893,11 @@ export const trainingApi = {
     content: string,
     onChunk?: (data: Record<string, unknown>) => void
   ): Promise<string> {
-    const res = await trainingApi.sendTutorMessage(agentSessionId, content, true)
-    if (!(res instanceof Response)) throw new Error("流式请求失败")
-    if (!res.ok) {
-      const err = await res.text()
-      throw new Error(err)
-    }
-    return readSseStream(res, onChunk)
+    return postSse(
+      `/api/v1/training/targeted/tutor/${agentSessionId}`,
+      { content, stream: true },
+      onChunk
+    )
   },
 }
 
@@ -1585,26 +1920,16 @@ export const companionApi = {
     onChunk?: (data: Record<string, unknown>) => void
   }): Promise<string> {
     const { document_id, content, page_number, page_content, onChunk } = options
-    const res = await fetch(`${getApiBase()}/api/v1/companion/chat`, {
-      method: "POST",
-      credentials: "include",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
+    return postSse(
+      "/api/v1/companion/chat",
+      {
         document_id,
         content,
         page_number: page_number ?? null,
         page_content: page_content ?? "",
-      }),
-    })
-
-    if (!res.ok) {
-      const err = await res.text()
-      throw new Error(err)
-    }
-
-    return readSseStream(res, onChunk)
+      },
+      onChunk
+    )
   },
 
   /** 获取某本书的伴学对话历史 */

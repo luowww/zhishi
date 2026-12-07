@@ -1,47 +1,68 @@
-import { useState, type FormEvent } from "react"
-import { Navigate, useNavigate } from "react-router-dom"
-import { KeyRound, Loader2, LogIn, ShieldCheck, UserPlus } from "lucide-react"
+import { useEffect, useState, type FormEvent } from "react"
+import { Link, Navigate, useNavigate } from "react-router-dom"
+import { AlertCircle, Loader2, LogIn } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { isServerConfigured } from "@/lib/api"
+import { authApi, isServerConfigured, type ZhixuStatus } from "@/lib/api"
+import { humanizeError } from "@/lib/errors"
+import { BRAND_CONFIG } from "@/lib/brand"
 import { useAuth } from "@/context/AuthContext"
 import { AppLogo } from "@/components/layout/AppLogo"
-import { AUTH_BUTTON_CLASS, AUTH_INPUT_CLASS, AuthScaffold } from "@/components/layout/AuthScaffold"
+import {
+  AUTH_BUTTON_CLASS,
+  AUTH_INPUT_CLASS,
+  AuthMobileHeader,
+  AuthScaffold,
+} from "@/components/layout/AuthScaffold"
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+/**
+ * 登录页：使用云端账号登录。
+ * 登录成功后由本地后端自动建立本地会话并开启多端云同步。
+ */
 export function LoginPage() {
   const navigate = useNavigate()
-  const { authPhase, login, setupAccount } = useAuth()
-  const [username, setUsername] = useState("")
+  const { authPhase, refreshAuth } = useAuth()
+  const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
-  const [confirm, setConfirm] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  const [zhixu, setZhixu] = useState<ZhixuStatus | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    void (async () => {
+      try {
+        const s = await authApi.zhixuStatus()
+        if (!cancelled) setZhixu(s)
+      } catch {
+        if (!cancelled) setZhixu(null)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   if (!isServerConfigured()) return <Navigate to="/setup" replace />
   if (authPhase === "authed") return <Navigate to="/" replace />
 
-  const isSetup = authPhase === "need_setup"
-
-  const submit = async (e: FormEvent) => {
+  const submitCloud = async (e: FormEvent) => {
     e.preventDefault()
     if (busy) return
     setError("")
-    const name = username.trim()
-    if (!name || !password) {
-      setError("请输入用户名和密码")
-      return
-    }
-    if (isSetup) {
-      if (name.length < 3) return setError("用户名至少 3 个字符")
-      if (password.length < 6) return setError("密码至少 6 位")
-      if (password !== confirm) return setError("两次输入的密码不一致")
-    }
+    const mail = email.trim()
+    if (!mail || !password) return setError("请输入邮箱和密码")
+    if (!EMAIL_RE.test(mail)) return setError("邮箱格式不对")
     setBusy(true)
     try {
-      if (isSetup) await setupAccount(name, password)
-      else await login(name, password)
-      navigate("/", { replace: true })
+      // 后端把云端 token 存本地并建立本地会话，登录后 refreshAuth 即可进入应用
+      await authApi.zhixuLogin({ username: mail, password })
+      const phase = await refreshAuth()
+      if (phase === "authed") navigate("/", { replace: true })
+      else setError("云端登录成功，但本地会话未建立，请重试")
     } catch (err) {
-      setError(err instanceof Error ? err.message : "操作失败，请重试")
+      setError(humanizeError(err, { context: "auth" }).message)
     } finally {
       setBusy(false)
     }
@@ -49,72 +70,56 @@ export function LoginPage() {
 
   return (
     <AuthScaffold>
-      <div className="text-center mb-7 sm:mb-10">
-        <AppLogo size="lg" className="mx-auto mb-4" />
-        <h1 className="font-display text-display-xl text-paper">知拾</h1>
-        <p className="text-caption text-mist tracking-[0.16em] uppercase mt-2">
-          self-learning companion
-        </p>
-      </div>
+      <div className="w-full rounded-2xl border border-line-soft bg-surface/95 backdrop-blur-sm p-6 shadow-float sm:p-8">
+        <AuthMobileHeader />
 
-      <div className="bg-paper rounded-[4px] border border-line p-5 sm:p-8">
-        <div className="flex items-center gap-2.5 mb-2">
-          {isSetup ? (
-            <ShieldCheck className="w-5 h-5 text-sea" strokeWidth={2} />
-          ) : (
-            <KeyRound className="w-5 h-5 text-sea" strokeWidth={2} />
-          )}
-          <h2 className="font-display text-display-m text-ink">
-            {isSetup ? "创建管理员账号" : "登录"}
-          </h2>
+        <div className="mb-7 flex flex-col items-center text-center">
+          <AppLogo size="lg" className="mb-3.5 shadow-card" />
+          <h2 className="text-section-title font-semibold text-ink-primary">欢迎回来</h2>
+          <p className="text-caption text-ink-secondary mt-1.5 leading-relaxed">
+            登录你的{BRAND_CONFIG.name}账号，学习记录将在多台设备间自动同步
+          </p>
         </div>
-        <p className="text-caption text-ink-soft mb-6 leading-relaxed">
-          {isSetup
-            ? "这是首次部署，请设置用于访问知拾的用户名和密码。"
-            : "请输入用户名和密码进入知拾。"}
-        </p>
 
-        <form className="space-y-4" onSubmit={submit}>
+        {zhixu && !zhixu.configured && (
+          <div className="mb-4 flex items-start gap-2 rounded-sm border border-warning/25 bg-warning-soft px-3 py-2.5 text-small text-warning">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={2} />
+            <span>云端服务暂未配置，请联系管理员或检查本地后端配置文件。</span>
+          </div>
+        )}
+
+        <form className="space-y-4" onSubmit={submitCloud} noValidate>
           <input
-            type="text"
-            name="username"
-            autoComplete="username"
-            // 移动端键盘默认首字母大写 / 自动纠错 —— 会把用户名改成 Wangchuri 之类
+            type="email"
+            name="email"
+            autoComplete="email"
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
             enterKeyHint="next"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            placeholder="用户名"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="邮箱"
             className={AUTH_INPUT_CLASS}
           />
           <input
             type="password"
             name="password"
-            autoComplete={isSetup ? "new-password" : "current-password"}
-            enterKeyHint={isSetup ? "next" : "go"}
+            autoComplete="current-password"
+            enterKeyHint="go"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             placeholder="密码"
             className={AUTH_INPUT_CLASS}
           />
-          {isSetup && (
-            <input
-              type="password"
-              name="confirm-password"
-              autoComplete="new-password"
-              enterKeyHint="go"
-              value={confirm}
-              onChange={(e) => setConfirm(e.target.value)}
-              placeholder="确认密码"
-              className={AUTH_INPUT_CLASS}
-            />
-          )}
 
           {error && (
-            <div className="text-small px-3 py-2.5 rounded-[4px] border bg-danger-soft border-danger/20 text-danger">
-              {error}
+            <div
+              role="alert"
+              className="flex items-start gap-2 text-small px-3 py-2.5 rounded-sm border bg-danger-soft border-danger/25 text-danger"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={2} />
+              <span>{error}</span>
             </div>
           )}
 
@@ -123,20 +128,27 @@ export function LoginPage() {
             disabled={busy}
             className={cn(
               AUTH_BUTTON_CLASS,
-              "w-full",
-              busy ? "bg-ink-disabled text-paper cursor-not-allowed" : "bg-ink text-paper hover:bg-sea",
+              "w-full shadow-xs",
+              busy
+                ? "bg-paper-2 text-ink-disabled cursor-not-allowed"
+                : "bg-action text-action-foreground can-hover:hover:bg-action-hover",
             )}
           >
             {busy ? (
               <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2} />
-            ) : isSetup ? (
-              <UserPlus className="w-4 h-4" strokeWidth={2} />
             ) : (
               <LogIn className="w-4 h-4" strokeWidth={2} />
             )}
-            {busy ? "处理中…" : isSetup ? "创建并进入" : "登录"}
+            {busy ? "登录中…" : "登录"}
           </button>
         </form>
+
+        <p className="mt-5 text-center text-small text-ink-soft">
+          还没有账号？
+          <Link to="/register" className="ml-1 font-medium text-sea can-hover:hover:underline">
+            注册
+          </Link>
+        </p>
       </div>
     </AuthScaffold>
   )

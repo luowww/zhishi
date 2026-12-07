@@ -1,0 +1,182 @@
+import { useState } from "react"
+import { useNavigate } from "react-router-dom"
+import { Cloud, CloudOff, Loader2, LogOut, RefreshCw, Settings } from "lucide-react"
+import { useAuth } from "@/context/AuthContext"
+import { useSyncStatus, type CloudSyncVisualState } from "@/context/SyncStatusContext"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
+
+const DOT_CLASS: Record<CloudSyncVisualState, string> = {
+  synced: "bg-sea-bright",
+  pending: "bg-warning",
+  error: "bg-danger",
+  offline: "bg-ink-disabled",
+}
+
+const STATE_LABEL: Record<CloudSyncVisualState, string> = {
+  synced: "已同步",
+  pending: "待同步",
+  error: "同步异常",
+  offline: "离线模式",
+}
+
+/**
+ * 侧栏底部 / 手机抽屉的极简云同步状态微胶囊：
+ * - 绿点（已同步）/ 琥珀点（待同步 N 条）/ 红点（同步异常）/ 灰点（未登录离线）
+ * - 点击展开 Popover 查看账号、上次同步时间与「立即同步」
+ */
+export function CloudSyncPill({
+  collapsed = false,
+  onNavigate,
+}: {
+  collapsed?: boolean
+  onNavigate?: () => void
+}) {
+  const navigate = useNavigate()
+  const { user, logout } = useAuth()
+  const { zhixu, syncStatus, syncing, lastError, state, lastSyncLabel, triggerSync } =
+    useSyncStatus()
+  const [open, setOpen] = useState(false)
+
+  const pending = syncStatus?.pending ?? 0
+  const pillText =
+    state === "pending" && pending > 0 ? `待同步 ${pending} 条` : STATE_LABEL[state]
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={`云同步状态：${pillText}`}
+          title={`${user?.nickname || "学习者"} · ${pillText}`}
+          className={cn(
+            "group flex min-h-11 min-w-11 items-center gap-3 rounded-xl text-left transition-fine focus-ring min-w-0",
+            collapsed ? "md:w-11 md:justify-center md:px-0 flex-1 px-2 py-1.5" : "flex-1 px-2 py-1.5",
+          )}
+        >
+          <div className="relative flex size-9 shrink-0 items-center justify-center rounded-full border-2 border-surface bg-primary-soft text-small font-bold text-primary">
+            {user?.nickname?.charAt(0) || "?"}
+            <span
+              data-sync-dot={collapsed ? state : undefined}
+              className={cn(
+                "absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-sidebar",
+                DOT_CLASS[state],
+                collapsed ? "hidden md:block" : "hidden",
+                syncing && "animate-pulse",
+              )}
+            />
+          </div>
+          <div className={cn("min-w-0 flex-1", collapsed && "md:hidden")}>
+            <div className="text-small font-bold text-ink leading-tight truncate-1">
+              {user?.nickname || "学习者"}
+            </div>
+            <div className="inline-flex items-center gap-1.5 text-micro text-ink-disabled leading-tight mt-0.5">
+              <span
+                data-sync-dot={!collapsed ? state : undefined}
+                className={cn(
+                  "w-1.5 h-1.5 rounded-full shrink-0",
+                  DOT_CLASS[state],
+                  syncing && "animate-pulse",
+                )}
+              />
+              <span className="truncate">{syncing ? "同步中…" : pillText}</span>
+            </div>
+          </div>
+        </button>
+      </PopoverTrigger>
+
+      <PopoverContent
+        side="top"
+        align="start"
+        sideOffset={8}
+        className="w-64 p-4 rounded-2xl border border-line-light bg-popover shadow-md space-y-3"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex items-center gap-2">
+            <span className="w-7 h-7 rounded-md bg-sea-subtle text-sea flex items-center justify-center shrink-0">
+              {zhixu?.logged_in ? (
+                <Cloud className="w-4 h-4" strokeWidth={2} />
+              ) : (
+                <CloudOff className="w-4 h-4 text-ink-disabled" strokeWidth={2} />
+              )}
+            </span>
+            <div className="min-w-0">
+              <div className="text-small font-semibold text-ink leading-tight">云端同步</div>
+              <div className="text-[11px] text-ink-soft truncate mt-0.5">
+                {zhixu?.logged_in ? zhixu.email || "云端账号已连接" : "未登录云端账号"}
+              </div>
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-ink-soft shrink-0">
+            <span className={cn("w-2 h-2 rounded-full", DOT_CLASS[state])} />
+            {STATE_LABEL[state]}
+          </span>
+        </div>
+
+        <div className="rounded-sm bg-paper-2/75 border border-line-light px-3 py-2 space-y-1 text-caption">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-ink-soft">上次同步</span>
+            <span className="text-ink tabular-nums">{lastSyncLabel || "尚未同步"}</span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-ink-soft">待上传</span>
+            <span className="text-ink tabular-nums">{syncStatus ? `${pending} 条` : "—"}</span>
+          </div>
+        </div>
+
+        {lastError && (
+          <p className="text-[11px] leading-relaxed text-danger bg-danger-soft/75 border border-danger/25 rounded-xs px-2.5 py-1.5">
+            {lastError}
+          </p>
+        )}
+
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            className="flex-1"
+            disabled={syncing || !zhixu?.logged_in}
+            onClick={() => void triggerSync()}
+          >
+            {syncing ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={2} />
+            ) : (
+              <RefreshCw className="w-3.5 h-3.5" strokeWidth={2} />
+            )}
+            {syncing ? "同步中…" : "立即同步"}
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            aria-label="前往同步设置"
+            title="前往同步设置"
+            onClick={() => {
+              setOpen(false)
+              onNavigate?.()
+              navigate("/settings#sync")
+            }}
+          >
+            <Settings className="w-3.5 h-3.5" strokeWidth={2} />
+          </Button>
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="w-full justify-start text-ink-soft hover:text-danger"
+          onClick={() => {
+            setOpen(false)
+            onNavigate?.()
+            void logout().finally(() => navigate("/login"))
+          }}
+        >
+          <LogOut className="w-3.5 h-3.5" strokeWidth={2} />
+          退出登录
+        </Button>
+      </PopoverContent>
+    </Popover>
+  )
+}

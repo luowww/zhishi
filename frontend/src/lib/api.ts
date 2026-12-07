@@ -292,6 +292,38 @@ export const authApi = {
   },
 }
 
+/** 后端业务错误：message=detail，code 用于前端按错误码自愈（如插件技能失效）。 */
+export class ApiError extends Error {
+  status: number
+  code?: string
+
+  constructor(message: string, status: number, code?: string) {
+    super(message)
+    this.name = "ApiError"
+    this.status = status
+    this.code = code
+  }
+}
+
+/** 解析后端错误体（`{detail, code}` 或纯文本）→ ApiError，保留错误码。 */
+function _apiError(status: number, body: string): ApiError {
+  let message = body || `请求失败（HTTP ${status}）`
+  let code: string | undefined
+  try {
+    const parsed = JSON.parse(body)
+    if (parsed && typeof parsed === "object") {
+      const detail = (parsed as { detail?: unknown }).detail
+      if (typeof detail === "string") message = detail
+      else if (detail !== undefined) message = JSON.stringify(detail)
+      const rawCode = (parsed as { code?: unknown }).code
+      if (typeof rawCode === "string") code = rawCode
+    }
+  } catch {
+    /* 非 JSON 错误体：保留原文 */
+  }
+  return new ApiError(message, status, code)
+}
+
 export async function request<T = any>(
   method: string,
   path: string,
@@ -316,15 +348,7 @@ export async function request<T = any>(
     if (res.status === 401 && !path.startsWith("/api/v1/auth/")) {
       window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
     }
-    const errText = await res.text()
-    let detail = errText
-    try {
-      const errJson = JSON.parse(errText)
-      detail = errJson.detail || errText
-    } catch {
-      /* not JSON */
-    }
-    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail))
+    throw _apiError(res.status, await res.text())
   }
 
   if (res.status === 204) {
@@ -342,15 +366,7 @@ async function requestBlob(path: string): Promise<Blob> {
     if (res.status === 401 && !path.startsWith("/api/v1/auth/")) {
       window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
     }
-    const errText = await res.text()
-    let detail = errText
-    try {
-      const errJson = JSON.parse(errText)
-      detail = errJson.detail || errText
-    } catch {
-      /* not JSON */
-    }
-    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail))
+    throw _apiError(res.status, await res.text())
   }
 
   return res.blob()
@@ -449,7 +465,7 @@ export function postSse(
         if (res.status === 401 && !path.startsWith("/api/v1/auth/")) {
           window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
         }
-        throw new Error(text || `请求失败（HTTP ${res.status}）`)
+        throw _apiError(res.status, text)
       }
       _consumeSseText(text, emit)
       return fullContent
@@ -507,7 +523,7 @@ export function postSse(
       } catch {
         /* ignore */
       }
-      finish(new Error(detail || `请求失败（HTTP ${xhr.status}）`))
+      finish(_apiError(xhr.status, detail))
     }
     xhr.onerror = () => finish(new Error("连不上服务器，请检查网络或服务器地址后重试"))
     xhr.ontimeout = () => finish(new Error("等 Tina 回话超时了，请重试"))
@@ -655,6 +671,21 @@ export type PluginChatContext = {
   context?: Record<string, PluginContextValue>
 }
 
+/**
+ * 插件声明的技能摘要（F11，``GET /api/v1/plugins-ui/skills``）。
+ * 前端只拿到名字/描述/图标用于 chips；instruction 只在服务端注入本轮提示词。
+ */
+export type PluginSkillOption = {
+  plugin_id: string
+  plugin_name?: string
+  name: string
+  description: string
+  icon?: string | null
+}
+
+/** 聊天请求里选中的技能（每轮最多 3 个，后端还会校验存在性/信任）。 */
+export type ChatSkillSelection = { plugin_id: string; name: string }
+
 export interface ChatStreamOptions {
   content: string
   session_id?: string
@@ -665,6 +696,8 @@ export interface ChatStreamOptions {
   attachments?: string[]
   /** 插件页面上下文（P3）：只在本次请求生效 */
   plugin_context?: PluginChatContext
+  /** 本轮选中的插件技能（F11）：只在本次请求生效，不落库 */
+  skills?: ChatSkillSelection[]
   onChunk?: (data: Record<string, unknown>) => void
 }
 
@@ -676,12 +709,13 @@ export const chatApi = {
     collection_id?: string
     attachments?: string[]
     plugin_context?: PluginChatContext
+    skills?: ChatSkillSelection[]
   }) {
     return request<any>("POST", "/api/v1/chat", data)
   },
 
   async sendStream(options: ChatStreamOptions): Promise<string> {
-    const { content, session_id, collection_id, crisis, remaining_pages, kickoff, attachments, plugin_context, onChunk } = options
+    const { content, session_id, collection_id, crisis, remaining_pages, kickoff, attachments, plugin_context, skills, onChunk } = options
     // 走 XHR：Android WebView 的 fetch 会把 SSE 整段缓冲，读不到逐字流（见 postSse 注释）
     return postSse(
       "/api/v1/chat",
@@ -694,6 +728,7 @@ export const chatApi = {
         kickoff: Boolean(kickoff),
         attachments: attachments ?? undefined,
         plugin_context: plugin_context ?? undefined,
+        skills: skills && skills.length > 0 ? skills : undefined,
         stream: true,
       },
       onChunk
@@ -1623,6 +1658,19 @@ export const pluginUiApi = {
     return request<{ slot: string; items: PluginSlotGroup[] }>(
       "GET",
       `/api/v1/plugins-ui/extensions/${encodeURIComponent(slot)}`,
+    )
+  },
+  /** 所有启用插件声明的技能摘要（F11；Tina 输入框 chips 用，不含 instruction） */
+  listSkills(pluginId?: string) {
+    const suffix = pluginId ? `?plugin_id=${encodeURIComponent(pluginId)}` : ""
+    return request<{ skills: PluginSkillOption[] }>("GET", `/api/v1/plugins-ui/skills${suffix}`)
+  },
+  /** 所有启用插件的提示词片段摘要（F9，排查「插件往提示词里加了什么」） */
+  listPromptFragments(target?: string) {
+    const suffix = target ? `?target=${encodeURIComponent(target)}` : ""
+    return request<{ fragments: Array<Record<string, unknown>> }>(
+      "GET",
+      `/api/v1/plugins-ui/prompts${suffix}`,
     )
   },
 }

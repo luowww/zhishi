@@ -68,7 +68,7 @@ def register(api):
 | `entry` | ✅ | 入口文件（相对路径） |
 | `description` | | 一句话 |
 | `author` / `homepage` | | 展示用 |
-| `official` | | 官方插件标记。**目标语义**：由服务端签发、客户端忽略包内声明。⚠️ 代码现状仍直接信任包内 `official`（`external.py:248/575`），**待改**；当前不要依赖它做安全判断 |
+| `official` | | 官方插件标记。**只做展示**：客户端**不信任**包内声明，也不直接读台账 bool——只有服务端签发（台账带 `official_source: "server"` / `signed_by`）才生效。P4-1 起安装接口也不再写 official，旧版安装留下的 `official: true` 自动失效 |
 | `platforms` | | `["android","desktop"]`，缺省全平台 |
 | `permissions` | | 见 §7 |
 | `settings` | | 设置项声明，设置页据此渲染表单 |

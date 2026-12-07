@@ -47,7 +47,7 @@ from typing import Any, Optional
 from tina.agent.core.tools import Tools
 
 from ..core.config import config
-from . import external, hooks, loader, log_buffer, skills
+from . import external, hooks, loader, log_buffer, plugin_skills, prompt_fragments, skills
 from .api import ALL_PERMISSIONS, HOST_UI_PERMISSION, PluginAPI
 from .builtin import iter_builtin
 
@@ -256,6 +256,7 @@ class PluginRegistry:
                 permissions=list(ALL_PERMISSIONS),
                 official=True,
                 host_trusted=True,
+                trust_basis="builtin",
             )
             ok, error = self._loader.load(plugin_id, lambda: register(api))
             if not ok:
@@ -267,6 +268,7 @@ class PluginRegistry:
                 continue
             self._loader.set(plugin_id, loader.READY)
             self._apis[plugin_id] = api
+            self._collect_ai_warnings(plugin_id, api)
             if api.tools.tools:
                 self._builtin_tools.append(api.tools)
             logger.info(
@@ -405,6 +407,7 @@ class PluginRegistry:
                 permissions=list(pkg.manifest.get("permissions") or []),
                 official=False,
                 host_trusted=self._external_trust.get(plugin_id) in _host_trust_bases(),
+                trust_basis=self._external_trust.get(plugin_id, ""),
             )
             # 把「用户填的配置 + 清单默认值」注入，插件在 register() 里读 api.config
             try:
@@ -430,6 +433,7 @@ class PluginRegistry:
             self._apis[plugin_id] = api
             self._external_active.add(plugin_id)
             self._collect_host_ui_warnings(plugin_id, api)
+            self._collect_ai_warnings(plugin_id, api)
             self._loader.set(plugin_id, loader.READY)
             if api.tools.tools:
                 self._external_tools.append(api.tools)
@@ -505,6 +509,281 @@ class PluginRegistry:
         from .pages import layout_uses_host
 
         return layout_uses_host(entry["layout"])
+
+    # ---- P4 提示词槽位 / 技能（只读快照 + 信任门）----
+
+    def _ai_trusted(self, plugin_id: str, api: Optional[PluginAPI]) -> bool:
+        """提示词/技能的能力门：内置恒可；外部只认 verified/official。
+
+        ``api`` 为 None（插件停用/卸载）一律不可用。与 ``host_ui`` 同一套信任依据，
+        但读路径**再判一次**，不依赖注册期裁剪（防延迟注册/其它写路径绕过）。
+        """
+        if api is None:
+            return False
+        return api.ai_trusted
+
+    def _collect_ai_warnings(self, plugin_id: str, api: PluginAPI) -> None:
+        """注册期被 AI 信任策略丢弃的片段/技能原因收进全局错误列表（可观测）。"""
+        if not api.ai_warnings:
+            return
+        basis = (
+            "builtin"
+            if api.official
+            else (self._external_trust.get(plugin_id) or api.trust_basis or "unknown")
+        )
+        target = self._builtin_errors if api.official else self._external_errors
+        for warning in api.ai_warnings:
+            reason = f"{warning}（信任级别 {basis}）"
+            target.append({"plugin_id": plugin_id, "error": reason})
+            log_buffer.append(plugin_id, "warning", reason)
+            logger.warning("插件 %s %s", plugin_id, reason)
+
+    def _visible_prompt_fragments(
+        self, plugin_id: str, api: Optional[PluginAPI], target: Optional[str] = None
+    ) -> list[dict]:
+        """读路径过滤：信任不足的插件一条片段都不暴露（防绕过注册期丢弃）。"""
+        if not self._ai_trusted(plugin_id, api):
+            return []
+        fragments = list(api.prompt_fragments)  # type: ignore[union-attr]
+        if target is not None:
+            fragments = [item for item in fragments if item["target"] == target]
+        return fragments
+
+    def _visible_skills(self, plugin_id: str, api: Optional[PluginAPI]) -> list[dict]:
+        if not self._ai_trusted(plugin_id, api):
+            return []
+        return list(api.skills)  # type: ignore[union-attr]
+
+    def prompt_fragment_entries(self, target: Optional[str] = None) -> list[dict]:
+        """所有启用插件的提示词片段（**只读快照**，防 reload 竞态）。
+
+        顺序稳定：``(slot, plugin_id, 注册顺序)``（``compose_system_prompt`` 再排一次，
+        这里按 plugin_id 排序是给排查接口的稳定展示）。
+
+        P4-6：同一 target 的片段总字节超过 ``MAX_TARGET_FRAGMENT_BYTES`` 时按顺序截断
+        （尾部丢弃并记 warning），避免多个插件叠加把 system prompt 吃光。
+        """
+        self._ensure_builtin()
+        self._ensure_external()
+        apis = dict(self._apis)
+        external_found = dict(self._external_found)
+        candidates: list[dict] = []
+        for plugin_id in sorted(apis):
+            api = apis[plugin_id]
+            fragments = self._visible_prompt_fragments(plugin_id, api, target)
+            if not fragments:
+                continue
+            plugin_name = self._plugin_name(plugin_id, external_found)
+            for index, fragment in enumerate(fragments):
+                candidates.append(
+                    {
+                        "plugin_id": plugin_id,
+                        "plugin_name": plugin_name,
+                        "target": fragment["target"],
+                        "slot": fragment["slot"],
+                        "mode": fragment["mode"],
+                        "text": fragment["text"],
+                        "index": index,
+                        "bytes": len(fragment["text"].encode("utf-8", errors="replace")),
+                        "builtin": bool(api.official),
+                        "official": bool(api.official or api.trust_basis == "official"),
+                    }
+                )
+        candidates.sort(
+            key=lambda item: (
+                prompt_fragments.PROMPT_SLOTS.index(item["slot"]),
+                item["plugin_id"],
+                item["index"],
+            )
+        )
+        entries: list[dict] = []
+        total = 0
+        truncated = 0
+        for entry in candidates:
+            if total + entry["bytes"] > prompt_fragments.MAX_TARGET_FRAGMENT_BYTES:
+                truncated += 1
+                continue
+            total += entry["bytes"]
+            entries.append(entry)
+        if truncated:
+            logger.warning(
+                "插件提示词片段超过单 target %d 字节预算，已截断 %d 条",
+                prompt_fragments.MAX_TARGET_FRAGMENT_BYTES,
+                truncated,
+            )
+        return entries
+
+    def skill_entries(self) -> list[dict]:
+        """所有启用插件声明的技能**摘要**（公开只读；不含 instruction，防泄漏给前端）。"""
+        self._ensure_builtin()
+        self._ensure_external()
+        apis = dict(self._apis)
+        external_found = dict(self._external_found)
+        entries: list[dict] = []
+        for plugin_id in sorted(apis):
+            skills_list = self._visible_skills(plugin_id, apis[plugin_id])
+            if not skills_list:
+                continue
+            plugin_name = self._plugin_name(plugin_id, external_found)
+            for skill in skills_list:
+                entries.append(
+                    {
+                        "plugin_id": plugin_id,
+                        "plugin_name": plugin_name,
+                        "name": skill["name"],
+                        "description": skill["description"],
+                        "icon": skill.get("icon"),
+                    }
+                )
+        return entries
+
+    def resolve_skill_selections(self, raw: Any) -> list[dict]:
+        """校验聊天请求里的 ``skills`` 选择并解析成技能定义（交给注入层）。
+
+        规则（P4）：
+        - 结构：对象 ``{plugin_id, name}``，扁平；**最多 3 个**、不允许重复选择
+        - 插件必须**已加载**、技能必须**真实存在**、插件信任级别必须是
+          内置 / verified / official
+        - 结构/数量问题 → 400 ``PLUGIN_SKILL_INVALID``；
+          插件未加载 / 技能不存在 / 信任不足 → 403 ``PLUGIN_SKILL_DENIED``
+          （与 plugin_context 的 403 语义一致：不能只点名就去改 system prompt）
+        """
+        from ..core.errors import AppError
+
+        if not raw:
+            return []
+        if not isinstance(raw, list):
+            raise AppError(
+                "聊天请求的 skills 必须是数组",
+                status_code=400,
+                code="PLUGIN_SKILL_INVALID",
+            )
+        if len(raw) > plugin_skills.MAX_SKILLS_PER_REQUEST:
+            raise AppError(
+                f"一轮最多选择 {plugin_skills.MAX_SKILLS_PER_REQUEST} 个技能"
+                f"（当前 {len(raw)}）",
+                status_code=400,
+                code="PLUGIN_SKILL_INVALID",
+            )
+        # 先做结构校验（不依赖加载状态），再对快照做存在性/信任校验
+        selections: list[tuple[str, str]] = []
+        seen: set[tuple[str, str]] = set()
+        for item in raw:
+            if not isinstance(item, dict):
+                raise AppError(
+                    "skills 的每一项必须是 {plugin_id, name} 对象",
+                    status_code=400,
+                    code="PLUGIN_SKILL_INVALID",
+                )
+            unknown = set(item) - {"plugin_id", "name"}
+            if unknown:
+                raise AppError(
+                    f"skills 含未知字段 {sorted(unknown)}（只允许 plugin_id/name）",
+                    status_code=400,
+                    code="PLUGIN_SKILL_INVALID",
+                )
+            plugin_id = item.get("plugin_id")
+            if not isinstance(plugin_id, str) or not plugin_skills.PLUGIN_ID_RE.match(plugin_id):
+                raise AppError(
+                    "skills[].plugin_id 必须是小写字母/数字/_/- 组成的插件 id，最长 64",
+                    status_code=400,
+                    code="PLUGIN_SKILL_INVALID",
+                )
+            name = plugin_skills.validate_selection_name(item.get("name"))
+            key = (plugin_id, name)
+            if key in seen:
+                raise AppError(
+                    f"技能 {plugin_id}/{name} 重复选择",
+                    status_code=400,
+                    code="PLUGIN_SKILL_INVALID",
+                )
+            seen.add(key)
+            selections.append(key)
+
+        self._ensure_builtin()
+        self._ensure_external()
+        apis = dict(self._apis)
+        external_found = dict(self._external_found)
+        resolved: list[dict] = []
+        for plugin_id, name in selections:
+            api = apis.get(plugin_id)
+            if api is None:
+                raise AppError(
+                    f"插件 {plugin_id} 未加载或未启用，不能使用它的技能",
+                    status_code=403,
+                    code="PLUGIN_SKILL_DENIED",
+                )
+            if not self._ai_trusted(plugin_id, api):
+                raise AppError(
+                    f"插件 {plugin_id} 信任级别不足，不能使用它的技能（需要内置或 verified/official）",
+                    status_code=403,
+                    code="PLUGIN_SKILL_DENIED",
+                )
+            skill = next((item for item in api.skills if item["name"] == name), None)
+            if skill is None:
+                raise AppError(
+                    f"插件 {plugin_id} 没有名为 {name!r} 的技能",
+                    status_code=403,
+                    code="PLUGIN_SKILL_DENIED",
+                )
+            resolved.append(
+                {
+                    **skill,
+                    "plugin_id": plugin_id,
+                    "plugin_name": self._plugin_name(plugin_id, external_found),
+                }
+            )
+        # P4-6：一轮选中的技能 instruction 合计限额（防 3 × 4KB 把 system prompt 吃光）
+        instruction_bytes = plugin_skills.skill_injection_bytes(resolved)
+        if instruction_bytes > plugin_skills.MAX_SKILLS_INJECTION_BYTES:
+            raise AppError(
+                f"选中技能的注入内容合计 {instruction_bytes} 字节，"
+                f"超过 {plugin_skills.MAX_SKILLS_INJECTION_BYTES} 字节上限；请少选几个技能",
+                status_code=400,
+                code="PLUGIN_SKILL_INVALID",
+            )
+        return resolved
+
+    def compose_chat_system_prompt(
+        self,
+        base_prompt: str,
+        *,
+        persona: str = "normal",
+        skills: Optional[list[dict]] = None,
+        plugin_context: Optional[dict] = None,
+    ) -> str:
+        """把片段 / 技能 / 页面上下文**一次组装**进本轮 system prompt（P4-4）。
+
+        - 片段：``prompt_fragment_entries("chat")`` 快照 + 人设过滤（P4-10）；
+        - 技能：只在 ``persona == "normal"`` 时注入（危机/引导不叠加技能说明）；
+        - plugin_context：P3 的页面上下文块（数据），三种人设都可带；
+        - 总注入预算在 ``prompt_fragments.compose_system_prompt`` 内统一裁剪（P4-6）。
+
+        返回的字符串由 ``create_agent(system_prompt=...)`` **一次性**设置；
+        调用方**不要**再对已创建的 agent 反复 get/set system prompt。
+        """
+        from . import host_ui
+
+        entries = self.prompt_fragment_entries("chat")
+        extra_blocks: list[str] = []
+        if persona == "normal" and skills:
+            extra_blocks.extend(plugin_skills.compose_skill_blocks(skills))
+        context_block = host_ui.format_plugin_context_block(plugin_context or {})
+        if context_block:
+            extra_blocks.append(context_block)
+        if not entries and not extra_blocks:
+            return base_prompt
+        warnings: list[str] = []
+        composed = prompt_fragments.compose_system_prompt(
+            base_prompt,
+            entries,
+            persona=persona,
+            extra_blocks=extra_blocks,
+            warnings=warnings,
+        )
+        for warning in warnings:
+            logger.warning("插件提示词注入：%s", warning)
+        return composed
 
     def _load_mcp(self) -> None:
         servers = [s for s in _mcp_server_configs() if s.get("enabled", True) is not False]
@@ -654,13 +933,15 @@ class PluginRegistry:
     def prompt_section(self) -> str:
         """给系统提示词用的插件段落；没有插件时返回空串。
 
-        段落顺序固定：插件能力 → skill 摘要 → MCP 工具。系统提示词是 prompt 缓存
-        的前缀，**顺序和内容都必须稳定**（skill 按 skill_id 排序，见 ``skills.py``）。
+        段落顺序固定：插件能力（**按 plugin_id 排序**，P3-11：新装插件不改变
+        系统提示词前缀，prompt 缓存稳定）→ skill 摘要 → MCP 工具。
+        插件能力段落里的 ``api.prompt_section`` 文本已在注册期过权限 + 信任门
+        （P4-2），这里只负责拼接。
         """
         self._ensure_loaded()
         parts: list[str] = []
-        for api in self._apis.values():
-            block = api.prompt_block()
+        for plugin_id in sorted(self._apis):
+            block = self._apis[plugin_id].prompt_block()
             if block:
                 parts.append(block)
 
@@ -810,6 +1091,15 @@ class PluginRegistry:
                     "extensions": sorted(api.extension_slots) if api else [],
                     # C2 host 组件是否可用（内置恒可；外部要 verified/official）
                     "host_ui": self._host_ui_flag(plugin_id, api),
+                    # P4 智能层摘要（F9/F11）：只给名字/位置，正文不下发前端
+                    "prompt_fragments": [
+                        {"target": item["target"], "slot": item["slot"], "mode": item["mode"]}
+                        for item in self._visible_prompt_fragments(plugin_id, api)
+                    ],
+                    "skills": [
+                        {"name": item["name"], "description": item["description"], "icon": item.get("icon")}
+                        for item in self._visible_skills(plugin_id, api)
+                    ],
                 }
             )
 
@@ -838,6 +1128,15 @@ class PluginRegistry:
                     ],
                     "extensions": sorted(api.extension_slots) if api else [],
                     "host_ui": self._host_ui_flag(plugin_id, api),
+                    # P4 智能层摘要（F9/F11），形状与内置插件一致
+                    "prompt_fragments": [
+                        {"target": item["target"], "slot": item["slot"], "mode": item["mode"]}
+                        for item in self._visible_prompt_fragments(plugin_id, api)
+                    ],
+                    "skills": [
+                        {"name": item["name"], "description": item["description"], "icon": item.get("icon")}
+                        for item in self._visible_skills(plugin_id, api)
+                    ],
                 }
             )
             ext_list.append(item)

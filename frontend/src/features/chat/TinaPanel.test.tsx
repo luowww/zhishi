@@ -18,10 +18,12 @@ vi.mock("@/lib/api", async (importOriginal) => {
     },
     kbApi: { ...actual.kbApi, listCollections: vi.fn() },
     quizApi: { ...actual.quizApi, listSessionHistory: vi.fn() },
+    // F11：TinaPanel 挂载时会拉技能摘要；测试里固定为空，避免真发请求
+    pluginUiApi: { ...actual.pluginUiApi, listSkills: vi.fn() },
   }
 })
 
-import { chatApi, kbApi, quizApi } from "@/lib/api"
+import { chatApi, kbApi, pluginUiApi, quizApi } from "@/lib/api"
 import { TinaPanel, type TinaPanelHandle } from "./TinaPanel"
 
 function renderPanel(props: Partial<React.ComponentProps<typeof TinaPanel>> = {}) {
@@ -60,6 +62,7 @@ beforeEach(() => {
   vi.mocked(chatApi.setQuizContext).mockResolvedValue({ ok: true } as never)
   vi.mocked(chatApi.deleteSession).mockResolvedValue({ ok: true } as never)
   vi.mocked(quizApi.listSessionHistory).mockResolvedValue({ sessions: [] } as never)
+  vi.mocked(pluginUiApi.listSkills).mockResolvedValue({ skills: [] } as never)
 })
 
 describe("TinaPanel", () => {

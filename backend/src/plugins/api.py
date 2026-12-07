@@ -6,6 +6,8 @@
 - ``api.tool(fn)``               → 给 Tina 的工具（工具名 ``<plugin_id>_<fn_name>``）
 - ``api.on(event, fn)``          → 钩子（见 ``plugins/hooks.py``）
 - ``api.prompt_section(text)``   → 往系统提示词末尾追加领域说明
+- ``api.prompt(target, slot, mode, text)`` → 提示词槽位（F9，见 ``plugins/prompt_fragments.py``）
+- ``api.skill(name, description, ...)``    → 可被用户选择的技能（F11，见 ``plugins/plugin_skills.py``）
 - ``api.page(name, layout)``     → 声明式页面（C2，见 ``plugins/pages.py``）
 - ``api.extensions(slot, items)``→ 往宿主既有界面的扩展槽塞数据（见 ``plugins/extensions.py``）
 
@@ -35,6 +37,10 @@ logger = logging.getLogger(__name__)
 UI_PAGE_PERMISSION = "ui_page"
 UI_SLOT_PERMISSION = "ui_slot"
 HOST_UI_PERMISSION = "host_ui"
+# P4 智能层：提示词槽位（F9）与技能（F11）。同样要在 manifest.permissions 里声明，
+# 且注册期还有信任门（内置 / verified / official；override 仅内置 / official）。
+PROMPT_PERMISSION = "prompt"
+SKILL_PERMISSION = "skill"
 
 # 权限枚举：内置插件默认拥有全部；外部插件只能拿到 manifest 里声明的
 ALL_PERMISSIONS: frozenset[str] = frozenset(
@@ -51,12 +57,17 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
         UI_PAGE_PERMISSION,  # api.page：C2 声明式页面
         UI_SLOT_PERMISSION,  # api.extensions：宿主扩展槽数据
         HOST_UI_PERMISSION,  # C2 host 组件（Tina 对话）；还要求内置/verified 信任
+        PROMPT_PERMISSION,  # api.prompt：提示词槽位（F9）；还要求内置/verified 信任
+        SKILL_PERMISSION,   # api.skill：技能（F11）；还要求内置/verified 信任
     }
 )
 
 #: ``api.state`` 的进程内锁：set 是「读文件 → 改一个键 → 原子替换」，
 #: 同进程两个线程同时写会丢更新（各自读到旧快照），这里串行化整段操作。
 _STATE_LOCK = threading.Lock()
+
+#: 注册期降级 warning 的条数上限（防不可信插件循环调用把错误列表撑大）。
+_MAX_AI_WARNINGS = 50
 
 
 class PluginAPI:
@@ -69,6 +80,7 @@ class PluginAPI:
         permissions: Optional[list[str]] = None,
         official: bool = False,
         host_trusted: bool = False,
+        trust_basis: str = "",
     ) -> None:
         self.plugin_id = plugin_id
         self.routes: list[tuple[str, Callable, tuple[str, ...]]] = []
@@ -78,9 +90,17 @@ class PluginAPI:
         # C2 声明式页面（已校验、可直接序列化）与宿主扩展槽数据
         self.pages: list[dict] = []
         self.extension_slots: dict[str, list[dict]] = {}
+        # P4 智能层：提示词片段（F9）与技能（F11），注册期已校验/消毒
+        self.prompt_fragments: list[dict] = []
+        self.skills: list[dict] = []
+        # 注册阶段被 AI 信任策略丢弃的片段/技能原因（registry 收集进全局错误列表）
+        self.ai_warnings: list[str] = []
         # 宿主组件（host）的信任级别：True = 内置 or 外部 verified/official。
         # 由 registry 构造时注入；默认 False（安全默认值），不可由插件自己声明。
         self.host_trusted = host_trusted
+        # 信任依据（registry 注入）：内置 = "builtin"；外部 = official/verified/
+        # explicit/allow_unsigned 等。提示词/技能的门用它判断 verified/official。
+        self.trust_basis = trust_basis
         # 注册阶段被安全策略丢弃的页面原因（registry 收集进全局错误列表）
         self.host_ui_warnings: list[str] = []
         # 用户在设置页填的配置（manifest 的 settings 声明 + storage/plugins/<id>/config.json）
@@ -129,6 +149,38 @@ class PluginAPI:
         if any(self.has_permission(perm) for perm in permissions):
             return
         self.require(permissions[0])
+
+    # ---- P4 信任门（提示词槽位 / 技能）----
+
+    @property
+    def ai_trusted(self) -> bool:
+        """能否使用 ``api.prompt`` / ``api.skill``。
+
+        内置插件恒可；外部插件只看安装台账的信任依据（verified / official）。
+        与 ``host_ui`` 的 ``HOST_TRUST_BASES`` 是**同一套**规则（见 ``host_ui.py``）。
+        """
+        if self.official:
+            return True
+        from .host_ui import HOST_TRUST_BASES
+
+        return self.trust_basis in HOST_TRUST_BASES
+
+    @property
+    def ai_may_override(self) -> bool:
+        """能否用 ``mode="override"`` 替换 slot 默认内容：仅内置 / official。"""
+        return self.official or self.trust_basis == "official"
+
+    def _drop_ai_feature(self, feature: str, reason: str) -> None:
+        """信任级别不足时**丢弃**该片段/技能并记 warning（不拖垮整个插件）。
+
+        与 P3 host 页面的降级策略一致：手装插件仍可正常加载，只是智能层能力不可用；
+        原因进 ``ai_warnings``，registry 收进全局 errors / 插件日志，设置页可观测。
+        warning 数量有上限（防插件循环调用把列表撑大）。
+        """
+        warning = f"{feature}已忽略：{reason}"
+        if len(self.ai_warnings) < _MAX_AI_WARNINGS:
+            self.ai_warnings.append(warning)
+            logger.warning("插件 %s %s", self.plugin_id, warning)
 
     # ---- 配置 ----
 
@@ -252,12 +304,182 @@ class PluginAPI:
     # ---- 提示词 ----
 
     def prompt_section(self, text: str) -> None:
-        """往系统提示词末尾追加一段领域说明。"""
+        """往系统提示词末尾追加一段领域说明（历史 API）。
+
+        **P4 起同样过门禁**（P4-2/P4-9）：外部插件要 ``prompt`` 权限 + 信任级别
+        （内置 / verified / official）；不满足时**丢弃 + warning（不整包失败）**，
+        与 ``api.prompt`` 的降级语义一致。文本走统一消毒（控制字符/不可见字符/
+        宿主保留标记/行首标题转义/≤4KB）；历史插件文本不合法也只丢弃 + warning，
+        不因为升级让老插件整体加载失败（兼容层）。
+
+        约束：单插件最多 4 段、合计 ≤8KB（旧 API 无限追加会无界吃 system prompt）。
+        此 API 仍是**裸拼**进 ``## 插件能力`` 小节（不是 JSON 块），新插件请优先用
+        ``api.prompt(...)``。
+        """
         if self._closed:
             return
-        text = (text or "").strip()
-        if text:
-            self.prompt_parts.append(text)
+        from . import prompt_fragments
+
+        if not self.has_permission(PROMPT_PERMISSION):
+            self._drop_ai_feature(
+                "prompt_section 文本", f"未声明 {PROMPT_PERMISSION} 权限"
+            )
+            return
+        if not self.ai_trusted:
+            self._drop_ai_feature(
+                "prompt_section 文本",
+                "信任级别不足（需要内置或 verified/official 外部插件）",
+            )
+            return
+        raw = (text or "").strip()
+        if not raw:
+            return
+        try:
+            cleaned = prompt_fragments.sanitize_prompt_text(raw)
+        except Exception as exc:  # noqa: BLE001 - 历史 API：消毒失败降级，不失败整包
+            self._drop_ai_feature("prompt_section 文本", f"文本不合法（{exc}）")
+            return
+        if len(self.prompt_parts) >= prompt_fragments.MAX_LEGACY_SECTIONS_PER_PLUGIN:
+            self._drop_ai_feature(
+                "prompt_section 文本",
+                f"超过 {prompt_fragments.MAX_LEGACY_SECTIONS_PER_PLUGIN} 段上限",
+            )
+            return
+        used = sum(len(part.encode("utf-8", errors="replace")) for part in self.prompt_parts)
+        size = len(cleaned.encode("utf-8", errors="replace"))
+        if used + size > prompt_fragments.MAX_LEGACY_SECTION_BYTES:
+            self._drop_ai_feature(
+                "prompt_section 文本",
+                f"超过 {prompt_fragments.MAX_LEGACY_SECTION_BYTES} 字节总上限",
+            )
+            return
+        self.prompt_parts.append(cleaned)
+
+    # ---- P4 提示词槽位（F9）----
+
+    def prompt(self, target: str, slot: str, mode: str, text: str) -> None:
+        """声明一条提示词片段（target × slot × mode）::
+
+            api.prompt(
+                "chat", "system", "append",
+                "回答英语问题时先给音标，再给中文释义。",
+            )
+
+        - ``target``：``chat`` / ``task`` / ``grading`` / ``question_gen``
+          （当前**只有 chat 接通**本轮对话；其余目标先登记、供后续 agent 接线）
+        - ``slot``：``system`` / ``context`` / ``rubric``。chat 的 ``system`` 默认内容
+          是渲染后的 Tina 提示词；context/rubric 默认空
+        - ``mode``：``append`` 追加（所有可信插件）；``override`` 替换该 slot 默认内容
+          （**仅内置 / official**，且文本仍以「官方声明块」注入，不会裸拼）
+        - ``text``：≤4KB，允许换行，但行首 Markdown 标题会被转义（不能伪造 ``##`` 小节）
+
+        需要 ``prompt`` 权限；注册期还要过信任门（内置 / verified / official），
+        不满足时**丢弃该片段并记 warning**（``ai_warnings``），插件本体照常加载。
+        非法参数抛 ``AppError(PLUGIN_PROMPT_INVALID, 400)``，插件加载失败。
+        """
+        if self._closed:
+            return
+        self.require(PROMPT_PERMISSION)
+        from . import prompt_fragments
+
+        # P4-8：先过信任门再校验文本——不可信插件的坏文本只丢弃 + warning，
+        # 不能因为智能层能力把整个插件加载失败（与 api.skill 顺序一致）。
+        if not self.ai_trusted:
+            self._drop_ai_feature(
+                f"提示词片段（{target}/{slot}/{mode}）",
+                "信任级别不足（需要内置或 verified/official 外部插件）",
+            )
+            return
+        if mode == "override" and not self.ai_may_override:
+            self._drop_ai_feature(
+                f"提示词覆盖片段（{target}/{slot}）",
+                "override 模式仅内置/official 插件可用",
+            )
+            return
+        fragment = prompt_fragments.build_fragment(self.plugin_id, target, slot, mode, text)
+        if len(self.prompt_fragments) >= prompt_fragments.MAX_PROMPT_FRAGMENTS_PER_PLUGIN:
+            from ..core.errors import AppError
+
+            raise AppError(
+                f"插件 {self.plugin_id} 最多声明 "
+                f"{prompt_fragments.MAX_PROMPT_FRAGMENTS_PER_PLUGIN} 条提示词片段",
+                status_code=400,
+                code="PLUGIN_PROMPT_INVALID",
+            )
+        self.prompt_fragments.append(fragment)
+
+    # ---- P4 技能（F11）----
+
+    def skill(
+        self,
+        name: str,
+        description: str,
+        instruction: Optional[str] = None,
+        tools: Optional[list[str]] = None,
+        icon: Optional[str] = None,
+    ) -> None:
+        """声明一个可被用户选择的技能（Tina 输入框下方「技能」chips）::
+
+            @api.tool
+            def lookup_word(word: str) -> str: ...
+
+            api.skill(
+                "词汇精讲",
+                "把一个生词拆成音标、词性、例句讲清楚",
+                instruction="拿到生词后先给音标，再逐条例句…",
+                tools=["lookup_word"],
+                icon="book",
+            )
+
+        用户选中后，聊天请求带 ``skills: [{plugin_id, name}]``，``instruction`` 只注入
+        **本轮** system prompt（不写库、不伪造用户消息）；未选中不生效。
+
+        - ``name`` 必填、≤32、单行；``description`` 必填、≤80、单行
+        - ``instruction`` 可选、≤4KB（多行允许，行首标题会转义）
+        - ``tools`` 可选，必须引用**本插件已注册**的工具（``@api.tool`` 注册过）
+        - ``icon`` 可选，``[a-z0-9-]{1,40}``
+        - 同插件内 ``name`` 重名直接拒绝
+
+        需要 ``skill`` 权限；信任门与丢弃策略同 ``api.prompt``。
+        """
+        if self._closed:
+            return
+        self.require(SKILL_PERMISSION)
+        from . import plugin_skills
+
+        if not self.ai_trusted:
+            self._drop_ai_feature(
+                f"技能 {name!r}",
+                "信任级别不足（需要内置或 verified/official 外部插件）",
+            )
+            return
+        built = plugin_skills.build_skill(
+            self.plugin_id,
+            name,
+            description,
+            instruction=instruction,
+            tools=tools,
+            icon=icon,
+            registered_tools=self.tools.tools_names,
+        )
+        if any(item["name"] == built["name"] for item in self.skills):
+            from ..core.errors import AppError
+
+            raise AppError(
+                f"插件 {self.plugin_id} 内技能重名：{built['name']}",
+                status_code=400,
+                code="PLUGIN_SKILL_INVALID",
+            )
+        if len(self.skills) >= plugin_skills.MAX_SKILLS_PER_PLUGIN:
+            from ..core.errors import AppError
+
+            raise AppError(
+                f"插件 {self.plugin_id} 最多声明 {plugin_skills.MAX_SKILLS_PER_PLUGIN} 个技能",
+                status_code=400,
+                code="PLUGIN_SKILL_INVALID",
+            )
+        built["plugin_id"] = self.plugin_id
+        self.skills.append(built)
 
     # ---- C2 声明式页面 ----
 
@@ -356,6 +578,11 @@ class PluginAPI:
             "tools": self.tools.tools_names,
             "hooks": hooks.describe(),
             "prompt": bool(self.prompt_parts),
+            "prompt_fragments": [
+                {"target": item["target"], "slot": item["slot"], "mode": item["mode"]}
+                for item in self.prompt_fragments
+            ],
+            "skills": [item["name"] for item in self.skills],
             "pages": [item["name"] for item in self.pages],
             "extensions": sorted(self.extension_slots),
         }

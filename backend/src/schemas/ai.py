@@ -27,6 +27,20 @@ class PluginContextIn(BaseModel):
     context: dict[str, str | int | float | bool] = {}
 
 
+class SkillSelectionIn(BaseModel):
+    """本轮聊天选中的插件技能（F11，``POST /api/v1/chat`` 的 ``skills`` 元素）。
+
+    ``{plugin_id, name}`` 只是「点了哪个」；技能是否存在、插件是否已加载/可信由
+    ``plugins/registry.resolve_skill_selections`` 校验（400/403）。
+    额外字段直接拒绝，避免前端悄悄扩展协议。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    plugin_id: str
+    name: str
+
+
 class ChatSend(BaseModel):
     content: str = ""
     session_id: Optional[str] = None
@@ -38,6 +52,9 @@ class ChatSend(BaseModel):
     attachments: list[str] = []  # 上传图片 id（/api/v1/uploads/image 返回）
     # 插件页面注入的上下文（P3）；非法时 chat 接口返回 403/400
     plugin_context: Optional[PluginContextIn] = None
+    # 本轮选中的插件技能（F11，≤3 个）；非法时 chat 接口返回 400/403
+    skills: list[SkillSelectionIn] = []
+
 
 
 class QuizContextIn(BaseModel):

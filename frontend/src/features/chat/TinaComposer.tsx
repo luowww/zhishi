@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
-import { ArrowUp } from "lucide-react"
+import { ArrowUp, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   AttachImageButton,
@@ -9,6 +9,19 @@ import {
 import { useImageAttachments } from "@/hooks/useImageAttachments"
 import { cn } from "@/lib/utils"
 import { SLASH_COMMANDS, isGlitchCmd } from "@/features/chat/tinaGlitch"
+
+/** 技能 chips 的最小展示信息（来自 GET /api/v1/plugins-ui/skills，F11） */
+export interface TinaComposerSkill {
+  plugin_id: string
+  name: string
+  description: string
+  icon?: string | null
+}
+
+/** chips 的稳定 key：plugin_id + name（不同插件可能重名技能） */
+export function skillChipKey(skill: { plugin_id: string; name: string }): string {
+  return `${skill.plugin_id}::${skill.name}`
+}
 
 export interface TinaComposerProps {
   /**
@@ -27,12 +40,19 @@ export interface TinaComposerProps {
   draftText?: string
   /** 内容最大宽度 px（默认 860） */
   maxWidth?: number
+  /** 可选的插件技能（F11）；空数组/不传时整行不渲染 */
+  skills?: TinaComposerSkill[]
+  /** 当前选中的技能 key（``skillChipKey``）；单选，null = 未选 */
+  selectedSkillKey?: string | null
+  /** 点 chip：选中/再次点击取消；选中态点 × 也取消 */
+  onSelectSkill?: (key: string | null) => void
   className?: string
 }
 
 /**
- * Tina 的输入区：多行输入 + 斜杠指令面板 + 图片附件（选图/拍照/粘贴）+ 发送。
- * 输入内容与附件都由它自己管，外部只需要给 onSend。
+ * Tina 的输入区：多行输入 + 斜杠指令面板 + 图片附件（选图/拍照/粘贴）+ 发送
+ * + 插件技能 chips（F11，输入框下方一行、单选、可关闭）。
+ * 输入内容与附件都由它自己管，外部只需要给 onSend；技能选择状态由外部持有。
  */
 export function TinaComposer({
   onSend,
@@ -40,6 +60,9 @@ export function TinaComposer({
   placeholder = "有什么想问 Tina 的…",
   draftText,
   maxWidth = 860,
+  skills,
+  selectedSkillKey = null,
+  onSelectSkill,
   className,
 }: TinaComposerProps) {
   const [input, setInput] = useState(draftText ?? "")
@@ -181,6 +204,37 @@ export function TinaComposer({
             </Button>
           </div>
         </div>
+        {/* 技能 chips（F11）：没有技能时整行不渲染；单选，选中后随聊天请求发送 */}
+        {skills && skills.length > 0 ? (
+          <div className="mt-2 flex items-start gap-2" role="group" aria-label="技能">
+            <span className="shrink-0 pt-1 text-caption text-ink-tertiary">技能</span>
+            <div className="flex flex-1 flex-wrap gap-1.5">
+              {skills.map((skill) => {
+                const key = skillChipKey(skill)
+                const selected = selectedSkillKey === key
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    title={skill.description}
+                    aria-pressed={selected}
+                    aria-label={selected ? `${skill.name}（点击取消）` : skill.name}
+                    onClick={() => onSelectSkill?.(selected ? null : key)}
+                    className={cn(
+                      "inline-flex max-w-[12rem] items-center gap-1 rounded-full border px-2.5 py-1 text-caption transition-colors",
+                      selected
+                        ? "border-primary bg-primary-soft text-primary"
+                        : "border-line bg-paper text-ink-soft hover:border-primary/40 hover:text-ink-primary",
+                    )}
+                  >
+                    <span className="truncate">{skill.name}</span>
+                    {selected ? <X className="h-3 w-3 shrink-0" strokeWidth={2} /> : null}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        ) : null}
         {attachments.error && (
           <div className="text-small text-danger mt-2 text-center">{attachments.error}</div>
         )}

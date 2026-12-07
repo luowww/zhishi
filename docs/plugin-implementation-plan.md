@@ -189,3 +189,59 @@ M7 ──►（依赖 M6 的 manifest.ui）
 | 示例 | — | `backend/tests_plugins/page-demo`（demo + split 两页） |
 
 API 细节与组件表见 [plugin-c2-page-api.md](./plugin-c2-page-api.md)。
+
+## 10. P4 实际落地（智能层垂直切片，2026-12）
+
+本轮做了 **F9 提示词槽位 + F11 技能系统** 的最小可运行切片，**没有接其它 target 的
+agent**（task / grading / question_gen 只登记），也**没有做 F10 生命周期 / 新事件**。
+
+| 项 | 计划（design D2） | 本轮实际 |
+|---|---|---|
+| 提示词 API | `api.prompt(target, slot, mode, text)` | 同签名；target=`chat`/`task`/`grading`/`question_gen`，slot=`system`/`context`/`rubric`，mode=`append`/`override` |
+| 已接通 target | learning_path + chat.tina | **只有 chat**（Tina 对话）；其余登记并由 `GET /plugins-ui/prompts` 可查 |
+| 注入顺序 | 同 target 内按 plugin_id 排序 | `(slot, plugin_id, 注册顺序)`，override 取第一条替换 slot 默认内容 |
+| 技能 | 无计划（新增需求） | `api.skill(name, description, instruction, tools, icon)`；用户单选，本轮注入 system prompt |
+| 权限 | manifest permissions | 新增 `prompt` / `skill`；注册期 `require()` + 信任门（内置/verified/official；override 仅内置/official） |
+| 文本安全 | — | 统一 `plugins/prompt_fragments.py`：控制符过滤 + 「先声明是数据/说明」+ 单行 JSON（行首标题转义，防伪造 `## SYSTEM`） |
+| 只读接口 | `GET /plugins/prompts` | `GET /api/v1/plugins-ui/skills`、`GET /api/v1/plugins-ui/prompts`；status 增加 `skills` / `prompt_fragments` 摘要 |
+| 前端 | 无 | Tina 输入框下方「技能」chips：无技能不渲染、单选、按会话持续、可关闭、停用即消失 |
+| 落点文件 | `plugins/prompt_slots.py`、各 target 模板 | `plugins/prompt_fragments.py`、`plugins/plugin_skills.py`、`api.py`、`registry.py`、`api/plugin_ui.py`、`api/chat.py`、`schemas/ai.py`、`services/chat.py`、`TinaComposer.tsx`、`TinaPanel.tsx`、`lib/api.ts` |
+| 测试 | `test_prompt_slots.py` | `test_plugin_prompt_fragments.py`、`test_plugin_ai_api.py`、`test_plugin_skills_chat.py` + `TinaSkills.test.tsx` |
+| 示例 | — | `backend/tests_plugins/skill-demo`（2 个技能 + 3 条片段） |
+
+**命名说明**：任务里写的「新文件 `plugins/skills.py`」在仓库里已被 **Agent Skill
+（SKILL.md）机制**占用（`plugins/skills.py` + `test_skills.py`，用户/教研维护的文本
+能力）。为避免覆盖既有机制，插件注册的「技能」放在新文件 **`plugins/plugin_skills.py`**，
+注入内核在 `plugins/prompt_fragments.py`；插件作者入口仍是 `api.skill(...)`。
+
+API 细节、注入语义与未实现项见 [plugin-prompt-skill-api.md](./plugin-prompt-skill-api.md)。
+
+### 10.1 P4 对抗审查修复（第二轮，2026-12）
+
+审计 [review-p4-prompt-skill-adversarial.md](./review-p4-prompt-skill-adversarial.md)
+判定"不能交付"后，本轮按必修顺序修复，并把「修复状态」表追加在该审计报告末尾。
+
+| 编号 | 问题 | 修复 |
+|---|---|---|
+| P4-1 | 安装包内自声明 `official` 写进台账 → 自封 official 拿 override/host 信任 | `external.install_package` 不再读 manifest.official：台账与返回值 `official` 恒 False，信任只按 sha256（verified）/ 用户显式安装（explicit）；补「安装 → reload → trust_of/PluginAPI」真实往返测试 |
+| P4-2 | `api.prompt_section` 无权限/无信任门裸拼 | 补 `prompt` 权限 + `ai_trusted` 门（不满足丢弃 + warning，不失败）；文本统一消毒；示例 `tests_plugins/hello` 补 `permissions:["prompt"]`；文档加迁移说明 |
+| P4-3 | 插件文本 `<keyword_action>` 会吞掉后续注入 | `sanitize_prompt_text` 转义 `<keyword_action>` / `<\|im_start\|>` / `[INST]` / `<<SYS>>`，`fragment_block` 再防御一次；真实 tina Agent 测试 |
+| P4-4 | 多块注入标题粘到上一行 JSON | 注入改为**创建 Agent 前一次组装**（`registry.compose_chat_system_prompt` → `create_agent(system_prompt=...)`），不再多次 get/set；真实 tina Agent + keyword_actions 快照测试 |
+| P4-5 | 不可见字符过滤不全 | 统一按 Unicode 类别（Cc/Cf/Cs/Zl/Zp）+ 变体选择符/Tag 拒绝；name/description 要求至少一个可见字符 |
+| P4-6 | 注入无总量上限 | 单 target 片段 ≤16KB、选中技能 instruction ≤10KB、单轮额外注入 ≤32KB（超限按顺序截断 + warning）；`prompt_section` ≤4 段/≤8KB |
+| P4-7 | 前端失效技能锁死发送 / 瞬断清选择 | 后端错误保留 `code`（`ApiError`）；403 后清选择 + 重拉列表 + 友好提示、可继续发送；列表请求失败保留原列表与选择，加请求序号防旧响应覆盖 |
+| P4-8 | `api.prompt` 校验先于信任门 | 先信任门（丢弃 + warning）再校验文本/枚举 |
+| P4-9 | `prompt_section` 变严格导致老插件整包失败 | 消毒失败/超限只丢弃 + warning（兼容降级） |
+| P4-10 | chat target 混用 crisis/onboarding 人设 | 增加 persona 映射：正常对话全部注入；危机/引导只允许**内置插件 append** 片段，外部片段/override/技能都不注入（文档 + 测试） |
+| P4-11 | 技能 tools 只校验不生效 | 明确语义为"声明/展示、不收敛工具集"（文档 + 测试锁定），不在本轮改工具可见性 |
+| P4-12 | 前端 `__new__` 技能选择污染新会话 | 迁移到真实会话后清 `__new__` 占位；新对话不再继承上次技能 |
+
+顺带修正：`registry.prompt_section()` 按 plugin_id 排序（prompt 缓存稳定）、
+示例技能指令里的工具名改为全名 `skill-demo_lookup_word`、skills 校验移到指令分支之后
+（陈旧技能不再让 `/tina`、`/shuati`、kickoff 一起 403）。
+
+**交付前复核小修（第三轮）**：① emoji 变体选择符不再一刀切拒绝（`❤️` 文案可用，
+纯 VS 仍算空）；② 历史台账 official 必须带服务端签发标记（无标记自动失效）；
+③ 前端首拉技能列表失败时选择不隐形生效；④ 技能 name/description 存原样文本、
+只在注入时转义（chip 不再显示 `\#`/`&#91;`）；⑤ 全仓库 official 相关注释/文档与现状对齐。
+

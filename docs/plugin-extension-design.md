@@ -430,6 +430,12 @@ def lookup_word(word: str) -> str: ...
 
 ### D2 提示词扩展（目标 × 槽位 × 模式）
 
+> **P4 已实现垂直切片**：`api.prompt(target, slot, mode, text)`（target=`chat`/`task`/
+> `grading`/`question_gen`，slot=`system`/`context`/`rubric`，mode=`append`/`override`，
+> override 仅内置/official），目前只接了 chat；配套 `api.skill` 技能系统。
+> 落地细节与「计划 vs 实际」见 [plugin-prompt-skill-api.md](./plugin-prompt-skill-api.md)
+> 与 [plugin-implementation-plan.md](./plugin-implementation-plan.md) §10。
+
 **现状**：`api.prompt_section(text)` 的产物只被 **Tina 对话**消费（`services/chat.py:1060`），
 其余 agent 收不到。
 
@@ -534,7 +540,9 @@ result = api.auth.external_login(
 
 官方构建时签名；社区安装时记录来源与哈希到 `.trust.json`；校验失败可显式"仍要安装"。
 
-**`official` 不由插件清单决定**：客户端忽略 manifest 的 `official` 字段，只认服务端签发与安装台账；外部开发者填 `official: true` 不生效。
+**`official` 不由插件清单决定**：客户端忽略 manifest 的 `official` 字段；安装路径也不写 official，
+只有服务端签发并写入台账（带 `official_source: "server"` / `signed_by` 标记）才生效，
+旧版安装留下的 `official: true` 自动失效（见 `external.trust_of`）。外部开发者填 `official: true` 不生效。
 （代码现状是直接信任清单字段（`external.py:248/575`），**待改**。）
 
 ### E3 进程隔离（P2，社区必须）

@@ -1,4 +1,4 @@
-"""插件 UI 只读接口：C2 声明式页面 + 宿主扩展槽。
+"""插件 UI 只读接口：C2 声明式页面 + 宿主扩展槽 + P4 提示词片段 / 技能摘要。
 
 路径刻意用 ``/api/v1/plugins-ui`` 而不是 ``/api/v1/plugins/{id}``：
 后者是插件**自己的**路由命名空间（``registry._sync_routes`` 按插件 id 挂载），
@@ -8,8 +8,9 @@
 所以 ``main.py`` 不需要改动。
 
 认证：这些接口都在 ``/api/v1`` 下，走 ``main.py`` 的会话中间件（要登录）。
-插件只负责提供数据，读写权限在注册阶段由 ``api.page`` / ``api.extensions`` 的
-``ui_page`` / ``ui_slot`` 权限检查。
+插件只负责提供数据，读写权限在注册阶段由 ``api.page`` / ``api.extensions`` /
+``api.prompt`` / ``api.skill`` 的权限 + 信任门检查；这里只读 registry 的**内存快照**，
+插件停用/卸载后数据立即消失（不落库）。
 """
 
 from __future__ import annotations
@@ -73,3 +74,41 @@ def get_slot(slot: str) -> dict:
             detail=f"未知扩展槽 {slot}（可用：{', '.join(sorted(HOST_SLOTS))}）",
         )
     return {"slot": slot, "items": plugin_registry.slot_entries(slot)}
+
+
+@router.get("/skills")
+def list_skills(plugin_id: str | None = None) -> dict:
+    """所有启用插件声明的技能**摘要**（F11；Tina 输入框下方的 chips 用）。
+
+    只返回 ``plugin_id / plugin_name / name / description / icon``：
+    ``instruction`` 是给模型的本轮注入内容，不下发前端（也不需要）。
+    插件停用/卸载后立刻从列表消失（数据只在内存、读的是 registry 快照）。
+    """
+    skills = plugin_registry.skill_entries()
+    if plugin_id:
+        skills = [item for item in skills if item["plugin_id"] == plugin_id]
+    return {"skills": skills}
+
+
+@router.get("/prompts")
+def list_prompt_fragments(target: str | None = None) -> dict:
+    """所有启用插件的提示词片段**摘要**（F9，排查「插件到底往提示词里加了什么」用）。
+
+    不返回片段正文（正文只在服务端注入本轮 system prompt）；``target`` 可过滤
+    chat / task / grading / question_gen。顺序与注入顺序一致。
+    """
+    entries = plugin_registry.prompt_fragment_entries(target)
+    return {
+        "fragments": [
+            {
+                "plugin_id": item["plugin_id"],
+                "plugin_name": item["plugin_name"],
+                "target": item["target"],
+                "slot": item["slot"],
+                "mode": item["mode"],
+                "official": item["official"],
+            }
+            for item in entries
+        ]
+    }
+

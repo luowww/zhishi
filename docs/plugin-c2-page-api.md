@@ -240,7 +240,7 @@ api.page(
 |---|---|---|
 | 内置插件（随主程序发布） | ✅ 恒可（自动拥有全部权限） | ✅ 但必须指向真实存在且含 host 的页面 |
 | 外部插件 · trust=`verified`（sha256 校验通过） | ✅ | ✅ 同上 |
-| 外部插件 · trust=`official`（官方来源安装） | ✅ | ✅ 同上 |
+| 外部插件 · trust=`official`（服务端签发并写入台账） | ✅ | ✅ 同上 |
 | 外部插件 · `explicit`（用户手装未校验）/ `allow_unsigned` / `untrusted` | ❌ 注册阶段就**丢弃使用 host 的页面**并记错误，其它页面/路由照常 | ❌ |
 
 - 信任在 **`api.page()` 注册时**判定（`PluginAPI.host_trusted` 由 registry 注入），
@@ -310,12 +310,19 @@ api.extensions("quiz.question.detail", [
 | GET | `/api/v1/plugins-ui/pages/{plugin_id}/{page_name}` | 单个页面（含 `layout`），不存在 404 |
 | GET | `/api/v1/plugins-ui/extensions/{slot}` | `{slot, items: [{plugin_id, plugin_name, items}]}`，未知槽位 404 |
 | GET | `/api/v1/plugins-ui/slots` | 宿主槽位白名单 |
+| GET | `/api/v1/plugins-ui/skills` | P4：技能摘要 `{skills: [{plugin_id, plugin_name, name, description, icon}]}`（不含 instruction） |
+| GET | `/api/v1/plugins-ui/prompts?target=` | P4：提示词片段摘要 `{fragments: [{plugin_id, plugin_name, target, slot, mode, official}]}`（不含正文） |
 
 `GET /api/v1/system/plugins` 的每个插件对象新增三个**向后兼容**字段：
 
 - `pages`: `[{name, title, icon}]`（摘要，不含组件树）
 - `extensions`: `["quiz.question.detail", ...]`
 - `host_ui`: bool（该插件当前能否用 host 组件，见 §2.4）
+
+P4 又加了两个向后兼容字段（见 [plugin-prompt-skill-api.md](./plugin-prompt-skill-api.md) §5）：
+
+- `skills`: `[{name, description, icon}]`
+- `prompt_fragments`: `[{target, slot, mode}]`
 
 ---
 

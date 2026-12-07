@@ -1,0 +1,15 @@
+{
+  "id": "skill-demo",
+  "name": "提示词与技能演示",
+  "version": "0.1.0",
+  "api_version": "1",
+  "entry": "main.py",
+  "description": "P4 智能层示例：api.prompt 提示词槽位（F9）+ api.skill 技能（F11），在 Tina 输入框下方出现技能 chips。",
+  "permissions": ["prompt", "skill"],
+  "author": "知拾测试",
+  "features": [
+    "提示词槽位：chat/system、chat/context、question_gen/rubric",
+    "技能：词汇精讲（引用本插件工具）、语法纠错",
+    "技能摘要：GET /api/v1/plugins-ui/skills"
+  ]
+}

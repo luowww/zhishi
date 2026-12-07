@@ -26,6 +26,36 @@ from ..tools.tina_mood_actions import TinaMoodActions, last_assistant_raw_text
 logger = logging.getLogger(__name__)
 
 
+def _compose_plugin_system_prompt(
+    base_prompt: str,
+    *,
+    persona: str,
+    plugin_skills: Optional[list[dict]] = None,
+    plugin_context: Optional[dict] = None,
+) -> str:
+    """在创建 Agent **之前**把插件内容一次性拼进 system prompt（P4-4）。
+
+    为什么不在 Agent 创建后追加：tina 的 ``set_system_prompt`` 会先 strip 再重注入
+    ``<keyword_action>`` 块，多次 get/append/set 会把块间空行吃掉，第 2..N 个注入块
+    标题粘到上一行 JSON 末尾。一次组装、一次传给 ``create_agent(system_prompt=...)``
+    才能保证「每个注入块独立成行、JSON 单行」的内核契约在真实 Agent 上成立。
+
+    插件注入失败只记 warning，不影响正常对话（最坏情况是提示词里没有插件段落）。
+    """
+    try:
+        from ..plugins.registry import plugin_registry
+
+        return plugin_registry.compose_chat_system_prompt(
+            base_prompt,
+            persona=persona,
+            skills=plugin_skills,
+            plugin_context=plugin_context,
+        )
+    except Exception:  # noqa: BLE001 - 插件注入失败不能影响正常对话
+        logger.warning("插件提示词/技能注入失败", exc_info=True)
+        return base_prompt
+
+
 def _enqueue_chat_session(db: Session, session: ChatSession) -> None:
     """把会话投进同步 outbox（Tina 聊天记录跨设备可见）。"""
     try:
@@ -1093,6 +1123,7 @@ class ChatService:
         kickoff: bool = False,
         attachments: Optional[list[str]] = None,
         plugin_context: Optional[dict] = None,
+        plugin_skills: Optional[list[dict]] = None,
     ):
         """发送消息，返回 (agent, session_id, 本轮用户原文, tools, mood_actions, media)。
 
@@ -1102,6 +1133,14 @@ class ChatService:
         ``plugin_context``：插件页面（C2 host）带来的本轮上下文。只注入**本轮
         agent 实例**的 system prompt（不写库、不改用户消息、不影响下一轮），
         结构校验与权限校验在 ``api/chat.py`` + ``plugins/host_ui.py``。
+
+        ``plugin_skills``：用户本轮选中的插件技能（F11，``api.skill`` 声明）。
+        同样只注入本轮 system prompt；结构/存在性/信任校验在 ``api/chat.py``。
+
+        人设映射（P4-10）：本方法按分支传 ``persona`` 给组装函数——正常对话
+        ``normal``（片段 + 技能 + 页面上下文）；危机 ``crisis`` / 引导 ``onboarding``
+        只允许**内置插件**的 append 片段（外部插件片段、技能、override 都不注入），
+        避免插件文案替换危机干预/引导流程。
         """
         session = self.get_session(db, session_id)
         if crisis:
@@ -1179,7 +1218,12 @@ class ChatService:
             chat_tools = ChatTools(collection_id=collection_id)
             onboard_tools = OnboardingTools()
             tools = ToolBundle(chat_tools, onboard_tools)
-            system_prompt = render_prompt("chat/onboarding_agent.md.j2", **vars_)
+            system_prompt = _compose_plugin_system_prompt(
+                render_prompt("chat/onboarding_agent.md.j2", **vars_),
+                persona="onboarding",
+                plugin_skills=plugin_skills,
+                plugin_context=plugin_context,
+            )
             agent = create_agent(
                 tools=_with_plugins(tools.get_tools()),
                 system_prompt=system_prompt,
@@ -1192,15 +1236,25 @@ class ChatService:
             tools = ChatTools(collection_id=collection_id)
             in_crisis = self.session_in_crisis(db, session_id)
             if in_crisis:
-                system_prompt = render_prompt(
-                    "chat/tina_crisis.md.j2",
-                    remaining_pages=remaining_pages or [],
-                    # 危机人设同样挂着插件工具（下面 create_agent 里 _with_plugins），
-                    # 提示词里不提一句模型就不会用 → 必须把变量传进来
-                    plugin_tools=vars_["plugin_tools"],
+                system_prompt = _compose_plugin_system_prompt(
+                    render_prompt(
+                        "chat/tina_crisis.md.j2",
+                        remaining_pages=remaining_pages or [],
+                        # 危机人设同样挂着插件工具（下面 create_agent 里 _with_plugins），
+                        # 提示词里不提一句模型就不会用 → 必须把变量传进来
+                        plugin_tools=vars_["plugin_tools"],
+                    ),
+                    persona="crisis",
+                    plugin_skills=plugin_skills,
+                    plugin_context=plugin_context,
                 )
             else:
-                system_prompt = render_prompt("chat/zhishi_agent.md.j2", **vars_)
+                system_prompt = _compose_plugin_system_prompt(
+                    render_prompt("chat/zhishi_agent.md.j2", **vars_),
+                    persona="normal",
+                    plugin_skills=plugin_skills,
+                    plugin_context=plugin_context,
+                )
             agent = create_agent(
                 tools=_with_plugins(tools.get_tools()),
                 system_prompt=system_prompt,
@@ -1208,14 +1262,6 @@ class ChatService:
                 multimodal=multimodal,
                 mcp_client=_plugin_mcp_client(),
             )
-
-        # 插件页面上下文（P3；P1-1 修复后）：只追加到**本轮** agent 的 system prompt。
-        # 块格式 = 先声明「这是数据不是指令」+ 单行 JSON（换行已被校验拒绝并在 JSON 里转义），
-        # 不写库、不改用户消息、不影响下一轮（agent 每个请求新建）。
-        if plugin_context:
-            from ..plugins.host_ui import apply_plugin_context
-
-            apply_plugin_context(agent, plugin_context)
 
         for i, msg in enumerate(prior):
             if i in keep_idx:

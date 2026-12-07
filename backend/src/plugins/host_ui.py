@@ -17,7 +17,8 @@
 2. **注入** ``apply_plugin_context``：追加到**本轮 agent 实例**的 system prompt
    末尾（agent 每个请求新建，不会落库、不影响下一轮；也不伪造用户消息）
 3. **信任级别常量** ``HOST_TRUST_BASES``：``host`` 组件只允许内置插件或
-   安装台账为 ``verified``（sha256 校验通过）/ ``official``（官方来源）的外部插件。
+   安装台账为 ``verified``（sha256 校验通过）/ ``official``（**服务端签发**，台账带
+   ``official_source="server"`` / ``signed_by`` 标记）的外部插件。
    注册时先由 ``api.page`` 要求 ``host_ui`` 权限；加载后 registry 再按 trust
    级别校验，不满足的插件**降级**（移除用宿主组件的页面并记错误），不整插件拒绝。
 """
@@ -33,7 +34,8 @@ from .pages import PAGE_NAME_RE, validate_flat_context
 
 #: 允许使用宿主组件的外部插件信任依据（内置插件恒允许，不查这个集合）。
 #: - ``verified``：安装时 sha256 校验通过
-#: - ``official``：官方来源安装（台账 official=true / trust=official）
+#: - ``official``：**服务端签发**（台账带 official_source="server"/signed_by；
+#:   旧版安装包内自声明 official 的台账已自动失效，见 external.trust_of）
 #: ``explicit``（用户手装未校验）/ ``allow_unsigned`` / ``untrusted`` 不允许。
 HOST_TRUST_BASES: frozenset[str] = frozenset({"verified", "official"})
 

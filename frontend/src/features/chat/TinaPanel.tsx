@@ -13,8 +13,8 @@ import { History, Plus, X } from "lucide-react"
 import { useNavigate } from "react-router-dom"
 import { useKeyboardInset } from "@/hooks/useKeyboardInset"
 import { ChatCitationSidebar } from "@/components/blocks/ChatCitationSidebar"
-import { authApi, chatApi, kbApi, normalizeChatHistory } from "@/lib/api"
-import type { PluginChatContext } from "@/lib/api"
+import { authApi, chatApi, kbApi, normalizeChatHistory, pluginUiApi } from "@/lib/api"
+import type { ChatSkillSelection, PluginChatContext, PluginSkillOption } from "@/lib/api"
 import { onPageSynced, usePageSync } from "@/hooks/usePageSync"
 import type { ChatQuestionWidget } from "@/features/chat/ChatQuestionCard"
 import type { ChatTipPayload } from "@/features/chat/ChatTipCard"
@@ -46,7 +46,7 @@ import { parseTinaBursts, TINA_MOODS, type TinaMood } from "@/features/chat/tina
 import { TinaFacePanel } from "@/features/chat/TinaFacePanel"
 import { useTinaCrisis } from "@/context/TinaCrisisContext"
 import { remainingCrisisPages } from "@/data/nav"
-import { TinaComposer } from "./TinaComposer"
+import { TinaComposer, skillChipKey } from "./TinaComposer"
 import { TinaHistoryList, TinaHistorySidebar, type TinaSessionItem } from "./TinaHistorySidebar"
 import { TinaMessageList } from "./TinaMessageList"
 
@@ -73,6 +73,58 @@ function mergePluginContext(
   if (Object.keys(context).length > 0) merged.context = context
   return merged
 }
+
+// ─── 插件技能选择（F11）─────────────────────────────────
+
+/** 技能选择按会话存：{会话 id | "__new__": "plugin_id::name"}。 */
+const SKILL_SELECTION_STORE_KEY = "zhishi_chat_skill_selection"
+
+/** 解析 chip key；格式非法（插件 id 含 "::"）时返回 null。 */
+function parseSkillKey(key: string | null | undefined): ChatSkillSelection | null {
+  if (!key) return null
+  const index = key.indexOf("::")
+  if (index <= 0 || index >= key.length - 2) return null
+  return { plugin_id: key.slice(0, index), name: key.slice(index + 2) }
+}
+
+function readSkillSelectionStore(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(SKILL_SELECTION_STORE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw)
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {}
+    const out: Record<string, string> = {}
+    for (const [sessionKey, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof value === "string" && value) out[sessionKey] = value
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+function persistSkillSelection(sessionKey: string, skillKey: string | null): void {
+  try {
+    const map = readSkillSelectionStore()
+    if (skillKey) map[sessionKey] = skillKey
+    else delete map[sessionKey]
+    localStorage.setItem(SKILL_SELECTION_STORE_KEY, JSON.stringify(map))
+  } catch {
+    // 隐私模式 / 存储被禁用：选择只在本次渲染内生效，不影响发送
+  }
+}
+
+/** 技能失效类错误（后端 PLUGIN_SKILL_DENIED/INVALID）：前端要清选择、重拉列表自愈。 */
+function isSkillSelectionError(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code
+  if (typeof code === "string") {
+    return code === "PLUGIN_SKILL_DENIED" || code === "PLUGIN_SKILL_INVALID"
+  }
+  const message = err instanceof Error ? err.message : ""
+  return message.includes("PLUGIN_SKILL_DENIED") || message.includes("PLUGIN_SKILL_INVALID")
+}
+
+const STALE_SKILL_MESSAGE = "所选技能已失效（插件可能已停用），已取消选择，请重新发送。"
 
 function latestTinaMood(msgs: ChatMessage[]): TinaMood {
   for (let i = msgs.length - 1; i >= 0; i--) {
@@ -349,6 +401,113 @@ export function TinaPanel({
 
   const [internalSessionId, setInternalSessionId] = useState<string | null>(null)
   const activeSessionId = controlled ? sessionIdProp ?? null : internalSessionId
+
+  // ─── 插件技能（F11）：输入框下方 chips，单选、按会话持续、可关闭 ───
+  const [availableSkills, setAvailableSkills] = useState<PluginSkillOption[]>([])
+  const [skillsLoaded, setSkillsLoaded] = useState(false)
+  const [selectedSkillKey, setSelectedSkillKey] = useState<string | null>(null)
+  const selectedSkillRef = useRef<string | null>(null)
+  selectedSkillRef.current = selectedSkillKey
+  // 技能列表是否可用（成功拉过一次）与当前列表：发送前用它判断「选择是否真的生效」，
+  // 避免首拉失败时用户看不见的 skill 被悄悄带进请求（P2 复核项）
+  const skillsLoadedRef = useRef(false)
+  skillsLoadedRef.current = skillsLoaded
+  const availableSkillsRef = useRef<PluginSkillOption[]>([])
+  availableSkillsRef.current = availableSkills
+  const prevSessionSkillKeyRef = useRef<string>("__new__")
+  const skillsRequestSeqRef = useRef(0)
+
+  const loadPluginSkills = useCallback(async () => {
+    const seq = ++skillsRequestSeqRef.current
+    try {
+      const res = await pluginUiApi.listSkills()
+      // 并发 focus/切换会话时只认最后一次请求，旧响应不能覆盖新列表
+      if (seq !== skillsRequestSeqRef.current) return
+      setAvailableSkills(Array.isArray(res?.skills) ? res.skills : [])
+      setSkillsLoaded(true)
+    } catch {
+      // 瞬断（网络抖动 / 后端 reload 窗口）：**保留**已有列表与用户选择，
+      // 下次 focus 再拉；只有成功返回空列表才清理（P4-7）
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadPluginSkills()
+  }, [loadPluginSkills])
+
+  // 插件停用/卸载没有推送事件：窗口重新获得焦点时刷新一次，
+  // 已停用插件的 chips（以及选中态）立即消失。
+  useEffect(() => {
+    const onFocus = () => {
+      void loadPluginSkills()
+    }
+    window.addEventListener("focus", onFocus)
+    return () => window.removeEventListener("focus", onFocus)
+  }, [loadPluginSkills])
+
+  // 切换会话：先清掉当前选中（避免上一个会话的选择串到新会话）；
+  // 新会话创建时把当前选择迁移到真实会话 id（并清 "__new__" 占位，P4-12）。
+  // 具体「是否恢复」交给下面的 reconciliation：列表没加载成功时绝不隐形生效。
+  useEffect(() => {
+    const nextKey = activeSessionId ?? "__new__"
+    const prevKey = prevSessionSkillKeyRef.current
+    if (
+      activeSessionId &&
+      prevKey === "__new__" &&
+      skillsLoadedRef.current &&
+      selectedSkillRef.current
+    ) {
+      persistSkillSelection(activeSessionId, selectedSkillRef.current)
+      persistSkillSelection("__new__", null)
+    }
+    prevSessionSkillKeyRef.current = nextKey
+    setSelectedSkillKey(null)
+  }, [activeSessionId])
+
+  // 列表就绪后：从持久化恢复该会话的选择；列表不可用/技能已失效则清空（不隐形注入）
+  useEffect(() => {
+    if (!skillsLoaded) {
+      if (selectedSkillKey) setSelectedSkillKey(null)
+      return
+    }
+    const sessionKey = activeSessionId ?? "__new__"
+    const stored = readSkillSelectionStore()[sessionKey] ?? null
+    const currentUsable =
+      !!selectedSkillKey &&
+      availableSkills.some((skill) => skillChipKey(skill) === selectedSkillKey)
+    if (currentUsable) return
+    if (stored && availableSkills.some((skill) => skillChipKey(skill) === stored)) {
+      setSelectedSkillKey(stored)
+      return
+    }
+    if (selectedSkillKey) setSelectedSkillKey(null)
+    if (stored && !availableSkills.some((skill) => skillChipKey(skill) === stored)) {
+      persistSkillSelection(sessionKey, null)
+    }
+  }, [skillsLoaded, availableSkills, selectedSkillKey, activeSessionId])
+
+  /**
+   * 发送被 403/400（技能已失效）时的自愈（P4-7）：
+   * 清掉失效选择 + 重新拉列表，让用户能继续发消息，而不是被一条陈旧选择锁死。
+   */
+  const recoverFromStaleSkill = useCallback(
+    (sessionKey: string | null) => {
+      setSelectedSkillKey(null)
+      selectedSkillRef.current = null
+      persistSkillSelection(sessionKey ?? "__new__", null)
+      persistSkillSelection("__new__", null)
+      void loadPluginSkills()
+    },
+    [loadPluginSkills],
+  )
+
+  const handleSelectSkill = useCallback(
+    (key: string | null) => {
+      setSelectedSkillKey(key)
+      persistSkillSelection(activeSessionId ?? "__new__", key)
+    },
+    [activeSessionId],
+  )
 
   const [messages, setMessages] = useState<ChatMessage[]>([welcomeMessage])
   /** 学习页换题时定的「历史收起到这里」：这条消息之前的都不显示（null = 不收起） */
@@ -675,6 +834,16 @@ export function TinaPanel({
       const payloadText = outgoing ?? trimmed
       // 面板级上下文（host props.context）+ 本次动作上下文，只在本次请求生效
       const pluginContextPayload = mergePluginContext(pluginContextRef.current, perSendContext)
+      // 本轮选中的插件技能（F11）：单选，未选中就不带 skills 字段（普通聊天协议不变）。
+      // 只有「列表已成功加载 + 当前选择确实在列表里」才带：首拉失败/未加载时
+      // 用户看不见 chips，绝不能把持久化的旧选择悄悄带进请求（P2 复核项）。
+      const selectedKey = selectedSkillRef.current
+      const skillUsable =
+        !!selectedKey &&
+        skillsLoadedRef.current &&
+        availableSkillsRef.current.some((skill) => skillChipKey(skill) === selectedKey)
+      const selectedSkill = skillUsable ? parseSkillKey(selectedKey) : null
+      const skillsPayload: ChatSkillSelection[] | undefined = selectedSkill ? [selectedSkill] : undefined
 
       const now = new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
       const userMsg: ChatMessage = {
@@ -716,6 +885,7 @@ export function TinaPanel({
             crisis: true,
             attachments: attachIds.length ? attachIds : undefined,
             plugin_context: pluginContextPayload,
+            skills: skillsPayload,
             onChunk: (chunk) => {
               if (chunk.session_id && !sessionIdRef.current) {
                 const sid = String(chunk.session_id)
@@ -739,7 +909,12 @@ export function TinaPanel({
           }, alive)
           await persist
         } catch (err: unknown) {
-          const msg = err instanceof Error ? err.message : "请稍后重试"
+          let msg = err instanceof Error ? err.message : "请稍后重试"
+          if (isSkillSelectionError(err)) {
+            // P4-7：技能已失效（插件停用/改名）→ 清选择 + 重拉列表，不锁死后续发送
+            recoverFromStaleSkill(sessionIdRef.current)
+            msg = STALE_SKILL_MESSAGE
+          }
           if (alive()) {
             setMessages((prev) =>
               prev.map((m) =>
@@ -794,6 +969,7 @@ export function TinaPanel({
             crisis: crisisRef.current,
             attachments: attachIds.length ? attachIds : undefined,
             plugin_context: pluginContextPayload,
+            skills: skillsPayload,
             remaining_pages: crisisRef.current
               ? remainingCrisisPages(deletedRef.current).filter((name) => {
                   const m = trimmed.match(/^(.+)已经被删除了$/)
@@ -945,7 +1121,12 @@ export function TinaPanel({
           if (collected.trim()) onAssistantDoneRef.current?.(collected)
         }
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : "请稍后重试"
+        let msg = err instanceof Error ? err.message : "请稍后重试"
+        if (isSkillSelectionError(err)) {
+          // P4-7：失效技能不再让整个会话发不出消息
+          recoverFromStaleSkill(sessionIdRef.current)
+          msg = STALE_SKILL_MESSAGE
+        }
         patchAssistant((m) => ({ ...m, content: `❌ 发送失败：${msg}` }))
       } finally {
         streamingRef.current = false
@@ -956,7 +1137,7 @@ export function TinaPanel({
         if (queued) sendTextRef.current(queued.text, [], queued.pluginContext)
       }
     },
-    [collectionId, commitSessionId, enableCrisis],
+    [collectionId, commitSessionId, enableCrisis, recoverFromStaleSkill],
   )
 
   /**
@@ -1334,6 +1515,9 @@ export function TinaPanel({
           }
           draftText={draftPrompt}
           maxWidth={maxContentWidth}
+          skills={availableSkills}
+          selectedSkillKey={selectedSkillKey}
+          onSelectSkill={handleSelectSkill}
         />
       </div>
 

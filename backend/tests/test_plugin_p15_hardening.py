@@ -39,23 +39,37 @@ def test_ledger_explicit_still_trusted(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "record, expected_basis",
+    "record, expected_trusted, expected_basis",
     [
-        # P2-4：安装接口写的是 bool True；历史数据里可能是字符串 "true"/"True"
-        ({"official": True}, "official"),
-        ({"official": "true"}, "official"),
-        ({"official": "True"}, "official"),
-        # 安装接口在官方清单时还会把 trust 写成 "official"
-        ({"trust": "official"}, "official"),
-        ({"trust": "verified"}, "verified"),
+        # P2 复核：旧版安装写入的 official（无服务端签发标记）→ 自动失效
+        # 裸 official 字段、没有安装记录 → fail closed（不可信）
+        ({"official": True}, False, "untrusted"),
+        ({"official": "true"}, False, "untrusted"),
+        ({"official": "True"}, False, "untrusted"),
+        # 有安装记录（旧版安装接口写 trust=official）→ 降级加载，不阻塞已装插件
+        ({"official": True, "trust": "official"}, True, "explicit"),
+        ({"official": True, "trust": "official", "sha256": "abc123"}, True, "verified"),
+        ({"official": True, "source": "local", "installed_at": "2026-01-01"}, True, "explicit"),
+        # 只有服务端签发标记（official_source=server / signed_by）才生效
+        ({"official": True, "official_source": "server"}, True, "official"),
+        ({"official": "true", "signed_by": "server-admin"}, True, "official"),
+        (
+            {"trust": "official", "official": True, "official_source": "server"},
+            True,
+            "official",
+        ),
+        ({"trust": "verified"}, True, "verified"),
+        ({"trust": "explicit"}, True, "explicit"),
     ],
 )
-def test_ledger_official_variants_are_trusted(monkeypatch, record, expected_basis):
+def test_ledger_official_variants_are_trusted(
+    monkeypatch, record, expected_trusted, expected_basis
+):
     monkeypatch.setattr(external, "_read_ledger", lambda: {"fake": record})
     monkeypatch.setattr(type(config), "plugins_allow_unsigned", property(lambda self: False))
 
     trusted, basis = external.trust_of(SimpleNamespace(plugin_id="fake", official=False))
-    assert trusted is True
+    assert trusted is expected_trusted
     assert basis == expected_basis
 
 

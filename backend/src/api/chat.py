@@ -133,6 +133,22 @@ def _normalize_plugin_context(body: ai_schemas.ChatSend) -> dict | None:
     return context
 
 
+def _normalize_plugin_skills(body: ai_schemas.ChatSend) -> list[dict]:
+    """校验本轮选中的插件技能（F11）；返回解析后的技能定义（已含 instruction）。
+
+    - 结构/数量（≤3、不重复）→ 400 ``PLUGIN_SKILL_INVALID``
+    - 插件未加载 / 技能不存在 / 信任级别不足 → 403 ``PLUGIN_SKILL_DENIED``
+
+    解析结果交给 ``chat_service.send_message``，只注入**本轮** system prompt
+    （不写库、不伪造用户消息、下一轮失效）。
+    """
+    from ..plugins.registry import plugin_registry
+
+    raw = [item.model_dump() for item in (body.skills or [])]
+    return plugin_registry.resolve_skill_selections(raw)
+
+
+
 @router.post("")
 async def send(body: ai_schemas.ChatSend, db: Session = Depends(get_db)):
     plugin_context = _normalize_plugin_context(body)
@@ -215,6 +231,9 @@ async def send(body: ai_schemas.ChatSend, db: Session = Depends(get_db)):
 
         return StreamingResponse(style_gen(), media_type="text/event-stream")
 
+    # 技能校验放在所有「不消费 skills 的指令分支」之后（P3-4）：陈旧技能不该让
+    # /tina、/shuati、kickoff、crisis 补发这些请求一起 403。
+    plugin_skills = _normalize_plugin_skills(body)
     agent, sid, user_content, tools, mood_actions, media = await chat_service.send_message(
         db, session_id, body.content, body.collection_id,
         stream=body.stream, crisis=body.crisis,
@@ -222,6 +241,7 @@ async def send(body: ai_schemas.ChatSend, db: Session = Depends(get_db)):
         kickoff=body.kickoff,
         attachments=body.attachments,
         plugin_context=plugin_context,
+        plugin_skills=plugin_skills,
     )
 
     if body.stream:

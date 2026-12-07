@@ -21,8 +21,11 @@
 信任边界（别含糊）
 ------------------
 外部插件是**进程内 Python 代码 = 完全信任**：能读整个数据库、能删文件。
-所以默认只加载 ``official: true`` 或安装时校验过 sha256 / 用户显式安装过的插件，
-其余（比如手动拷进 storage/plugins 的）需要 ``plugins.allow_unsigned: true`` 才加载。
+所以默认只加载安装台账可信的插件：安装时 sha256 校验通过（``verified``）或
+用户通过安装接口显式安装（``explicit``）；手动拷进 ``storage/plugins/`` 的目录
+需要 ``plugins.allow_unsigned: true`` 才加载（记为 ``allow_unsigned``）。
+**包内 manifest 的 ``official`` 字段不参与信任判定**；``official`` 只来自内置插件或
+服务端写入台账且带签发标记（``official_source == "server"`` / ``signed_by``）的插件。
 签名这一轮只留 ``signature`` 字段和校验钩子（没有公钥就跳过），**没有假装做了**。
 
 加载失败只记 errors，绝不抛给主流程。
@@ -768,28 +771,62 @@ def _forget_install(plugin_id: str) -> None:
 def trust_of(pkg: ExternalPlugin) -> tuple[bool, str]:
     """判断这个插件能不能加载，返回 ``(是否可信, 依据)``。
 
-    依据取值：``official``（安装台账标记官方）/
+    依据取值：``official``（**服务端签发**的安装台账标记）/
     ``verified``（安装时 sha256 校验通过）/
     ``explicit``（用户通过安装接口显式装的）/ ``allow_unsigned``（配置放行）/ ``untrusted``。
 
     **不信任包内自声明的 official**：手工丢一个写 ``"official": true`` 的目录即可免签名加载，
-    那是安全漏洞。official 只由内置插件（随主程序编译）或安装台账决定。
-
-    台账里的 ``official`` 可能是 bool ``True``（安装接口写的是 bool）也可能是历史数据里的
-    字符串 ``"true"``；``trust`` 也可能是安装时写下的 ``"official"``——三种形态都要认，
-    否则 official 兼容分支永远不可达（P2-4）。
+    那是安全漏洞。official 只由内置插件（随主程序编译）或**服务端写入且带签发标记**的
+    安装台账决定（``official_source == "server"`` 或非空 ``signed_by``，见 ``_server_official``）。
+    P4-1 起 ``install_package`` 一律写 ``official: false``，不再从包内 manifest 取值；
+    旧版安装留下的 ``official: true`` / ``trust: official`` 没有签发标记 → **自动失效**：
+    有安装记录（sha256/installed_at/source）的按 verified/explicit 降级加载，
+    裸 ``official`` 字段视为不可信（fail closed）。
     """
     record = _read_ledger().get(pkg.plugin_id) or {}
-    official_flag = record.get("official")
-    official_str = isinstance(official_flag, str) and official_flag.strip().lower() == "true"
-    if official_flag is True or official_str:
+    if _server_official(record):
         return True, "official"
     trust = str(record.get("trust") or "").strip().lower()
-    if trust in ("verified", "explicit", "official"):
+    if trust in ("verified", "explicit"):
         return True, trust
+    official_flag = record.get("official")
+    official_truthy = official_flag is True or (
+        isinstance(official_flag, str) and official_flag.strip().lower() == "true"
+    )
+    if trust == "official" or official_truthy:
+        # 旧版安装接口曾把包内 official:true 写成 trust=official / official=true。
+        # P4 起没有服务端签发标记的 official 一律**自动失效**：
+        # - 有安装记录（sha256 / installed_at / source）→ 按已装包降级加载
+        #   （有 sha256 算 verified，否则 explicit），不阻塞用户已装的插件；
+        # - 裸 official 字段、没有安装记录 → 视为不可信（fail closed）。
+        sha = str(record.get("sha256") or "").strip()
+        has_install_record = bool(sha or record.get("installed_at") or record.get("source"))
+        if trust == "official" or has_install_record:
+            return True, ("verified" if sha else "explicit")
+        return False, "untrusted"
     if config.plugins_allow_unsigned:
         return True, "allow_unsigned"
     return False, "untrusted"
+
+
+#: 只有这个字段值才代表「服务端签发的官方」；包内 manifest 和用户安装都写不出来。
+SERVER_OFFICIAL_SOURCE = "server"
+
+
+def _server_official(record: dict) -> bool:
+    """台账里的 official 是否**由服务端写入**（旧版用户的 official:true 不算）。
+
+    判定条件：``official`` 为真 **且** 带服务端签发标记——
+    ``official_source == "server"`` 或非空 ``signed_by``。
+    没有标记的旧台账一律不认（P4-1 的后续清理），避免历史自封记录继续生效。
+    """
+    official_flag = record.get("official")
+    official_str = isinstance(official_flag, str) and official_flag.strip().lower() == "true"
+    if not (official_flag is True or official_str):
+        return False
+    source = str(record.get("official_source") or "").strip().lower()
+    signed_by = str(record.get("signed_by") or "").strip()
+    return source == SERVER_OFFICIAL_SOURCE or bool(signed_by)
 
 
 def verify_signature(manifest: dict, plugin_path: Path, public_key: Optional[str] = None) -> str:
@@ -1038,10 +1075,14 @@ def install_package(
                 "或让插件作者提供 official 包"
             )
 
-        # 信任级别：官方 > sha256 校验通过 > 用户显式安装（安装接口本身就是明确动作）
-        if manifest.get("official"):
-            trust = "official"
-        elif expected_sha256:
+        # 信任级别：sha256 校验通过 > 用户显式安装（安装接口本身就是明确动作）。
+        # **绝不从包内 manifest 读取 official**（P4-1）：任意安装包写 "official": true
+        # 就能自封官方、拿到 prompt override / host_ui / 提示词技能信任，这是提权不是声明。
+        # official 只能来自内置插件（随主程序编译）或将来真正实现的服务端签发/签名校验
+        # （内部管理员接口显式传入，不读包内容）。
+        # TODO(P5)：等服务端签发/签名校验落地后，在这里接受**内部调用方**的
+        # ``official=...`` 参数（仅管理员接口可传），不要恢复读 manifest。
+        if expected_sha256:
             trust = "verified"
         else:
             trust = "explicit"
@@ -1057,7 +1098,9 @@ def install_package(
             "api_version": manifest["api_version"],
             "source": source,
             "trust": trust,
-            "official": bool(manifest.get("official")),
+            # P4-1：安装路径永远不写 official（包内自声明不可信）。
+            # 台账里的 official 只允许未来的服务端签发/管理员接口写入。
+            "official": False,
             "sha256": package_sha256,
             "installed_at": _now(),
         },
@@ -1071,7 +1114,9 @@ def install_package(
         "api_version": manifest["api_version"],
         "source": source,
         "trust": trust,
-        "official": bool(manifest.get("official")),
+        # 安装结果里的 official 恒为 False（与台账一致）；包内声明只作为展示信息
+        # （``manifest.official``），不参与信任判定。
+        "official": False,
         "installed_to": str(plugin_dir(plugin_id)),
         "backup": replaced["backup"],
         "upgraded": replaced["had_previous"],

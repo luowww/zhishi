@@ -132,19 +132,50 @@ class PluginAPI:
 
     @property
     def data_dir(self) -> Path:
-        """插件自己的数据目录 ``<device_storage_dir>/plugins/<plugin_id>/data``（自动创建）。
+        """插件自己的数据目录（用户级；未登录时回落到设备级，自动创建）。
 
-        约定：插件的数据只写这里，安装/升级/卸载都不动它；别往主库加表。
-        设备级（不随 zhixu 账号切换）：插件装在哪台机器上，数据就跟着那台机器。
-        需要 ``storage:write`` 权限（内置插件自动拥有）。
+        已登录：``<user_storage>/plugins/<plugin_id>/data``
+        未登录/预加载：``<device_storage>/plugins/<plugin_id>/data``
+        （预加载阶段插件在 ``register()`` 里可能就要建目录，不能因为没登录而失败。）
+
+        需要 ``storage:write`` 或 ``plugin_data`` 权限（内置插件自动拥有）。
         """
-        # 兼容旧插件：声明 plugin_data 的插件历史上也能用 data_dir
         self.require_any("storage:write", "plugin_data")
         from ..core.config import config
+        from ..core.database import current_user_key
 
-        d = Path(config.device_storage_dir) / "plugins" / self.plugin_id / "data"
+        key = current_user_key()
+        root = config.user_storage_dir(key) if key else Path(config.device_storage_dir)
+        d = root / "plugins" / self.plugin_id / "data"
         d.mkdir(parents=True, exist_ok=True)
         return d
+
+    # ---- 数据（A1）----
+
+    def _require_login(self) -> str:
+        from ..core.database import current_user_key
+        from ..core.errors import AppError
+
+        key = current_user_key()
+        if not key:
+            raise AppError(
+                "插件数据需要先登录",
+                status_code=401,
+                code="PLUGIN_DATA_NOT_LOGGED_IN",
+            )
+        return key
+
+    @property
+    def data(self) -> "_PluginDataAPI":
+        """``api.data.set/get/list/delete``：用户级、跨端同步的插件业务数据。"""
+        self.require("plugin_data")
+        return _PluginDataAPI(self)
+
+    @property
+    def state(self) -> "_PluginStateAPI":
+        """``api.state.set/get/delete``：设备级、不上云的凭据/状态。"""
+        self.require("plugin_data")
+        return _PluginStateAPI(self)
 
     # ---- API 路由 ----
 
@@ -213,3 +244,154 @@ class PluginAPI:
             "hooks": hooks.describe(),
             "prompt": bool(self.prompt_parts),
         }
+
+class _PluginDataAPI:
+    """``api.data``：每次调用开一个 Session，插件作者不用管数据库。"""
+
+    __slots__ = ("_api",)
+
+    def __init__(self, api: "PluginAPI") -> None:
+        self._api = api
+
+    def _session(self):
+        from ..core.database import SessionLocal
+
+        return SessionLocal()
+
+    def set(self, namespace: str, record_id: str, payload, *, schema_version: str | None = None) -> None:
+        from . import data_store
+
+        self._api._require_login()
+        db = self._session()
+        try:
+            data_store.set_record(
+                db,
+                self._api.plugin_id,
+                namespace,
+                record_id,
+                payload,
+                schema_version=schema_version,
+            )
+        finally:
+            db.close()
+
+    def get(self, namespace: str, record_id: str):
+        from . import data_store
+
+        self._api._require_login()
+        db = self._session()
+        try:
+            row = data_store.get_record(db, self._api.plugin_id, namespace, record_id)
+            return row["payload"] if row else None
+        finally:
+            db.close()
+
+    def list(self, namespace: str, *, limit: int = 100, cursor: str | None = None) -> list[dict]:
+        from . import data_store
+
+        self._api._require_login()
+        db = self._session()
+        try:
+            return data_store.list_records(
+                db, self._api.plugin_id, namespace, limit=limit, cursor=cursor
+            )
+        finally:
+            db.close()
+
+    def delete(self, namespace: str, record_id: str) -> bool:
+        from . import data_store
+
+        self._api._require_login()
+        db = self._session()
+        try:
+            return data_store.delete_record(db, self._api.plugin_id, namespace, record_id)
+        finally:
+            db.close()
+
+
+class _PluginStateAPI:
+    """``api.state``：设备级文件，不参与同步；原子写。"""
+
+    __slots__ = ("_api",)
+
+    MAX_BYTES = 256 * 1024
+
+    def __init__(self, api: "PluginAPI") -> None:
+        self._api = api
+
+    def _path(self):
+        import os
+
+        from ..core.config import config
+
+        key = self._api._require_login()
+        root = config.user_storage_dir(key) / "plugins" / self._api.plugin_id
+        root.mkdir(parents=True, exist_ok=True)
+        return root / "state.json"
+
+    def _read(self) -> dict:
+        import json
+
+        path = self._path()
+        if not path.is_file():
+            return {}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def get(self, namespace: str):
+        return self._read().get(str(namespace))
+
+    def set(self, namespace: str, payload) -> None:
+        import json
+        import os
+        import tempfile
+
+        from ..core.errors import AppError
+
+        data = self._read()
+        data[str(namespace)] = payload
+        text = json.dumps(data, ensure_ascii=False)
+        if len(text.encode("utf-8")) > self.MAX_BYTES:
+            raise AppError("插件状态文件超过 256KB", code="PLUGIN_DATA_TOO_LARGE")
+        path = self._path()
+        fd, tmp = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(text)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+
+    def delete(self, namespace: str) -> None:
+        import json
+        import os
+        import tempfile
+
+        data = self._read()
+        if str(namespace) not in data:
+            return
+        data.pop(str(namespace), None)
+        path = self._path()
+        fd, tmp = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(data, ensure_ascii=False))
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+

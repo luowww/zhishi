@@ -25,6 +25,7 @@ from .tracking import (
 from .chat import ChatMessage, ChatSession, CompanionMessage, CompanionSession
 from .goal import DailyTask, Goal, UserProfile
 from .auth import AuthSession, AuthUser, ZhixuAccount
+from .plugin import PluginData, PluginDataOutbox
 from .sync import SyncOutbox, SyncState
 
 __all__ = [
@@ -65,6 +66,8 @@ __all__ = [
     "AuthUser",
     "AuthSession",
     "ZhixuAccount",
+    "PluginData",
+    "PluginDataOutbox",
     "SyncState",
     "SyncOutbox",
 ]

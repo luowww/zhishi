@@ -1,0 +1,9 @@
+{
+  "id": "data-demo",
+  "name": "数据演示",
+  "version": "0.1.0",
+  "api_version": "1",
+  "entry": "main.py",
+  "description": "验证 api.data：/put 写一条，/get 读回来",
+  "permissions": ["plugin_data"]
+}

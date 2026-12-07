@@ -113,14 +113,19 @@ export const EnglishText = memo(function EnglishText({
     setHover(null)
   }, [])
 
-  const onClick = useCallback((e: React.MouseEvent<HTMLSpanElement>) => {
-    const target = (e.target as HTMLElement).closest<HTMLElement>("[data-word]")
-    const word = target?.dataset.word
-    if (!word) return
-    setPlaying(true)
-    const ok = speakText(word, "en-US", () => setPlaying(false))
-    if (!ok) setPlaying(false)
-  }, [])
+  const onClick = useCallback(
+    (e: React.MouseEvent<HTMLSpanElement>) => {
+      const target = (e.target as HTMLElement).closest<HTMLElement>("[data-word]")
+      const word = target?.dataset.word
+      if (!target || !word) return
+      // 点击 = 打开词条卡 + 发音（之前只发音，用户以为没反应）
+      if (hover?.word !== word) open(word, target)
+      setPlaying(true)
+      const ok = speakText(word, "en-US", () => setPlaying(false))
+      if (!ok) setPlaying(false)
+    },
+    [hover?.word, open],
+  )
 
   const showEntry = entry && hover && entry.word === hover.word ? entry : null
   const meanings = showEntry?.meanings ?? []

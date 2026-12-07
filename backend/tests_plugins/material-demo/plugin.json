@@ -1,0 +1,16 @@
+{
+  "id": "material-demo",
+  "name": "资料类型流水线演示",
+  "version": "0.1.0",
+  "api_version": "1",
+  "entry": "main.py",
+  "description": "验证资料类型流水线：api.material_kind 注册「英语试卷」类型 + api.material_handler 用宿主 LLM 抽取试卷标题与题目（结构化结果由插件自己负责，宿主默认不写题库）",
+  "permissions": ["material"],
+  "author": "知拾测试",
+  "features": [
+    "声明资料类型 english_exam_paper（英语试卷）",
+    "解析完成后由宿主分类命中，再调插件 handler",
+    "handler 用 ctx.llm 抽取 {title, questions:[{stem,answer,type}]}",
+    "返回 store=true 但结构化结果由插件自行保管（示例里只写插件日志）"
+  ]
+}

@@ -17,15 +17,27 @@
 ``GET /api/v1/plugins-ui/c6/{plugin_id}/{token}/{path}`` 不走会话鉴权，而是校验
 **短期 HMAC token**（绑定 plugin_id + 过期时间 + bundle 目录前缀），token 放在
 **路径段**里——iframe 内的相对子资源（``./app.js``）会继承路径前缀，query 不会。
-签发 token 的 ``POST .../c6/{plugin_id}/index`` 仍走正常会话鉴权。
+签发 token 的 ``POST .../c6/{plugin_id}/index`` 仍走正常会话鉴权，并把 RPC token
+绑定到该登录会话 + 当前账号；``POST /api/v1/plugins-ui/c6/rpc`` 免会话，但端点内
+校验 RPC token 的会话仍有效且账号一致（登出/换号立即失效）。
 """
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import inspect
+import json
+import logging
 import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
+from starlette.concurrency import run_in_threadpool
 
 from ..core.errors import AppError
 from ..plugins import c6
@@ -33,6 +45,174 @@ from ..plugins.extensions import HOST_SLOTS
 from ..plugins.registry import plugin_registry
 
 router = APIRouter(prefix="/api/v1/plugins-ui", tags=["plugin-ui"])
+
+#: C6 RPC 审计日志（只记 plugin/page/route/method/status/耗时；**不记 token/body**）。
+_C6_AUDIT_LOGGER = logging.getLogger("zhishi.c6.audit")
+#: 单个 RPC handler 的执行上限（秒）：插件接口卡住不能把请求挂死。
+_RPC_HANDLER_TIMEOUT_SECONDS = 10.0
+#: RPC 同步 handler 专用线程池：与 FastAPI 的同步端点线程池隔离，避免一个卡死的
+#: 插件 handler 把宿主所有同步接口（大量 def 路由/DB）拖住。
+_RPC_EXECUTOR_WORKERS = 4
+_RPC_EXECUTOR = ThreadPoolExecutor(
+    max_workers=_RPC_EXECUTOR_WORKERS, thread_name_prefix="c6-rpc"
+)
+#: 同步 handler 在途上限 = 线程池大小。超时后线程还活着（无法强杀），所以槽位
+#: 要等它真正结束才释放；打满时直接 503，不再往线程池队列里堆任务。
+_RPC_MAX_SYNC_INFLIGHT = _RPC_EXECUTOR_WORKERS
+_RPC_EXECUTOR_LOCK = threading.Lock()
+_RPC_SYNC_INFLIGHT = 0
+#: 超时后仍未回收的同步 handler 次数（可观测；不随请求重置）。
+_RPC_TIMEOUT_LEAKS = 0
+#: RPC 请求体允许的字段（严格白名单，未知字段直接 400）。
+_RPC_REQUEST_FIELDS = frozenset({"token", "route", "method", "body"})
+#: JSON 嵌套深度上限：``json.loads`` 对深嵌套会抛 RecursionError（未鉴权 500），
+#: 先做廉价预检；32 层足够 C6 业务数据。
+_MAX_RPC_JSON_DEPTH = 32
+
+
+def _utcnow_naive() -> datetime:
+    """与 models/auth.py 一致：SQLite 存 naive UTC。"""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _rpc_client_key(request: Request) -> str:
+    """未认证失败计数的来源标识（只用于内存限流，不写审计日志）。"""
+    try:
+        host = request.client.host if request.client else ""
+    except Exception:  # noqa: BLE001
+        host = ""
+    return str(host or "unknown")[:128]
+
+
+def _try_acquire_rpc_slot() -> bool:
+    global _RPC_SYNC_INFLIGHT
+    with _RPC_EXECUTOR_LOCK:
+        if _RPC_SYNC_INFLIGHT >= _RPC_MAX_SYNC_INFLIGHT:
+            return False
+        _RPC_SYNC_INFLIGHT += 1
+        return True
+
+
+def _release_rpc_slot() -> None:
+    global _RPC_SYNC_INFLIGHT
+    with _RPC_EXECUTOR_LOCK:
+        if _RPC_SYNC_INFLIGHT > 0:
+            _RPC_SYNC_INFLIGHT -= 1
+
+
+def _rpc_executor_stats() -> dict:
+    """RPC executor 观测值（排查/测试用）。"""
+    with _RPC_EXECUTOR_LOCK:
+        return {
+            "max_workers": _RPC_EXECUTOR_WORKERS,
+            "max_sync_inflight": _RPC_MAX_SYNC_INFLIGHT,
+            "sync_inflight": _RPC_SYNC_INFLIGHT,
+            "timeout_leaks": _RPC_TIMEOUT_LEAKS,
+        }
+
+
+async def _read_limited_body(request: Request, limit: int) -> bytes | None:
+    """流式读取请求体，累计超过 ``limit`` 立刻返回 ``None``（不整体读入内存）。
+
+    有 ``Content-Length`` 时调用方已经早拒；这里覆盖 chunked / 无长度的情况。
+    超限后不再消费剩余数据（连接由服务器/反向代理关闭），不会把巨量 body 读进内存。
+    """
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > limit:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _json_nesting_too_deep(raw: bytes, max_depth: int = _MAX_RPC_JSON_DEPTH) -> bool:
+    """预检 JSON 嵌套深度（忽略字符串内的括号），防止 ``json.loads`` RecursionError。"""
+    depth = 0
+    in_string = False
+    escaped = False
+    for byte in raw:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif byte == 0x5C:  # backslash
+                escaped = True
+            elif byte == 0x22:  # quote
+                in_string = False
+            continue
+        if byte == 0x22:
+            in_string = True
+        elif byte in (0x5B, 0x7B):  # [ {
+            depth += 1
+            if depth > max_depth:
+                return True
+        elif byte in (0x5D, 0x7D):  # ] }
+            if depth > 0:
+                depth -= 1
+    return False
+
+
+def _c6_session_hash(raw_token: str) -> str:
+    """会话 token → AuthSession 主键 hash（必须与 services.auth._token_hash 一致）。"""
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def _resolve_c6_session(request: Request) -> tuple[str, str]:
+    """C6 index 用：从会话 Cookie 解析出 ``(session_hash, 当前账号 key)``。
+
+    ``index`` 仍然走会话中间件；这里再显式解析一次，是为了把 RPC token 绑定到
+    "登录会话 + 账号"，而不是绑定到"能拿到 token 的任意请求"。无会话 401。
+    """
+    from ..core.database import SessionLocal, current_user_key
+    from ..models import AuthSession, AuthUser
+    from ..services.auth import SESSION_COOKIE
+
+    raw_token = request.cookies.get(SESSION_COOKIE) or ""
+    if not raw_token:
+        raise HTTPException(status_code=401, detail="需要登录后打开插件界面")
+    session_hash = _c6_session_hash(raw_token)
+    db = SessionLocal()
+    try:
+        session = db.get(AuthSession, session_hash)
+        if session is None:
+            raise HTTPException(status_code=401, detail="登录会话已失效，请重新登录")
+        if session.expires_at and session.expires_at < _utcnow_naive():
+            raise HTTPException(status_code=401, detail="登录会话已过期，请重新登录")
+        user = db.get(AuthUser, session.user_id)
+        if user is None or not user.is_active:
+            raise HTTPException(status_code=401, detail="登录账号不可用")
+    finally:
+        db.close()
+    return session_hash, current_user_key() or ""
+
+
+def _validate_c6_rpc_session(session_hash: str, user_key: str) -> str:
+    """RPC 用（在线程池里跑）：会话仍有效且进程账号与签发时一致才允许执行。
+
+    返回空串表示通过，否则返回稳定错误码（``PLUGIN_C6_SESSION_INVALID`` /
+    ``PLUGIN_C6_SESSION_CHANGED``）。
+    """
+    from ..core.database import SessionLocal, current_user_key
+    from ..models import AuthSession, AuthUser
+
+    db = SessionLocal()
+    try:
+        session = db.get(AuthSession, session_hash)
+        if session is None:
+            return "PLUGIN_C6_SESSION_INVALID"
+        if session.expires_at and session.expires_at < _utcnow_naive():
+            return "PLUGIN_C6_SESSION_INVALID"
+        user = db.get(AuthUser, session.user_id)
+        if user is None or not user.is_active:
+            return "PLUGIN_C6_SESSION_INVALID"
+    finally:
+        db.close()
+    # handler 的数据访问走进程全局 current_user_key()：账号在 token 生命周期内
+    # 被切换（zhixu 登录/登出）时拒绝执行，避免旧 token 作用到新账号的库。
+    if (current_user_key() or "") != (user_key or ""):
+        return "PLUGIN_C6_SESSION_CHANGED"
+    return ""
 
 #: 从请求推导 iframe 文档的真实 origin，用于 CSP 的 script/style/img 来源。
 #: 只做严格字符白名单，避免把 Host 头里的怪字符拼进响应头（header 注入）。
@@ -48,14 +228,18 @@ def _request_origin(request: Request) -> str:
 
 
 def _c6_csp(request: Request) -> str:
-    """C6 静态资源的 CSP（严格：默认全禁，只允许脚本/样式自身需要的东西）。
+    """C6 静态资源的 CSP（严格：默认全禁，只放行脚本/样式/图片必需来源 + RPC）。
 
     **为什么脚本要显式列 origin + ``'unsafe-inline'``，而不是 ``'self'``**：
     sandbox iframe 没开 ``allow-same-origin`` 时文档是 opaque origin，CSP 的
     ``'self'`` 匹配不到任何来源，同源的 ``<script src>`` 会被拦掉；所以把
     请求实际所在 origin 显式写进 CSP，并允许 inline（bundle 的首屏脚本通常内联）。
-    允许的来源**只有这个 iframe 自己的同源地址**：没有外部域、没有 ``data:``
-    脚本、没有 ``connect-src``（v1 不给 iframe 调宿主 API / 发网络请求）。
+    允许的来源**只有这个 iframe 自己的同源地址**：没有外部域、没有 ``data:`` 脚本。
+
+    ``connect-src`` 从 v1 的 ``'none'`` 放宽为 ``'self'``（再加显式同源）：C6 SDK v2
+    的 RPC 走同源 ``POST /api/v1/plugins-ui/c6/rpc``，iframe 需要能 fetch；因为
+    opaque origin 下 ``'self'`` 同样匹配不到，所以显式 origin 也列上。没有外部域，
+    iframe 仍然只能连宿主自己的地址。
 
     额外加了 ``sandbox allow-scripts`` 指令：CSP 的 sandbox 对**任何**加载方式
     生效（包括用户把 iframe URL 直接粘到浏览器标签页打开），保证 C6 bundle
@@ -70,7 +254,7 @@ def _c6_csp(request: Request) -> str:
         f"style-src 'unsafe-inline'{remote}; "
         f"img-src data:{remote}; "
         f"font-src data:{remote}; "
-        "connect-src 'none'; media-src 'none'; object-src 'none'; "
+        f"connect-src 'self'{remote}; media-src 'none'; object-src 'none'; "
         "frame-src 'none'; child-src 'none'; worker-src 'none'; "
         "base-uri 'none'; form-action 'none'"
     )
@@ -167,22 +351,112 @@ def list_prompt_fragments(target: str | None = None) -> dict:
     }
 
 
-# ---- C6 自定义界面（sandbox iframe + 短期资源 token）----
+# ---- C6 自定义界面（sandbox iframe + 短期资源 / RPC token）----
+
+
+def _rpc_headers(extra: dict | None = None) -> dict:
+    """RPC 响应的安全头。
+
+    ``Access-Control-Allow-Origin: null`` 是**故意**的：sandbox iframe 没开
+    ``allow-same-origin``，文档是 opaque origin，fetch 时浏览器发 ``Origin: null``；
+    不允许 null 的话 SDK 读不到响应。RPC 鉴权完全靠请求体里的短期 bearer token
+    （不依赖 Cookie/会话），攻击者没有 token 一律 403。**但 token 就此等价于能力**：
+    一旦 token 泄漏（postMessage 不是保密通道），ACAO:null 会让任意 opaque-origin
+    页面也能读取 RPC 响应——这是已知取舍，见文档 §10；token 已绑定会话+账号且 TTL
+    ≤300s，宿主也只在预期的首次 load 注入一次。SDK 用 ``Content-Type: text/plain``
+    发简单请求，不触发 CORS 预检（全局 CORS 白名单不放行 null，预检会被 400）。
+    """
+    headers = {
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        "Access-Control-Allow-Origin": "null",
+        "Vary": "Origin",
+    }
+    if extra:
+        headers.update(extra)
+    return headers
+
+
+def _rpc_error(
+    status_code: int,
+    message: str,
+    code: str = "",
+    extra_headers: dict | None = None,
+) -> JSONResponse:
+    """RPC 统一错误响应：``{ok:false, error, code?}``。"""
+    content: dict = {"ok": False, "error": message}
+    if code:
+        content["code"] = code
+    return JSONResponse(
+        content=content,
+        status_code=status_code,
+        headers=_rpc_headers(extra_headers),
+    )
+
+
+def _audit_rpc(
+    plugin_id: str,
+    page: str,
+    route: str,
+    method: str,
+    status: str,
+    started: float,
+) -> None:
+    """C6 RPC 审计日志：只记 plugin/page/route/method/status/耗时。
+
+    **绝不记 token 或请求/响应 body**（token 是 bearer 凭据，body 是插件业务数据）。
+    """
+    duration_ms = int((time.perf_counter() - started) * 1000)
+    _C6_AUDIT_LOGGER.info(
+        "c6.rpc plugin=%s page=%s route=%s method=%s status=%s duration_ms=%d",
+        plugin_id or "-",
+        page or "-",
+        route or "-",
+        method or "-",
+        status,
+        duration_ms,
+    )
+
+
+def _valid_rpc_route(route: object) -> bool:
+    """RPC route 语法：插件内相对路径，非空、无 query/fragment/反斜杠/空白/控制符。"""
+    if not isinstance(route, str) or not route.startswith("/"):
+        return False
+    if len(route) > c6.MAX_RPC_ROUTE_CHARS:
+        return False
+    if any(char in route for char in "?#\\") or any(char.isspace() for char in route):
+        return False
+    return not any(ord(char) < 0x20 for char in route)
 
 
 @router.post("/c6/{plugin_id}/index")
 def create_c6_index(
     plugin_id: str,
+    request: Request,
     page: str = Query(..., min_length=1, max_length=64, description="页面名"),
+    sid: str | None = Query(
+        None,
+        max_length=64,
+        description="刷新时复用旧 sid；只有登记在同一登录会话下才接受（否则发新 sid）",
+    ),
 ) -> JSONResponse:
-    """为 C6 页面签发一个短期静态资源 token，并返回 iframe 入口 URL。
+    """为 C6 页面签发短期静态资源 token + RPC token，并返回 iframe 入口 URL。
 
-    仍走正常会话鉴权（``main.py`` 只放行 C6 的 GET 静态资源，POST 不放行）。
+    仍走正常会话鉴权（``main.py`` 只放行 C6 的 GET 静态资源与 POST RPC）。
     只对**已加载 + 声明 ui_c6 + 内置/verified/official + 页面真实声明 C6 +
     bundle 文件存在**的插件页面签发；否则 404（不泄露具体原因）。
-    token 有效期 ≤300s，只授权 ``plugin_id`` 的 bundle 目录前缀。响应带
-    ``Cache-Control: no-store``：token 不能被任何中间缓存保存。
+
+    - **静态资源 token** 有效期 ≤300s、只授权 ``plugin_id`` 的 bundle 目录前缀，
+      放在 iframe URL 的**路径段**里（相对子资源要继承它）；
+    - **RPC token** 有效期 300s、绑定 plugin+page+sid+bundle 前缀 + **本地登录会话
+      hash + 进程账号 key**，只经 postMessage 注入 SDK（不在 URL 里）；刷新时由宿主
+      重新调用本接口：``sid`` 只有在同一会话下登记过才复用（否则发新 sid，客户端
+      不能靠换 sid 重置限流桶）；
+    - 响应带 ``Cache-Control: no-store``：token 不能被任何中间缓存保存。
     """
+    # P1-3：token 必须绑定当前登录会话；无有效会话直接 401（不签发任何 token）。
+    session_hash, user_key = _resolve_c6_session(request)
     entry = plugin_registry.c6_page_entry(plugin_id, page)
     if entry is None:
         raise HTTPException(
@@ -211,8 +485,22 @@ def create_c6_index(
         title_value = entry.get("title")
     if not isinstance(title_value, str):
         title_value = ""
+    # sid 服务端生成；只有"同一登录会话登记过"的旧 sid 才允许复用（刷新 token）。
+    if c6.is_valid_rpc_sid(sid) and c6.rpc_sid_owned_by(sid, session_hash):
+        sid_value = sid
+    else:
+        sid_value = c6.new_rpc_sid()
     try:
         token, expires_at = c6.issue_token(plugin_id, bundle)
+        rpc_token, rpc_expires_at = c6.issue_rpc_token(
+            plugin_id,
+            page_name,
+            sid_value,
+            bundle,
+            user_key=user_key,
+            session_hash=session_hash,
+        )
+        c6.register_rpc_sid(sid_value, session_hash)
     except AppError as exc:  # pragma: no cover - 页面已校验过，兜住实现错误
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from None
     payload = {
@@ -221,32 +509,348 @@ def create_c6_index(
         "bundle": bundle,
         "title": title_value,
         "height": height_value,
-        # token 在路径段：sandbox iframe 里的相对子资源会继承路径前缀
+        # 静态资源 token 在路径段：sandbox iframe 里的相对子资源会继承路径前缀
         "url": c6.build_static_url(plugin_id, token, bundle),
         "token": token,
         "expires_at": expires_at,
+        # RPC token 只给 C6Frame 注入 SDK（不写 URL、不写日志）
+        "rpc_token": rpc_token,
+        "rpc_expires_at": rpc_expires_at,
+        "sid": sid_value,
     }
     return JSONResponse(content=payload, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/c6/sdk.js")
+def serve_c6_sdk() -> Response:
+    """下发 C6 SDK（单文件、无构建）；iframe 用 ``<script src>`` 加载。
+
+    免会话鉴权（sandbox iframe 没有宿主 Cookie）：这是**公开的静态 JS**，不含
+    任何 token/密钥/用户数据；CSP 的 ``script-src`` 只允许 iframe 自己的同源。
+    响应带 ``nosniff`` / ``no-store``，避免被中间缓存换成本地旧版。
+    """
+    return Response(
+        content=c6.SDK_JS,
+        media_type="text/javascript; charset=utf-8",
+        headers={
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+        },
+    )
+
+
+@router.post("/c6/rpc")
+async def c6_rpc(request: Request) -> Response:
+    """C6 SDK 的宿主 RPC：调用**插件自己注册**的接口。
+
+    请求体（**简单请求**，SDK 用 text/plain 避免 CORS 预检）::
+
+        {"token": "<RPC token>", "route": "/score", "method": "POST",
+         "body": {"score": 128}}
+
+    安全边界（顺序执行，任何一步失败都不执行插件 handler）：
+
+    1. body ≤64KB（**流式累计**，chunked/无 Content-Length 也一样）、JSON 对象、
+       嵌套深度 ≤32、字段白名单（token/route/method/body）；
+    2. RPC token：签名/过期/kind/plugin+page+sid+bundle 前缀 + 会话 hash + 账号 key；
+    3. 限流（token 校验后**立刻**计数）：每「插件+sid」30 次/分钟；坏 route /
+       跨插件探测也计入；
+    4. 会话门：本地会话仍存在且未过期、进程账号与 token 一致（登出/换号 → 403）；
+    5. 插件级门（线程池里做，避免阻塞事件循环）：插件仍加载、有 ``ui_c6``、
+       内置/verified/official、页面仍存在、bundle 前缀与 token 一致；
+    6. ``(route, method)`` 必须是该插件注册路由表的**精确匹配**；GET 无参、
+       POST/PUT/DELETE 传 dict body；
+    7. 同步 handler 在**专用的有界线程池**里执行：超时只放弃等待（线程无法强杀），
+       槽位打满时新请求 503，不会把 FastAPI 的同步线程池拖死。
+
+    token 校验前的失败（坏 body/坏 token）按来源 IP 计数，窗口内超过 120 次直接
+    429（防探测/日志刷屏）。
+
+    handler 异常/返回值不可序列化 → ``{ok:false,error}``（**不用 401/403**：避免
+    SDK 误以为 token 失效而重复执行写接口）；结果 JSON ≤256KB，超限 413。
+    审计日志只记 plugin/page/route/method/status/耗时，不记 token/body。
+    """
+    started = time.perf_counter()
+    plugin_id = page = route = method = ""
+    client_key = _rpc_client_key(request)
+
+    def _fail_before_token(
+        status_code: int, message: str, code: str
+    ) -> JSONResponse:
+        """token 校验之前的失败：按来源 IP 计数；超限直接 429。"""
+        if not c6.rpc_failure_allowed(client_key):
+            _audit_rpc("", "", "", "", "rate_limited", started)
+            return _rpc_error(
+                429,
+                "C6 调用失败过于频繁，请稍后重试",
+                "PLUGIN_C6_RATE_LIMITED",
+                {"Retry-After": "60"},
+            )
+        return _rpc_error(status_code, message, code)
+
+    # ---- 请求体：Content-Length 早拒 + 流式读取上限（chunked 也覆盖，P1-2）----
+    declared = request.headers.get("content-length")
+    if declared is not None:
+        try:
+            declared_bytes = int(declared)
+        except ValueError:
+            return _fail_before_token(
+                400, "Content-Length 不合法", "PLUGIN_C6_RPC_INVALID"
+            )
+        if declared_bytes < 0:
+            return _fail_before_token(
+                400, "Content-Length 不合法", "PLUGIN_C6_RPC_INVALID"
+            )
+        if declared_bytes > c6.MAX_RPC_REQUEST_BYTES:
+            return _fail_before_token(
+                413, "C6 调用请求体过大", "PLUGIN_C6_RPC_TOO_LARGE"
+            )
+    raw = await _read_limited_body(request, c6.MAX_RPC_REQUEST_BYTES)
+    if raw is None:
+        return _fail_before_token(
+            413, "C6 调用请求体过大", "PLUGIN_C6_RPC_TOO_LARGE"
+        )
+    if not raw:
+        return _fail_before_token(
+            400, "C6 调用请求体不能为空", "PLUGIN_C6_RPC_INVALID"
+        )
+    # 深嵌套（"[" * N）会让 json.loads 抛 RecursionError → 未鉴权 500（P2-2）。
+    if _json_nesting_too_deep(raw):
+        return _fail_before_token(
+            400, "C6 调用请求体嵌套过深", "PLUGIN_C6_RPC_INVALID"
+        )
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return _fail_before_token(
+            400, "C6 调用请求体不是合法 JSON", "PLUGIN_C6_RPC_INVALID"
+        )
+    if not isinstance(payload, dict):
+        return _fail_before_token(
+            400, "C6 调用请求体必须是 JSON 对象", "PLUGIN_C6_RPC_INVALID"
+        )
+    unknown = set(payload) - _RPC_REQUEST_FIELDS
+    if unknown:
+        return _fail_before_token(
+            400,
+            f"C6 调用请求含未知字段 {sorted(unknown)}",
+            "PLUGIN_C6_RPC_INVALID",
+        )
+
+    # ---- token ----
+    try:
+        claims = c6.verify_rpc_token(payload.get("token"))
+    except AppError:
+        if not c6.rpc_failure_allowed(client_key):
+            _audit_rpc("", "", "", "", "rate_limited", started)
+            return _rpc_error(
+                429,
+                "C6 调用失败过于频繁，请稍后重试",
+                "PLUGIN_C6_RATE_LIMITED",
+                {"Retry-After": "60"},
+            )
+        _audit_rpc("", "", "", "", "invalid_token", started)
+        return _rpc_error(
+            403, "C6 调用令牌无效或已过期", "PLUGIN_C6_TOKEN_INVALID"
+        )
+    plugin_id = claims["p"]
+    page = claims["g"]
+    sid = claims["s"]
+
+    # ---- 限流前移（P2-1）：坏 route / 跨插件探测也计入插件+sid 桶 ----
+    if not c6.rpc_rate_allow(plugin_id, sid):
+        _audit_rpc(plugin_id, page, "", "", "rate_limited", started)
+        return _rpc_error(
+            429,
+            "C6 调用过于频繁（每插件每会话 30 次/分钟）",
+            "PLUGIN_C6_RATE_LIMITED",
+            {"Retry-After": "60"},
+        )
+
+    # ---- 会话门（P1-3）：登出/换账号立即失效（DB 查询放线程池）----
+    session_problem = await run_in_threadpool(
+        _validate_c6_rpc_session, claims["h"], claims["u"]
+    )
+    if session_problem:
+        _audit_rpc(plugin_id, page, "", "", "session_invalid", started)
+        return _rpc_error(
+            403,
+            "登录会话已失效或账号已切换，请重新打开插件界面",
+            session_problem,
+        )
+
+    # ---- 插件级门（当前 registry 快照；同步扫描放线程池，P3-2）----
+    entry = await run_in_threadpool(
+        plugin_registry.c6_page_entry, plugin_id, page
+    )
+    if entry is None:
+        _audit_rpc(plugin_id, page, "", "", "denied", started)
+        return _rpc_error(403, "插件不可用或页面已失效", "PLUGIN_C6_RPC_DENIED")
+    entry_bundle = entry.get("bundle")
+    try:
+        current_prefix = c6.bundle_prefix(entry_bundle) if isinstance(entry_bundle, str) else ""
+    except AppError:  # pragma: no cover - 页面已校验过
+        current_prefix = ""
+    if current_prefix != claims["d"]:
+        _audit_rpc(plugin_id, page, "", "", "denied", started)
+        return _rpc_error(403, "C6 调用令牌与页面不匹配", "PLUGIN_C6_RPC_DENIED")
+    api = dict(plugin_registry._apis).get(plugin_id)
+    if api is None or api.closed:
+        _audit_rpc(plugin_id, page, "", "", "denied", started)
+        return _rpc_error(403, "插件不可用或已停用", "PLUGIN_C6_RPC_DENIED")
+
+    # ---- route / method ----
+    raw_route = payload.get("route")
+    if not _valid_rpc_route(raw_route):
+        _audit_rpc(plugin_id, page, "", "", "invalid_route", started)
+        return _rpc_error(
+            400, "route 必须是插件内相对路径（以 / 开头）", "PLUGIN_C6_RPC_INVALID"
+        )
+    route = raw_route  # type: ignore[assignment]
+    raw_method = payload.get("method", "GET")
+    if not isinstance(raw_method, str):
+        _audit_rpc(plugin_id, page, route, "", "invalid_method", started)
+        return _rpc_error(400, "method 必须是字符串", "PLUGIN_C6_RPC_INVALID")
+    method = raw_method.upper()
+    if method not in c6.RPC_METHODS:
+        _audit_rpc(plugin_id, page, route, method, "invalid_method", started)
+        return _rpc_error(
+            400,
+            f"method 不在允许范围（{'/'.join(sorted(c6.RPC_METHODS))}）",
+            "PLUGIN_C6_RPC_INVALID",
+        )
+    handler = None
+    # 快照一次路由表：插件延迟注册（register 返回后另起线程）可能在遍历时 append
+    routes_snapshot = list(api.routes)
+    for path, candidate, methods in routes_snapshot:
+        if path == route and method in {str(item).upper() for item in methods}:
+            handler = candidate
+            break
+    if handler is None:
+        _audit_rpc(plugin_id, page, route, method, "not_found", started)
+        return _rpc_error(
+            404,
+            f"插件未注册接口 {method} {route}",
+            "PLUGIN_C6_ROUTE_NOT_FOUND",
+        )
+
+    # ---- body ----
+    raw_body = payload.get("body")
+    if method == "GET":
+        args: tuple = ()
+    else:
+        if raw_body is None:
+            raw_body = {}
+        if not isinstance(raw_body, dict):
+            _audit_rpc(plugin_id, page, route, method, "invalid_body", started)
+            return _rpc_error(400, "body 必须是 JSON 对象", "PLUGIN_C6_RPC_INVALID")
+        args = (dict(raw_body),)
+
+    # ---- 进程内调用插件 handler ----
+    if inspect.iscoroutinefunction(handler):
+        try:
+            result = await asyncio.wait_for(
+                handler(*args), timeout=_RPC_HANDLER_TIMEOUT_SECONDS
+            )
+        except asyncio.TimeoutError:
+            _audit_rpc(plugin_id, page, route, method, "timeout", started)
+            return _rpc_error(200, "插件接口执行超时", "PLUGIN_C6_RPC_TIMEOUT")
+        except AppError as exc:
+            _audit_rpc(plugin_id, page, route, method, "error", started)
+            return _rpc_error(200, exc.message or "插件接口执行失败", exc.code or "")
+        except Exception as exc:  # noqa: BLE001
+            _C6_AUDIT_LOGGER.warning(
+                "c6.rpc handler 异常 plugin=%s route=%s type=%s",
+                plugin_id,
+                route,
+                type(exc).__name__,
+            )
+            _audit_rpc(plugin_id, page, route, method, "error", started)
+            return _rpc_error(200, "插件接口执行失败", "PLUGIN_C6_RPC_ERROR")
+    else:
+        # P2-3：同步 handler 用专用有界 executor；超时后线程无法强杀，槽位等它真正
+        # 结束才释放；打满时 503（不把 FastAPI 的同步线程池拖住）。
+        if not _try_acquire_rpc_slot():
+            _audit_rpc(plugin_id, page, route, method, "busy", started)
+            return _rpc_error(
+                503,
+                "插件接口繁忙，请稍后重试",
+                "PLUGIN_C6_RPC_BUSY",
+                {"Retry-After": "5"},
+            )
+        global _RPC_TIMEOUT_LEAKS
+        future = _RPC_EXECUTOR.submit(handler, *args)
+        future.add_done_callback(lambda _future: _release_rpc_slot())
+        try:
+            result = await asyncio.wait_for(
+                asyncio.wrap_future(future), timeout=_RPC_HANDLER_TIMEOUT_SECONDS
+            )
+        except asyncio.TimeoutError:
+            with _RPC_EXECUTOR_LOCK:
+                _RPC_TIMEOUT_LEAKS += 1
+            _C6_AUDIT_LOGGER.warning(
+                "c6.rpc 同步 handler 超时（线程仍在运行，槽位占用）plugin=%s route=%s",
+                plugin_id,
+                route,
+            )
+            _audit_rpc(plugin_id, page, route, method, "timeout", started)
+            return _rpc_error(200, "插件接口执行超时", "PLUGIN_C6_RPC_TIMEOUT")
+        except AppError as exc:
+            _audit_rpc(plugin_id, page, route, method, "error", started)
+            return _rpc_error(200, exc.message or "插件接口执行失败", exc.code or "")
+        except Exception as exc:  # noqa: BLE001 - 插件代码完全不可信，统一转可读错误
+            _C6_AUDIT_LOGGER.warning(
+                "c6.rpc handler 异常 plugin=%s route=%s type=%s",
+                plugin_id,
+                route,
+                type(exc).__name__,
+            )
+            _audit_rpc(plugin_id, page, route, method, "error", started)
+            return _rpc_error(200, "插件接口执行失败", "PLUGIN_C6_RPC_ERROR")
+
+    # ---- 返回值：必须可 JSON 序列化且 ≤256KB ----
+    try:
+        result_text = json.dumps(
+            result, ensure_ascii=False, allow_nan=False, separators=(",", ":")
+        )
+    except (TypeError, ValueError):
+        _audit_rpc(plugin_id, page, route, method, "bad_result", started)
+        return _rpc_error(
+            200, "插件接口返回值不可 JSON 序列化", "PLUGIN_C6_RPC_BAD_RESULT"
+        )
+    if len(result_text.encode("utf-8")) > c6.MAX_RPC_RESPONSE_BYTES:
+        _audit_rpc(plugin_id, page, route, method, "too_large", started)
+        return _rpc_error(
+            413,
+            "插件接口返回值超过 256KB 上限",
+            "PLUGIN_C6_RPC_TOO_LARGE",
+        )
+    _audit_rpc(plugin_id, page, route, method, "ok", started)
+    return Response(
+        content='{"ok":true,"data":' + result_text + "}",
+        media_type="application/json",
+        headers=_rpc_headers(),
+    )
 
 
 @router.get("/c6/{plugin_id}/{token}/{path:path}")
 def serve_c6_asset(plugin_id: str, token: str, path: str, request: Request) -> Response:
     """服务 C6 插件目录内的静态文件（**只 GET**）。
 
-    安全检查顺序（任何一步失败都不读文件、不把原因写到响应体）：
+    安全检查顺序（P2-4：**先路径/token、后插件门**，避免未鉴权请求靠 403/404
+    状态码枚举"插件是否存在 / 是否 C6 可信"）：
 
-    1. 插件级门：插件仍加载、有 ``ui_c6``、内置/verified/official（否则 403）；
-    2. 路径语法 + MIME 白名单（否则 404；不暴露"是路径非法还是文件不存在"）；
-    3. token 校验（无/坏/过期/跨插件/跨路径前缀 → 403）；
+    1. 路径语法 + MIME 白名单（否则 404；不暴露"是路径非法还是文件不存在"）；
+    2. token 校验（无/坏/过期/跨插件/跨路径前缀 → 统一 403）；
+    3. 插件级门：插件仍加载、有 ``ui_c6``、内置/verified/official（否则统一 403；
+       token 有效说明它曾由可信页面签发，此时不需要对匿名探测者隐藏状态）；
     4. 解析到插件目录内的真实文件（符号链接逃逸/不存在 → 404）。
 
     响应头：严格 CSP（见 ``_c6_csp``）、``X-Content-Type-Options: nosniff``、
     ``Cache-Control: no-store``（token 在 URL 里，不能被共享缓存复用）、
     ``Referrer-Policy: no-referrer``。token 不写日志、不拼进错误文案。
     """
-    if not plugin_registry.c6_static_allowed(plugin_id):
-        # 统一文案：不让无会话探测者靠 403 detail 区分插件是否存在/可信（P3-3）
-        raise HTTPException(status_code=403, detail="C6 资源不可用")
     rel_path = c6.normalize_static_path(path)
     if rel_path is None:
         raise HTTPException(status_code=404, detail="资源不存在")
@@ -257,6 +861,9 @@ def serve_c6_asset(plugin_id: str, token: str, path: str, request: Request) -> R
         c6.verify_token(token, plugin_id, rel_path)
     except AppError:
         raise HTTPException(status_code=403, detail="C6 资源不可用") from None
+    if not plugin_registry.c6_static_allowed(plugin_id):
+        # 只能凭有效 token 走到这里（未鉴权探测无法区分"插件不存在/不可信"）
+        raise HTTPException(status_code=403, detail="C6 资源不可用")
     file_path = c6.resolve_static_file(plugin_id, rel_path)
     if file_path is None:
         raise HTTPException(status_code=404, detail="资源不存在")

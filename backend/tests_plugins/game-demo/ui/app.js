@@ -1,17 +1,97 @@
-/* 2048 — 无依赖、无构建，直接运行在 C6 sandbox iframe 里。 */
+/* 2048 — 无依赖、无构建，直接运行在 C6 sandbox iframe 里。
+ *
+ * v2：通过 C6 SDK（window.zhishi，由宿主注入）调用本插件自己的 /score 接口：
+ * - 打开时 zhishi.call("/score") 读最高分；
+ * - 分数变化 / 结束时 zhishi.call("/score", {method:"POST", body:{score}})
+ *   （合并 + 节流，避免超过宿主 30 次/分钟的 RPC 限流）；
+ * - 破纪录用 zhishi.toast 让宿主弹提示。
+ * SDK 不可用（老宿主 / 直接打开 HTML）时退化为纯单机游戏，不报错。
+ */
 (function () {
   "use strict";
 
   var SIZE = 4;
   var boardEl = document.getElementById("board");
   var scoreEl = document.getElementById("score");
+  var bestEl = document.getElementById("best");
   var overEl = document.getElementById("over");
   var overText = document.getElementById("over-text");
+  var sdk = window.zhishi || null;
 
   var grid = [];
   var score = 0;
+  var best = 0;
   var won = false;
   var over = false;
+
+  /* ---- 最高分（C6 SDK RPC）---- */
+  var saveTimer = null;
+  var saveInFlight = false;
+  var pendingScore = null;
+
+  function applyBest(value) {
+    if (typeof value !== "number" || !isFinite(value) || value <= best) return;
+    best = Math.floor(value);
+    if (bestEl) bestEl.textContent = String(best);
+  }
+
+  function queueScoreSave(immediate) {
+    if (!sdk) return;
+    pendingScore = score;
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    if (immediate) {
+      flushScoreSave();
+      return;
+    }
+    /* 合并 2.5s 内的多次得分变化：既满足「每次变化都尝试保存」，又把 RPC 频率
+     * 控制在宿主 30 次/分钟限流以下 */
+    saveTimer = setTimeout(function () {
+      saveTimer = null;
+      flushScoreSave();
+    }, 2500);
+  }
+
+  function flushScoreSave() {
+    if (!sdk || saveInFlight || pendingScore === null) return;
+    /* 只有可能刷新纪录时才写；普通得分变化交给下一次合并保存 */
+    if (pendingScore <= best) {
+      pendingScore = null;
+      return;
+    }
+    var value = pendingScore;
+    pendingScore = null;
+    saveInFlight = true;
+    sdk.call("/score", { method: "POST", body: { score: value } }).then(function (data) {
+      if (data && data.ok) {
+        applyBest(data.best);
+        if (data.new_record) sdk.toast("新纪录：" + data.best + " 分");
+      }
+    }).catch(function () {
+      /* 429 限流 / 网络失败 / 未登录：保留分数稍后重试，不打断游戏 */
+      if (pendingScore === null) pendingScore = value;
+      if (!saveTimer) {
+        saveTimer = setTimeout(function () {
+          saveTimer = null;
+          flushScoreSave();
+        }, 3000);
+      }
+    }).then(function () {
+      saveInFlight = false;
+      if (pendingScore !== null && !saveTimer) flushScoreSave();
+    });
+  }
+
+  function loadBest() {
+    if (!sdk) return;
+    sdk.call("/score").then(function (data) {
+      if (data && data.ok && typeof data.best === "number") applyBest(data.best);
+    }).catch(function () {
+      /* 未登录/接口暂不可用：保持 0，游戏照常可玩 */
+    });
+  }
 
   function empty() {
     var out = [];
@@ -54,6 +134,7 @@
       boardEl.appendChild(el);
     });
     scoreEl.textContent = String(score);
+    if (bestEl) bestEl.textContent = String(best);
   }
 
   function reset() {
@@ -125,6 +206,7 @@
 
     grid = g;
     score += gained;
+    if (gained > 0) queueScoreSave(false);
     if (JSON.stringify(grid) !== before) {
       spawn();
       render();
@@ -138,7 +220,6 @@
 
     if (!canMove()) showOver("游戏结束", "再来一局");
   }
-
   function canMove() {
     if (freeCells().length) return true;
     for (var r = 0; r < SIZE; r++) {
@@ -156,6 +237,8 @@
     overText.textContent = text;
     overEl.hidden = false;
     document.getElementById("over-restart").textContent = action;
+    /* 一局结束：立刻把最终分数落库（不等 2.5s 合并窗口） */
+    queueScoreSave(true);
   }
 
   document.addEventListener("keydown", function (e) {
@@ -196,19 +279,23 @@
   document.getElementById("new-game").addEventListener("click", newGame);
   document.getElementById("over-restart").addEventListener("click", newGame);
 
-  /* 告诉宿主已就绪（C6 握手协议） */
-  function post(type, payload) {
-    try {
-      parent.postMessage(Object.assign({ type: type }, payload || {}), "*");
-    } catch (e) {
-      /* ignore */
+  /* 握手：优先由 C6 SDK 处理（它收到 c6.init 后会自动回 c6.ready / c6.resize）。
+   * 没有 SDK（老宿主 / 直接打开 HTML）时退化为手写 postMessage。 */
+  if (sdk) {
+    loadBest();
+  } else {
+    function post(type, payload) {
+      try {
+        parent.postMessage(Object.assign({ type: type }, payload || {}), "*");
+      } catch (e) {
+        /* ignore */
+      }
     }
+    post("c6.ready", { height: 600 });
+    window.addEventListener("resize", function () {
+      post("c6.resize", { height: document.documentElement.scrollHeight });
+    });
   }
-
-  post("c6.ready", { height: 600 });
-  window.addEventListener("resize", function () {
-    post("c6.resize", { height: document.documentElement.scrollHeight });
-  });
 
   reset();
 })();

@@ -22,6 +22,7 @@ import pathlib
 import shutil
 import subprocess
 import time
+import uuid
 from contextlib import contextmanager
 
 import pytest
@@ -29,11 +30,14 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from src.api.plugin_ui import router as plugin_ui_router
+from src.core.database import SessionLocal, init_db
 from src.core.errors import AppError
+from src.models import AuthSession, AuthUser
 from src.plugins import c6, external
 from src.plugins.api import ALL_PERMISSIONS, UI_C6_PERMISSION, PluginAPI
 from src.plugins.pages import build_page, count_c6_nodes
 from src.plugins.registry import plugin_registry
+from src.services import auth as auth_service
 
 _DEMO_SRC = pathlib.Path(__file__).resolve().parent.parent / "tests_plugins" / "c6-demo"
 _PLUGIN_ID = "c6-demo"
@@ -77,11 +81,56 @@ def c6_plugin(monkeypatch):
         yield target
 
 
-def _client() -> TestClient:
+def _client(cookie: str | None = None) -> TestClient:
     """只挂 plugin_ui router（不依赖 main.py 会话中间件），验证端点自身行为。"""
     app = FastAPI()
     app.include_router(plugin_ui_router)
+    if cookie:
+        return TestClient(app, cookies={auth_service.SESSION_COOKIE: cookie})
     return TestClient(app)
+
+
+def _create_local_session() -> str:
+    """建一个真实本地登录会话（AuthSession 行），返回 Cookie 原始 token。"""
+    init_db()
+    db = SessionLocal()
+    try:
+        user = auth_service.create_user(
+            db, f"c6-{uuid.uuid4().hex[:10]}", "pw-123456"
+        )
+        return auth_service.create_session(db, user)
+    finally:
+        db.close()
+
+
+def _delete_local_session(token: str) -> None:
+    db = SessionLocal()
+    try:
+        session = db.get(AuthSession, auth_service._token_hash(token))
+        user_id = session.user_id if session is not None else None
+        if session is not None:
+            db.delete(session)
+            db.commit()
+        if user_id:
+            db.query(AuthSession).filter(AuthSession.user_id == user_id).delete(
+                synchronize_session=False
+            )
+            db.query(AuthUser).filter(AuthUser.id == user_id).delete(
+                synchronize_session=False
+            )
+            db.commit()
+    finally:
+        db.close()
+
+
+@pytest.fixture()
+def c6_session():
+    """真实本地登录会话；index 签发 RPC token 需要它（P1-3 会话绑定）。"""
+    token = _create_local_session()
+    try:
+        yield token
+    finally:
+        _delete_local_session(token)
 
 
 def _api(*permissions: str, c6_trusted: bool = True) -> PluginAPI:
@@ -552,8 +601,15 @@ def test_c6_page_entries_visible_through_plugin_ui_pages(c6_plugin):
 # ---------------------------------------------------------------- c6.index 端点
 
 
-def test_c6_index_issues_short_lived_token(c6_plugin):
-    client = _client()
+def test_c6_index_requires_login_session(c6_plugin):
+    """P1-3：没有本地登录会话时不能签发任何 token。"""
+    response = _client().post(f"/api/v1/plugins-ui/c6/{_PLUGIN_ID}/index?page=demo")
+    assert response.status_code == 401
+    assert "token" not in response.json()
+
+
+def test_c6_index_issues_short_lived_token(c6_plugin, c6_session):
+    client = _client(c6_session)
     response = client.post(f"/api/v1/plugins-ui/c6/{_PLUGIN_ID}/index?page=demo")
     assert response.status_code == 200, response.text
     payload = response.json()
@@ -565,8 +621,37 @@ def test_c6_index_issues_short_lived_token(c6_plugin):
     assert payload["url"].endswith("/ui/index.html")
     assert payload["token"] in payload["url"]
     assert 0 < payload["expires_at"] - int(time.time()) <= c6.MAX_TOKEN_TTL_SECONDS
+    # RPC token：绑定 plugin/page/sid/bundle + 会话 hash + 当前账号 key
+    assert payload["rpc_token"] and payload["rpc_token"] not in payload["url"]
+    assert c6.is_valid_rpc_sid(payload["sid"])
+    claims = c6.verify_rpc_token(payload["rpc_token"])
+    assert claims["p"] == _PLUGIN_ID and claims["g"] == "demo"
+    assert claims["s"] == payload["sid"] and claims["d"] == "ui"
+    assert claims["h"] == auth_service._token_hash(c6_session)
+    from src.core.database import current_user_key
+
+    assert claims["u"] == (current_user_key() or "")
     # token 不能被中间缓存保存
     assert response.headers["cache-control"] == "no-store"
+
+
+def test_c6_index_reuses_sid_only_for_same_session(c6_plugin, c6_session):
+    client = _client(c6_session)
+    first = client.post(f"/api/v1/plugins-ui/c6/{_PLUGIN_ID}/index?page=demo").json()
+    again = client.post(
+        f"/api/v1/plugins-ui/c6/{_PLUGIN_ID}/index?page=demo&sid={first['sid']}"
+    ).json()
+    assert again["sid"] == first["sid"]
+    # 另一个登录会话不能复用这个 sid（否则换 sid 可绕限流桶）
+    other = _create_local_session()
+    try:
+        foreign = _client(other).post(
+            f"/api/v1/plugins-ui/c6/{_PLUGIN_ID}/index?page=demo&sid={first['sid']}"
+        ).json()
+        assert foreign["sid"] != first["sid"]
+        assert c6.is_valid_rpc_sid(foreign["sid"])
+    finally:
+        _delete_local_session(other)
 
 
 def test_static_endpoint_is_get_only(c6_plugin):
@@ -577,8 +662,8 @@ def test_static_endpoint_is_get_only(c6_plugin):
     assert client.put(url).status_code == 405
 
 
-def test_c6_index_404_for_unknown_or_c2_only_page(c6_plugin):
-    client = _client()
+def test_c6_index_404_for_unknown_or_c2_only_page(c6_plugin, c6_session):
+    client = _client(c6_session)
     assert (
         client.post(f"/api/v1/plugins-ui/c6/{_PLUGIN_ID}/index?page=nope").status_code == 404
     )
@@ -604,13 +689,13 @@ def test_static_serves_html_with_strict_headers(c6_plugin):
     assert response.status_code == 200, response.text
     assert response.headers["content-type"].startswith("text/html")
     assert "C6 演示" in response.text
-    # 严格 CSP：默认全禁 + 脚本允许 inline/同源 + 不许 iframe 发网络请求，
-    # 并且用 CSP sandbox 兜住「用户直接打开 iframe URL」的情况
+    # 严格 CSP：默认全禁 + 脚本允许 inline/同源 + iframe 只能连宿主同源（C6 SDK RPC）
     csp = response.headers["content-security-policy"]
     assert "sandbox allow-scripts" in csp
     assert "default-src 'none'" in csp
     assert "script-src 'unsafe-inline'" in csp
-    assert "connect-src 'none'" in csp
+    assert "connect-src 'self'" in csp
+    assert "connect-src 'none'" not in csp
     assert "object-src 'none'" in csp
     assert "base-uri 'none'" in csp
     assert "form-action 'none'" in csp
@@ -674,6 +759,27 @@ def test_static_403_without_valid_token(c6_plugin):
     assert (
         client.get(f"/api/v1/plugins-ui/c6/{_PLUGIN_ID}/index/ui/index.html").status_code
         == 403
+    )
+
+
+def test_static_endpoint_does_not_leak_plugin_state_before_token(c6_plugin):
+    """P2-4：先判路径/token 再判插件门，未鉴权请求不能靠 403/404 枚举插件/信任态。"""
+    client = _client()
+    # 路径非法：无论插件是否存在、是否可信，都是 404
+    assert client.get("/api/v1/plugins-ui/c6/no-such-plugin/x/BadPath").status_code == 404
+    assert client.get(f"/api/v1/plugins-ui/c6/{_PLUGIN_ID}/x/BadPath").status_code == 404
+    # 合法路径 + 坏 token：插件存在/不存在都统一 403（不暴露插件门结果）
+    assert (
+        client.get("/api/v1/plugins-ui/c6/no-such-plugin/badtoken/ui/index.html").status_code
+        == 403
+    )
+    assert (
+        client.get(f"/api/v1/plugins-ui/c6/{_PLUGIN_ID}/badtoken/ui/index.html").status_code
+        == 403
+    )
+    # 不带 token 的合法路径也 403
+    assert (
+        client.get("/api/v1/plugins-ui/c6/no-such-plugin/ui/index.html").status_code == 403
     )
 
 
@@ -792,12 +898,12 @@ def test_read_path_rechecks_single_c6_per_page(c6_plugin):
         plugin_registry._page_source_warnings = set()
 
 
-def test_c6_index_404_for_malformed_layout(c6_plugin):
+def test_c6_index_404_for_malformed_layout(c6_plugin, c6_session):
     """插件运行期把 c6 节点 height 改成脏类型：index 返回 404，不能 500（P3-12）。"""
     api = plugin_registry._apis[_PLUGIN_ID]
     page = next(item for item in api.pages if item["name"] == "demo")
     original = page["layout"]
-    client = _client()
+    client = _client(c6_session)
     try:
         for bad_height in ("abc", 999999, 10, True, {"x": 1}):
             page["layout"] = {**original, "height": bad_height}
@@ -851,6 +957,15 @@ def test_main_c6_static_still_rejects_bad_token(main_client):
 def test_main_c6_index_post_still_requires_session(main_client):
     response = main_client.post(f"/api/v1/plugins-ui/c6/{_PLUGIN_ID}/index?page=demo")
     assert response.status_code == 401
+
+
+def test_main_c6_index_with_session_issues_bound_tokens(main_client, c6_session):
+    """真实 main.py 会话中间件 + index：返回的 RPC token 绑定该会话。"""
+    main_client.cookies.set(auth_service.SESSION_COOKIE, c6_session)
+    response = main_client.post(f"/api/v1/plugins-ui/c6/{_PLUGIN_ID}/index?page=demo")
+    assert response.status_code == 200, response.text
+    claims = c6.verify_rpc_token(response.json()["rpc_token"])
+    assert claims["h"] == auth_service._token_hash(c6_session)
 
 
 def test_main_other_api_without_session_still_401(main_client):

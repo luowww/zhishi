@@ -10,6 +10,8 @@
 - ``api.prompt_section(text)``   → 往系统提示词末尾追加领域说明
 - ``api.prompt(target, slot, mode, text)`` → 提示词槽位（F9，见 ``plugins/prompt_fragments.py``）
 - ``api.skill(name, description, ...)``    → 可被用户选择的技能（F11，见 ``plugins/plugin_skills.py``）
+- ``api.material_kind(kind_id, title, description, ...)`` → 声明资料类型（领域表，见 ``plugins/material_kinds.py``）
+- ``api.material_handler(kind_id, fn)``     → 该类型的处理钩子（``fn(ctx)`` 同步/异步均可）
 - ``api.page(name, layout)``     → 声明式页面（C2，见 ``plugins/pages.py``）
 - ``api.extensions(slot, items)``→ 往宿主既有界面的扩展槽塞数据（见 ``plugins/extensions.py``）
 
@@ -46,6 +48,9 @@ UI_C6_PERMISSION = "ui_c6"
 # 且注册期还有信任门（内置 / verified / official；override 仅内置 / official）。
 PROMPT_PERMISSION = "prompt"
 SKILL_PERMISSION = "skill"
+#: 资料类型流水线（领域表 + 处理钩子）。注册期还有信任门（内置 / verified / official），
+#: 见 ``PluginAPI.material_trusted`` 与 ``plugins/material_kinds.py``。
+MATERIAL_PERMISSION = "material"
 
 # 权限枚举：内置插件默认拥有全部；外部插件只能拿到 manifest 里声明的
 ALL_PERMISSIONS: frozenset[str] = frozenset(
@@ -65,6 +70,7 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
         HOST_UI_PERMISSION,  # C2 host 组件（Tina 对话）；还要求内置/verified 信任
         PROMPT_PERMISSION,  # api.prompt：提示词槽位（F9）；还要求内置/verified 信任
         SKILL_PERMISSION,   # api.skill：技能（F11）；还要求内置/verified 信任
+        MATERIAL_PERMISSION,  # api.material_kind / api.material_handler；还要求内置/verified 信任
         # F10 业务事件：api.on_event 订阅事件（document.imported 等）。
         events.EVENTS_PERMISSION,
     }
@@ -76,6 +82,8 @@ _STATE_LOCK = threading.Lock()
 
 #: 注册期降级 warning 的条数上限（防不可信插件循环调用把错误列表撑大）。
 _MAX_AI_WARNINGS = 50
+#: 资料类型相关 warning 的条数上限（同上限思想，独立计数）。
+_MAX_MATERIAL_WARNINGS = 50
 
 
 class PluginAPI:
@@ -104,6 +112,12 @@ class PluginAPI:
         self.skills: list[dict] = []
         # 注册阶段被 AI 信任策略丢弃的片段/技能原因（registry 收集进全局错误列表）
         self.ai_warnings: list[str] = []
+        # 资料类型流水线（领域表）：类型定义 + 每类型的处理钩子。数据只在内存，
+        # 跟着插件对象走；停用/卸载（api 从 registry 摘除）后立即不再参与分类。
+        self.material_kinds: list[dict] = []
+        self.material_handlers: dict[str, Callable] = {}
+        # 注册阶段被资料类型信任门丢弃的原因（registry 收集进全局错误列表）
+        self.material_warnings: list[str] = []
         # 宿主组件（host）的信任级别：True = 内置 or 外部 verified/official。
         # 由 registry 构造时注入；默认 False（安全默认值），不可由插件自己声明。
         self.host_trusted = host_trusted
@@ -199,6 +213,20 @@ class PluginAPI:
     def ai_may_override(self) -> bool:
         """能否用 ``mode="override"`` 替换 slot 默认内容：仅内置 / official。"""
         return self.official or self.trust_basis == "official"
+
+    @property
+    def material_trusted(self) -> bool:
+        """能否注册资料类型/处理钩子：内置恒可；外部只认 verified / official。
+
+        与 ``api.prompt`` / ``api.skill`` / host 组件同一套信任依据
+        （``host_ui.HOST_TRUST_BASES``）：``explicit``（手装未校验）、
+        ``allow_unsigned``、``untrusted`` 一律不能用资料流水线。
+        """
+        if self.official:
+            return True
+        from .host_ui import HOST_TRUST_BASES
+
+        return self.trust_basis in HOST_TRUST_BASES
 
     def _drop_ai_feature(self, feature: str, reason: str) -> None:
         """信任级别不足时**丢弃**该片段/技能并记 warning（不拖垮整个插件）。
@@ -351,7 +379,8 @@ class PluginAPI:
 
         - 事件名必须是 :data:`plugins.events.EVENT_SCHEMAS` 里的（当前：
           ``document.imported`` / ``answer.graded`` / ``question.presented`` /
-          ``task.completed``），未知事件抛 ``PLUGIN_EVENT_INVALID``；
+          ``task.completed`` / ``material.classified`` / ``material.processed``），
+          未知事件抛 ``PLUGIN_EVENT_INVALID``；
         - payload 是总线生成的稳定结构（信封 + 事件字段），handler **不能改写**；
         - 投递异步、不阻塞业务主流程；handler 抛异常/超 5s 只进日志，不影响插件
           其它能力，也不影响其它监听者；
@@ -640,6 +669,173 @@ class PluginAPI:
         built["plugin_id"] = self.plugin_id
         self.skills.append(built)
 
+    # ---- 资料类型流水线（领域表 + 处理钩子）----
+
+    def _drop_material_feature(self, feature: str, reason: str) -> None:
+        """资源类型信任门不满足时**丢弃**该声明并记 warning（不拖垮整个插件）。
+
+        与 ``_drop_ai_feature`` 同语义：手装未校验插件仍可正常加载，只是用不了
+        资料流水线；原因进 ``material_warnings``，registry 收进 errors / 插件日志。
+        """
+        warning = f"{feature}已忽略：{reason}"
+        if len(self.material_warnings) < _MAX_MATERIAL_WARNINGS:
+            self.material_warnings.append(warning)
+            logger.warning("插件 %s %s", self.plugin_id, warning)
+
+    def _material_kind_owners(self) -> dict[str, str]:
+        """当前**其它已加载插件**声明的 kind_id → plugin_id 快照（全局重名检查用）。
+
+        只读 ``plugin_registry._apis`` 快照，不触发懒加载（注册阶段正处在 loader
+        线程里，不能再拿 registry 锁）。注册阶段还没进 ``_apis`` 的插件不在快照里，
+        所以同一次 load 内重复声明由本插件列表自查兜住。
+        """
+        try:
+            from .registry import plugin_registry
+
+            snapshot = dict(plugin_registry._apis)  # noqa: SLF001 - 同包内部快照
+        except Exception:  # noqa: BLE001 - registry 不可用时只做插件内查重
+            return {}
+        owners: dict[str, str] = {}
+        for owner_id, other in snapshot.items():
+            if owner_id == self.plugin_id:
+                continue
+            for kind in getattr(other, "material_kinds", None) or []:
+                owners.setdefault(kind["kind_id"], owner_id)
+        return owners
+
+    def material_kind(
+        self,
+        kind_id: str,
+        title: str,
+        description: str,
+        *,
+        examples: Optional[list[str]] = None,
+        priority: int = 100,
+    ) -> None:
+        """声明一个资料类型（领域表）::
+
+            api.material_kind(
+                "english_exam_paper", "英语试卷",
+                "英语试卷/练习卷，包含听力、单选、完形、阅读、写作等题型",
+                examples=["中考英语真题", "Unit 3 单元测试卷"],
+            )
+
+        宿主在文档解析完成后，用**所有启用插件**声明的类型做一次 LLM 分类
+        （见 ``services/material_pipeline.py``）；命中后调用同插件注册的
+        ``api.material_handler(kind_id, fn)``。领域表为空时**完全不调用 LLM**。
+
+        参数/校验：
+
+        - ``kind_id``：``[a-z0-9_]{1,32}``；**全局唯一**。撞名（另一个插件已声明 /
+          同一插件内重复）**只丢弃这一个类型并记 warning**（插件本体照常加载，
+          不会因为第三方插件抢占 id 而整包失败——review P2-4）；
+        - ``title`` / ``description``：必填、单行（不允许换行/制表符）、≤200 字；
+        - ``examples``：可选，≤5 条，每条单行 ≤200 字（给分类器看，越具体越准）；
+        - ``priority``：整数 0~10000，默认 100，越小越靠前（多类型时优先展示）。
+
+        需要 ``material`` 权限（manifest.permissions 声明；内置插件自动拥有），
+        还要过信任门（内置 / verified / official）：不满足时**丢弃该类型并记
+        warning**（``material_warnings``），插件本体照常加载。
+        参数非法抛 ``AppError(PLUGIN_MATERIAL_INVALID, 400)``（插件加载失败）。
+        """
+        if self._closed:
+            return
+        self.require(MATERIAL_PERMISSION)
+        from . import material_kinds
+
+        if not self.material_trusted:
+            self._drop_material_feature(
+                f"资料类型 {kind_id!r}",
+                "信任级别不足（需要内置或 verified/official 外部插件）",
+            )
+            return
+        kind = material_kinds.build_kind(
+            self.plugin_id,
+            kind_id,
+            title,
+            description,
+            examples=examples,
+            priority=priority,
+        )
+        if any(item["kind_id"] == kind["kind_id"] for item in self.material_kinds):
+            self._drop_material_feature(
+                f"资料类型 {kind['kind_id']!r}",
+                "同一插件内重复声明，已跳过该类型",
+            )
+            return
+        if len(self.material_kinds) >= material_kinds.MAX_KINDS_PER_PLUGIN:
+            self._drop_material_feature(
+                f"资料类型 {kind['kind_id']!r}",
+                f"超过单插件 {material_kinds.MAX_KINDS_PER_PLUGIN} 个类型上限",
+            )
+            return
+        owner = self._material_kind_owners().get(kind["kind_id"])
+        if owner:
+            # 不整包失败：只丢这一个类型（官方/社区插件都可能被抢占 id，review P2-4）
+            self._drop_material_feature(
+                f"资料类型 {kind['kind_id']!r}",
+                f"kind_id 已被插件 {owner} 声明（全局唯一），已跳过该类型",
+            )
+            return
+        self.material_kinds.append(kind)
+
+    def material_handler(self, kind_id: str, fn: Optional[Callable] = None):
+        """为已声明的资料类型注册处理钩子。可以当装饰器用::
+
+            @api.material_handler("english_exam_paper")
+            def handle(ctx):
+                raw = ctx.llm("抽取试卷标题与题目…")
+                return {"store": True, "structured": {"questions": [...]}}
+
+        - ``kind_id`` 必须是**本插件**已用 ``api.material_kind`` 声明过的类型
+          （给自己的类型处理别人的资料 = 串台）。类型没声明成功（撞名被丢弃/
+          信任门未过）时本钩子**同样丢弃 + warning**，不会让插件加载失败；
+        - ``fn(ctx)`` 同步或 ``async def`` 均可；宿主在解析完成后**后台线程**里调用，
+          单次处理总预算 120s、单次 handler 超时 120s，异常/超时只记插件日志 +
+          registry errors，不影响资料入库；
+        - ctx 字段与 ``ctx.llm`` 配额见 ``docs/plugin-material-pipeline.md``。
+
+        需要 ``material`` 权限 + 同一套信任门（不满足时丢弃 + warning）。
+        """
+        if self._closed:
+            return None
+        self.require(MATERIAL_PERMISSION)
+        from . import material_kinds
+
+        if not self.material_trusted:
+            self._drop_material_feature(
+                f"资料类型 {kind_id!r} 的处理钩子",
+                "信任级别不足（需要内置或 verified/official 外部插件）",
+            )
+            return None
+
+        def _add(func: Callable):
+            if self._closed:
+                return func
+            clean_id = material_kinds.clean_kind_id(kind_id)
+            if not any(item["kind_id"] == clean_id for item in self.material_kinds):
+                # 类型没声明成功（撞名丢弃/信任门/参数非法）：钩子一起丢弃，
+                # 不因为一个类型让插件的页面/工具全部不可用。
+                self._drop_material_feature(
+                    f"资料类型 {clean_id!r} 的处理钩子",
+                    "本插件没有成功声明该类型（先调 api.material_kind，且没被撞名/信任门丢弃）",
+                )
+                return func
+            if not callable(func):
+                from ..core.errors import AppError
+
+                raise AppError(
+                    "api.material_handler 的处理函数必须可调用",
+                    status_code=400,
+                    code="PLUGIN_MATERIAL_INVALID",
+                )
+            self.material_handlers[clean_id] = func
+            return func
+
+        if fn is None:
+            return _add
+        return _add(fn)
+
     # ---- C2 声明式页面 ----
 
     def page(
@@ -763,6 +959,9 @@ class PluginAPI:
                 for item in self.prompt_fragments
             ],
             "skills": [item["name"] for item in self.skills],
+            # 资料类型流水线：类型 id + 已注册处理钩子的类型 id
+            "material_kinds": [item["kind_id"] for item in self.material_kinds],
+            "material_handlers": sorted(self.material_handlers),
             "pages": [item["name"] for item in self.pages],
             "extensions": sorted(self.extension_slots),
         }

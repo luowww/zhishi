@@ -259,6 +259,16 @@ def _emit_document_imported(
         logger.warning(
             "投递 document.imported 失败 doc=%s", getattr(doc, "id", "?"), exc_info=True
         )
+    # 资料类型流水线：与 document.imported **同一完成时机**入队（后台线程执行，
+    # 不阻塞解析/上传；领域表为空时不会调用 LLM；异常只会写日志）。
+    try:
+        from .material_pipeline import schedule as _schedule_material_pipeline
+
+        _schedule_material_pipeline(getattr(doc, "id", ""))
+    except Exception:  # noqa: BLE001 - 流水线调度失败不能影响资料入库
+        logger.warning(
+            "调度资料类型流水线失败 doc=%s", getattr(doc, "id", "?"), exc_info=True
+        )
 
 
 def migrate_question_chapters(

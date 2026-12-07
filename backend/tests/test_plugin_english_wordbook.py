@@ -327,7 +327,7 @@ def test_plugin_json_matches_metadata():
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert manifest["id"] == english_wordbook.PLUGIN["id"] == PLUGIN_ID
     assert manifest["official"] is True
-    assert manifest["version"] == "0.1.0"
+    assert manifest["version"] == "0.1.1"
     assert {
         "plugin_data",
         "ui_page",
@@ -341,7 +341,7 @@ def test_plugin_json_matches_metadata():
     merged, err = external.read_manifest(source_dir)
     assert err is None, err
     assert merged["name"] == "英语生词本"
-    assert merged["version"] == "0.1.0"
+    assert merged["version"] == "0.1.1"
     assert english_wordbook.PLUGIN["default_enabled"] is True
 
 
@@ -349,6 +349,7 @@ def test_plugin_module_is_loaded_from_official_plugins_storage_copy():
     """真实加载的是预装到 ``storage/plugins`` 的那份代码（不是包源目录）。"""
     from src.plugins import external
 
+    external.preinstall_official_plugins()
     assert external.plugin_dir(PLUGIN_ID).is_dir()
     manifest, err = external.read_manifest(external.plugin_dir(PLUGIN_ID))
     assert err is None, err
@@ -359,7 +360,7 @@ def test_plugin_module_is_loaded_from_official_plugins_storage_copy():
     assert record["official"] is True
     assert record["official_source"] == "server"
     assert record["source"] == "preinstalled"
-    assert record["version"] == "0.1.0"
+    assert record["version"] == "0.1.1"
     assert external.is_preinstalled_official(PLUGIN_ID) is True
 
 
@@ -445,6 +446,7 @@ def test_wordbook_page_has_split_host_stats_dynamic_list_and_buttons(loaded):
         "title": "word",
         "subtitle": "meaning",
         "badge": "phonetic",
+        "dict": True,
     }
 
     buttons = [child for child in children if child["type"] == "button"]
@@ -496,6 +498,7 @@ def test_review_page_is_focus_page_with_due_list(loaded):
         "title": "word",
         "subtitle": "meaning",
         "badge": "phonetic",
+        "dict": True,
     }
     assert lists[0]["empty"]
 

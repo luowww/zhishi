@@ -2219,18 +2219,21 @@ export const pluginUiApi = {
   },
   /**
    * C6 自定义界面入口（P5）：为页面声明里的 ``{"type": "c6"}`` 换一个短期
-   * 资源 token 和 iframe URL。
+   * 资源 token、一个短期 RPC token 和 iframe URL。
    *
-   * - 仍走正常会话鉴权（后端 ``main.py`` 只放行 C6 的 GET 静态资源）；
-   * - 返回的 ``url`` 把 token 放在**路径段**里：sandbox iframe 内的相对子资源
-   *   （``./app.js``）会继承路径前缀，query 不会；
-   * - token 只读、绑定插件 + bundle 目录 + 过期时间（≤300s），**不是用户 token**，
-   *   也不能拿来调宿主 API（v1 没有宿主 API）。
+   * - 仍走正常会话鉴权（后端 ``main.py`` 只放行 C6 的 GET 静态资源 / sdk.js 与
+   *   POST RPC）；
+   * - 返回的 ``url`` 把**静态资源 token** 放在**路径段**里：sandbox iframe 内的
+   *   相对子资源（``./app.js``）会继承路径前缀，query 不会；
+   * - ``rpc_token`` 只给 C6Frame 通过 postMessage 注入 SDK（调插件自己的接口），
+   *   不写 URL、不写日志；``sid`` 是页面视图的会话 id，刷新 token 时复用它
+   *   （后端限流按「插件+sid」计数）。
    */
-  c6Index(pluginId: string, pageName: string) {
+  c6Index(pluginId: string, pageName: string, sid?: string) {
+    const suffix = sid ? `&sid=${encodeURIComponent(sid)}` : ""
     return request<PluginC6IndexEntry>(
       "POST",
-      `/api/v1/plugins-ui/c6/${encodeURIComponent(pluginId)}/index?page=${encodeURIComponent(pageName)}`,
+      `/api/v1/plugins-ui/c6/${encodeURIComponent(pluginId)}/index?page=${encodeURIComponent(pageName)}${suffix}`,
     )
   },
   /** 一个宿主槽位上所有插件的数据 */
@@ -2389,8 +2392,11 @@ export type PluginPageListItem = PluginPageSummary & {
 /**
  * C6 自定义界面入口（P5）：``POST /api/v1/plugins-ui/c6/{plugin_id}/index``。
  *
- * ``url`` 是 iframe 的 src（token 在路径段里）；``token`` 只读、短期、绑定插件，
- * 不是用户 token。``height`` 是页面声明的初始高度（前端仍会夹到上限）。
+ * ``url`` 是 iframe 的 src（**静态资源 token** 在路径段里）；``token`` 只读、短期、
+ * 绑定插件，不是用户 token。``rpc_token`` 是 SDK 调插件自己接口用的短期 RPC
+ * token（只经 postMessage 注入，不写 URL）；``sid`` 是页面视图的会话 id（刷新
+ * token 时复用，后端限流按插件+sid 计数）。``height`` 是页面声明的初始高度
+ * （前端仍会夹到上限）。
  */
 export type PluginC6IndexEntry = {
   plugin_id: string
@@ -2401,6 +2407,12 @@ export type PluginC6IndexEntry = {
   url: string
   token: string
   expires_at: number
+  /** 短期 RPC token：只经 postMessage(c6.init) 注入 SDK，不写 URL */
+  rpc_token: string
+  /** RPC token 过期时间（unix 秒） */
+  rpc_expires_at: number
+  /** 页面视图会话 id（刷新 token 时复用；限流按插件+sid 计数） */
+  sid: string
 }
 
 /** 宿主扩展槽里的一条数据（插件提交，字段白名单见后端 extensions.py） */

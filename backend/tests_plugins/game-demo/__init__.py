@@ -1,6 +1,8 @@
 """小游戏合集（示例插件，零编译）。
 
 - 页面 ``game``：C6 沙箱 iframe 里的 2048（纯 HTML/CSS/JS，手写静态文件，无构建步骤）
+  - v2 起通过 **C6 SDK**（``window.zhishi``）调用本插件自己的 ``/score`` 接口：
+    读最高分、每次得分变化/结束时保存、破纪录弹宿主 toast；
 - 页面 ``guess``：C2 声明式页面（表单 + 动态列表 + 按钮），后端逻辑只有几十行 Python
 
 安装方式与普通插件完全一致：打包成 zip → 上传市场 → 审核通过 → 应用内一键安装。
@@ -23,6 +25,11 @@ _RID = "state"
 _LO = 1
 _HI = 100
 
+#: 2048 最高分：用 ``api.data``（用户级、跨端同步）存；namespace/id 固定。
+_SCORE_NS = "score"
+_SCORE_RID = "best"
+_MAX_SCORE = 10_000_000
+
 
 def _load_state(api) -> dict:
     row = api.data.get(_NS, _RID)
@@ -43,6 +50,15 @@ def _hint(guess: int, target: int) -> str:
     if guess < target:
         return "小了，往大猜"
     return "大了，往小猜"
+
+
+def _best_score(api) -> int:
+    """读 2048 最高分；数据缺失/脏数据按 0（不让坏记录弄崩页面）。"""
+    row = api.data.get(_SCORE_NS, _SCORE_RID)
+    raw = row.get("best") if isinstance(row, dict) else None
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        return 0
+    return min(raw, _MAX_SCORE)
 
 
 def _guard(fn):
@@ -119,6 +135,38 @@ def register(api) -> None:
     api.route("/guess", post_guess_route, methods=("POST",))
     api.route("/reset", post_reset_route, methods=("POST",))
     api.route("/attempts", get_attempts_route)
+
+    # ---- C6 SDK 示例：2048 最高分（api.data 的 ``score`` namespace）----
+    # 未登录时 api.data 抛 401 AppError，_guard 会转成可读结果（C6 页面不会 500）。
+    @_guard
+    def get_score() -> dict:
+        return {"ok": True, "best": _best_score(api)}
+
+    @_guard
+    def post_score(body: dict) -> dict:
+        raw = body.get("score")
+        if isinstance(raw, bool):
+            return {"ok": False, "error": "score 必须是整数"}
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "score 必须是整数"}
+        if value < 0 or value > _MAX_SCORE:
+            return {"ok": False, "error": f"score 必须在 0~{_MAX_SCORE} 之间"}
+        best = _best_score(api)
+        if value <= best:
+            return {"ok": True, "best": best, "new_record": False}
+        api.data.set(_SCORE_NS, _SCORE_RID, {"best": value})
+        return {"ok": True, "best": value, "new_record": True}
+
+    def get_score_route() -> dict:
+        return get_score()
+
+    def post_score_route(body: dict) -> dict:
+        return post_score(body)
+
+    api.route("/score", get_score_route)
+    api.route("/score", post_score_route, methods=("POST",))
 
     api.page(
         "guess",

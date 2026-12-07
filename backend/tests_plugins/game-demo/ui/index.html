@@ -11,6 +11,7 @@
     <div class="title">2048</div>
     <div class="scores">
       <div class="score"><span>分数</span><b id="score">0</b></div>
+      <div class="score"><span>最高分</span><b id="best">0</b></div>
       <button id="new-game" type="button">新游戏</button>
     </div>
   </header>
@@ -22,6 +23,8 @@
       <button id="over-restart" type="button">再来一局</button>
     </div>
   </div>
+  <!-- C6 SDK v2：由宿主下发（window.zhishi）。必须用绝对路径（不带静态 token 路径段）。 -->
+  <script src="/api/v1/plugins-ui/c6/sdk.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

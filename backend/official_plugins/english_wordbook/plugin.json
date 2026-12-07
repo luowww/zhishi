@@ -1,11 +1,18 @@
 {
   "id": "english_wordbook",
   "name": "英语生词本",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "api_version": "1",
   "entry": "__init__.py",
   "official": true,
   "author": "知拾官方",
   "description": "生词本 + 简单间隔重复：数据、工具、页面、技能、提示词、生命周期全覆盖的官方参考插件",
-  "permissions": ["plugin_data", "ui_page", "host_ui", "prompt", "skill", "events"]
+  "permissions": [
+    "plugin_data",
+    "ui_page",
+    "host_ui",
+    "prompt",
+    "skill",
+    "events"
+  ]
 }

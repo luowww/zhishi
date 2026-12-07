@@ -160,6 +160,7 @@ def register(api) -> None:
                             "title": "word",
                             "subtitle": "meaning",
                             "badge": "phonetic",
+                            "dict": True,
                         },
                     },
                     {
@@ -260,6 +261,7 @@ def register(api) -> None:
                             "title": "word",
                             "subtitle": "meaning",
                             "badge": "phonetic",
+                            "dict": True,
                         },
                     },
                     {

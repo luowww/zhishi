@@ -5,6 +5,7 @@ import { Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { request } from "@/lib/api"
 import { cn } from "@/lib/utils"
+import { EnglishText } from "@/components/blocks/EnglishText"
 
 import { PluginForm, type PluginFormDefinition, type PluginFormSubmitter } from "./PluginForm"
 import { safeLinkKind } from "./safeHref"
@@ -73,6 +74,8 @@ export type PluginListItemMapping = {
   title?: string
   subtitle?: string
   badge?: string
+  /** true：title 是英文单词，悬停查词、点击发音（生词本词表用） */
+  dict?: boolean
 }
 
 /** 动态数据加载选项：参数 + 取消信号（组件卸载/切页时 abort 在途请求）。 */
@@ -366,6 +369,7 @@ function itemMappingOf(value: unknown): PluginListItemMapping {
     const raw = safeFieldPath(value[key])
     if (raw) mapping[key] = raw
   }
+  if (value.dict === true) mapping.dict = true
   return mapping
 }
 
@@ -507,11 +511,12 @@ function DynamicList({
   const { state, retry } = useDynamicSource(source, ctx.loadSource)
   if (state.status !== "ready") return <SourceStatus state={state} retry={retry} />
 
+  const mapping = item ?? {}
   const raw = readField(state.data, source.items_path)
   const allRecords = Array.isArray(raw) ? raw : []
   const records = allRecords.slice(0, MAX_SOURCE_ITEMS)
   const rows = records
-    .map((record) => mapRecord(record, item ?? {}))
+    .map((record) => mapRecord(record, mapping))
     .filter((row): row is DynamicRow => row !== null)
 
   if (rows.length === 0) {
@@ -540,7 +545,14 @@ function DynamicList({
           <li key={index} className="flex items-start justify-between gap-3 px-3 py-2">
             <div className="min-w-0">
               {row.title ? (
-                <p className="break-words text-small font-medium text-ink-primary">{row.title}</p>
+                mapping.dict ? (
+                  <EnglishText
+                    text={row.title}
+                    className="break-words text-small font-medium text-ink-primary"
+                  />
+                ) : (
+                  <p className="break-words text-small font-medium text-ink-primary">{row.title}</p>
+                )
               ) : null}
               {row.subtitle ? (
                 <p className="mt-0.5 break-words text-caption text-ink-soft">{row.subtitle}</p>

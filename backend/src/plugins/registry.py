@@ -53,6 +53,7 @@ from . import (
     hooks,
     loader,
     log_buffer,
+    material_kinds,
     plugin_skills,
     prompt_fragments,
     skills,
@@ -64,6 +65,13 @@ logger = logging.getLogger(__name__)
 
 # 连不上的 MCP server 会阻塞启动流程，超时给短一点
 _DEFAULT_TIMEOUT = 15
+
+#: 运行期插件错误（资料流水线 handler 失败等）的环形上限：逐条资料失败只写插件
+#: 日志（本身有 500 行环形缓冲），registry errors 只留最近若干条且相同错误去重，
+#: 避免「一份失败资料一条 error」把内存/设置页响应撑爆（review P2-3）。
+_MAX_RUNTIME_ERRORS = 100
+#: 运行期错误去重键（plugin_id + 错误前缀）的容量上限。
+_MAX_RUNTIME_ERROR_KEYS = 500
 
 
 def _mcp_server_configs() -> list[dict]:
@@ -137,6 +145,10 @@ class PluginRegistry:
         self._builtin_tools: list[Tools] = []
         self._builtin_errors: list[dict] = []
         self._builtin_loaded = False
+        # 运行期错误（有上限 + 去重；见 record_plugin_error）
+        self._runtime_errors: list[dict] = []
+        self._runtime_error_counts: dict[tuple[str, str], int] = {}
+        self._runtime_errors_lock = threading.Lock()
         # 外部插件
         self._external_tools: list[Tools] = []
         self._external_errors: list[dict] = []
@@ -287,6 +299,7 @@ class PluginRegistry:
             # C6：bundle 文件必须存在；缺失只降级该页面（不拖垮插件）
             self._apply_c6_bundle_guard(plugin_id, api, self._builtin_errors)
             self._collect_ai_warnings(plugin_id, api)
+            self._collect_material_warnings(plugin_id, api)
             if api.tools.tools:
                 self._builtin_tools.append(api.tools)
             logger.info(
@@ -477,6 +490,7 @@ class PluginRegistry:
             # C6：bundle 文件必须存在；缺失只降级该页面（不拖垮插件）
             self._apply_c6_bundle_guard(plugin_id, api, self._external_errors)
             self._collect_ai_warnings(plugin_id, api)
+            self._collect_material_warnings(plugin_id, api)
             self._loader.set(plugin_id, loader.READY)
             if api.tools.tools:
                 self._external_tools.append(api.tools)
@@ -932,6 +946,108 @@ class PluginRegistry:
         if not self._ai_trusted(plugin_id, api):
             return []
         return list(api.skills)  # type: ignore[union-attr]
+
+    # ---- 资料类型流水线（领域表 / 处理钩子：只读快照 + 派发）----
+
+    def _collect_material_warnings(self, plugin_id: str, api: PluginAPI) -> None:
+        """注册阶段被资料类型信任门丢弃的类型/钩子原因收进全局错误列表（可观测）。"""
+        if not api.material_warnings:
+            return
+        basis = (
+            "builtin"
+            if api.official
+            else (self._external_trust.get(plugin_id) or api.trust_basis or "unknown")
+        )
+        target = self._builtin_errors if api.official else self._external_errors
+        for warning in api.material_warnings:
+            reason = f"{warning}（信任级别 {basis}）"
+            target.append({"plugin_id": plugin_id, "error": reason})
+            log_buffer.append(plugin_id, "warning", reason)
+            logger.warning("插件 %s %s", plugin_id, reason)
+
+    def material_kind_entries(self) -> list[dict]:
+        """所有启用插件的资料类型**只读快照**（分类提示词 / status / 业务接口用）。
+
+        插件跟着启停：停用/卸载后 ``_apis`` 里没有它，类型立即不参与分类
+        （不需要等缓存过期，也没有单独的注册表要清）。顺序稳定
+        ``(priority, plugin_id, 注册顺序)``，见 ``material_kinds.collect``。
+
+        读路径**再判一次**插件未关闭（``api.closed``），防 reload/卸载窗口里
+        旧句柄还在内存中被读到。
+        """
+        self._ensure_builtin()
+        self._ensure_external()
+        apis = dict(self._apis)
+        external_found = dict(self._external_found)
+        return material_kinds.collect(
+            apis, plugin_name=lambda pid: self._plugin_name(pid, external_found)
+        )
+
+    def material_handler_for(self, kind_id: str) -> Optional[dict]:
+        """按类型 id 取**当前可派发**的 handler（停用插件/无 handler 返回 None）。
+
+        返回 ``{"kind": entry, "plugin_id", "handler", "plugin_api"}``；调用方
+        （``services/material_pipeline.py``）拿它构造 ctx 并执行。``plugin_api``
+        给 ``ctx`` 用：插件在 handler 运行期间被停用/卸载（``api.close()``）后，
+        ``ctx.llm`` / ``ctx.log`` 立即拒绝（review P2-6）。
+
+        这里是唯一的「按目标过滤」点：类型必须仍然在启用插件上注册、插件未关闭、
+        handler 可调用；只有 handler 没有类型的孤儿钩子不会被执行。
+        """
+        clean = str(kind_id or "").strip()
+        if not clean:
+            return None
+        entry = material_kinds.find(self.material_kind_entries(), clean)
+        if entry is None:
+            return None
+        plugin_id = entry["plugin_id"]
+        api = dict(self._apis).get(plugin_id)
+        if api is None or api.closed:
+            return None
+        handler = api.material_handlers.get(clean)
+        if not callable(handler):
+            return None
+        return {
+            "kind": entry,
+            "plugin_id": plugin_id,
+            "handler": handler,
+            "plugin_api": api,
+        }
+
+    def record_plugin_error(self, plugin_id: str, message: str) -> None:
+        """把「运行期」插件错误写进 registry errors + 插件日志（**有上限、去重**）。
+
+        资料流水线的 handler 异常/超时走这里：只影响该次处理，不影响资料入库，
+        也不影响其它插件。为避免「每篇失败资料一条 error」无限增长（review P2-3）：
+
+        - 相同 ``(plugin_id, 错误前缀)`` 只留第一条（后续次数在插件日志里可见）；
+        - 运行期错误独立列表，最多 :data:`_MAX_RUNTIME_ERRORS` 条（FIFO 淘汰）；
+        - 插件日志仍逐次记录（日志本身是 500 行环形缓冲）。
+        """
+        plugin_id = str(plugin_id or "").strip()
+        if not plugin_id:
+            return
+        text = str(message)
+        prefix = text[:120]
+        key = (plugin_id, prefix)
+        with self._runtime_errors_lock:
+            count = self._runtime_error_counts.get(key, 0) + 1
+            if len(self._runtime_error_counts) >= _MAX_RUNTIME_ERROR_KEYS and key not in self._runtime_error_counts:
+                # 键容量到顶：清掉最老的（dict 插入序），防止内存无界
+                try:
+                    self._runtime_error_counts.pop(next(iter(self._runtime_error_counts)))
+                except StopIteration:  # pragma: no cover - 理论上不会
+                    pass
+            self._runtime_error_counts[key] = count
+            if count == 1:
+                self._runtime_errors.append({"plugin_id": plugin_id, "error": text})
+                if len(self._runtime_errors) > _MAX_RUNTIME_ERRORS:
+                    self._runtime_errors.pop(0)
+        try:
+            log_buffer.append(plugin_id, "error", text)
+        except Exception:  # noqa: BLE001 - 记日志失败不能影响处理
+            pass
+        logger.warning("插件 %s %s", plugin_id, text)
 
     def prompt_fragment_entries(self, target: Optional[str] = None) -> list[dict]:
         """所有启用插件的提示词片段（**只读快照**，防 reload 竞态）。
@@ -1433,6 +1549,20 @@ class PluginRegistry:
         self._ensure_skills()
         from .builtin import BUILTIN_PLUGINS
 
+        # 资料类型快照算一次：status 顶层给全量，每个插件项给摘要（前端/排障用）
+        kind_entries = self.material_kind_entries()
+        kinds_by_plugin: dict[str, list[dict]] = {}
+        for entry in kind_entries:
+            kinds_by_plugin.setdefault(entry["plugin_id"], []).append(entry)
+        # 资料流水线运行状态（只读；导入失败不影响 status）
+        material_status: dict = {}
+        try:
+            from ..services import material_pipeline
+
+            material_status = material_pipeline.stats()
+        except Exception:  # noqa: BLE001 - 状态接口不能因为流水线模块坏掉而 500
+            logger.debug("读取资料流水线状态失败", exc_info=True)
+
         all_meta = {pid: meta for pid, meta, _fn in iter_builtin()}
         builtin = []
         for plugin_id in BUILTIN_PLUGINS:
@@ -1481,6 +1611,15 @@ class PluginRegistry:
                         {"name": item["name"], "description": item["description"], "icon": item.get("icon")}
                         for item in self._visible_skills(plugin_id, api)
                     ],
+                    # 资料类型流水线：该插件声明的类型摘要（完整条目见 status.kinds）
+                    "material_kinds": [
+                        {
+                            "kind_id": entry["kind_id"],
+                            "title": entry["title"],
+                            "has_handler": entry["has_handler"],
+                        }
+                        for entry in kinds_by_plugin.get(plugin_id, [])
+                    ],
                 }
             )
 
@@ -1525,6 +1664,15 @@ class PluginRegistry:
                         {"name": item["name"], "description": item["description"], "icon": item.get("icon")}
                         for item in self._visible_skills(plugin_id, api)
                     ],
+                    # 资料类型流水线：该插件声明的类型摘要（完整条目见 status.kinds）
+                    "material_kinds": [
+                        {
+                            "kind_id": entry["kind_id"],
+                            "title": entry["title"],
+                            "has_handler": entry["has_handler"],
+                        }
+                        for entry in kinds_by_plugin.get(plugin_id, [])
+                    ],
                 }
             )
             ext_list.append(item)
@@ -1556,12 +1704,24 @@ class PluginRegistry:
                 "schema_version": events.SCHEMA_VERSION,
             },
             "lifecycle_hooks": hooks.describe_lifecycle(),
+            # 资料类型流水线：所有启用插件声明的类型（领域表）快照。
+            # 停用/卸载插件后这里立即没有它的条目（分类也立即不再使用）。
+            "kinds": kind_entries,
+            # 资料流水线的运行状态（队列深度/worker 存活/在途 handler/超时与重试计数/
+            # 上次分类提示词体积），排障与设置页用（review P1-2/P1-3/P2-1/P2-7）。
+            "material": {
+                **material_status,
+                "kinds": len(kind_entries),
+                "global_kind_limit": material_kinds.MAX_GLOBAL_KINDS,
+            },
             # skill：只有摘要，正文用 GET /api/v1/system/skills/<skill_id> 看
             "skills": skills.skill_registry.status(),
             "skills_dir": str(skills.user_skills_root()),
             "errors": [
                 *self._builtin_errors,
                 *self._external_errors,
+                # 运行期错误（有上限 + 去重，见 record_plugin_error）
+                *self._runtime_errors,
                 *skills.skill_registry.errors(),
                 *self._mcp_errors,
             ],
@@ -1765,6 +1925,10 @@ class PluginRegistry:
             self._mcp_loaded = False
             # 读路径降级 warning 的去重表跟着错误列表一起清空（重新加载后重新记）
             self._page_source_warnings = set()
+            # 运行期错误（有上限/去重）也清空：reload 后重新累计
+            with self._runtime_errors_lock:
+                self._runtime_errors = []
+                self._runtime_error_counts = {}
             # skill 跟着插件一起重建：插件停用后它的 skill 必须消失
             skills.skill_registry.clear()
             self._skills_loaded = False

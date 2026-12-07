@@ -144,7 +144,7 @@ def test_preinstall_copies_package_and_writes_official_ledger(isolated_plugins_r
     assert record["official"] is True
     assert record["official_source"] == "server"  # 服务端签发标记（trust_of 只认这个）
     assert record["source"] == "preinstalled"
-    assert record["version"] == "0.1.0"
+    assert record["version"] == "0.1.1"
     assert record["api_version"] == "1"
     assert len(record["sha256"]) == 64
     assert record["installed_at"]
@@ -569,7 +569,7 @@ def test_build_script_produces_installable_official_zip(isolated_plugins_root, t
     zip_path = Path(built["path"])
     assert zip_path.is_file()
     assert built["plugin_id"] == PLUGIN_ID
-    assert built["version"] == "0.1.0"
+    assert built["version"] == "0.1.1"
     assert built["sha256"] == _sha256(zip_path)
     assert built["size"] == zip_path.stat().st_size
 
@@ -641,7 +641,7 @@ def test_market_install_endpoint_rejects_cross_id_package(isolated_plugins_root,
     package = {
         "content": zip_path.read_bytes(),
         "sha256": sha,
-        "version": "0.1.0",
+        "version": "0.1.1",
         "plugin_id": PLUGIN_ID,
         "official": True,
         "official_declared": True,
@@ -668,7 +668,7 @@ def test_non_official_install_cannot_replace_preinstalled_official(isolated_plug
         external.install_from_zip(zip_path, source="local", expected_sha256=sha, official=False)
     assert excinfo.value.code == "OFFICIAL_PLUGIN_REQUIRES_OFFICIAL_UPGRADE"
     manifest, _err = external.read_manifest(external.plugin_dir(PLUGIN_ID))
-    assert manifest["version"] == "0.1.0"
+    assert manifest["version"] == "0.1.1"
 
 
 def test_real_reload_self_heals_tampered_preinstalled_plugin(isolated_plugins_root):

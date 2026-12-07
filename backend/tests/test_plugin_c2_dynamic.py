@@ -658,3 +658,28 @@ def test_missing_route_degrades_page_not_plugin(broken_external):
 
     errors = [row for row in status["errors"] if row.get("plugin_id") == _PLUGIN_ID]
     assert any("bad" in row["error"] and "/missing" in row["error"] for row in errors)
+
+def test_item_dict_flag_accepts_bool_and_rejects_other():
+    """item.dict 让生词本这类词表把 title 当英文单词渲染（悬停查词/点击发音）。"""
+    from src.core.errors import AppError
+    from src.plugins import pages
+
+    def layout(item: dict) -> dict:
+        return {
+            "type": "list",
+            "source": {"route": "/words", "method": "GET", "items_path": "words"},
+            "item": item,
+        }
+
+    page = pages.build_page(
+        "demo", "dictlist", layout({"title": "word", "subtitle": "meaning", "dict": True})
+    )
+    assert page["layout"]["item"]["dict"] is True
+
+    for bad in ("yes", 1, None):
+        try:
+            pages.build_page("demo", "dictlist", layout({"title": "word", "dict": bad}))
+        except AppError as exc:
+            assert "dict" in str(exc)
+        else:
+            raise AssertionError(f"item.dict={bad!r} 应该被拒")

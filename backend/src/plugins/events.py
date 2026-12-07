@@ -114,6 +114,35 @@ EVENT_SCHEMAS: dict[str, dict[str, Any]] = {
             "completed_at": {"type": str, "default": "", "max_len": 64},
         },
     },
+    # 资料类型流水线（services/material_pipeline.py 投递）。领域表由插件通过
+    # api.material_kind 声明；分类与处理都在后台线程，不影响上传/解析主流程。
+    "material.classified": {
+        "description": "资料分类完成（kind_id 为空 = 未命中任何已注册类型）",
+        "fields": {
+            "document_id": {"type": str, "required": True},
+            "kind_id": {"type": str, "default": "", "max_len": 32},
+            # 0.0~1.0；只用来观测分类质量，不落库
+            "confidence": {"type": float, "default": 0.0},
+            "reason": {"type": str, "default": "", "max_len": 500},
+            # matched / unmatched / error（LLM 失败/超时也发一条，便于排障）
+            "status": {"type": str, "default": "", "max_len": 16},
+        },
+    },
+    "material.processed": {
+        "description": "资料处理钩子执行完成（宿主题库默认不写入，见 docs/plugin-material-pipeline.md）",
+        "fields": {
+            "document_id": {"type": str, "required": True},
+            "kind_id": {"type": str, "required": True, "max_len": 32},
+            # handler 是否正常返回（异常/超时 = False，资料本身不受影响）
+            "ok": {"type": bool, "default": False},
+            # 语义固定为「题库写入条数」；当前宿主策略是 A（不写题库）→ 恒为 0
+            "stored_questions": {"type": int, "default": 0},
+            "duration_ms": {"type": int, "default": 0},
+            # 失败分类：timeout / busy / handler_error / account_changed / ""（成功）
+            "error_kind": {"type": str, "default": "", "max_len": 32},
+            "error": {"type": str, "default": "", "max_len": 500},
+        },
+    },
 }
 
 #: 当前支持的事件名（稳定顺序，给 status / 文档用）。

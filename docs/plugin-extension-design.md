@@ -59,6 +59,7 @@
 | B2 | 解析器 | provider | `api.parser` | 需新增 |
 | B3 | 判题器 | provider | `api.grader` | 需新增 |
 | B4 | 题目生成扩展 | hook | `api.on("question.generated")` | 需新增 |
+| B5 | 资料类型流水线（领域表 + 分类 + 处理） | data | `api.material_kind` / `api.material_handler` | ✅ 已实现（见 [plugin-material-pipeline.md](./plugin-material-pipeline.md)） |
 | C1 | 上传入口 UI | ui | 由 B1 驱动 | 需新增 |
 | C2 | 页面/侧边栏入口 | ui | `api.page` | 需新增 |
 | C3 | 实体扩展数据（渲染器已有） | extension | `api.extensions.*` | 渲染器已有，数据来源需改 |
@@ -259,6 +260,43 @@ def enrich(question):
 - 可改写：返回 dict 即替换 payload；返回 None 不改
 - 不在 HTTP 请求线程执行，慢只拖慢入库（预算 10s，超时用原始数据）
 - 用途：绑定听力音频、补扩展字段、按卷面结构改题型
+
+### B5 资料类型流水线（P2，✅ 2026-12 已落地）
+
+插件声明「认识哪类资料」，宿主在解析完成后用 LLM 分类，命中后交给插件处理：
+
+```python
+api.material_kind(
+    "english_exam_paper", "英语试卷",
+    "英语试卷/练习卷：听力、单选、完形、阅读、写作等题型",
+    examples=["中考英语真题卷", "Unit 3 单元测试卷"],
+)
+api.material_handler("english_exam_paper", handle)   # handle(ctx) 同步/异步
+```
+
+落地要点（详细契约、ctx、事件、错误处理见
+[plugin-material-pipeline.md](./plugin-material-pipeline.md)）：
+
+| 项 | 现状 |
+|---|---|
+| 权限 / 信任 | `material` 权限；仅内置 / verified / official；explicit 丢弃 + warning |
+| 领域表 | `kind_id` 全局唯一（撞名只丢该类型 + warning，插件本体照常加载）；title/description ≤200 字单行；examples ≤5；priority 越小越靠前；单插件 ≤32、全局 ≤64 个类型参与分类 |
+| 分类 | 宿主 LLM：候选类型 + 元数据 + 正文前 4000 字 → 严格 JSON `{kind, confidence, reason}`，≥0.6 命中（confidence 必须是有限数）；**领域表为空不调 LLM**；失败/超时 warning 并有限重试；提示词 ≤32KB（超出按 priority 丢类型/截正文） |
+| 调度 | 解析完成（`document.imported` 同一时机）专用 daemon worker 后台执行，不阻塞上传/解析；同一文档不并发处理；失败最多执行 3 次（退避 30s/60s）；`no_kinds` 等释放认领；总预算 120s；worker 死亡自动补员 |
+| 处理 | handler `ctx`：`document_id/file_name/mime/text(≤20000)/meta/kind_id/log/llm` + `text_for_prompt/text_chunks/check_deadline/check_account`；`ctx.llm` 走宿主网关、prompt ≤20000（超出截断）、20 次/资料、全局并发 ≤4；handler 全局并发 ≤4；超时后 ctx 关闭 |
+| 入库 | **宿主只保证资料 + 解析文本**；结构化结果不写题库（`stored_questions` 恒 0），插件用 `api.data` 自己存 |
+| 回填 | `POST /api/v1/system/plugins/material/reprocess`（登录鉴权）重新处理单篇资料（安装插件后回填/失败重跑） |
+| 事件 | `material.classified` / `material.processed`（F10 业务事件总线；processed 带 `error_kind`） |
+| 状态 | `GET /api/v1/system/plugins` 的 `status.kinds` 与 `status.material`（队列/worker/在途/超时/重试计数）；插件停用/卸载后类型立即不参与 |
+| 示例 | `backend/tests_plugins/material-demo` |
+
+**未实现**：进程重启后幂等/重试状态（纯内存）、重新解析自动重新分类、人工纠正回灌、
+多端同步资料自动进流水线、社区插件子进程隔离；超时无法强杀线程（超时后 ctx 关闭，
+但残留 handler 直接写 `api.data` 无法回滚）。
+
+> 数据面：分类会把资料正文前 4000 字发往**宿主 LLM 网关**（登录 zhixu 时是远端
+> provider），不是「数据不出宿主」；详见
+> [plugin-material-pipeline.md](./plugin-material-pipeline.md) §8/§9。
 
 ### C1 上传入口 UI（P1）
 
@@ -753,6 +791,8 @@ E6 运行日志 ──► 排障 / 用户可见
 | `plugin.shutdown` | 退出 | `{ctx}` | 3s | 强制放弃 |
 | `document.uploaded` ✅ | 上传落盘 | `{document_id, file_name, file_type, size, collection_id}` | 30s | 记 overdue |
 | `document.parsed` ✅ | 解析完成 | `{document_id, page_count, text_len, is_scanned}` | 60s | 同上 |
+| `material.classified` ✅ | 资料类型分类完成（领域表，B5） | `{document_id, kind_id, confidence, reason, status}` | 60s | 记录 warning，资料照常入库 |
+| `material.processed` ✅ | 插件处理钩子执行完成（B5） | `{document_id, kind_id, ok, stored_questions, duration_ms, error}` | 120s | 只写日志 / registry errors |
 | `learning_path.generated` | 目录生成完 | `{document_id, title, chapters[]}` | 60s | 同上 |
 | `question.generated` | **题目入库前**（后台任务内联） | `{question}` | 10s | 超时用原始数据（可改写 payload） |
 | `paper.parsed` | **卷子入库前**（后台任务内联） | `{paper, questions[], audio[]}` | 10s | 同上（可改写 payload） |

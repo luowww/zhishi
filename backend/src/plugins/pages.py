@@ -240,7 +240,7 @@ _ALLOWED_STAT_SOURCE_KEYS = frozenset({"route", "method", "params"})
 #: 动态列表额外允许的属性（与静态 list 的 items/ordered 互斥）。
 _ALLOWED_DYNAMIC_LIST_KEYS = frozenset({"type", "source", "empty", "item"})
 #: item 映射只允许这三个人类可读的槽位，值是被渲染记录的字段名。
-_ALLOWED_ITEM_KEYS = frozenset({"title", "subtitle", "badge"})
+_ALLOWED_ITEM_KEYS = frozenset({"title", "subtitle", "badge", "dict"})
 
 #: 表单节点 / 提交动作 / 字段类型各自的属性白名单。
 _ALLOWED_FORM_KEYS = frozenset({"type", "title", "fields", "submit"})
@@ -578,7 +578,11 @@ def _validate_dynamic_source(value: Any, path: str, *, kind: str) -> dict:
 
 
 def _validate_item_mapping(value: Any, path: str) -> dict:
-    """动态列表的 ``item`` 映射：只允许 title / subtitle / badge，值是字段路径。"""
+    """动态列表的 ``item`` 映射：title/subtitle/badge 是字段路径，``dict`` 是布尔开关。
+
+    ``dict: true`` 表示把 title 当英文单词渲染（前端挂悬停查词/点击发音），
+    用于生词本这类"列表里就是单词"的场景。
+    """
     if not isinstance(value, dict):
         _fail(path, "必须是对象 {title, subtitle, badge}")
     unknown = set(value) - _ALLOWED_ITEM_KEYS
@@ -587,11 +591,15 @@ def _validate_item_mapping(value: Any, path: str) -> dict:
             path,
             f"item 映射不支持属性 {sorted(unknown, key=str)}（允许：{sorted(_ALLOWED_ITEM_KEYS)}）",
         )
-    cleaned: dict[str, str] = {}
+    cleaned: dict[str, Any] = {}
     for key in ("title", "subtitle", "badge"):
         if key in value:
             cleaned[key] = _validate_source_field_path(value[key], f"{path}.{key}")
-    if not cleaned:
+    if "dict" in value:
+        if not isinstance(value["dict"], bool):
+            _fail(path + ".dict", "必须是布尔值")
+        cleaned["dict"] = value["dict"]
+    if not cleaned or set(cleaned) == {"dict"}:
         _fail(path, "至少声明 title / subtitle / badge 之一")
     return cleaned
 

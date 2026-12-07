@@ -162,6 +162,11 @@ _PUBLIC_API = {
 #: POST /api/v1/plugins-ui/c6/{id}/index 以及其它 /api/v1 接口仍走会话鉴权。
 _C6_STATIC_PREFIX = "/api/v1/plugins-ui/c6/"
 
+#: C6 SDK 的宿主 RPC 端点：sandbox iframe 没有会话 Cookie，鉴权靠请求体里的
+#: **短期 RPC token**（HMAC，绑定 plugin/page/sid/bundle，TTL 300s），不是 Cookie。
+#: 只放行这一个精确路径的 POST；其它写接口、以及签发 token 的 index 仍要会话。
+_C6_RPC_PATH = "/api/v1/plugins-ui/c6/rpc"
+
 #: C2 表单提交（带 ``X-Zhishi-Plugin-Form`` 头）的宿主侧硬约束。普通插件 POST
 #: 不带该头，行为完全不变（不误伤 english 的上传等既有写接口）。
 _FORM_GUARD_PATH_PREFIX = "/api/v1/plugins/"
@@ -294,6 +299,15 @@ async def _auth_guard(request: Request, call_next):
     if request.method == "OPTIONS" or not path.startswith("/api/v1"):
         return await call_next(request)
 
+    # C6 的两个免会话通道：sandbox iframe 没有宿主 Cookie，鉴权在端点内用 HMAC
+    # token 完成。**先放行再解析会话**，避免未认证请求白跑一次会话 DB 查询。
+    # - 静态资源 / sdk.js：只放行 GET，端点内验短期静态 token；
+    # - RPC：只放行精确路径 POST，端点内验 RPC token（会话/账号也由端点校验）。
+    if request.method == "GET" and path.startswith(_C6_STATIC_PREFIX):
+        return await call_next(request)
+    if request.method == "POST" and path == _C6_RPC_PATH:
+        return await call_next(request)
+
     db = SessionLocal()
     try:
         user = auth_service.resolve_session(
@@ -304,12 +318,6 @@ async def _auth_guard(request: Request, call_next):
     request.state.user = user
 
     if path in _PUBLIC_API:
-        return await call_next(request)
-
-    # C6 静态资源：sandbox iframe 可能不带 Cookie，凭端点内校验的 HMAC token
-    # 鉴权（无/坏/过期 token 在端点内一律 403）。只放行 GET，避免把
-    # 签发 token 的 POST 或其它写接口带出会话鉴权。
-    if request.method == "GET" and path.startswith(_C6_STATIC_PREFIX):
         return await call_next(request)
 
     if user is None:

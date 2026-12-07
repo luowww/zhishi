@@ -1256,3 +1256,40 @@ def reload_plugins() -> dict:
     plugin_registry.reload()
     return plugin_registry.status()
 
+
+class MaterialReprocessRequest(BaseModel):
+    """资料类型流水线：重新处理一份资料（安装插件后回填历史资料等）。"""
+
+    document_id: str = Field(min_length=1, max_length=64)
+
+
+@router.post("/plugins/material/reprocess")
+def reprocess_material(body: MaterialReprocessRequest) -> dict:
+    """把一份**已解析完成**的资料重新交给资料类型流水线处理。
+
+    用途：
+
+    - 先导入资料、后安装 material 插件 → 对历史资料逐篇调用本接口回填；
+    - 分类/处理失败后手动重跑（自动重试最多 ``MAX_RETRY_ATTEMPTS`` 次，见文档）；
+    - 插件升级了分类描述/handler 后重新处理。
+
+    处理在后台 worker 里执行（不阻塞请求），返回 ``{document_id, queued, reason}``；
+    文档不存在返回 404，正在处理/排队中返回 ``queued=false, reason=inflight``
+    （幂等，不会重复跑）。
+    """
+    doc_id = str(body.document_id or "").strip()
+    from ..core.database import SessionLocal
+    from ..models import Document
+
+    db = SessionLocal()
+    try:
+        exists = db.query(Document.id).filter(Document.id == doc_id).first() is not None
+    finally:
+        db.close()
+    if not exists:
+        raise AppError("资料不存在", status_code=404)
+    from ..services import material_pipeline
+
+    result = material_pipeline.reprocess(doc_id)
+    return {**result, "status": material_pipeline.stats()}
+

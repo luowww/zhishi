@@ -1,9 +1,9 @@
 /**
- * C6Frame：sandbox iframe + postMessage 握手。
+ * C6Frame：sandbox iframe + postMessage 握手 + C6 SDK v2 宿主能力。
  *
- * 覆盖：iframe 属性（只 allow-scripts）、c6.init 载荷（不含用户 token）、
- * c6.ready/resize/toast 处理、高度上限夹取、消息来源/类型校验、握手超时、
- * 入口校验、卸载清理监听。
+ * 覆盖：iframe 属性（只 allow-scripts）、c6.init 注入 RPC token（静态 token 不注入）、
+ * c6.ready/resize/toast/openRoute/token 处理、高度上限夹取、消息来源/类型校验、
+ * 握手超时、入口校验、RPC token 刷新、卸载清理监听。
  */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -24,6 +24,7 @@ import {
   C6_READY_TIMEOUT_MS,
   C6Frame,
   clampFrameHeight,
+  safePluginRoute,
 } from "./C6Frame"
 
 const ENTRY = {
@@ -32,10 +33,14 @@ const ENTRY = {
   bundle: "ui/index.html",
   title: "C6 演示",
   height: 420,
-  url: "/api/v1/plugins-ui/c6/c6-demo/test-token/ui/index.html",
-  token: "test-token",
+  url: "/api/v1/plugins-ui/c6/c6-demo/static-token-str/ui/index.html",
+  token: "static-token-str",
   expires_at: 4_000_000_000,
+  rpc_token: "rpc-token-str",
+  rpc_expires_at: 4_000_000_000,
+  sid: "sid-test-0001",
 }
+const SID_RE = /^[A-Za-z0-9_-]{8,64}$/
 
 function mockEntry(overrides: Partial<typeof ENTRY> = {}) {
   vi.mocked(pluginUiApi.c6Index).mockResolvedValue({ ...ENTRY, ...overrides })
@@ -59,6 +64,22 @@ function messageFrom(source: Window | null, data: unknown) {
   })
 }
 
+/** 从 postMessage spy 的调用记录里取最后一次 c6.init 的 nonce。 */
+function initNonceFromCalls(calls: ReadonlyArray<readonly unknown[]>): string {
+  for (const call of calls) {
+    const payload = call[0]
+    if (
+      typeof payload === "object" &&
+      payload !== null &&
+      (payload as { type?: unknown }).type === "c6.init"
+    ) {
+      const nonce = (payload as { nonce?: unknown }).nonce
+      return typeof nonce === "string" ? nonce : ""
+    }
+  }
+  return ""
+}
+
 function frameContentWindow(frame: HTMLIFrameElement): Window {
   const win = frame.contentWindow
   if (!win) throw new Error("iframe contentWindow 不可用")
@@ -68,6 +89,7 @@ function frameContentWindow(frame: HTMLIFrameElement): Window {
 afterEach(() => {
   vi.useRealTimers()
   vi.clearAllMocks()
+  vi.mocked(pluginUiApi.c6Index).mockReset()
 })
 
 describe("clampFrameHeight", () => {
@@ -78,6 +100,31 @@ describe("clampFrameHeight", () => {
     expect(clampFrameHeight(480.6)).toBe(481)
     for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, "480", null, {}]) {
       expect(clampFrameHeight(bad)).toBeNull()
+    }
+  })
+})
+
+describe("safePluginRoute", () => {
+  it("只允许 /plugins/ 前缀的应用内路径，拒绝外链/穿越/编码绕过", () => {
+    expect(safePluginRoute("/plugins/a/page/b")).toBe("/plugins/a/page/b")
+    for (const bad of [
+      "https://evil.example/plugins/a",
+      "/admin",
+      "/plugins/../admin",
+      "/plugins/%2e%2e/%2e%2e/api/v1/pwa-reset",
+      "/plugins/%2E%2E/settings",
+      "/plugins/%2f../settings",
+      "/plugins/a%2fb",
+      "//evil.example/plugins/a",
+      "/plugins/a\\b",
+      "/plugins/a/page/b?x=1",
+      "/plugins/a/page/b#frag",
+      "",
+      null,
+      123,
+      "/plugins/" + "a".repeat(400),
+    ]) {
+      expect(safePluginRoute(bad)).toBe("")
     }
   })
 })
@@ -93,7 +140,7 @@ describe("C6Frame", () => {
     expect(pluginUiApi.c6Index).toHaveBeenCalledWith("c6-demo", "demo")
   })
 
-  it("iframe onload 后发 c6.init（不带用户 token/cookie），收到 ready 后进入就绪", async () => {
+  it("iframe onload 后 c6.init 注入 RPC token + 一次性 nonce，但不注入静态 token", async () => {
     mockEntry()
     renderFrame()
     const frame = await findFrame()
@@ -107,19 +154,133 @@ describe("C6Frame", () => {
     expect(payload).toMatchObject({
       type: "c6.init",
       apiVersion: "1",
+      token: ENTRY.rpc_token,
+      nonce: expect.any(String),
       context: { pluginId: "c6-demo", page: "demo" },
       theme: { mode: expect.any(String) },
     })
-    // init 不传用户身份/token；只有公开的静态资源 token 在 iframe 自己的 URL 里
+    expect((payload as { nonce: string }).nonce.length).toBeGreaterThan(0)
+    // 静态资源 token 已经在 iframe URL 里，不应再走 postMessage；
+    // 用户身份/cookie 一律不注入 iframe。
     expect(payload).not.toHaveProperty("user")
     expect(payload).not.toHaveProperty("cookie")
-    expect(JSON.stringify(payload)).not.toContain("test-token")
+    expect(JSON.stringify(payload)).not.toContain(ENTRY.token)
+    expect(JSON.stringify(payload)).toContain(ENTRY.rpc_token)
 
     messageFrom(win, { type: "c6.ready", height: 360 })
     await waitFor(() => {
       expect(screen.queryByText("插件界面加载中…")).not.toBeInTheDocument()
     })
     expect(screen.getByTestId("c6-frame")).toBeInTheDocument()
+  })
+
+  it("c6.token 请求必须带当前 nonce：正确 nonce 重新 index 并轮换 nonce 回新 token", async () => {
+    vi.mocked(pluginUiApi.c6Index)
+      .mockResolvedValueOnce({ ...ENTRY })
+      .mockResolvedValueOnce({ ...ENTRY, rpc_token: "rpc-token-2" })
+    renderFrame()
+    const frame = await findFrame()
+    const win = frameContentWindow(frame)
+    const postMessage = vi.spyOn(win, "postMessage")
+    fireEvent.load(frame)
+    const nonce = initNonceFromCalls(postMessage.mock.calls)
+    expect(nonce).toBeTruthy()
+
+    messageFrom(win, { type: "c6.token", nonce })
+    await waitFor(() => expect(pluginUiApi.c6Index).toHaveBeenCalledTimes(2))
+    expect(pluginUiApi.c6Index).toHaveBeenLastCalledWith("c6-demo", "demo", ENTRY.sid)
+    await waitFor(() =>
+      expect(postMessage).toHaveBeenCalledWith(
+        {
+          type: "c6.token",
+          token: "rpc-token-2",
+          nonce: expect.any(String),
+        },
+        "*",
+      ),
+    )
+    const reply = postMessage.mock.calls
+      .map((call) => call[0] as { type?: string; nonce?: string })
+      .find((data) => data && data.type === "c6.token")
+    expect(reply?.nonce).toBeTruthy()
+    expect(reply?.nonce).not.toBe(nonce)
+  })
+
+  it("错误/缺失 nonce 的 c6.token 请求被拒绝（不重新 index）", async () => {
+    mockEntry()
+    renderFrame()
+    const frame = await findFrame()
+    const win = frameContentWindow(frame)
+    fireEvent.load(frame)
+    messageFrom(win, { type: "c6.token", nonce: "wrong-nonce" })
+    messageFrom(win, { type: "c6.token" })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(pluginUiApi.c6Index).toHaveBeenCalledTimes(1)
+  })
+
+  it("init 之后 iframe 再次 load（被导航）不再注入 token，显示错误并销毁 iframe", async () => {
+    mockEntry()
+    renderFrame()
+    const frame = await findFrame()
+    const win = frameContentWindow(frame)
+    const postMessage = vi.spyOn(win, "postMessage")
+    fireEvent.load(frame)
+    expect(postMessage).toHaveBeenCalledTimes(1)
+    const nonce = initNonceFromCalls(postMessage.mock.calls)
+
+    // 第二次 load：文档被导航走（例如插件外链/被篡改的 bundle）
+    fireEvent.load(frame)
+    await waitFor(() =>
+      expect(screen.getByText(/非预期跳转/)).toBeInTheDocument(),
+    )
+    // 没有第二次 init（token 不再交给新文档）
+    expect(postMessage).toHaveBeenCalledTimes(1)
+    // iframe 已被销毁
+    expect(screen.queryByTitle("C6 演示")).not.toBeInTheDocument()
+    // 旧 nonce 也不能再触发刷新
+    messageFrom(win, { type: "c6.token", nonce })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(pluginUiApi.c6Index).toHaveBeenCalledTimes(1)
+  })
+
+  it("刷新 token 失败时回 c6.token {error, nonce}，不崩", async () => {
+    vi.mocked(pluginUiApi.c6Index)
+      .mockResolvedValueOnce({ ...ENTRY })
+      .mockRejectedValueOnce(new Error("会话已过期"))
+    renderFrame()
+    const frame = await findFrame()
+    const win = frameContentWindow(frame)
+    const postMessage = vi.spyOn(win, "postMessage")
+    fireEvent.load(frame)
+    const nonce = initNonceFromCalls(postMessage.mock.calls)
+
+    messageFrom(win, { type: "c6.token", nonce })
+    await waitFor(() =>
+      expect(postMessage).toHaveBeenCalledWith(
+        {
+          type: "c6.token",
+          error: "会话已过期",
+          nonce: expect.any(String),
+        },
+        "*",
+      ),
+    )
+  })
+
+  it("别的窗口发 c6.token 不会触发宿主重新 index", async () => {
+    mockEntry()
+    renderFrame()
+    const frame = await findFrame()
+    messageFrom(frameContentWindow(frame), { type: "c6.ready" })
+    messageFrom(window, { type: "c6.token" })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(pluginUiApi.c6Index).toHaveBeenCalledTimes(1)
   })
 
   it("c6.resize 夹到上限；脏高度忽略", async () => {
@@ -157,6 +318,29 @@ describe("C6Frame", () => {
     const frame = await findFrame()
     messageFrom(frameContentWindow(frame), { type: "c6.toast", message: "交给宿主" })
     await waitFor(() => expect(onToast).toHaveBeenCalledWith("交给宿主"))
+  })
+
+  it("c6.openRoute 只允许 /plugins/ 前缀，并交给宿主导航", async () => {
+    mockEntry()
+    const onOpenRoute = vi.fn()
+    renderFrame({ onOpenRoute })
+    const frame = await findFrame()
+    const win = frameContentWindow(frame)
+
+    messageFrom(win, { type: "c6.openRoute", path: "/plugins/c6-demo/page/game" })
+    await waitFor(() => expect(onOpenRoute).toHaveBeenCalledWith("/plugins/c6-demo/page/game"))
+    onOpenRoute.mockClear()
+
+    messageFrom(win, { type: "c6.openRoute", path: "https://evil.example/" })
+    messageFrom(win, { type: "c6.openRoute", path: "/plugins/../settings" })
+    messageFrom(win, { type: "c6.openRoute", path: "/plugins/%2e%2e/%2e%2e/api/v1/pwa-reset" })
+    messageFrom(win, { type: "c6.openRoute", path: "/plugins/c6-demo/page/game?x=1" })
+    messageFrom(win, { type: "c6.openRoute", path: "/plugins/c6-demo/page/game#frag" })
+    messageFrom(win, { type: "c6.openRoute", path: null })
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(onOpenRoute).not.toHaveBeenCalled()
   })
 
   it("只认自己的 contentWindow：其它窗口/未知类型/非对象消息一律忽略", async () => {
@@ -213,6 +397,17 @@ describe("C6Frame", () => {
     expect(await screen.findByText("插件界面地址不合法")).toBeInTheDocument()
   })
 
+  it("c6Index 缺少 RPC token / sid 时拒绝渲染（不能把空 token 注入 SDK）", async () => {
+    mockEntry({ rpc_token: "" })
+    const { unmount } = renderFrame()
+    expect(await screen.findByText("插件界面调用令牌不合法")).toBeInTheDocument()
+    unmount()
+
+    mockEntry({ sid: "bad sid!" })
+    renderFrame()
+    expect(await screen.findByText("插件界面会话 id 不合法")).toBeInTheDocument()
+  })
+
   it("卸载时移除 message 监听", async () => {
     mockEntry()
     const addSpy = vi.spyOn(window, "addEventListener")
@@ -225,5 +420,9 @@ describe("C6Frame", () => {
     const handler = adds[adds.length - 1][1]
     unmount()
     expect(removeSpy).toHaveBeenCalledWith("message", handler)
+  })
+
+  it("sid 常量与后端格式一致（防御性回归）", () => {
+    expect(SID_RE.test(ENTRY.sid)).toBe(true)
   })
 })

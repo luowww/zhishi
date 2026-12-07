@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Link, useParams } from "react-router-dom"
+import { Link, useNavigate, useParams } from "react-router-dom"
 import { ArrowLeft, Loader2, Puzzle } from "lucide-react"
+import { toast } from "sonner"
 
 import { AppShell } from "@/components/layout/AppShell"
 import { Badge } from "@/components/ui/badge"
@@ -156,6 +157,9 @@ export function PluginPage() {
   // C6 自定义界面（sandbox iframe）：由宿主在这里接真实实现——换短期 token、
   // 拼 iframe src、握手、高度同步；渲染器本身不碰网络/URL。
   // key 保证换插件/换页面时重挂载：旧 iframe 的 message 监听和 token 都不复用。
+  // c6.toast / c6.openRoute 直接接宿主能力：toast 用全局 sonner，路由走 SPA 导航
+  // （C6Frame 只做协议校验，不自己决定 toast/导航怎么实现）。
+  const navigate = useNavigate()
   const renderC6 = useCallback<PluginC6Renderer>(
     (node) => (
       <C6Frame
@@ -164,9 +168,11 @@ export function PluginPage() {
         pageName={page?.name ?? ""}
         title={node.title}
         height={node.height}
+        onToast={(message) => toast(message)}
+        onOpenRoute={(path) => navigate(path)}
       />
     ),
-    [pluginId, page?.name],
+    [navigate, pluginId, page?.name],
   )
 
   return (

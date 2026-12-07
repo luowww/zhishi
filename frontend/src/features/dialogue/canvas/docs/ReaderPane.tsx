@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { Skeleton } from "@/components/ui/skeleton"
 import { cn } from "@/lib/utils"
+import { MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
 
 import type { DocLite } from "../types"
 import {
@@ -289,8 +290,10 @@ export function ReaderPane({
                 </span>
               )}
             </div>
-            <div className="select-text whitespace-pre-wrap text-body leading-8 text-ink-secondary">
-              {parts.map((part, i) =>
+            <div className="select-text text-body leading-8 text-ink-secondary">
+              {!highlightWord ? (
+                <MarkdownWithMath>{segment.content}</MarkdownWithMath>
+              ) : parts.map((part, i) =>
                 part.hit ? (
                   <mark
                     key={i}

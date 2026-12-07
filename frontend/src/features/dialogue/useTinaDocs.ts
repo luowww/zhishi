@@ -57,16 +57,21 @@ export const DEMO_DOCS: DocLite[] = [
 ]
 
 async function fetchDocList(): Promise<DocLite[]> {
-  const study = (await kbApi.listDocuments(1, 50, undefined, { zone: "study" })) as
-    | { documents?: unknown[] }
-    | null
-  let list = (study?.documents ?? []).map(mapDocLite).filter((d) => d.id)
-  if (list.length === 0) {
-    // 学习区没有就退回全部（用户可能把资料放在了 life 区）
-    const all = (await kbApi.listDocuments(1, 50)) as { documents?: unknown[] } | null
-    list = (all?.documents ?? []).map(mapDocLite).filter((d) => d.id)
+  // 列表读侧优先走云端（cloud_read），刚上传、还没完成云同步的资料不在云端列表里；
+  // 再补一次本地 collection=default-study 的列表，按 id 去重合并，保证「上传成功就能看到」。
+  const [cloud, local] = await Promise.all([
+    kbApi.listDocuments(1, 50).catch(() => null),
+    kbApi.listDocuments(1, 50, "default-study").catch(() => null),
+  ])
+  const merged = new Map<string, DocLite>()
+  for (const raw of [
+    ...((local as { documents?: unknown[] } | null)?.documents ?? []),
+    ...((cloud as { documents?: unknown[] } | null)?.documents ?? []),
+  ]) {
+    const doc = mapDocLite(raw)
+    if (doc.id) merged.set(doc.id, doc)
   }
-  return list
+  return [...merged.values()]
 }
 
 export function useTinaDocs() {

@@ -62,7 +62,10 @@ export function toReadableError(err: unknown, fallback = "出了点问题，请�
  * 是自绘消息，必须自己剥掉，否则用户会看到 `[NORMAL]` 这种内部 token。
  */
 export function stripMoodMarkup(text: string): string {
+  const moods = /\[(?:NORMAL|HAPPY|SAD|THINK|HELPLESS|MOCK|DISDAIN)\]/gi
   return (text || "")
-    .replace(/^\s*\[(?:NORMAL|HAPPY|SAD|THINK|HELPLESS|MOCK|DISDAIN)\]\s*/gim, "")
+    .replace(moods, "")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/[ \t]{2,}/g, " ")
     .trim()
 }

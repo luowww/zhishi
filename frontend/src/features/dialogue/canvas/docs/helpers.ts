@@ -252,7 +252,12 @@ export function mergeTips(local: ReaderTip[], remote: ReaderTip[]): ReaderTip[] 
 
 export function formatRelativeTime(iso?: string | null): string {
   if (!iso) return ""
-  const ms = new Date(iso).getTime()
+  // 后端有些时间戳不带时区（"2026-12-07 16:00:00"），前端 new Date 会当本地时间，
+  // 在 UTC+8 就会出现「早 8 小时 / 未来时间」。缺时区时按 UTC 解释。
+  const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/.test(iso)
+    ? iso
+    : `${iso.replace(" ", "T")}Z`
+  const ms = new Date(normalized).getTime()
   if (Number.isNaN(ms)) return ""
   const diff = Date.now() - ms
   if (diff < 60_000) return "刚刚"

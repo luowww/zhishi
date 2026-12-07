@@ -49,6 +49,8 @@ export type SendOptions = {
    * 返回值只影响消息气泡，send() 仍返回原文本给壳层解析指令。
    */
   transformReply?: (raw: string) => string
+  /** 气泡里显示的文字（不传=发送内容）；用于「带上下文但只给用户看问题」 */
+  displayText?: string
 }
 
 export function useTinaChat() {
@@ -82,7 +84,7 @@ export function useTinaChat() {
       if (!content && attachmentIds.length === 0) return null
       if (busyRef.current) return null
 
-      pushUser(content, attachmentIds)
+      pushUser(opts.displayText?.trim() || content, attachmentIds)
       busyRef.current = true
       setBusy(true)
       try {

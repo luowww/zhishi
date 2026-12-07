@@ -268,11 +268,30 @@ export function DialogueFirstPage() {
   }, [])
 
   // 新消息 / 忙碌态变化时吸底
+  const mountScrollRef = useRef(false)
   useEffect(() => {
     const el = scrollRef.current
     if (!el) return
+    // 首屏不要自动滚到底：移动端会把问候语/快捷卡滚出首屏
+    if (!mountScrollRef.current) {
+      mountScrollRef.current = true
+      if (messages.length === 0) return
+    }
     el.scrollTo({ top: el.scrollHeight, behavior: messages.length > 2 ? "smooth" : "auto" })
   }, [messages.length, busy])
+
+  /** 画布带来的上下文文本（伴读/图谱）只把用户真正问的问题显示在气泡里 */
+  const displayTextFor = useCallback((content: string): string => {
+    if (content.startsWith("【知识图谱】")) {
+      const idx = content.indexOf("\n")
+      return (idx >= 0 ? content.slice(idx + 1) : content).trim()
+    }
+    if (content.startsWith("【伴读上下文】")) {
+      const match = content.match(/我的问题：([\s\S]*)$/)
+      return (match?.[1] ?? content).trim()
+    }
+    return content
+  }, [])
 
   /** 同步执行一条伴读指令；ref 还没就绪时返回 false，由调用方排队 */
   const executeReaderCommand = useCallback(
@@ -374,7 +393,7 @@ export function DialogueFirstPage() {
         runReplyCommands(raw)
       })()
     },
-    [busy, handleToast, runReplyCommands, send],
+    [busy, displayTextFor, handleToast, runReplyCommands, send],
   )
 
   const handleComposerSend = useCallback(
@@ -401,6 +420,7 @@ export function DialogueFirstPage() {
       return (async () => {
         const raw = await send(content, [], {
           transformReply: (reply) => parseReplyCommands(reply).text,
+          displayText: displayTextFor(content),
         })
         if (!raw) return "（这条没发出去，可以再问一次）"
         if (!opts?.silent) runReplyCommands(raw)

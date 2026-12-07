@@ -40,6 +40,7 @@ import {
 
 import { chatApi, kbApi } from "@/lib/api"
 import { cn } from "@/lib/utils"
+import { MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
 
 import {
   buildGraphLayout,
@@ -457,7 +458,9 @@ function BubbleMessage({ message }: { message: AskMsg }) {
           message.error ? "bg-danger-soft/50 text-ink-secondary" : "bg-paper-2 text-ink",
         )}
       >
-        {message.text}
+        <MarkdownWithMath proseClass="prose prose-sm max-w-none prose-p:my-0.5 prose-pre:my-1">
+          {message.text}
+        </MarkdownWithMath>
       </div>
     )
   }
@@ -916,7 +919,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
         if (mountedRef.current) setBusyNodeId(null)
       }
     },
-    [docsAreDemo, onAskTina, onToast],
+    [docsAreDemo, graphTitle, onAskTina, onToast],
   )
 
   const submitQuestion = (node: GraphNode) => {
@@ -943,7 +946,9 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
       // 壳层画布主体高度是内容自适应（滚动容器 + 自动高度），百分比高度会塌成 0；
       // 这里给一个视口相关的最小高度保证 SVG 可见；full 时基本铺满整页。
       style={{
-        minHeight: props.full ? "calc(100vh - 220px)" : "clamp(380px, 62vh, 720px)",
+        // 用 height 而不是 minHeight：画布内是 flex-1 + 百分比高度，minHeight 不会把
+        // svg 的百分比高度撑开（窄画布下 svg 会塌成 150px，图完全看不见）
+        height: props.full ? "calc(100vh - 220px)" : "clamp(420px, 62vh, 720px)",
       }}
     >
       {/* 工具栏：资料下拉 + 缩放/复位/整页 */}

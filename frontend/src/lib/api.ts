@@ -1498,6 +1498,28 @@ export const systemApi = {
     return request<{ released: boolean }>("POST", "/api/v1/system/mineru/release")
   },
   // ─── 插件（内置领域插件 + 外部插件 + MCP）───
+  getMarketPlugins(q?: string) {
+    const suffix = q ? `?q=${encodeURIComponent(q)}` : ""
+    return request<{
+      configured: boolean
+      market_url?: string
+      plugins: MarketPlugin[]
+      total?: number
+      error?: string
+    }>("GET", `/api/v1/system/plugins/market${suffix}`)
+  },
+  installFromMarket(pluginId: string, version?: string) {
+    return request<{
+      ok: boolean
+      install: PluginInstallResult
+      version?: string
+      state?: string
+      state_reason?: string
+    }>("POST", "/api/v1/system/plugins/market/install", {
+      plugin_id: pluginId,
+      version,
+    })
+  },
   getPluginLogs(pluginId: string, limit = 200) {
     return request<{ plugin_id: string; lines: PluginLogLine[] }>(
       "GET",
@@ -1667,6 +1689,15 @@ export type PluginItem = {
 }
 
 /** 插件运行日志（环形缓冲，最近 500 行） */
+/** 市场目录里的一条（来自独立插件市场服务器） */
+export type MarketPlugin = {
+  plugin_id: string
+  name: string
+  summary?: string
+  latest_version?: string | null
+  updated_at?: string
+}
+
 export type PluginLogLine = {
   seq: number
   ts: number

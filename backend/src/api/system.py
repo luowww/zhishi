@@ -330,6 +330,62 @@ def _write_plugin_toggle(plugin_id: str, enabled: bool) -> str:
     return source
 
 
+@router.get("/plugins/market")
+def list_market_plugins(q: str | None = None) -> dict:
+    """插件市场目录（代理到独立市场服务器）。
+
+    市场不可达时返回 ``configured=false`` + 原因，不抛 500：
+    设置页要能显示"市场没配置/连不上"，而不是整页报错。
+    """
+    from ..plugins import market_client
+
+    try:
+        return market_client.list_plugins(q)
+    except market_client.MarketError as exc:
+        return {"configured": False, "market_url": market_client.market_url(), "plugins": [], "error": str(exc)}
+
+
+@router.post("/plugins/market/install")
+def install_from_market(body: dict) -> dict:
+    """从市场下载并安装插件（下载后校验 sha256，再走本地安装流程）。"""
+    import tempfile
+    from pathlib import Path
+
+    from ..plugins import external, market_client
+    from ..plugins.registry import plugin_registry
+
+    plugin_id = str(body.get("plugin_id") or "").strip()
+    if not plugin_id:
+        raise AppError("需要 plugin_id")
+    version = str(body.get("version") or "").strip() or None
+
+    package = market_client.download_package(plugin_id, version)
+    tmp_dir = Path(tempfile.mkdtemp(prefix="zhishi-market-"))
+    try:
+        zip_path = tmp_dir / "package.zip"
+        zip_path.write_bytes(package["content"])
+        result = external.install_from_zip(
+            zip_path, source="market", expected_sha256=package["sha256"]
+        )
+    finally:
+        import shutil
+
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    plugin_registry.reload()
+    status = plugin_registry.status()
+    installed = next(
+        (p for p in status["external"] if p["plugin_id"] == result["plugin_id"]), None
+    )
+    return {
+        "ok": True,
+        "install": result,
+        "version": package["version"],
+        "state": (installed or {}).get("state"),
+        "state_reason": (installed or {}).get("state_reason"),
+    }
+
+
 @router.get("/plugins")
 def get_plugins() -> dict:
     """插件状态：外部插件 / 内置插件的接口、工具、开关，MCP server 的连接情况。"""

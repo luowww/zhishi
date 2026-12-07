@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { Loader2, Volume2 } from "lucide-react"
+import { Loader2, Pause, Volume2 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { speakText, stopSpeaking } from "@/lib/speech"
 import { lookupDict, peekDict, type EnglishDictEntry } from "@/lib/englishDict"
@@ -76,6 +76,7 @@ export const EnglishText = memo(function EnglishText({
   const [entry, setEntry] = useState<EnglishDictEntry | null>(null)
   const [loading, setLoading] = useState(false)
   const [playing, setPlaying] = useState(false)
+  const [speakFailed, setSpeakFailed] = useState(false)
   const timer = useRef<number | null>(null)
   const closeTimer = useRef<number | null>(null)
   const rootRef = useRef<HTMLSpanElement | null>(null)
@@ -212,6 +213,24 @@ export const EnglishText = memo(function EnglishText({
     [animateIn, scheduleClose],
   )
 
+  const toggleSpeak = useCallback(
+    (word: string) => {
+      if (playing) {
+        stopSpeaking()
+        setPlaying(false)
+        return
+      }
+      setPlaying(true)
+      setSpeakFailed(false)
+      const ok = speakText(word, "en-US", () => setPlaying(false))
+      if (!ok) {
+        setPlaying(false)
+        setSpeakFailed(true)
+      }
+    },
+    [playing],
+  )
+
   const onClick = useCallback(
     (e: React.MouseEvent<HTMLSpanElement>) => {
       const target = (e.target as HTMLElement).closest<HTMLElement>("[data-word]")
@@ -219,11 +238,9 @@ export const EnglishText = memo(function EnglishText({
       if (!target || !word) return
       // 点击 = 打开词条卡 + 发音（之前只发音，用户以为没反应）
       if (hover?.word !== word) open(word, target)
-      setPlaying(true)
-      const ok = speakText(word, "en-US", () => setPlaying(false))
-      if (!ok) setPlaying(false)
+      toggleSpeak(word)
     },
-    [hover?.word, open],
+    [hover?.word, open, toggleSpeak],
   )
 
   const showEntry = entry && hover && entry.word === hover.word ? entry : null
@@ -241,10 +258,27 @@ export const EnglishText = memo(function EnglishText({
             onMouseLeave={scheduleClose}
           >
             <span className="flex items-center gap-1.5">
-              <Volume2
-                className={cn("w-3 h-3 shrink-0", playing ? "text-sea" : "text-ink-tertiary")}
-                strokeWidth={2}
-              />
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  toggleSpeak(hover.word)
+                }}
+                title={playing ? "停止发音" : `朗读 ${hover.word}`}
+                aria-label={playing ? "停止发音" : `朗读 ${hover.word}`}
+                className={cn(
+                  "inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition-colors",
+                  playing
+                    ? "text-sea hover:text-sea/80"
+                    : "text-ink-tertiary hover:text-sea",
+                )}
+              >
+                {playing ? (
+                  <Pause className="w-3 h-3" strokeWidth={2} />
+                ) : (
+                  <Volume2 className="w-3 h-3" strokeWidth={2} />
+                )}
+              </button>
               <span className="font-display text-small text-ink">{hover.word}</span>
               {showEntry?.phonetic ? (
                 <span className="text-caption text-ink-tertiary">{showEntry.phonetic}</span>
@@ -260,6 +294,11 @@ export const EnglishText = memo(function EnglishText({
                   ? "查询中…"
                   : "没查到释义（可以点一下听发音）"}
             </span>
+            {speakFailed ? (
+              <span className="mt-0.5 block text-caption text-ink-tertiary">
+                当前设备不支持发音
+              </span>
+            ) : null}
           </span>,
           document.body,
         )

@@ -557,3 +557,25 @@ _test 结尾」的保护。
 **最后一句不客气的**：这两块代码本身写得比文档和测试宣称的要好，但**「17 例通过」在本机根本
 没跑起来**、`test_login_success_sets_secure_cookie_attributes` 又恰好漏了唯一该断言的 `Secure`，
 所以本轮不能拿测试当安全性背书；先把 §5 里 B 的关键用例变成真跑，再谈上线。
+
+
+---
+
+## 修复状态（2026-12-07，提交 `15c8ca5` 及后续）
+
+| 编号 | 状态 | 证据 |
+|---|---|---|
+| A-P2-1 切页重复拉接口/分组闪烁 | ✅ 已修 | 模块级 SWR 缓存 + single-flight（`pluginNavCache.ts`） |
+| A-P2-2 同页启停不刷新 | ✅ 已修 | `zhishi:plugins-changed` 事件由 PluginsPage/MarketPage 广播，Sidebar 监听 |
+| B-P1-1 HTTPS 反代 Secure 丢失 | ✅ 已修 | `config.secure_cookies` auto + `X-Forwarded-Proto` 判定（`admin.py`） |
+| B-P2-1 登出后旧 cookie 可重放 | ✅ 已修 | `admin_sessions` 表存 sha256(sid)/revoked；logout 吊销 |
+| B-P2-2 登录无限流/无锁定 | ✅ 已修 | `LoginRateLimiter`（429 + Retry-After） |
+| B-P2-3 默认凭据/轮换失效 | ✅ 已修 | 非 dev 默认 token fail-fast；`upsert_seed_user` 更新 token_hash |
+| B-P2-4 revoke 可被新版本过审复活 | ✅ 已修 | revoked 下 approve 返回 409；新增 restore 端点 |
+| B-P2-5 公开详情泄漏 review_note | ✅ 已修 | 公开接口不再返回；仅管理员/上传者可见 |
+| B-P2-6 审核 JSON 无 no-store | ✅ 已修 | 管理 JSON 接口统一 `Cache-Control: no-store, private` |
+| B-P2-7 驳回备注可空 | ✅ 已修 | 服务端强制驳回/下架备注 |
+| B-P2-8 测试脚手架误连生产库 | ✅ 已修 | `test_admin.py` 显式覆盖 `PLUGIN_SERVER_DATABASE_URL`，并校验库名 `_test` 结尾 |
+| 额外 | ✅ | 管理写接口新增 Origin/Referer 同源校验（`check_admin_origin`） |
+
+验证：`plugin-server` 62 passed（真实 PG）。

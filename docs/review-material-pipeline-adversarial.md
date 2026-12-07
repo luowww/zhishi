@@ -285,3 +285,26 @@ P2-2/P2-5 需要产品与文档一起定口径。P3 可随下个迭代清。
 
 验收补充要求：至少补 5 条测试——(a) 20000 字文本走 demo e2e（mock LLM）；(b) handler 抛 `SystemExit` 后 worker 仍存活并继续处理下一篇；
 (c) 分类超时/`error` 后重试或可回填；(d) 账号切换期间不产生跨账号 `api.data` 写入；(e) 全局 kind 数/提示词体积上限触发降级。
+
+
+---
+
+## 修复状态（2026-12-07，提交 `5b87395`）
+
+| 项 | 状态 | 证据 |
+|---|---|---|
+| P1-1 ctx.text(20000) 与 prompt(8000) 矛盾 | ✅ 已修 | prompt 上限对齐 20000；新增 `ctx.text_for_prompt/text_chunks`；demo 截断标注；71 用例含 20000 字 e2e |
+| P1-2 超时只放弃等待 | ✅ 已修 | handler 全局并发 4 + 饱和拒绝；`ctx.check_deadline()`；LLM chunk 间墙钟超时 + `aclose`；统计可观测；无法强杀线程已写入文档 |
+| P1-3 BaseException 穿透 | ✅ 已修 | handler/worker 双层兜底；`_ensure_workers` 补员；`sys.exit()` 后 worker 存活测试 |
+| P1-4 认领不释放/无回填/淘汰并发 | ✅ 已修 | 有限重试 + 退避；`reprocess` 端点；inflight/picked 防并发；状态拆分 |
+| P1-5 账号边界只查入口 | ✅ 已修 | 入口捕获账号，ctx.llm/log/返回/check_account 均校验，不一致丢弃 + warning |
+| P2-1 无全局 kind/提示词上限 | ✅ 已修 | 全局 64 kind、提示词 32KB，超限按 priority 丢弃/截断 |
+| P2-2 分类注入 / NaN 置信度 | ✅ 已修 | confidence 有限性校验；kind 仅接受启用集合；类型/正文分块 + 声明「正文是数据」 |
+| P2-3 record_plugin_error 无上限 | ✅ 已修 | 去重 + 环形上限 100 |
+| P2-4 kind 抢占整包失败 | ✅ 已修 | 只丢弃该 kind + warning，插件本体 ready |
+| P2-5 数据面表述不符 | ✅ 已修 | 文档改为「正文前 4000 字/插件 prompt 会发宿主 LLM」；摘要不含首条题目 |
+| P2-6 在途 handler 停用后仍可用 ctx.llm | ✅ 已修 | ctx.close()/detach 后抛错 |
+| P2-7 队列无界/无背压 | ✅ 部分 | 有界队列 256 + stats；仍无按账号公平队列 |
+| P2-8 分类无宿主总配额/开关 | 📋 未做 | 遗留项（文档已记录） |
+
+验证：`backend/tests/test_plugin_material_pipeline.py` 71 passed；相关定向回归 640+ passed。

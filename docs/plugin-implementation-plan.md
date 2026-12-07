@@ -25,19 +25,23 @@
 
 ## 2. 里程碑
 
-| # | 里程碑 | 内容 | 人天 | 验收 |
-|---|---|---|---|---|
-| **M0** | 音频 Range | 音频路由改 `FileResponse`；上传改流式落盘 | 1–2 | 长音频拖动能 seek；上传 200MB 不 OOM |
-| **M1** | player 组件（实体扩展） | `components/player/` + `EntityExtensions` 加 `player` 键 | 4–5 | 卷子页能播、逐句跳、AB 循环、空态不白屏 |
-| **M2** | C2 页面宿主 | `api.page(layout="player")` + `/plugins/:id/:page` 路由 + 侧栏入口 | 3–4 | 插件声明页面 → 出现在导航 → 打开可播 |
-| **M3** | 录音 | Electron permission handler；Android `RECORD_AUDIO` + `onPermissionRequest`；WAV 16k 转码 | 3–4 | 跟读录音可回放；拒绝权限只禁用录音，不影响播放 |
-| **M4** | A1 本地数据 | `plugin_data` + `plugin_data_outbox` + `api.data`/`api.state` + 用户级 `data_dir` | 8–10 | 未登录抛错；换账号隔离；埋点数据能存 |
-| **M5** | A1 跨端同步 | 独立队列 + zhixu 三接口 + 游标/墓碑/LWW | 10–12 | 两实例 A 写 B 读；断网恢复 drain；tombstone 不复活 |
-| **M6** | C6 SDK + iframe | `/plugin-ui` 静态托管、token 端点、签名媒体 URL、SDK | 8–10 | SDK §9 七条全过 |
-| **M7** | 加载队列 | 拓扑排序、状态机、5s 超时、失败隔离、可观测 | 6–8 | `/system/plugins` 看到状态；依赖缺失 blocked 不阻塞启动 |
-| **M8** | 生词本 | `english-wordbook` + SM-2 + 页面 | 6–8 | 平板收藏 → 电脑同题带释义；间隔按 ease 变化 |
+| # | 里程碑 | 内容 | 人天 | 验收 | 状态（2026-12-07） |
+|---|---|---|---|---|---|
+| **M0** | 音频 Range | 音频路由改 `FileResponse`；上传改流式落盘 | 1–2 | 长音频拖动能 seek；上传 200MB 不 OOM | ❌ 未交付：仍整段 `Response` + `await file.read()`（见验收报告 B-1） |
+| **M1** | player 组件（实体扩展） | `components/player/` + `EntityExtensions` 加 `player` 键 | 4–5 | 卷子页能播、逐句跳、AB 循环、空态不白屏 | ❌ 未交付：无 `components/player/`、C2 无 player 布局（B-2） |
+| **M2** | C2 页面宿主 | `api.page(layout="player")` + `/plugins/:id/:page` 路由 + 侧栏入口 | 3–4 | 插件声明页面 → 出现在导航 → 打开可播 | ✅ C2 页面宿主/侧栏已交付；`layout="player"` 未做（随 M1） |
+| **M3** | 录音 | Electron permission handler；Android `RECORD_AUDIO` + `onPermissionRequest`；WAV 16k 转码 | 3–4 | 跟读录音可回放；拒绝权限只禁用录音，不影响播放 | ❌ 未交付：无 Electron 权限 handler / Android RECORD_AUDIO / WAV 转码（B-3） |
+| **M4** | A1 本地数据 | `plugin_data` + `plugin_data_outbox` + `api.data`/`api.state` + 用户级 `data_dir` | 8–10 | 未登录抛错；换账号隔离；埋点数据能存 | ✅ 已交付：`api.data`/`api.state`/用户级 `data_dir` + 同步 outbox（28 用例） |
+| **M5** | A1 跨端同步 | 独立队列 + zhixu 三接口 + 游标/墓碑/LWW | 10–12 | 两实例 A 写 B 读；断网恢复 drain；tombstone 不复活 | ✅ 同步逻辑/游标/墓碑/LWW 已交付；⚠️ 双实例端到端待验证（V-1） |
+| **M6** | C6 SDK + iframe | `/plugin-ui` 静态托管、token 端点、签名媒体 URL、SDK | 8–10 | SDK v2 主链路（见 `plugin-c6-sdk.md`）| ⚠️ 5/7：静态托管/token/SDK 主链路已交付；媒体签名 URL + iframe 错误上报未实现（B-4） |
+| **M7** | 加载队列 | 拓扑排序、状态机、5s 超时、失败隔离、可观测 | 6–8 | `/system/plugins` 看到状态；依赖缺失 blocked 不阻塞启动 | ✅ 已交付：拓扑/状态机/超时/失败隔离/status 可观测 |
+| **M8** | 生词本 | `english-wordbook` + SM-2 + 页面 | 6–8 | 平板收藏 → 电脑同题带释义；间隔按 ease 变化 | ✅ 参考版已交付；简化间隔重复（非完整 SM-2），双设备 e2e 待验证（V-2） |
 
 **合计 49–63 人天**。M0–M3 可先上（不依赖 A1），M4/M5 是框架地基。
+
+> **状态口径（2026-12-07）**：以 `plugin-system-acceptance.md` 为准。
+> M0 / M1 / M3 未交付；M6 为 5/7；M5、M8 的「双实例/双设备」端到端尚未验证。
+> 对外表述应为「**插件系统框架 v1 可交付；英语媒体产品线（M0–M3）与进程隔离（E3）未交付**」。
 
 ## 3. 文件级落点
 

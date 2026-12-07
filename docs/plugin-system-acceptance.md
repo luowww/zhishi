@@ -443,3 +443,17 @@ m.get("/api/v1/admin/stats", headers={"Authorization": "Bearer live-admin"})
 ---
 
 *本报告为只读验收产物：未修改仓库代码、未执行 git 操作、未调用真实 LLM；唯一写入文件为本报告。*
+
+
+---
+
+## 4. 后续文档修订（2026-12-07 晚）
+
+验收后已按本报告 §3 修订文档（代码行为不变）：
+
+- plugin-developer-guide.md：§3 去掉「api.data/api.state 未实现」，补真实签名/权限/隔离/同步说明；§4 更正 E1（已按能力落地）/E3（仍未实现）口径
+- plugin-implementation-plan.md：M0–M8 增加「状态（2026-12-07）」列；M0/M1/M3 标未交付；M6 口径改为 SDK v2 主链路 5/7；补对外表述建议
+- 
+eview-material-pipeline-adversarial.md：增加「修复状态」表（P1 全修、P2 关键项修复、P2-8 遗留）
+- 
+eview-nav-admin-adversarial.md：增加「修复状态」表（A/B 全部 P1/P2 已修 + Origin 校验）

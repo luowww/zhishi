@@ -94,34 +94,34 @@ def register(api):
 
 ---
 
-## 3. 数据 API（📋 两者都未实现）
+## 3. 数据 API（✅ 已实现）
 
 三种作用域，别混用：
 
 | API | 隔离级别 | 是否上云 | 用途 |
 |---|---|---|---|
-| `api.data` 📋 | 用户 + 插件 | 同步到云端 | 单词本、错题、设置 |
-| `api.state` 📋 | 用户 + 设备 | 不上云 | 外部 token、设备注册状态 |
+| `api.data` ✅ | 用户 + 插件 | 同步到云端 | 单词本、错题、设置 |
+| `api.state` ✅ | 用户 + 设备 | 不上云 | 外部 token、设备注册状态 |
 | `api.data_dir` | 用户 + 插件（文件） | ❌ | 音频、图片、大文件（需 `storage:write`） |
 
-> ⚠️ **`api.data` / `api.state` 目前都还没实现**（`PluginAPI` 只有 `route`/`tool`/`on`/`prompt_section`/`config`/`data_dir`）。
-> 现在能用的持久化只有 `api.data_dir`（自己写文件）+ `api.config`（只读设置）。
-> 下面的 `api.data` 示例是**规划中的签名**，A1 落地后才能用。
+> 需要 manifest 声明 `plugin_data` 权限；未登录调用抛 `PLUGIN_AUTH_REQUIRED`，未声明权限抛 `PLUGIN_PERMISSION_DENIED`。
+> 数据按**当前登录账号**隔离，换账号不会串数据。写入自动进 outbox，登录/启动/5 分钟轮询时同步到云端。
 
 ```python
-api.data.set("words", "hello", {"meaning": "你好", "wrong": 2})   # 📋 未实现
+api.data.set("words", "hello", {"meaning": "你好", "wrong": 2})
 api.data.get("words", "hello")            # -> dict | None
-api.data.list("words", limit=100)          # -> [{id, value}, ...]
-api.data.delete("words", "hello")
+api.data.list("words", limit=100, cursor=None)  # -> [{"record_id": ..., "payload": ...}, ...]
+api.data.delete("words", "hello")         # -> bool（已是墓碑返回 False）
 
-api.state.set("auth", {"token": "xxx", "expires_at": "..."})
+api.state.set("auth", {"token": "xxx", "expires_at": "..."})  # 设备级，不上云
 api.state.get("auth")
+api.state.delete("auth")
 
 path = api.data_dir / "audio" / "u1.mp3"   # 自动创建
 ```
 
 **限制**：单条 payload ≤ 64KB，单插件同步总量 ≤ 50MB。
-**冲突**：多端同时改同一条 → 服务端时间戳后写覆盖（LWW）。
+**冲突**：多端同时改同一条 → 服务端时间戳后写覆盖（LWW）；删除写墓碑，跨端不会复活。
 
 ---
 
@@ -139,7 +139,9 @@ api.route("/dict", lookup, methods=("GET",))   # ✅ 当前签名：route(path, 
 - 官方插件 handler 可以用 `Depends(get_db)`；**社区插件目前也没有隔离**（见下方警告）
 
 > ⚠️ **现状说明**：社区插件当前在主进程内加载，能 `import` 主程序、能拿数据库连接。
-> E1（权限强制）与 E3（进程隔离）还没实现，**现阶段只应安装可信插件**。
+> **E1（权限门）已按能力落地**：`plugin_data` / `ui_page` / `ui_c6` / `host_ui` / `prompt` / `skill` / `material` / `events`
+> 各自在调用点校验（未声明即拒绝；`network` 目前只是预留枚举、没有强制点）。
+> **E3（进程隔离）仍未实现**，所以「社区插件拿不到主库」目前**不成立**，现阶段只应安装可信插件。
 
 **关于数据库**：当前所有插件（含社区）都在主进程加载，都能拿 `Depends(get_db)`。
 「社区插件拿不到主库」是 E3 隔离落地后的目标语义（📋），现在并不成立。

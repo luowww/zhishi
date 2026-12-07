@@ -24,6 +24,10 @@ export default defineConfig({
   server: {
     host: true, // 监听 0.0.0.0，暴露到局域网
     port: 5173,
+    // 编辑器/工具偶尔在 src 下建临时目录，Vite 监听它会 EBUSY 崩掉；忽略掉
+    watch: {
+      ignored: ["**/*.tmpdir/**", "**/.*.tmpdir/**"],
+    },
     proxy: { ...backendProxy },
   },
   preview: {

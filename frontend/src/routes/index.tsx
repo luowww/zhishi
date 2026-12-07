@@ -18,7 +18,6 @@ import { PromptsPage } from "@/features/settings/PromptsPage"
 import { PluginsPage } from "@/features/settings/PluginsPage"
 import { PluginMarketPage } from "@/features/settings/PluginMarketPage"
 import { PluginPage } from "@/components/plugin/PluginPage"
-import { PluginPage } from "@/components/plugin/PluginPage"
 import { ServerSetupPage } from "@/features/setup/ServerSetupPage"
 import { LoginPage } from "@/features/auth/LoginPage"
 import { RegisterPage } from "@/features/auth/RegisterPage"
@@ -40,6 +39,7 @@ import { DocParsePage } from "@/features/doc-parse/DocParsePage"
 import { TasksPage } from "@/features/tasks/TasksPage"
 import { EnglishPapersPage } from "@/features/english/EnglishPapersPage"
 import { EnglishPaperPage } from "@/features/english/PaperPage"
+import { DialogueFirstPage } from "@/features/dialogue/DialogueFirstPage"
 
 function RequireServer({ children }: { children: React.ReactElement }) {
   const { checkServer, authPhase } = useAuth()
@@ -103,6 +103,7 @@ export function AppRoutes() {
       <Route path="/onboarding" element={<RequireServer><OnboardingPage /></RequireServer>} />
       <Route path="/" element={<RequireServer><DashboardPage /></RequireServer>} />
       <Route path="/chat" element={<RequireServer><ChatPage /></RequireServer>} />
+      <Route path="/tina" element={<DialogueFirstPage />} />
       <Route path="/notes" element={<RequireServer><NotesPage /></RequireServer>} />
       <Route path="/notes/new" element={<RequireServer><NoteEditorPage /></RequireServer>} />
       <Route path="/notes/:noteId/edit" element={<RequireServer><NoteEditorPage /></RequireServer>} />
@@ -121,12 +122,9 @@ export function AppRoutes() {
       {/* 插件是独立一级页面；老路径 /settings/plugins 兜底重定向（别让书签 404） */}
       <Route path="/plugins" element={<RequireServer><PluginsPage /></RequireServer>} />
         <Route path="/plugins/market" element={<RequireServer><PluginMarketPage /></RequireServer>} />
-        {/* C2 插件页面（P3）：/plugins/:pluginId/page 取第一个页面 */}
-        <Route path="/plugins/:pluginId/page" element={<RequireServer><PluginPage /></RequireServer>} />
-        <Route path="/plugins/:pluginId/page/:pageName" element={<RequireServer><PluginPage /></RequireServer>} />
-        {/* C2 插件页面（P3）：/plugins/:pluginId/page 取第一个页面 */}
-        <Route path="/plugins/:pluginId/page" element={<RequireServer><PluginPage /></RequireServer>} />
-        <Route path="/plugins/:pluginId/page/:pageName" element={<RequireServer><PluginPage /></RequireServer>} />
+      {/* C2 插件页面（P3）：/plugins/:pluginId/page 取第一个页面，兼容省略 pageName */}
+      <Route path="/plugins/:pluginId/page" element={<RequireServer><PluginPage /></RequireServer>} />
+      <Route path="/plugins/:pluginId/page/:pageName" element={<RequireServer><PluginPage /></RequireServer>} />
       <Route path="/settings/plugins" element={<Navigate to="/plugins" replace />} />
       {/* ─── 学习：学习首页 / 章节关卡 / 刷题记录 ─── */}
       <Route path="/study" element={<RequireServer><StudyHomePage /></RequireServer>} />

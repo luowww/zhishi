@@ -19,6 +19,7 @@ import {
   OnboardingGoalCard,
 } from "@/features/onboarding/OnboardingCards"
 import { MarkdownWithMath, markdownProseDangerClass } from "@/components/blocks/MarkdownWithMath"
+import { DictHover } from "@/components/blocks/DictHover"
 import { ThinkingLabel, ThinkingPeek } from "@/components/blocks/ThinkingLabel"
 import { StreamingInk } from "@/components/blocks/StreamingInk"
 import { MessageImages } from "@/components/blocks/ImageAttachments"
@@ -144,9 +145,15 @@ function renderTextBlock(content: string, crimson: boolean, key: string | number
     return <TinaBurstStack key={key} content={content} crimson={crimson} streaming={streaming} />
   }
   return (
-    <MarkdownWithMath key={key} proseClass={crimson ? markdownProseDangerClass : undefined}>
-      {content}
-    </MarkdownWithMath>
+    // 助手回复里的英文单词也能悬停/点击查词（只包最终文本，流式走 StreamingInk）
+    <DictHover key={key} className="min-w-0">
+      <MarkdownWithMath
+        dictWords
+        proseClass={crimson ? markdownProseDangerClass : undefined}
+      >
+        {content}
+      </MarkdownWithMath>
+    </DictHover>
   )
 }
 

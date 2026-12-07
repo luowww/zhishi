@@ -145,9 +145,10 @@ export const EnglishText = memo(function EnglishText({
       Math.max(8, hover.anchor.left + hover.anchor.width / 2 - TIP_WIDTH / 2),
       Math.max(8, vw - TIP_WIDTH - 8),
     )
+    // 按用户反馈：优先显示在单词上方；上方放不下才降到下方
+    const above = hover.anchor.top - height - 6
     const below = hover.anchor.top + hover.anchor.height + 6
-    const top =
-      below + height + 8 <= vh ? below : Math.max(8, hover.anchor.top - height - 6)
+    const top = above >= 8 ? above : Math.min(below, Math.max(8, vh - height - 8))
     setTipPos((prev) =>
       prev && prev.left === left && prev.top === top ? prev : { left, top },
     )

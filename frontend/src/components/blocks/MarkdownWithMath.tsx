@@ -7,6 +7,7 @@ import rehypeKatex from "rehype-katex"
 import "katex/dist/katex.min.css"
 import { cn } from "@/lib/utils"
 import { InlineHtmlFrame } from "@/components/blocks/InlineHtmlFrame"
+import { rehypeDictWords } from "@/lib/rehypeDictWords"
 
 /** 默认 prose 样式，适用于助手消息 / 正文 */
 export const markdownProseClass =
@@ -31,6 +32,11 @@ interface MarkdownWithMathProps {
    * 填空题题干（文字 + 空格输入框交错）要用这个，否则每段都会独立成行。
    */
   inline?: boolean
+  /**
+   * 英文单词包成 span[data-word]，交给外层的 DictHover 做悬停查词。
+   * 聊天等长文本按需打开；默认关闭，避免所有 Markdown 都多一层标记。
+   */
+  dictWords?: boolean
 }
 
 function findMatchingBrace(s: string, openIdx: number): number {
@@ -198,6 +204,7 @@ export const MarkdownWithMath = memo(function MarkdownWithMath({
   proseClass = markdownProseClass,
   imageBaseUrl,
   inline = false,
+  dictWords = false,
 }: MarkdownWithMathProps) {
   if (!children) return null
 
@@ -215,7 +222,7 @@ export const MarkdownWithMath = memo(function MarkdownWithMath({
   const body = (
     <ReactMarkdown
       remarkPlugins={[remarkGfm, remarkMath]}
-      rehypePlugins={[rehypeKatex, rehypeInlineHtml]}
+      rehypePlugins={[rehypeKatex, rehypeInlineHtml, ...(dictWords ? [rehypeDictWords] : [])]}
       urlTransform={urlTransform}
       components={{
         // 行内模式：段落用 span，别让每段独立成行（填空题干靠这个接住输入框）

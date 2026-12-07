@@ -5,7 +5,7 @@
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
-| GET | ``/words?limit=&cursor=`` | 分页列出全部生词，调试 / 未来页面用 |
+| GET | ``/words?limit=&cursor=`` | 分页列出全部生词，返回 ``{words, count, total, next_cursor}``；页面动态列表用 |
 | GET | ``/stats`` | 统计 ``{total, due_today, learned_today}`` |
 
 **未登录契约（重要）**：真实 HTTP 路径下，``/api/v1/*`` 由 ``main.py`` 的
@@ -36,16 +36,22 @@ def build_routes(api) -> list[tuple[str, Callable, tuple[str, ...]]]:
         """分页列出全部生词（按 record_id 升序；cursor 传上一页的 next_cursor）。
 
         record_id 是单词的 hash，所以顺序不是字母序；需要按词排序请客户端自己排。
+
+        额外返回 ``total``：页面用 ``stat`` 显示总词数、``list`` 只取一页时，
+        用户能对照「共 N 条 / 当前显示前 M 条」，不会误以为词丢了（P2-2）。
+        代价是一次全量扫描；生词本量级（几百到几千）可接受，与 /stats 同源同口径。
         """
         store.ensure_seeded_safely(api)
         try:
             words, next_cursor = store.page_words(api, limit=limit, cursor=cursor)
+            total = int(store.stats_data(api)["total"])
         except AppError as exc:
             return _error(exc)
         return {
             "ok": True,
             "words": words,
             "count": len(words),
+            "total": total,
             "next_cursor": next_cursor,
         }
 

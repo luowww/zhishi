@@ -4,8 +4,13 @@
 
 - 插件只给**数据 + 组件树**，不给 HTML/JS，所以注入不了代码，样式和原生一致
 - 组件类型白名单：heading / text / card / list / button / link / grid / divider
-  + ``host``（嵌宿主组件，如 Tina 对话）+ ``split``（左右两栏）
+  + ``stat``（动态统计卡）+ ``host``（嵌宿主组件，如 Tina 对话）+ ``split``（左右两栏）
 - 每个组件的属性也走白名单；长度、深度、节点数、序列化体积都有上限
+- ``list`` / ``stat`` 支持**动态数据绑定**（C2 v2）：用 ``source`` 声明要拉取
+  本插件自己的一个只读接口，前端按 ``items_path`` / ``value_path`` 取字段渲染。
+  数据源只能指向**本插件的相对路径**（``/words``），方法只允许 GET，字段路径只
+  允许点分简单 key（``a.b.c``，不允许数组下标）；接口是否存在由 registry 在
+  插件注册完成后校验，找不到只降级该页面、不拖垮整个插件。
 - 按钮动作支持两种：
   - ``{"type": "route", "path": "/api/v1/plugins/<id>/..."}``：调插件**自己**
     已经注册的接口，不能借按钮访问别的插件的路由
@@ -43,6 +48,7 @@ COMPONENT_TYPES: frozenset[str] = frozenset(
         "link",
         "grid",
         "divider",
+        "stat",
         "host",
         "split",
     }
@@ -69,6 +75,9 @@ MAX_CHILDREN = 50
 MAX_PAGE_BYTES = 128 * 1024
 #: 每页最多几个 host 节点（一页多个 host 只有单个 chatRef，且会建多个聊天会话）。
 MAX_HOST_NODES_PER_PAGE = 1
+#: 每页最多几个**动态数据组件**（带 source 的 list / stat）。
+#: 一个页面开太多请求会放大后端压力，也不好排障；需要更多内容请拆成多个页面。
+MAX_DYNAMIC_NODES_PER_PAGE = 3
 
 MAX_HEADING_TEXT = 300
 MAX_BODY_TEXT = 4000
@@ -81,6 +90,20 @@ MAX_LINK_LABEL = 60
 MAX_HREF = 2000
 MAX_ROUTE_PATH = 500
 MAX_PAGE_TITLE = 80
+#: 动态数据源 route 的上限（相对本插件，不含插件前缀）。
+MAX_SOURCE_ROUTE = 500
+#: 动态列表 empty 文案 / stat label 上限。
+MAX_DYNAMIC_EMPTY = 200
+MAX_DYNAMIC_LABEL = 60
+#: 字段路径（items_path / value_path / total_path / item 映射）上限。
+MAX_SOURCE_FIELD_PATH = 200
+#: 动态数据源 query 参数：最多几个、key/value 字符集与长度。
+MAX_SOURCE_PARAMS = 5
+MAX_SOURCE_PARAM_LEN = 64
+#: 组件树 walker 的防御式最大深度：注册期校验过的页面 ≤ MAX_DEPTH，
+#: 但读路径可能遇到插件直接改写 ``api.pages`` 塞进来的畸形/超深树，
+#: 必须在这里止损，不能 RecursionError 把 /plugins-ui/pages 和设置页打成 500。
+MAX_LAYOUT_WALK_DEPTH = 12
 
 #: split 左栏占比范围（0.2 = 20%，0.8 = 80%）。
 SPLIT_RATIO_MIN = 0.2
@@ -101,6 +124,14 @@ PAGE_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 ICON_RE = re.compile(r"^[a-z0-9-]{1,40}$")
 #: 插件路由 path 部分：只允许 URL 安全字符，禁止 ``..``（在函数里单独判）
 _ROUTE_REST_RE = re.compile(r"^[A-Za-z0-9/_.-]*$")
+#: 动态数据源的 route：**插件自己的相对路径**（以 / 开头、URL 安全字符）。
+#: 不含 ``://`` / ``?`` / ``#`` / 反斜杠 / 空白 / ``..``（在函数里逐条判并给可读错误）。
+SOURCE_ROUTE_RE = re.compile(r"^/[A-Za-z0-9/_.-]*$")
+#: 动态字段路径：只允许点分简单 key（``words`` / ``data.items``），
+#: 不允许数组下标（``words[0]``）、通配、空格或其它特殊字符。
+SOURCE_FIELD_PATH_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
+#: 动态 query 参数的 key / value：只允许字母、数字、``_``、``-``、``.``。
+SOURCE_PARAM_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 _ALLOWED_METHODS = frozenset({"GET", "POST"})
 #: host/scalar 上下文的键名：小写字母开头，允许数字/下划线，最长 32。
 CONTEXT_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
@@ -137,16 +168,32 @@ _ALLOWED_HOST_PROPS_KEYS = frozenset(
     {"compact", "title", "placeholder", "initialMessage", "context"}
 )
 
+#: 动态数据源 ``source`` 的允许字段（list / stat 各自一套）。
+#: stat 的 ``value_path`` 在组件节点上（与 source 平级），不在 source 里。
+#: v1 用 ``params`` + ``total_path`` 如实呈现「共 N 条、显示前 M 条」，
+#: **不支持 cursor 分页**（cursor_path 已移除：校验了却不消费会误导插件作者）。
+_ALLOWED_LIST_SOURCE_KEYS = frozenset(
+    {"route", "method", "items_path", "params", "total_path"}
+)
+_ALLOWED_STAT_SOURCE_KEYS = frozenset({"route", "method", "params"})
+#: 动态列表额外允许的属性（与静态 list 的 items/ordered 互斥）。
+_ALLOWED_DYNAMIC_LIST_KEYS = frozenset({"type", "source", "empty", "item"})
+#: item 映射只允许这三个人类可读的槽位，值是被渲染记录的字段名。
+_ALLOWED_ITEM_KEYS = frozenset({"title", "subtitle", "badge"})
+
 #: 每种组件允许出现的属性（``type`` 必须存在）。
 _ALLOWED_KEYS: dict[str, frozenset[str]] = {
     "heading": frozenset({"type", "text", "level"}),
     "text": frozenset({"type", "text"}),
     "card": frozenset({"type", "title", "text", "children"}),
-    "list": frozenset({"type", "items", "ordered"}),
+    "list": frozenset(
+        {"type", "items", "ordered", "source", "empty", "item"}
+    ),
     "button": frozenset({"type", "label", "action"}),
     "link": frozenset({"type", "label", "href"}),
     "grid": frozenset({"type", "columns", "children"}),
     "divider": frozenset({"type"}),
+    "stat": frozenset({"type", "source", "value_path", "label"}),
     "host": frozenset({"type", "component", "props"}),
     "split": frozenset({"type", "left", "right", "ratio"}),
 }
@@ -292,6 +339,178 @@ def validate_flat_context(
             cleaned[key] = text
         else:
             _raise(f"{path}.{key}", "只支持字符串/数字/布尔")
+    return cleaned
+
+
+# ---- 动态数据源（list / stat）----
+
+
+def _validate_source_route(value: Any, path: str) -> str:
+    """动态数据源的 route：插件**自己的**相对路径（不含插件前缀）。
+
+    只接受 ``/words`` 这种形态：
+    - 以 ``/`` 开头、且不是 ``//host``（协议相对地址）；
+    - 不含 ``://``（协议/域名）、``..``（路径穿越）、反斜杠（WHATWG 会把
+      ``/\\evil.com`` 解析成跨域）、``?`` / ``#``（查询串/片段，会让「路由存在性
+      校验」对不上）、任何空白字符；
+    - 其余字符限制为 ``A-Za-z0-9 / _ . -``。
+
+    前端只会把它拼成同源 ``/api/v1/plugins/<plugin_id><route>``，不会跟随跳转，
+    所以这里防的是「声明看起来像外链」和「把查询串塞进路径」这两类误用/绕过。
+    """
+    if not isinstance(value, str):
+        _fail(path, "必须是字符串（插件自己的相对路径，如 /words）")
+    if any(ch.isspace() for ch in value):
+        _fail(path, "不能包含空白字符")
+    route = _clean_text(value, path, MAX_SOURCE_ROUTE)
+    if route.startswith("//"):
+        _fail(path, "必须是相对路径，不允许协议相对地址（//host）")
+    if "://" in route:
+        _fail(path, "必须是插件自己的相对路径，不能包含协议/域名")
+    if ".." in route:
+        _fail(path, "不能包含 ..")
+    if any(segment in (".", "..") for segment in route.split("/")):
+        _fail(path, "不能包含 . 或 .. 路径段（浏览器会规范化路径，和注册路由对不上）")
+    if "?" in route or "#" in route:
+        _fail(path, "不能包含查询串或片段（? / #）")
+    if "\\" in route:
+        _fail(path, "不能包含反斜杠")
+    if not route.startswith("/"):
+        _fail(path, "必须以 / 开头")
+    if not SOURCE_ROUTE_RE.match(route):
+        _fail(path, "只能包含字母、数字、/ _ . -")
+    return route
+
+
+def _validate_source_method(value: Any, path: str) -> str:
+    """动态数据源只读：method 只允许 GET（省略时默认 GET）。"""
+    if value is None:
+        return "GET"
+    if not isinstance(value, str):
+        _fail(path, "只支持 GET")
+    method = value.strip().upper()
+    if method != "GET":
+        _fail(path, "动态数据源只支持 GET（页面不会用插件身份做写操作）")
+    return method
+
+
+def _validate_source_field_path(value: Any, path: str) -> str:
+    """``items_path`` / ``value_path`` / ``total_path`` / item 映射的字段路径：``a.b.c``。
+
+    与 ``FORBIDDEN_CONTEXT_KEYS`` 一致拒绝 ``__proto__`` / ``constructor`` / ``prototype``
+    段：本期只读、没有写链路，但标准要统一，且避免未来「按字段路径合并/写回」时踩雷。
+    """
+    if not isinstance(value, str):
+        _fail(path, "必须是字符串（记录里的字段路径，如 words / data.items）")
+    if any(ch.isspace() for ch in value):
+        _fail(path, "不能包含空白字符")
+    text = value.strip()
+    if not text:
+        _fail(path, "不能为空")
+    if len(text) > MAX_SOURCE_FIELD_PATH:
+        _fail(path, f"超过 {MAX_SOURCE_FIELD_PATH} 字符上限")
+    if not SOURCE_FIELD_PATH_RE.match(text):
+        _fail(
+            path,
+            "只允许点分简单 key（如 words / data.items），不允许数组下标、空格或特殊字符",
+        )
+    for segment in text.split("."):
+        if segment in FORBIDDEN_CONTEXT_KEYS:
+            _fail(path, f"字段路径不能包含保留名 {segment!r}（__proto__/constructor/prototype）")
+    return text
+
+
+def _validate_source_params(value: Any, path: str) -> dict[str, str]:
+    """动态数据源的 GET query 参数：≤5 个扁平标量，key/value 只允许字母数字 ``_-.``。
+
+    参数会被拼成 URLSearchParams（前端用 URLSearchParams 编码，后端再校验一遍），
+    不允许嵌套对象/数组/空格/控制字符——避免借参数做注入或把查询串塞进 route。
+    """
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        _fail(path, "必须是键值对象（最多 5 个标量参数）")
+    if len(value) > MAX_SOURCE_PARAMS:
+        _fail(path, f"最多 {MAX_SOURCE_PARAMS} 个参数（当前 {len(value)}）")
+    cleaned: dict[str, str] = {}
+    for key, raw in value.items():
+        if not isinstance(key, str) or not SOURCE_PARAM_RE.match(key):
+            _fail(
+                path,
+                f"参数名不合法：{key!r}（只允许字母/数字/_/-/.，最长 {MAX_SOURCE_PARAM_LEN}）",
+            )
+        if isinstance(raw, bool):
+            text = "true" if raw else "false"
+        elif isinstance(raw, int):
+            text = str(raw)
+        elif isinstance(raw, float):
+            if not math.isfinite(raw):
+                _fail(f"{path}.{key}", "数字必须是有限值")
+            text = str(raw)
+        elif isinstance(raw, str):
+            text = raw
+        else:
+            _fail(f"{path}.{key}", "只支持字符串/数字/布尔")
+        if not SOURCE_PARAM_RE.match(text):
+            _fail(
+                f"{path}.{key}",
+                f"参数值只允许字母/数字/_/-/.，最长 {MAX_SOURCE_PARAM_LEN}",
+            )
+        cleaned[key] = text
+    return cleaned
+
+
+def _validate_dynamic_source(value: Any, path: str, *, kind: str) -> dict:
+    """校验 list / stat 的 ``source``，返回归一化后的对象。"""
+    if not isinstance(value, dict):
+        _fail(path, "必须是对象 {route, method, ...}")
+    allowed = _ALLOWED_LIST_SOURCE_KEYS if kind == "list" else _ALLOWED_STAT_SOURCE_KEYS
+    unknown = set(value) - allowed
+    if unknown:
+        _fail(
+            path,
+            f"动态数据源不支持属性 {sorted(unknown, key=str)}（允许：{sorted(allowed)}）",
+        )
+    if "route" not in value:
+        _fail(path + ".route", "缺少 route")
+    cleaned: dict[str, Any] = {
+        "route": _validate_source_route(value.get("route"), path + ".route"),
+        "method": _validate_source_method(value.get("method"), path + ".method"),
+    }
+    if "params" in value:
+        cleaned["params"] = _validate_source_params(value.get("params"), path + ".params")
+    if kind == "list":
+        if "items_path" not in value:
+            _fail(
+                path + ".items_path",
+                "动态列表必须声明 items_path（记录数组在接口响应里的字段路径）",
+            )
+        cleaned["items_path"] = _validate_source_field_path(
+            value.get("items_path"), path + ".items_path"
+        )
+        if "total_path" in value:
+            cleaned["total_path"] = _validate_source_field_path(
+                value.get("total_path"), path + ".total_path"
+            )
+    return cleaned
+
+
+def _validate_item_mapping(value: Any, path: str) -> dict:
+    """动态列表的 ``item`` 映射：只允许 title / subtitle / badge，值是字段路径。"""
+    if not isinstance(value, dict):
+        _fail(path, "必须是对象 {title, subtitle, badge}")
+    unknown = set(value) - _ALLOWED_ITEM_KEYS
+    if unknown:
+        _fail(
+            path,
+            f"item 映射不支持属性 {sorted(unknown, key=str)}（允许：{sorted(_ALLOWED_ITEM_KEYS)}）",
+        )
+    cleaned: dict[str, str] = {}
+    for key in ("title", "subtitle", "badge"):
+        if key in value:
+            cleaned[key] = _validate_source_field_path(value[key], f"{path}.{key}")
+    if not cleaned:
+        _fail(path, "至少声明 title / subtitle / badge 之一")
     return cleaned
 
 
@@ -476,20 +695,56 @@ def _validate_node(
             cleaned["children"] = children
 
     elif node_type == "list":
-        items = node.get("items")
-        if not isinstance(items, list) or not items:
-            _fail(path + ".items", "必须是非空字符串数组")
-        if len(items) > MAX_LIST_ITEMS:
-            _fail(path + ".items", f"最多 {MAX_LIST_ITEMS} 项（当前 {len(items)}）")
-        cleaned["items"] = [
-            _clean_text(item, f"{path}.items[{i}]", MAX_LIST_ITEM_TEXT)
-            for i, item in enumerate(items)
-        ]
-        ordered = node.get("ordered", False)
-        if not isinstance(ordered, bool):
-            _fail(path + ".ordered", "必须是布尔值")
-        if ordered:
-            cleaned["ordered"] = True
+        if "source" in node:
+            # 动态列表：source 与静态 items/ordered 互斥（免得让人猜哪个生效）
+            extra = set(node) - _ALLOWED_DYNAMIC_LIST_KEYS
+            if extra:
+                _fail(
+                    path,
+                    f"动态列表不支持属性 {sorted(extra, key=str)}"
+                    f"（允许：{sorted(_ALLOWED_DYNAMIC_LIST_KEYS)}；"
+                    "要静态列表请去掉 source 改用 items）",
+                )
+            cleaned["source"] = _validate_dynamic_source(
+                node.get("source"), path + ".source", kind="list"
+            )
+            empty = _clean_text(
+                node.get("empty"), path + ".empty", MAX_DYNAMIC_EMPTY, required=False
+            )
+            if empty:
+                cleaned["empty"] = empty
+            if "item" in node:
+                cleaned["item"] = _validate_item_mapping(node.get("item"), path + ".item")
+        else:
+            items = node.get("items")
+            if not isinstance(items, list) or not items:
+                _fail(path + ".items", "必须是非空字符串数组")
+            if len(items) > MAX_LIST_ITEMS:
+                _fail(path + ".items", f"最多 {MAX_LIST_ITEMS} 项（当前 {len(items)}）")
+            cleaned["items"] = [
+                _clean_text(item, f"{path}.items[{i}]", MAX_LIST_ITEM_TEXT)
+                for i, item in enumerate(items)
+            ]
+            ordered = node.get("ordered", False)
+            if not isinstance(ordered, bool):
+                _fail(path + ".ordered", "必须是布尔值")
+            if ordered:
+                cleaned["ordered"] = True
+
+    elif node_type == "stat":
+        if "source" not in node:
+            _fail(path + ".source", "stat 必须声明 source（要拉取的本插件接口）")
+        if "value_path" not in node:
+            _fail(path + ".value_path", "stat 必须声明 value_path（数字在响应里的字段路径）")
+        cleaned["source"] = _validate_dynamic_source(
+            node.get("source"), path + ".source", kind="stat"
+        )
+        cleaned["value_path"] = _validate_source_field_path(
+            node.get("value_path"), path + ".value_path"
+        )
+        cleaned["label"] = _clean_text(
+            node.get("label"), path + ".label", MAX_DYNAMIC_LABEL
+        )
 
     elif node_type == "button":
         cleaned["label"] = _clean_text(node.get("label"), path + ".label", MAX_BUTTON_LABEL)
@@ -543,8 +798,8 @@ def _validate_node(
     return cleaned
 
 
-def _node_uses_host(node: Any) -> bool:
-    if not isinstance(node, dict):
+def _node_uses_host(node: Any, depth: int = 0) -> bool:
+    if depth > MAX_LAYOUT_WALK_DEPTH or not isinstance(node, dict):
         return False
     node_type = node.get("type")
     if node_type == "host":
@@ -553,10 +808,12 @@ def _node_uses_host(node: Any) -> bool:
         action = node.get("action")
         return isinstance(action, dict) and action.get("type") == "host"
     if node_type == "split":
-        return _node_uses_host(node.get("left")) or _node_uses_host(node.get("right"))
+        return _node_uses_host(node.get("left"), depth + 1) or _node_uses_host(
+            node.get("right"), depth + 1
+        )
     children = node.get("children")
     if isinstance(children, list):
-        return any(_node_uses_host(child) for child in children)
+        return any(_node_uses_host(child, depth + 1) for child in children)
     return False
 
 
@@ -564,30 +821,103 @@ def layout_uses_host(layout: Any) -> bool:
     """组件树里是否用了宿主组件（host 节点或 button 的 host 动作）。
 
     ``registry`` 用它做两件事：注册时要求 ``host_ui`` 权限；外部插件加载后
-    按 trust 级别决定保留还是降级。
+    按 trust 级别决定保留还是降级。读路径也可能拿到插件直接改写的畸形页面，
+    所以 walker 有 ``MAX_LAYOUT_WALK_DEPTH`` 兜底（不会 RecursionError）。
     """
     if isinstance(layout, list):
         return any(_node_uses_host(node) for node in layout)
     return _node_uses_host(layout)
 
 
-def count_host_nodes(layout: Any) -> int:
+def count_host_nodes(layout: Any, depth: int = 0) -> int:
     """组件树里的 host 节点数量（不含 button 的 host 动作）。
 
     前端一个页面只维护一个 host 句柄（一个 Tina 面板），一页多个 host 会互相串台、
     还会创建多个聊天会话；注册阶段直接限制 ``MAX_HOST_NODES_PER_PAGE``。
     """
+    if depth > MAX_LAYOUT_WALK_DEPTH:
+        return 0
     if isinstance(layout, list):
-        return sum(count_host_nodes(node) for node in layout)
+        return sum(count_host_nodes(node, depth + 1) for node in layout)
     if not isinstance(layout, dict):
         return 0
     total = 1 if layout.get("type") == "host" else 0
     for side in ("left", "right"):
-        total += count_host_nodes(layout.get(side))
+        total += count_host_nodes(layout.get(side), depth + 1)
     children = layout.get("children")
     if isinstance(children, list):
-        total += sum(count_host_nodes(child) for child in children)
+        total += sum(count_host_nodes(child, depth + 1) for child in children)
     return total
+
+
+def _node_is_dynamic(node: Any) -> bool:
+    """带 ``source`` 的 list / stat 都算动态数据组件。"""
+    if not isinstance(node, dict):
+        return False
+    node_type = node.get("type")
+    if node_type == "stat":
+        return True
+    return node_type == "list" and isinstance(node.get("source"), dict)
+
+
+def count_dynamic_nodes(layout: Any, depth: int = 0) -> int:
+    """组件树里的动态数据组件数量（list 带 source / stat）。
+
+    每页限制 ``MAX_DYNAMIC_NODES_PER_PAGE``：一个页面开太多请求会放大后端压力，
+    失败态也会叠成一屏；需要更多内容请拆页面。深度有 ``MAX_LAYOUT_WALK_DEPTH``
+    兜底（读路径畸形页面不能把递归打爆）。
+    """
+    if depth > MAX_LAYOUT_WALK_DEPTH:
+        return 0
+    if isinstance(layout, list):
+        return sum(count_dynamic_nodes(node, depth + 1) for node in layout)
+    if not isinstance(layout, dict):
+        return 0
+    total = 1 if _node_is_dynamic(layout) else 0
+    for side in ("left", "right"):
+        total += count_dynamic_nodes(layout.get(side), depth + 1)
+    children = layout.get("children")
+    if isinstance(children, list):
+        total += sum(count_dynamic_nodes(child, depth + 1) for child in children)
+    return total
+
+
+def dynamic_source_entries(layout: Any) -> list[dict]:
+    """组件树里所有动态数据源（``{route, method}``），供 registry 做路由存在性校验。
+
+    route 是**插件相对路径**（如 ``/words``），method 已归一化成大写；
+    返回顺序稳定（先序遍历），方便测试与 warning 文案。
+
+    递归深度上限 ``MAX_LAYOUT_WALK_DEPTH``：注册期校验过的页面最多 MAX_DEPTH 层，
+    这里只是防「插件在 register() 返回后直接改写 ``api.pages`` / 塞超深 JSON」
+    把 /plugins-ui/pages 和设置页打成 500（P3-8）。
+    """
+    entries: list[dict] = []
+
+    def walk(node: Any, depth: int) -> None:
+        if depth > MAX_LAYOUT_WALK_DEPTH:
+            return
+        if isinstance(node, list):
+            for item in node:
+                walk(item, depth + 1)
+            return
+        if not isinstance(node, dict):
+            return
+        if _node_is_dynamic(node):
+            source = node.get("source")
+            if isinstance(source, dict) and isinstance(source.get("route"), str):
+                entries.append(
+                    {
+                        "route": source["route"],
+                        "method": str(source.get("method") or "GET").upper(),
+                    }
+                )
+        for side in ("left", "right"):
+            walk(node.get(side), depth + 1)
+        walk(node.get("children"), depth + 1)
+
+    walk(layout, 0)
+    return entries
 
 
 def build_page(
@@ -628,6 +958,14 @@ def build_page(
             "layout",
             f"每页最多 {MAX_HOST_NODES_PER_PAGE} 个 host 组件（当前 {host_count}）；"
             "需要多个对话请拆成多个页面",
+        )
+
+    dynamic_count = count_dynamic_nodes(cleaned_layout)
+    if dynamic_count > MAX_DYNAMIC_NODES_PER_PAGE:
+        _fail(
+            "layout",
+            f"每页最多 {MAX_DYNAMIC_NODES_PER_PAGE} 个动态数据组件"
+            f"（当前 {dynamic_count}）；需要更多请拆成多个页面",
         )
 
     clean_icon: str | None = None

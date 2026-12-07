@@ -11,8 +11,10 @@
   是 ``NFC(word.casefold())`` 的 sha1 前 16 位，不同单词不会静默合并；
 - ``api.tool``：``english_wordbook_add / due / review / stats``，Tina 直接调用；
 - ``api.route``：``GET /words``（分页）、``GET /stats``，调试 / 未来页面用；
-- ``api.page``：``wordbook`` 页，``split`` 左栏嵌 ``host: tina.chat``、右栏说明 +
-  两个 host 动作按钮（把消息和 ``plugin_context`` 交给 Tina）；
+- ``api.page``：``wordbook`` 页，``split`` 左栏嵌 ``host: tina.chat``；右栏
+  ``stat``（总词数）+ ``list``（词表 word/meaning/phonetic，C2 动态数据绑定到
+  ``GET /stats``、``GET /words``）+ 两个 host 动作按钮（把消息和
+  ``plugin_context`` 交给 Tina）；
 - ``api.prompt``：一条 ``chat/system/append`` 规则，告诉模型何时用这些工具；
 - ``api.skill``：「单词讲解」「背单词」两个技能，``tools`` 引用本插件工具；
 - ``api.state``：懒播种标记（用户级、不上云）；
@@ -70,9 +72,10 @@ def register(api) -> None:
     for tool_fn in tools.build_tools(api):
         api.tool(tool_fn)
 
-    # ---- 3. 声明式页面：左栏嵌 Tina，右栏说明 + 两个 host 动作按钮 ----
-    # 页面只用已实现的组件/动作（host/split），不依赖动态数据绑定；生词数据通过
-    # Tina 的工具与 GET /words、/stats 查询。
+    # ---- 3. 声明式页面：左栏嵌 Tina，右栏统计 + 词表 + 两个 host 动作按钮 ----
+    # 右栏的 stat / list 是 **C2 动态数据组件**：声明 source 指向本插件自己的
+    # GET /stats、GET /words，由前端同源拉取后渲染（插件不写任何前端代码）。
+    # 未登录时接口 401 → 前端显示错误态/重试；页面声明本身不依赖登录态。
     api.page(
         "wordbook",
         {
@@ -101,6 +104,30 @@ def register(api) -> None:
                             "生词保存需要登录：登录后写入插件数据并跨端同步；"
                             "未登录时 Tina 会先提示你登录。"
                         ),
+                    },
+                    {
+                        "type": "stat",
+                        "source": {"route": "/stats", "method": "GET"},
+                        "value_path": "total",
+                        "label": "总词数",
+                    },
+                    {
+                        "type": "list",
+                        "source": {
+                            "route": "/words",
+                            "method": "GET",
+                            # 一次取 100 条（后端 MAX_PAGE_LIMIT=200）；渲染器最多显示
+                            # 100 条，并用 total_path 如实提示「共 N 条，已显示前 M 条」。
+                            "params": {"limit": "100"},
+                            "items_path": "words",
+                            "total_path": "total",
+                        },
+                        "empty": "还没有词，让 Tina 帮你加一个吧",
+                        "item": {
+                            "title": "word",
+                            "subtitle": "meaning",
+                            "badge": "phonetic",
+                        },
                     },
                     {
                         "type": "button",

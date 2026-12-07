@@ -376,7 +376,7 @@ cd backend && python -m pytest tests -q -p no:cacheprovider
   以后要支持按语言精确区分，需要把 locale 纳入 record_id 规则。
 - **标点/空格变体不再自动去重**：`hello!` 与 `hello`、`give up` 与 `give_up` 现在是
   两个词（hash 不同）；大小写与 NFC 组合形式仍合并。这是为了避免「不同词被合并」。
-- **页面不做动态数据绑定**：看不到词表实时刷新；数据通过 Tina 工具和
+- **页面动态数据在打开时拉取一次**：词表/统计不是实时推送；数据也可通过 Tina 工具和
   `GET /words`、`GET /stats` 查。要表格/图表得等 C2 的 `table/form/chart` 组件。
 - **没有删除/清空工具**：`api.data.delete` 还没接成工具；本插件只做加/查/复习/统计。
 - **跨端同步依赖 A1/M5**（`plugin_data_outbox` + zhixu 接口）：本插件只负责

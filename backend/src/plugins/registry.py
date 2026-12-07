@@ -156,6 +156,10 @@ class PluginRegistry:
         self._app: Optional[Any] = None
         self._route_insert_index: Optional[int] = None
         self._mounted_routes: list[Any] = []
+        # 读路径页面降级 warning 去重键（plugin_id, page, detail）；reload 时清空。
+        # 延迟注册/畸形页面在读路径被过滤时至少留一条可观测记录（P3-3），
+        # 但不能每次 status/page_entries 都重复刷屏。
+        self._page_source_warnings: set[tuple[str, str, str]] = set()
 
         self._lock = threading.Lock()
         # 加载队列：依赖拓扑、状态机、超时、失败隔离（P1）
@@ -277,6 +281,8 @@ class PluginRegistry:
                 continue
             self._loader.set(plugin_id, loader.READY)
             self._apis[plugin_id] = api
+            # C2：页面动态数据源必须指向本插件已注册接口；找不到只降级该页面
+            self._apply_page_source_guard(plugin_id, api, self._builtin_errors)
             self._collect_ai_warnings(plugin_id, api)
             if api.tools.tools:
                 self._builtin_tools.append(api.tools)
@@ -442,6 +448,8 @@ class PluginRegistry:
             self._apis[plugin_id] = api
             self._external_active.add(plugin_id)
             self._collect_host_ui_warnings(plugin_id, api)
+            # C2：页面动态数据源必须指向本插件已注册接口；找不到只降级该页面
+            self._apply_page_source_guard(plugin_id, api, self._external_errors)
             self._collect_ai_warnings(plugin_id, api)
             self._loader.set(plugin_id, loader.READY)
             if api.tools.tools:
@@ -478,12 +486,135 @@ class PluginRegistry:
             logger.warning("插件 %s %s", plugin_id, reason)
 
     def _visible_pages(self, plugin_id: str, api: PluginAPI) -> list[dict]:
-        """读路径再滤一次 host 页面（P2-1：防延迟注册/其它写路径绕过注册期校验）。"""
+        """读路径再滤一次 host 页面（P2-1：防延迟注册/其它写路径绕过注册期校验）。
+
+        C2 动态数据源（list/stat 的 ``source.route``）同样在这里**再校验一次**：
+        页面可能在插件加载完成后被延迟注册（register 返回后的线程），那条路径不经过
+        加载期守卫；这里按当前 ``api.routes`` 过滤，保证前端拿到的页面引用的接口
+        一定存在。
+
+        P3-3：读路径降级**不再静默**——首次过滤时写一条 warning（registry errors +
+        插件日志 + logger），用 ``_page_source_warnings`` 去重，避免每次
+        ``status()``/``page_entries()`` 重复刷屏。畸形页面（非对象、缺 name/layout）
+        也在读路径跳过并记警告，不能让插件直接改写 ``api.pages`` 把宿主接口打成 500。
+        """
         from .pages import layout_uses_host
 
-        if self._host_ui_trusted(plugin_id, api):
-            return list(api.pages)
-        return [page for page in api.pages if not layout_uses_host(page["layout"])]
+        registered = self._registered_route_pairs(api)
+        visible: list[dict] = []
+        for page in api.pages:
+            if (
+                not isinstance(page, dict)
+                or not isinstance(page.get("name"), str)
+                or not isinstance(page.get("layout"), (dict, list))
+            ):
+                self._warn_page_source_degraded(
+                    plugin_id, api, "<invalid>", "页面结构非法（缺少 name/对象/组件树）"
+                )
+                continue
+            if not self._host_ui_trusted(plugin_id, api) and layout_uses_host(page["layout"]):
+                continue
+            missing = self._page_missing_sources(page, registered)
+            if missing:
+                detail = "、".join(
+                    f"{entry['method']} {entry['route']}" for entry in missing
+                )
+                self._warn_page_source_degraded(plugin_id, api, page["name"], detail)
+                continue
+            visible.append(page)
+        return visible
+
+    # ---- C2 动态数据源（list/stat）路由存在性校验 ----
+
+    def _warn_page_source_degraded(
+        self, plugin_id: str, api: PluginAPI, page_name: str, detail: str
+    ) -> None:
+        """读路径页面降级的可观测记录（去重；只记一次）。"""
+        key = (plugin_id, page_name, detail)
+        if key in self._page_source_warnings:
+            return
+        self._page_source_warnings.add(key)
+        warning = (
+            f"页面 {page_name} 的动态数据源不可用（{detail}），已在读路径降级"
+        )
+        target = self._builtin_errors if api.official else self._external_errors
+        target.append({"plugin_id": plugin_id, "error": warning})
+        log_buffer.append(plugin_id, "warning", warning)
+        logger.warning("插件 %s %s", plugin_id, warning)
+
+    @staticmethod
+    def _registered_route_pairs(api: PluginAPI) -> set[tuple[str, str]]:
+        """插件已注册路由的 ``(path, METHOD)`` 集合（``api.routes`` 快照）。
+
+        route path 是**插件相对路径**（如 ``/words``），与页面 ``source.route``
+        同一个坐标系；method 统一大写后比较。
+        """
+        return {
+            (path, str(method).upper())
+            for path, _handler, methods in api.routes
+            for method in methods
+        }
+
+    @staticmethod
+    def _page_missing_sources(
+        page: dict, registered: set[tuple[str, str]]
+    ) -> list[dict]:
+        """页面动态数据源里找不到已注册路由的那些（空列表 = 全部存在）。"""
+        from .pages import dynamic_source_entries
+
+        return [
+            entry
+            for entry in dynamic_source_entries(page.get("layout"))
+            if (entry["route"], entry["method"]) not in registered
+        ]
+
+    def _apply_page_source_guard(
+        self, plugin_id: str, api: PluginAPI, errors: list[dict]
+    ) -> list[str]:
+        """**插件加载完成后**校验页面动态数据源：route 必须是本插件已注册的接口。
+
+        为什么放在注册之后：``register()`` 里 ``api.page()`` 和 ``api.route()`` 的
+        先后顺序不该影响结果（插件可以先声明页面再注册接口）。
+
+        找不到 → **只降级该页面**（从 ``api.pages`` 移除 + warning），不拖垮整个
+        插件——其余页面 / 路由 / 工具照常可用。错误进 registry 的 errors 列表和
+        插件日志（设置页可观测）。读路径 ``_visible_pages`` 还会再过滤一次，兜住
+        加载完成后延迟注册的页面。
+        """
+        if not api.pages:
+            return []
+        registered = self._registered_route_pairs(api)
+        kept: list[dict] = []
+        warnings: list[str] = []
+        for page in api.pages:
+            if (
+                not isinstance(page, dict)
+                or not isinstance(page.get("name"), str)
+                or not isinstance(page.get("layout"), (dict, list))
+            ):
+                warning = "页面结构非法（缺少 name/对象/组件树），已忽略该页面"
+                warnings.append(warning)
+                errors.append({"plugin_id": plugin_id, "error": warning})
+                log_buffer.append(plugin_id, "warning", warning)
+                logger.warning("插件 %s %s", plugin_id, warning)
+                continue
+            missing = self._page_missing_sources(page, registered)
+            if missing:
+                detail = "、".join(
+                    f"{entry['method']} {entry['route']}" for entry in missing
+                )
+                warning = (
+                    f"页面 {page['name']} 引用了未注册的接口（{detail}），已忽略该页面"
+                )
+                warnings.append(warning)
+                errors.append({"plugin_id": plugin_id, "error": warning})
+                log_buffer.append(plugin_id, "warning", warning)
+                logger.warning("插件 %s %s", plugin_id, warning)
+                continue
+            kept.append(page)
+        if len(kept) != len(api.pages):
+            api.pages = kept
+        return warnings
 
     def _host_ui_flag(self, plugin_id: str, api: Optional[PluginAPI]) -> bool:
         """设置页展示：**真有可用的 host 页面**才是 True（内置 english 没页面 → False）。"""
@@ -1384,6 +1515,8 @@ class PluginRegistry:
             self._mcp_tools = None
             self._mcp_errors = []
             self._mcp_loaded = False
+            # 读路径降级 warning 的去重表跟着错误列表一起清空（重新加载后重新记）
+            self._page_source_warnings = set()
             # skill 跟着插件一起重建：插件停用后它的 skill 必须消失
             skills.skill_registry.clear()
             self._skills_loaded = False

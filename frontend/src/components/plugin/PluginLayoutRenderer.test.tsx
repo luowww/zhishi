@@ -184,3 +184,208 @@ describe("PluginLayoutRenderer", () => {
     expect(screen.getByText("没有宿主也能看")).toBeInTheDocument()
   })
 })
+
+// ---- C2 动态数据绑定（list / stat）----
+
+const DYNAMIC_STAT = {
+  type: "stat",
+  source: { route: "/stats", method: "GET" },
+  value_path: "total",
+  label: "总词数",
+}
+
+const DYNAMIC_LIST = {
+  type: "list",
+  source: { route: "/words", method: "GET", items_path: "words" },
+  empty: "还没有词",
+  item: { title: "word", subtitle: "meaning", badge: "phonetic" },
+}
+
+describe("PluginLayoutRenderer 动态数据", () => {
+  const options = () => expect.objectContaining({ signal: expect.anything() })
+
+  it("成功渲染 stat 与 list（loadSource 注入，字段按映射展示）", async () => {
+    const loadSource = vi.fn(async (route: string) =>
+      route === "/stats"
+        ? { total: 12 }
+        : { words: [{ word: "apple", meaning: "苹果", phonetic: "/ˈæpl/" }] },
+    )
+    renderLayout({ type: "grid", columns: 1, children: [DYNAMIC_STAT, DYNAMIC_LIST] }, {
+      loadSource,
+    })
+
+    expect(await screen.findByText("12")).toBeInTheDocument()
+    expect(await screen.findByText("apple")).toBeInTheDocument()
+    expect(screen.getByText("苹果")).toBeInTheDocument()
+    expect(screen.getByText("/ˈæpl/")).toBeInTheDocument()
+    expect(screen.getByText("总词数")).toBeInTheDocument()
+    expect(loadSource).toHaveBeenCalledWith("/stats", "GET", options())
+    expect(loadSource).toHaveBeenCalledWith("/words", "GET", options())
+  })
+
+  it("source.params 传给 loader（拼查询串），没有 params 时不传", async () => {
+    const loadSource = vi.fn().mockResolvedValue({ words: [] })
+    const first = renderLayout(
+      {
+        ...DYNAMIC_LIST,
+        source: { ...DYNAMIC_LIST.source, params: { limit: "100" } },
+      },
+      { loadSource },
+    )
+    await waitFor(() =>
+      expect(loadSource).toHaveBeenCalledWith(
+        "/words",
+        "GET",
+        expect.objectContaining({ params: { limit: "100" } }),
+      ),
+    )
+    first.unmount()
+
+    vi.mocked(loadSource).mockClear()
+    renderLayout(DYNAMIC_LIST, { loadSource })
+    await screen.findByText("还没有词")
+    const calls = vi.mocked(loadSource).mock.calls
+    const call = calls[calls.length - 1]
+    expect(call?.[2]).not.toHaveProperty("params")
+  })
+
+  it("空数组显示页面声明的 empty 文案", async () => {
+    const loadSource = vi.fn().mockResolvedValue({ words: [] })
+    renderLayout(DYNAMIC_LIST, { loadSource })
+    expect(await screen.findByText("还没有词")).toBeInTheDocument()
+  })
+
+  it("接口失败显示错误态，点重试后恢复", async () => {
+    const user = userEvent.setup()
+    const loadSource = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("网络抖动"))
+      .mockResolvedValueOnce({ words: [{ word: "恢复成功" }] })
+    renderLayout(DYNAMIC_LIST, { loadSource })
+
+    expect(await screen.findByText("网络抖动")).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: "重试" }))
+    expect(await screen.findByText("恢复成功")).toBeInTheDocument()
+    expect(loadSource).toHaveBeenCalledTimes(2)
+  })
+
+  it("字段截断到 200 字、最多渲染 100 条并提示已截断", async () => {
+    const long = "x".repeat(500)
+    const words = Array.from({ length: 120 }, (_, i) => ({ word: `${i}-${long}` }))
+    const loadSource = vi.fn().mockResolvedValue({ words })
+    renderLayout(
+      {
+        ...DYNAMIC_LIST,
+        item: { title: "word" },
+      },
+      { loadSource },
+    )
+
+    const rows = await screen.findAllByRole("listitem")
+    expect(rows).toHaveLength(100)
+    expect(rows[0].textContent?.length).toBe(200)
+    expect(rows[0].textContent?.startsWith("0-")).toBe(true)
+    // P2-2：截断不能静默
+    expect(screen.getByText("已截断，仅显示前 100 条")).toBeInTheDocument()
+  })
+
+  it("total_path 显示「共 M 条，已显示前 N 条」", async () => {
+    const loadSource = vi.fn().mockResolvedValue({
+      words: [{ word: "a" }, { word: "b" }],
+      total: 600,
+    })
+    renderLayout(
+      {
+        ...DYNAMIC_LIST,
+        source: { ...DYNAMIC_LIST.source, total_path: "total" },
+        item: { title: "word" },
+      },
+      { loadSource },
+    )
+    expect(await screen.findByText("共 600 条，已显示前 2 条")).toBeInTheDocument()
+  })
+
+  it("total_path + 超过 100 条时同时说明总数与截断", async () => {
+    const words = Array.from({ length: 150 }, (_, i) => ({ word: `w${i}` }))
+    const loadSource = vi.fn().mockResolvedValue({ words, total: 600 })
+    renderLayout(
+      {
+        ...DYNAMIC_LIST,
+        source: { ...DYNAMIC_LIST.source, total_path: "total" },
+        item: { title: "word" },
+      },
+      { loadSource },
+    )
+    expect(await screen.findByText("共 600 条，已显示前 100 条")).toBeInTheDocument()
+  })
+
+  it("非对象数组 / 未知字段 / 缺失映射不崩", async () => {
+    const loadSource = vi.fn().mockResolvedValue({
+      words: [null, 42, "裸字符串", { word: "ok", unknown: { nested: true } }],
+    })
+    renderLayout({ ...DYNAMIC_LIST, item: { title: "word" } }, { loadSource })
+
+    expect(await screen.findByText("ok")).toBeInTheDocument()
+    expect(screen.getByText("42")).toBeInTheDocument()
+    expect(screen.getByText("裸字符串")).toBeInTheDocument()
+  })
+
+  it("items_path 指向非数组时按空态处理", async () => {
+    const loadSource = vi.fn().mockResolvedValue({ words: { not: "an array" } })
+    renderLayout(DYNAMIC_LIST, { loadSource })
+    expect(await screen.findByText("还没有词")).toBeInTheDocument()
+  })
+
+  it("没有 loadSource 时动态组件显示「不支持」", () => {
+    renderLayout({ type: "grid", columns: 1, children: [DYNAMIC_STAT, DYNAMIC_LIST] })
+    expect(screen.getAllByText("当前环境不支持动态数据")).toHaveLength(2)
+  })
+
+  it("stat 的值不是 number/string 时显示占位符而不是崩", async () => {
+    const loadSource = vi.fn().mockResolvedValue({ total: { bad: true } })
+    renderLayout(DYNAMIC_STAT, { loadSource })
+    expect(await screen.findByText("—")).toBeInTheDocument()
+  })
+
+  it("动态字段剥离控制符/双向字符，错误文案同样净化", async () => {
+    const loadSource = vi.fn().mockResolvedValue({
+      words: [{ word: "a\u202Eb\u200Bc" }],
+    })
+    const { unmount } = renderLayout(
+      { ...DYNAMIC_LIST, item: { title: "word" } },
+      { loadSource },
+    )
+    expect(await screen.findByText("abc")).toBeInTheDocument()
+    expect(document.body.textContent).not.toContain("\u202e")
+    unmount()
+
+    const failing = vi.fn().mockRejectedValue(new Error("bad\u202Emsg\u200B"))
+    renderLayout(DYNAMIC_LIST, { loadSource: failing })
+    expect(await screen.findByText("badmsg")).toBeInTheDocument()
+  })
+
+  it("item 字段映射拒绝 __proto__/constructor/prototype", async () => {
+    const loadSource = vi.fn().mockResolvedValue({
+      words: [{ word: "ok", __proto__: { x: 1 } }],
+    })
+    renderLayout(
+      { ...DYNAMIC_LIST, item: { title: "__proto__" }, empty: "映射被拒" },
+      { loadSource },
+    )
+    expect(await screen.findByText("映射被拒")).toBeInTheDocument()
+    expect(screen.queryByText("ok")).toBeNull()
+  })
+
+  it("组件卸载时 abort 在途请求，迟到响应不 setState", async () => {
+    let captured: AbortSignal | undefined
+    const loadSource = vi.fn((_route: string, _method: string, opts?: { signal?: AbortSignal }) => {
+      captured = opts?.signal
+      return new Promise(() => undefined) // 永不 settle：模拟挂起
+    })
+    const { unmount } = renderLayout(DYNAMIC_LIST, { loadSource })
+    await waitFor(() => expect(loadSource).toHaveBeenCalled())
+    expect(captured?.aborted).toBe(false)
+    unmount()
+    expect(captured?.aborted).toBe(true)
+  })
+})

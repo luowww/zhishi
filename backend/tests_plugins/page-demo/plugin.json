@@ -9,8 +9,10 @@
   "author": "知拾测试",
   "features": [
     "声明式页面：/plugins/page-demo/page/demo",
+    "动态数据页（stat + list）：/plugins/page-demo/page/dynamic",
     "Tina 嵌入分栏页：/plugins/page-demo/page/split",
     "题目详情页扩展槽：quiz.question.detail",
-    "页面按钮调用插件接口：/stats"
+    "页面按钮调用插件接口：/stats",
+    "动态列表/统计数据源：/items"
   ]
 }

@@ -1648,6 +1648,299 @@ export const systemApi = {
   },
 }
 
+/** 动态数据源超时：**覆盖到 body 读完**（插件页面不能因为一个接口卡住一直转圈） */
+const PLUGIN_SOURCE_TIMEOUT_MS = 8000
+/** 动态数据源成功响应体上限（字节，流式累计）。插件只该回列表/统计这种小 JSON */
+const PLUGIN_SOURCE_MAX_BYTES = 256 * 1024
+/** 动态数据源错误响应体上限：detail 文案读这么多就够，不能把 500 的巨量 body 读进内存 */
+const PLUGIN_SOURCE_MAX_ERROR_BYTES = 8 * 1024
+/** source.route 只允许本插件相对路径：以 / 开头、URL 安全字符 */
+const PLUGIN_SOURCE_ROUTE_RE = /^\/[A-Za-z0-9/_.-]*$/
+/** 插件 id：与后端 external._ID_RE 一致（防 `..` 之类把 URL 规范化出插件前缀） */
+const PLUGIN_ID_RE = /^[a-z0-9_-]{1,64}$/
+/** 动态 query 参数 key/value：与后端 pages.SOURCE_PARAM_RE 对齐 */
+const PLUGIN_SOURCE_PARAM_RE = /^[A-Za-z0-9_.-]{1,64}$/
+
+/** 动态数据源的 GET query 参数（值已归一化成字符串；≤5 个）。 */
+export type PluginSourceParams = Record<string, string>
+
+/** 动态数据加载选项：页面组件卸载时用 signal 取消在途请求（P1-1 / P3-7）。 */
+export type PluginSourceLoadOptions = {
+  params?: PluginSourceParams
+  signal?: AbortSignal
+}
+
+/** 插件 id 白名单：小写字母/数字/下划线/连字符，1–64。 */
+export function isSafePluginId(pluginId: unknown): pluginId is string {
+  return typeof pluginId === "string" && PLUGIN_ID_RE.test(pluginId)
+}
+
+/**
+ * C2 动态数据组件的 source.route 白名单（前端第二道防线）。
+ *
+ * 后端在注册阶段已经严格校验过，但页面组件树仍按「外部输入」处理：
+ * 这里拒绝协议/域名、``..``、反斜杠、查询串/片段、``//host``、空白和
+ * ``.`` / ``..`` 路径段（浏览器会把 ``/./x`` 规范化成 ``/x``，与注册路由对不上），
+ * 保证拼出来的 URL 一定落在 ``/api/v1/plugins/<plugin_id>`` 命名空间下。
+ */
+export function isSafePluginSourceRoute(route: unknown): route is string {
+  if (typeof route !== "string" || !route.startsWith("/")) return false
+  if (route.length > 500) return false
+  if (route.startsWith("//")) return false
+  if (route.includes("://") || route.includes("..") || route.includes("\\")) return false
+  if (route.includes("?") || route.includes("#")) return false
+  if (/\s/.test(route)) return false
+  if (route.split("/").some((segment) => segment === "." || segment === "..")) return false
+  return PLUGIN_SOURCE_ROUTE_RE.test(route)
+}
+
+/** 校验并拼动态 query 串（URLSearchParams 编码；非法参数直接拒绝）。 */
+function buildPluginSourceQuery(params: unknown): URLSearchParams {
+  const query = new URLSearchParams()
+  if (params == null) return query
+  if (typeof params !== "object" || Array.isArray(params)) {
+    throw new Error("插件数据参数不合法")
+  }
+  const entries = Object.entries(params as Record<string, unknown>)
+  if (entries.length > 5) throw new Error("插件数据参数最多 5 个")
+  for (const [key, value] of entries) {
+    if (
+      !PLUGIN_SOURCE_PARAM_RE.test(key) ||
+      typeof value !== "string" ||
+      !PLUGIN_SOURCE_PARAM_RE.test(value)
+    ) {
+      throw new Error("插件数据参数不合法（只允许字母/数字/_/-/.）")
+    }
+    query.set(key, value)
+  }
+  return query
+}
+
+function concatBytes(chunks: Uint8Array[], total: number): Uint8Array {
+  const out = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    out.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return out
+}
+
+/**
+ * 流式读取响应体：**累计字节数超过上限立即停止**，不把整段 body 读进内存。
+ *
+ * - ``truncate=true``（错误响应体）：读到上限就截断返回，不报“过大”；
+ * - ``truncate=false``（成功响应体）：超限取消读取并抛“响应过大”；
+ * - 与 ``signal`` 竞速：超时/组件卸载 abort 时立刻 reject，不会卡在 read() 上。
+ *
+ * 极端环境没有 ``res.body`` 时退回 ``arrayBuffer()``（仍有上限检查，只是无法
+ * 边读边中止；现代浏览器/WebView 都走流式分支）。
+ */
+async function readBodyLimited(
+  res: Response,
+  limit: number,
+  signal: AbortSignal,
+  truncate: boolean,
+): Promise<Uint8Array> {
+  const body = res.body
+  if (!body || typeof body.getReader !== "function") {
+    const buffer = await res.arrayBuffer()
+    if (buffer.byteLength > limit) {
+      if (truncate) return new Uint8Array(buffer.slice(0, limit))
+      throw new Error("插件数据响应过大，已停止加载")
+    }
+    return new Uint8Array(buffer)
+  }
+
+  const reader = body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  let abortListener: (() => void) | null = null
+  const aborted = new Promise<never>((_, reject) => {
+    abortListener = () =>
+      reject(Object.assign(new Error("aborted"), { name: "AbortError" }))
+    if (signal.aborted) abortListener()
+    else signal.addEventListener("abort", abortListener, { once: true })
+  })
+  try {
+    while (true) {
+      const { done, value } = await Promise.race([reader.read(), aborted])
+      if (done) break
+      if (!value) continue
+      const remaining = limit - total
+      if (value.byteLength > remaining) {
+        if (remaining > 0) {
+          chunks.push(value.subarray(0, remaining))
+          total += remaining
+        }
+        await reader.cancel().catch(() => undefined)
+        if (truncate) return concatBytes(chunks, total)
+        throw new Error("插件数据响应过大，已停止加载")
+      }
+      chunks.push(value)
+      total += value.byteLength
+    }
+  } finally {
+    if (abortListener) signal.removeEventListener("abort", abortListener)
+    try {
+      reader.releaseLock()
+    } catch {
+      /* 已 cancel/release 时忽略 */
+    }
+  }
+  return concatBytes(chunks, total)
+}
+
+/**
+ * 加载插件页面动态数据（C2 ``list`` / ``stat`` 组件用）。
+ *
+ * - **同源**请求 ``/api/v1/plugins/<pluginId><route>``，``credentials: "include"``；
+ * - 只允许 GET（页面不会借插件身份做写操作）；``pluginId`` / ``route`` / ``params``
+ *   都过白名单，``redirect: "error"`` 且校验 ``res.redirected/res.url``——插件
+ *   handler 返回 3xx 也不能跳出插件前缀/跨域（P2-1）；
+ * - **8s 总超时**（覆盖 body 读取）；成功 body 流式累计 ≤256KB、超限立即中止；
+ *   错误 body 只读 ≤8KB；``options.signal``（组件卸载）可取消在途请求；
+ * - 非 2xx / 超时 / 重定向 / 非 JSON / 响应体过大都抛可读错误，由渲染器显示
+ *   错误态 + 重试；返回 ``unknown``，调用方必须继续按脏数据防护。
+ */
+export async function loadPluginSource(
+  pluginId: unknown,
+  route: unknown,
+  method: unknown = "GET",
+  options: PluginSourceLoadOptions = {},
+): Promise<unknown> {
+  if (!isSafePluginId(pluginId)) {
+    throw new Error("插件 id 不合法")
+  }
+  if (!isSafePluginSourceRoute(route)) {
+    throw new Error("插件数据接口地址不合法")
+  }
+  if (String(method ?? "GET").toUpperCase() !== "GET") {
+    throw new Error("插件数据接口只支持 GET")
+  }
+  const query = buildPluginSourceQuery(options.params)
+  const suffix = query.toString()
+  const path = `/api/v1/plugins/${pluginId}${route}${suffix ? `?${suffix}` : ""}`
+
+  // 预期响应 URL：同源 + 精确 path/query；重定向后的 res.url 必然对不上
+  let expectedUrl: string
+  try {
+    expectedUrl = new URL(`${getApiBase()}${path}`, window.location.href).href
+  } catch {
+    throw new Error("插件数据接口地址不合法")
+  }
+
+  const controller = new AbortController()
+  const outer = options.signal
+  let timedOut = false
+  let outerAborted = false
+  const onOuterAbort = () => {
+    outerAborted = true
+    controller.abort()
+  }
+  if (outer) {
+    if (outer.aborted) {
+      outerAborted = true
+      controller.abort()
+    } else {
+      outer.addEventListener("abort", onOuterAbort, { once: true })
+    }
+  }
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, PLUGIN_SOURCE_TIMEOUT_MS)
+  const cleanup = () => {
+    clearTimeout(timer)
+    outer?.removeEventListener("abort", onOuterAbort)
+  }
+  const abortReason = () =>
+    timedOut
+      ? "加载插件数据超时，请重试"
+      : outerAborted
+        ? "插件数据加载已取消"
+        : "加载插件数据失败，请重试"
+
+  try {
+    let res: Response
+    try {
+      res = await fetch(expectedUrl, {
+        method: "GET",
+        credentials: "include",
+        redirect: "error",
+        signal: controller.signal,
+        headers: { Accept: "application/json" },
+      })
+    } catch (err) {
+      if (controller.signal.aborted || (err as { name?: string } | null)?.name === "AbortError") {
+        throw new Error(abortReason())
+      }
+      throw new Error("加载插件数据失败，请检查网络后重试")
+    }
+
+    // redirect:"error" 已在浏览器层阻止跟随；这里再兜一层：
+    // 不认重定向、不认非预期 URL（同源 && 精确 path+query）。
+    if (res.redirected) {
+      throw new Error("插件数据接口不允许重定向")
+    }
+    if (!res.url || res.url !== expectedUrl) {
+      throw new Error("插件数据接口返回了意外的地址（已阻止重定向）")
+    }
+
+    if (!res.ok) {
+      if (res.status === 401) {
+        window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+      }
+      let message = `插件数据接口返回错误（HTTP ${res.status}）`
+      try {
+        const bytes = await readBodyLimited(
+          res,
+          PLUGIN_SOURCE_MAX_ERROR_BYTES,
+          controller.signal,
+          true,
+        )
+        const parsed = JSON.parse(new TextDecoder().decode(bytes)) as {
+          detail?: unknown
+        } | null
+        if (parsed && typeof parsed === "object" && typeof parsed.detail === "string") {
+          message = parsed.detail
+        }
+      } catch {
+        if (controller.signal.aborted) throw new Error(abortReason())
+        /* 错误体读不出来（非 JSON/中断）：保留带状态码的默认文案 */
+      }
+      throw new Error(message)
+    }
+
+    // 先看 Content-Length 早失败（chunked/gzip 时可能没有，流式读取仍会兜住）
+    const declared = Number(res.headers.get("content-length") ?? "")
+    if (Number.isFinite(declared) && declared > PLUGIN_SOURCE_MAX_BYTES) {
+      throw new Error("插件数据响应过大，已停止加载")
+    }
+
+    let bytes: Uint8Array
+    try {
+      bytes = await readBodyLimited(
+        res,
+        PLUGIN_SOURCE_MAX_BYTES,
+        controller.signal,
+        false,
+      )
+    } catch (err) {
+      if (controller.signal.aborted) throw new Error(abortReason())
+      throw err
+    }
+
+    try {
+      return JSON.parse(new TextDecoder().decode(bytes)) as unknown
+    } catch {
+      throw new Error("插件数据接口返回的不是 JSON")
+    }
+  } finally {
+    cleanup()
+  }
+}
+
 /** C2 插件页面 / 宿主扩展槽的只读接口（后端 src/api/plugin_ui.py） */
 export const pluginUiApi = {
   /** 所有启用插件的页面摘要；传 pluginId 只看一个插件（不含 layout） */
@@ -1661,6 +1954,19 @@ export const pluginUiApi = {
       "GET",
       `/api/v1/plugins-ui/pages/${encodeURIComponent(pluginId)}/${encodeURIComponent(pageName)}`,
     )
+  },
+  /**
+   * 页面动态数据源（C2 list/stat）：同源 GET 本插件接口。
+   * 插件页面宿主把它注入渲染器；渲染器本身不知道 URL 怎么拼。
+   * ``options.signal`` 用于组件卸载/切页时取消在途请求。
+   */
+  loadSource(
+    pluginId: string,
+    route: string,
+    method: "GET" | string = "GET",
+    options: PluginSourceLoadOptions = {},
+  ) {
+    return loadPluginSource(pluginId, route, method, options)
   },
   /** 一个宿主槽位上所有插件的数据 */
   getSlot(slot: string) {

@@ -2,12 +2,15 @@
 
 - ``api.page("demo", ...)``：声明一个页面，前端路由
   ``/plugins/page-demo/page/demo`` 用内置组件渲染
+- ``api.page("dynamic", ...)``：C2 动态数据绑定示例——``stat`` / ``list`` 组件用
+  ``source`` 从本插件自己的 ``GET /items`` 拉数据，前端负责加载/空/错误态
 - ``api.page("split", ...)``：左栏 ``host: tina.chat``（嵌 Tina 对话），右栏插件内容；
   按钮用 ``{"type": "host", ..., "method": "send", "args": {...}}`` 把消息 +
   上下文交给 Tina（本轮有效）
 - ``api.extensions("quiz.question.detail", [...])``：往题目详情页的槽位塞两张卡片
-- ``api.route("/stats", ...)``：页面上的按钮通过
-  ``{"type": "route", "path": "/api/v1/plugins/page-demo/stats"}`` 调用它
+- ``api.route("/stats", ...)`` / ``api.route("/items", ...)``：页面上的按钮通过
+  ``{"type": "route", "path": "/api/v1/plugins/page-demo/stats"}`` 调用它；
+  ``/items`` 是动态列表页的数据源
 
 注意：页面/扩展槽的声明是**注册阶段**做的（register 里直接调），不是请求时；
 数据只在内存，插件停用/卸载后页面和槽位数据一起消失。
@@ -30,9 +33,27 @@ def register(api):
             "pages": [page["name"] for page in api.pages],
         }
 
-    api.route("/stats", stats)
+    def items():
+        """动态列表页的数据源：记录数组 + 统计字段 + 分页游标。
 
-    # ---- 一个完整页面：用到全部 8 种组件 ----
+        ``stat`` 用 ``value_path="count"``，``list`` 用 ``items_path="items"``；
+        字段名可以自由取，页面声明里写清路径即可。
+        """
+        return {
+            "ok": True,
+            "count": 3,
+            "items": [
+                {"word": "abandon", "meaning": "放弃；抛弃", "phonetic": "/əˈbændən/"},
+                {"word": "benefit", "meaning": "益处；受益", "phonetic": "/ˈbenɪfɪt/"},
+                {"word": "curious", "meaning": "好奇的", "phonetic": "/ˈkjʊəriəs/"},
+            ],
+            "next_cursor": None,
+        }
+
+    api.route("/stats", stats)
+    api.route("/items", items)
+
+    # ---- 一个完整页面：用到全部基础组件 ----
     api.page(
         "demo",
         {
@@ -73,6 +94,55 @@ def register(api):
             ],
         },
         title="页面演示",
+        icon="layout",
+    )
+
+    # ---- 动态数据页：stat / list 从本插件自己的接口拉数据（C2 动态绑定）----
+    # 页面只声明「去哪个接口、取哪个字段」，前端负责 fetch、加载/空/错误态和重试；
+    # source.route 必须是本插件已注册的相对路径（registry 加载后会校验，缺失只降级
+    # 这一页）。item 映射把记录字段映射到 title/subtitle/badge 三个展示位。
+    api.page(
+        "dynamic",
+        {
+            "type": "grid",
+            "columns": 1,
+            "children": [
+                {"type": "heading", "text": "动态数据演示", "level": 2},
+                {
+                    "type": "text",
+                    "text": (
+                        "下面的统计和列表不是写死的：页面声明 source 指向本插件的 "
+                        "GET /items，前端同源拉取后按 items_path / value_path 渲染。"
+                        "接口失败时显示错误态和重试按钮，字段过长会截断。"
+                    ),
+                },
+                {
+                    "type": "stat",
+                    "source": {"route": "/items", "method": "GET"},
+                    "value_path": "count",
+                    "label": "示例条目",
+                },
+                {
+                    "type": "list",
+                    "source": {
+                        "route": "/items",
+                        "method": "GET",
+                        # GET /items 不读 query 参数，这里演示 params 的写法（会被拼成
+                        # ?limit=100）；total_path 让页面显示「共 N 条，已显示前 M 条」。
+                        "params": {"limit": "100"},
+                        "items_path": "items",
+                        "total_path": "count",
+                    },
+                    "empty": "接口这次没有返回任何条目",
+                    "item": {
+                        "title": "word",
+                        "subtitle": "meaning",
+                        "badge": "phonetic",
+                    },
+                },
+            ],
+        },
+        title="动态数据",
         icon="layout",
     )
 

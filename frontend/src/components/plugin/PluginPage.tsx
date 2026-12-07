@@ -15,7 +15,11 @@ import {
 } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
-import { PluginLayoutRenderer, type PluginHostAction } from "./PluginLayoutRenderer"
+import {
+  PluginLayoutRenderer,
+  type PluginHostAction,
+  type PluginLoadSource,
+} from "./PluginLayoutRenderer"
 
 /** host props.context 是外部输入：只挑扁平标量，脏数据直接丢。 */
 function scalarContext(value: unknown): Record<string, string | number | boolean> {
@@ -96,6 +100,14 @@ export function PluginPage() {
   const chatPluginContext = useMemo<PluginChatContext | null>(
     () => (page ? { plugin_id: pluginId, page: page.name } : null),
     [page, pluginId],
+  )
+
+  // 页面动态数据（C2 list/stat）：同源 GET /api/v1/plugins/<pluginId><route>。
+  // 渲染器不直接拼 URL——插件只能声明自己的相对 path，宿主负责前缀/credentials/
+  // 超时/体积上限；options.signal 让组件卸载时真正 abort 在途请求。
+  const loadSource = useCallback<PluginLoadSource>(
+    (route, method, options) => pluginUiApi.loadSource(pluginId, route, method, options),
+    [pluginId],
   )
 
   const renderHost = useCallback(
@@ -196,6 +208,7 @@ export function PluginPage() {
             layout={page.layout}
             renderHost={renderHost}
             onHostAction={handleHostAction}
+            loadSource={loadSource}
           />
         </article>
       ) : (

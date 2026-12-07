@@ -1,4 +1,4 @@
-# C2 声明式页面 / 宿主扩展槽 / 宿主组件 API（P3 已实现）
+# C2 声明式页面 / 宿主扩展槽 / 宿主组件 API（P3 已实现，含 C2 动态数据绑定）
 
 > 适用：想给知拾加界面的插件作者（官方 + 社区）。
 > 相关：[plugin-extension-design.md](./plugin-extension-design.md) C2 / C6 / C3、
@@ -12,6 +12,10 @@
 插件页面还可以通过 `host` 组件**嵌入宿主自带页面**：目前支持 `tina.chat`
 （把 Tina 对话面板嵌进插件页），并用 `split` 做左对话 / 右内容的布局；页面按钮
 可以把「消息 + 本轮上下文（`plugin_context`）」交给 Tina。
+
+页面还可以用 `list` / `stat` 组件做**动态数据绑定**：声明一个本插件自己的只读
+接口（`source`），前端同源拉取后按字段路径渲染列表/统计（见 §1.5）。插件仍然
+不写前端代码，只声明「数据从哪来、取哪个字段」。
 
 插件自带任意 JS/HTML 是 C6（sandbox iframe），**本轮仍未实现**，原因见设计文档 C6；
 Tina→插件的反向事件（Tina 主动通知插件页面）也未实现，留给后续版本。
@@ -69,7 +73,8 @@ def register(api):
 | `heading` | `text`（≤300）、`level`（2 或 3，默认 2） | 标题 |
 | `text` | `text`（≤4000） | 段落，保留换行 |
 | `card` | `title`（≤200）、`text`（≤2000）、`children` | 卡片容器；三者至少一个 |
-| `list` | `items`（1–50 个字符串，每条 ≤500）、`ordered`（bool） | 列表 |
+| `list` | 静态：`items`（1–50 个字符串，每条 ≤500）、`ordered`（bool）；动态：`source`（含可选 `params` / `total_path`）+ `item` + `empty` | 列表（静态文案，或从本插件接口拉取记录数组，见 §1.5） |
+| `stat` | `source` + `value_path`（字段路径）+ `label`（≤60） | 动态统计卡：从本插件接口取一个数字/字符串（见 §1.5） |
 | `button` | `label`（≤60）、`action` | 点击调插件接口 |
 | `link` | `label`（≤60）、`href` | 站内跳转 / https 外链 |
 | `grid` | `columns`（1–4，默认 1）、`children`（≥1） | 网格容器 |
@@ -121,6 +126,7 @@ def register(api):
 | 嵌套深度 | 6 层 |
 | 单个容器子节点 | 50 |
 | **每页 host 节点** | **1 个**（多个 host 会抢同一个面板句柄/建多个会话） |
+| **每页动态数据组件** | **3 个**（带 `source` 的 `list` / `stat`；太多请求会放大后端压力） |
 | 页面序列化体积 | 128KB |
 
 **文本安全**：标题/按钮文案/标签/`initialMessage`/上下文值等元数据必须是**单行**，
@@ -128,8 +134,126 @@ def register(api):
 零宽字符与孤立代理项；正文 `text`/`card.text` 允许换行，但仍拒绝其它控制符。
 上下文对象的键名拒绝 `constructor` / `prototype` / `__proto__`。
 
-校验在**插件注册阶段**执行，失败抛 `AppError`（code `PLUGIN_PAGE_INVALID`），
-插件会被标成加载失败并写日志（设置页可见），不会把半成品推给前端。
+校验在**插件注册阶段**执行，声明本身非法（未知组件/属性、越界、文本不安全）会抛
+`AppError`（code `PLUGIN_PAGE_INVALID`），**该插件会被标成加载失败**并写日志
+（设置页可见），不会把半成品推给前端。
+
+注意区分两种失败（见 §1.5）：上面的「页面声明非法」整插件失败；而页面声明合法、
+只是 `source.route` 指向的接口不存在时，**只降级该页面**，插件照常加载。
+
+### 1.5 动态数据绑定：`list` / `stat`
+
+有些页面必须显示插件自己的数据（生词表、统计数字），但插件不该写前端代码。
+`list` + `source` 和 `stat` 让页面声明「数据从本插件哪个接口、取哪个字段」：
+
+```python
+api.route("/words", list_words)   # 这个接口必须在本插件注册（见下面的校验）
+api.route("/stats", get_stats)
+
+api.page(
+    "wordbook",
+    {
+        "type": "grid",
+        "columns": 1,
+        "children": [
+            # 统计卡：从 GET /stats 取 total
+            {
+                "type": "stat",
+                "source": {"route": "/stats", "method": "GET"},
+                "value_path": "total",
+                "label": "总词数",
+            },
+            # 动态列表：从 GET /words?limit=100 取 words 数组 + total 总数；
+            # 每条记录映射三个展示位；超过 100 条时页面会提示「共 N 条，已显示前 M 条」
+            {
+                "type": "list",
+                "source": {
+                    "route": "/words",
+                    "method": "GET",
+                    "params": {"limit": "100"},
+                    "items_path": "words",
+                    "total_path": "total",
+                },
+                "empty": "还没有词",
+                "item": {
+                    "title": "word",
+                    "subtitle": "meaning",
+                    "badge": "phonetic",
+                },
+            },
+        ],
+    },
+)
+```
+
+**`source` 结构**
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `route` | ✅ | **本插件的相对路径**（如 `/words`）。以 `/` 开头，不允许协议/域名、`..`、`.`/`..` 路径段、反斜杠、查询串/片段、空白 |
+| `method` | 否 | 只允许 `GET`（默认 GET）；动态组件是只读的，不做写操作 |
+| `params` | 否 | GET query 参数：≤5 个扁平标量（字符串/有限数字/布尔），key/value 只允许字母/数字/`_`/`-`/`.`（≤64）；前端用 URLSearchParams 编码。用于 `limit` 这类简单筛选 |
+| `items_path` | list ✅ | 记录数组在响应 JSON 里的字段路径（点分简单 key，如 `words` / `data.items`） |
+| `total_path` | 否 | 总条数字段路径（list）。拿到后页面显示「共 N 条，已显示前 M 条」；没有也会在超过 100 条时提示已截断 |
+| `value_path` | stat ✅ | 统计值在响应 JSON 里的字段路径（字段在**组件节点上**，与 `source` 平级） |
+
+**v1 不做 cursor 分页**：`cursor_path` 已移除（声明了却不消费会误导插件作者）。
+列表一次取一页（用 `params.limit` 控制，生词本取 100 条），前端最多渲染 100 条，
+并用 `total_path` 如实提示总数/截断；需要“加载更多”等后续版本再设计。
+
+**`list` 的展示映射**
+
+- `item` 只允许 `title` / `subtitle` / `badge` 三个 key，**值必须是记录里的字段路径**
+  （点分简单 key，不允许数组下标、空格、特殊字符；拒绝 `__proto__` / `constructor` /
+  `prototype` 段）；至少声明一个。
+- 记录本身是字符串/数字时直接当 `title`（方便 `["a", "b"]` 这种简单数组）。
+- `empty` 是空态文案（可选，≤200；默认「暂无数据」）。
+- 静态列表（`items`）与动态列表（`source`）**互斥**：同时写会被拒绝（避免猜哪个生效）。
+
+**`stat`**：`label`（≤60，必填）是卡片标题；响应里 `value_path` 指向的值只接受
+number / string（其它类型前端显示 `—`，不崩）。
+
+**安全边界 / 失败语义**
+
+1. **source.route 只能是本插件相对路径**：前端校验 `pluginId`
+   （`^[a-z0-9_-]{1,64}$`）后把它拼成同源的 `/api/v1/plugins/<plugin_id><route>`。
+   route 拒绝：不以 `/` 开头、`//host`、`://`、`..`、`.`/`..` 路径段、反斜杠、`?`/`#`、
+   空白、以及 `A-Za-z0-9/_.-` 之外的字符。
+2. **不跟随重定向**：`fetch` 使用 `redirect: "error"`，并额外校验
+   `res.redirected === false` 且 `res.url` 等于预期的同源 URL；插件 handler 返回 3xx
+   不会跳到 `/api/v1/system/*`、别的插件或跨域地址，页面直接显示错误态。
+3. **接口必须真实存在**：registry 在插件 `register()` 完成后（不是页面声明时，
+   所以声明顺序随意）校验 `source.route` 能在该插件已注册路由（`api.routes`）里找到；
+   找不到 → **只降级该页面**（从可见页面移除 + warning 进插件错误/日志），
+   插件本身和其它页面照常可用。读路径会再过滤一次（兜住加载完成后延迟注册/畸形页面），
+   并**记一条去重 warning**（P3-3），不再静默消失。
+4. **字段路径白名单**：`items_path` / `total_path` / `value_path` / `item` 映射只允许
+   `^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$`，不允许数组下标、`*`、
+   空格或其它特殊字符；并拒绝原型链保留名（`__proto__` / `constructor` / `prototype`）。
+5. **前端只读 + 资源上限**：渲染器不拼 URL（由页面宿主注入 `loadSource`）。
+   加载器同源 GET、`credentials: include`、`redirect: "error"`；
+   **8s 总超时覆盖到 body 读完**（不仅是响应头）；成功 body 用
+   `res.body.getReader()` **流式累计 256KB，超限立即中止**；错误响应体只读 8KB；
+   组件卸载/切页时 abort 在途请求。超过上限不会先把整段 body 读进内存。
+   非 2xx / 超时 / 重定向 / 非 JSON / 超大响应都显示错误态 + 「重试」。
+6. **渲染防护**：字段字符串先剥离控制符/双向字符/零宽字符（与静态文本同一套标准）
+   再截断到 200 字；列表最多渲染 100 条并有截断提示；非对象/数组、未知字段、
+   缺失映射一律忽略，不白屏。
+7. **未登录**：接口由主程序鉴权（401）。加载器会派发 `UNAUTHORIZED_EVENT`，
+   `AuthContext` 复查会话后通常会**跳登录页**（不是停在错误态）；其它失败（超时/
+   5xx/非 JSON）才显示错误态 + 重试。页面声明本身不依赖登录态，插件不要在注册阶段
+   读用户数据（见生词本示例）。
+8. **是否会写插件状态**：动态组件本身只发一次 GET、不改插件状态、不注入用户身份；
+   但**插件自己的 handler 可能有副作用**——例如生词本的 `GET /words`、`GET /stats`
+   会先做懒播种（首次访问补 3 个示例词，属于产品设计）。文档不承诺“请求无副作用”，
+   插件作者应把自己路由的写行为当成可被页面触发的操作来设计。
+9. **防御式 walker**：读路径遍历组件树有深度上限（`MAX_LAYOUT_WALK_DEPTH`），
+   插件直接改写 `api.pages` 塞超深/畸形页面不会让 `/plugins-ui/pages` 或设置页
+   因 `RecursionError` 500；畸形页面在读路径跳过并记 warning。
+
+**为什么用「相对 route + 局部降级」而不是让插件写 URL**：插件是外部输入，
+不能让声明里的地址变成任意 URL（SSRF/跨域/借身份）；也不能因为一个页面写错接口
+就让整个插件加载失败——降级 + 可观测 warning 是 P2/P3 一贯的策略。
 
 ---
 
@@ -330,8 +454,9 @@ P4 又加了两个向后兼容字段（见 [plugin-prompt-skill-api.md](./plugin
 
 | 文件 | 作用 |
 |---|---|
-| `frontend/src/components/plugin/PluginPage.tsx` | 页面宿主：取数、加载/空/错误态、多页切换、host 组件接线（Tina 面板 + host 动作） |
-| `frontend/src/components/plugin/PluginLayoutRenderer.tsx` | 组件树渲染器（白名单 + 防御式跳过脏数据；host/split 通过注入的 renderHost/onHostAction 渲染；链接用 `safeLinkKind`） |
+| `frontend/src/components/plugin/PluginPage.tsx` | 页面宿主：取数、加载/空/错误态、多页切换、host 组件接线（Tina 面板 + host 动作）、注入动态数据加载器 `loadSource` |
+| `frontend/src/components/plugin/PluginLayoutRenderer.tsx` | 组件树渲染器（白名单 + 防御式跳过脏数据；host/split 通过注入的 renderHost/onHostAction 渲染；动态 list/stat 通过注入的 loadSource 取数，自管加载/空/错误/重试；链接用 `safeLinkKind`） |
+| `frontend/src/lib/api.ts` | `loadPluginSource()`：pluginId/route/params 白名单、同源 GET + credentials、`redirect:"error"` + `res.url` 校验、8s 总超时（含 body）、成功 body 流式 ≤256KB / 错误 body ≤8KB、非 2xx/非 JSON 报错、可选 `signal` 取消（`pluginUiApi.loadSource` 包装） |
 | `frontend/src/components/plugin/safeHref.ts` | 页面/扩展槽共用的链接白名单（站内 / http(s) / 非法；拦反斜杠与协议相对地址） |
 | `frontend/src/features/chat/TinaChatPanel.tsx` | 可复用 Tina 面板（compact / pluginContext / initialMessage / 命令式 send） |
 | `frontend/src/components/plugin/PluginSlot.tsx` | 宿主槽位组件，无数据时什么都不渲染 |
@@ -343,13 +468,25 @@ P4 又加了两个向后兼容字段（见 [plugin-prompt-skill-api.md](./plugin
 
 `backend/tests_plugins/page-demo/`（可安装到真实实例看效果）：
 
-- `api.page("demo", ...)`：一个用到全部 8 种基础组件的页面
+- `api.page("demo", ...)`：一个用到全部基础组件的页面
+- `api.page("dynamic", ...)`：**动态数据绑定示例**——`stat`（`value_path: count`）+
+  `list`（`source.params.limit=100`、`items_path: items`、`total_path: count`，
+  映射 word/meaning/phonetic）从本插件 `GET /items` 拉数据
 - `api.page("split", ...)`：左栏 `host: tina.chat`，右栏插件内容 + 「让 Tina 看 apple」
   按钮（host 动作带 `context`）
 - `api.extensions("quiz.question.detail", ...)`：题目详情页两张卡片
-- `api.route("/stats", ...)`：页面按钮调用的接口
+- `api.route("/stats", ...)` / `api.route("/items", ...)`：页面按钮/动态组件的数据源
 
-后端测试：`backend/tests/test_plugin_pages.py`、`test_plugin_extensions.py`、
-`test_plugin_page_demo.py`、`test_plugin_host_ui.py`；
-前端测试：`PluginLayoutRenderer.test.tsx`、`TinaChatPanel.test.tsx`、
-`TinaPanel.test.tsx`（pluginContext 透传）。
+内置官方参考插件 `english_wordbook` 的生词本页也用了动态绑定：
+`split` 左栏 host Tina，右栏 `stat`（总词数，`GET /stats`）+ `list`
+（`params.limit=100`、`GET /words` 返回 `total`，页面提示「共 N 条，已显示前 M 条」）
++ 两个 host 动作按钮。
+
+后端测试：`backend/tests/test_plugin_pages.py`、`test_plugin_c2_dynamic.py`、
+`test_plugin_extensions.py`、`test_plugin_page_demo.py`、`test_plugin_host_ui.py`、
+`test_plugin_english_wordbook.py`；
+前端测试：`PluginLayoutRenderer.test.tsx`（动态成功/空/错误/重试/截断/总数提示/
+控制符净化/卸载 abort/脏数据）、`PluginPage.test.tsx`（loadSource 注入 + params）、
+`pluginSource.test.ts`（pluginId/route/params 白名单、重定向拒绝、body 阶段超时、
+流式 256KB 中止、错误体 8KB 上限、外层取消）、`TinaChatPanel.test.tsx`、
+`TinaPanel.test.tsx`。

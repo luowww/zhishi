@@ -15,6 +15,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
 import { MessageImages } from "@/components/blocks/ImageAttachments"
+import { PluginSlot } from "@/components/plugin/PluginSlot"
 import { TutorPanel } from "@/features/tutor/TutorPanel"
 import { ReflectionComposer, ReflectionItem } from "./QuizQuestionReflection"
 import { QUESTION_TYPE_LABEL, formatCorrectAnswerDisplay } from "./quizQuestionUtils"
@@ -434,6 +435,9 @@ export function QuizQuestionDetailPage() {
             </div>
 
             <QuestionDetailBody questionId={questionId} />
+
+            {/* 宿主扩展槽（P3）：插件用 api.extensions 往这里塞卡片，没装插件就什么都不显示 */}
+            <PluginSlot slot="quiz.question.detail" className="mt-6" />
 
             <div className="h-8" />
           </div>

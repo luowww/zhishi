@@ -1092,11 +1092,16 @@ class ChatService:
         remaining_pages: Optional[list[str]] = None,
         kickoff: bool = False,
         attachments: Optional[list[str]] = None,
+        plugin_context: Optional[dict] = None,
     ):
         """发送消息，返回 (agent, session_id, 本轮用户原文, tools, mood_actions, media)。
 
         media：多模态调用参数（{multimodal, file_ids, image_paths}），纯文本时为空 dict。
         引导未完成时：同一套 Tina + 引导工具，不是问卷 Agent。
+
+        ``plugin_context``：插件页面（C2 host）带来的本轮上下文。只注入**本轮
+        agent 实例**的 system prompt（不写库、不改用户消息、不影响下一轮），
+        结构校验与权限校验在 ``api/chat.py`` + ``plugins/host_ui.py``。
         """
         session = self.get_session(db, session_id)
         if crisis:
@@ -1203,6 +1208,13 @@ class ChatService:
                 multimodal=multimodal,
                 mcp_client=_plugin_mcp_client(),
             )
+
+        # 插件页面上下文（P3）：只追加到**本轮** agent 的 system prompt。
+        # 不写库、不改用户消息、不影响下一轮（agent 每个请求新建）。
+        if plugin_context:
+            from ..plugins.host_ui import apply_plugin_context
+
+            apply_plugin_context(agent, plugin_context)
 
         for i, msg in enumerate(prior):
             if i in keep_idx:

@@ -106,8 +106,34 @@ def _emit_tool_events(tools, sid: str, widgets: list, tips: list, onboarding: li
     return lines
 
 
+def _normalize_plugin_context(body: ai_schemas.ChatSend) -> dict | None:
+    """校验插件页面带来的 ``plugin_context``（P3）；不合法直接 400/403。
+
+    两道检查：
+    1. 结构校验（字段白名单、扁平标量、≤8KB）→ ``host_ui.normalize_plugin_context``
+    2. 权限+信任校验：插件必须已加载、声明 ``host_ui``、且内置/verified
+       （见 ``registry.host_ui_allowed``）——否则任何本机进程都能往 Tina 的
+       系统提示词里塞内容
+    """
+    if body.plugin_context is None:
+        return None
+    from ..core.errors import AppError
+    from ..plugins.host_ui import normalize_plugin_context
+    from ..plugins.registry import plugin_registry
+
+    context = normalize_plugin_context(body.plugin_context.model_dump())
+    if not plugin_registry.host_ui_allowed(context["plugin_id"]):
+        raise AppError(
+            "插件未启用、没有宿主组件权限或信任级别不足，不能注入对话上下文",
+            status_code=403,
+            code="PLUGIN_CONTEXT_DENIED",
+        )
+    return context
+
+
 @router.post("")
 async def send(body: ai_schemas.ChatSend, db: Session = Depends(get_db)):
+    plugin_context = _normalize_plugin_context(body)
     session_id = body.session_id
     if not session_id:
         session = chat_service.create_session(db)
@@ -193,6 +219,7 @@ async def send(body: ai_schemas.ChatSend, db: Session = Depends(get_db)):
         remaining_pages=body.remaining_pages,
         kickoff=body.kickoff,
         attachments=body.attachments,
+        plugin_context=plugin_context,
     )
 
     if body.stream:

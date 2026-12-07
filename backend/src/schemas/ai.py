@@ -5,10 +5,26 @@ from datetime import datetime
 
 from typing import Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 
 # ---- 对话 ----
+
+class PluginContextIn(BaseModel):
+    """插件页面带来的本轮对话上下文（``POST /api/v1/chat`` 的 ``plugin_context``）。
+
+    只在**本次请求**有效：服务层把它追加到本轮 agent 的 system prompt，不写库。
+    语义校验（字段/键名/长度/8KB 上限）在 ``plugins/host_ui.py``，这里只保证类型。
+    额外字段直接拒绝（``extra="forbid"``），避免前端悄悄扩展协议。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    plugin_id: str
+    page: Optional[str] = None
+    # 扁平标量：键名规则与长度在服务端校验
+    context: dict[str, str | int | float | bool] = {}
+
 
 class ChatSend(BaseModel):
     content: str = ""
@@ -19,6 +35,8 @@ class ChatSend(BaseModel):
     remaining_pages: Optional[list[str]] = None
     kickoff: bool = False
     attachments: list[str] = []  # 上传图片 id（/api/v1/uploads/image 返回）
+    # 插件页面注入的上下文（P3）；非法时 chat 接口返回 403/400
+    plugin_context: Optional[PluginContextIn] = None
 
 
 class QuizContextIn(BaseModel):

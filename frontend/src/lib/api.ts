@@ -642,6 +642,19 @@ export const uploadsApi = {
 
 // ─── Chat ──────────────────────────────────────────────
 
+/** 插件对话上下文的标量值：扁平一层，后端校验键名/长度/8KB 上限 */
+export type PluginContextValue = string | number | boolean
+
+/**
+ * 插件页面（C2 host 组件）带给 Tina 的本轮上下文。
+ * 后端只注入**本轮**对话的 system prompt，不写库、不伪造用户消息。
+ */
+export type PluginChatContext = {
+  plugin_id: string
+  page?: string
+  context?: Record<string, PluginContextValue>
+}
+
 export interface ChatStreamOptions {
   content: string
   session_id?: string
@@ -650,6 +663,8 @@ export interface ChatStreamOptions {
   remaining_pages?: string[]
   kickoff?: boolean
   attachments?: string[]
+  /** 插件页面上下文（P3）：只在本次请求生效 */
+  plugin_context?: PluginChatContext
   onChunk?: (data: Record<string, unknown>) => void
 }
 
@@ -660,12 +675,13 @@ export const chatApi = {
     stream: boolean
     collection_id?: string
     attachments?: string[]
+    plugin_context?: PluginChatContext
   }) {
     return request<any>("POST", "/api/v1/chat", data)
   },
 
   async sendStream(options: ChatStreamOptions): Promise<string> {
-    const { content, session_id, collection_id, crisis, remaining_pages, kickoff, attachments, onChunk } = options
+    const { content, session_id, collection_id, crisis, remaining_pages, kickoff, attachments, plugin_context, onChunk } = options
     // 走 XHR：Android WebView 的 fetch 会把 SSE 整段缓冲，读不到逐字流（见 postSse 注释）
     return postSse(
       "/api/v1/chat",
@@ -677,6 +693,7 @@ export const chatApi = {
         remaining_pages: remaining_pages ?? undefined,
         kickoff: Boolean(kickoff),
         attachments: attachments ?? undefined,
+        plugin_context: plugin_context ?? undefined,
         stream: true,
       },
       onChunk
@@ -1587,6 +1604,29 @@ export const systemApi = {
   },
 }
 
+/** C2 插件页面 / 宿主扩展槽的只读接口（后端 src/api/plugin_ui.py） */
+export const pluginUiApi = {
+  /** 所有启用插件的页面摘要；传 pluginId 只看一个插件 */
+  listPages(pluginId?: string) {
+    const suffix = pluginId ? `?plugin_id=${encodeURIComponent(pluginId)}` : ""
+    return request<{ pages: PluginPageEntry[] }>("GET", `/api/v1/plugins-ui/pages${suffix}`)
+  },
+  /** 单个页面（含组件树）；插件停用/页面不存在时后端 404 */
+  getPage(pluginId: string, pageName: string) {
+    return request<PluginPageEntry>(
+      "GET",
+      `/api/v1/plugins-ui/pages/${encodeURIComponent(pluginId)}/${encodeURIComponent(pageName)}`,
+    )
+  },
+  /** 一个宿主槽位上所有插件的数据 */
+  getSlot(slot: string) {
+    return request<{ slot: string; items: PluginSlotGroup[] }>(
+      "GET",
+      `/api/v1/plugins-ui/extensions/${encodeURIComponent(slot)}`,
+    )
+  },
+}
+
 /** 章节学习记录（「查看学习」页） */
 export type StudyPlanHistoryQuestion = {
   question_id: string
@@ -1686,6 +1726,42 @@ export type PluginItem = {
   depends?: Array<{ id: string; version: string; optional: boolean }>
   /** 支持的平台（P1） */
   platforms?: string[]
+  /** C2 声明式页面（P3）：入口在插件详情里，点开是 /plugins/:id/page/:name */
+  pages?: PluginPageSummary[]
+  /** 注册过数据的宿主扩展槽（P3），如 quiz.question.detail */
+  extensions?: string[]
+  /** 是否可用 C2 host 组件（内置 / verified 外部插件才为 true） */
+  host_ui?: boolean
+}
+
+/** C2 页面摘要（status 里只给摘要，组件树走 pluginUiApi.getPage） */
+export type PluginPageSummary = {
+  name: string
+  title: string
+  icon?: string | null
+}
+
+/** 一个插件页面（含后端严格校验过的组件树） */
+export type PluginPageEntry = PluginPageSummary & {
+  plugin_id: string
+  plugin_name: string
+  source?: string
+  layout: unknown
+}
+
+/** 宿主扩展槽里的一条数据（插件提交，字段白名单见后端 extensions.py） */
+export type PluginSlotItem = {
+  id?: string
+  title?: string
+  text?: string
+  links?: Array<{ label: string; href: string }>
+}
+
+/** 一个插件在一个槽位上的数据分组 */
+export type PluginSlotGroup = {
+  plugin_id: string
+  plugin_name: string
+  items: PluginSlotItem[]
 }
 
 /** 插件运行日志（环形缓冲，最近 500 行） */
@@ -1741,6 +1817,8 @@ export type PluginsStatus = {
   plugins_dir?: string
   api_version?: string
   allow_unsigned?: boolean
+  /** 宿主支持的扩展槽白名单（P3） */
+  ui_slots?: Array<{ name: string; title: string; description: string; max_items: number }>
 }
 
 export type OnboardingUiItem = {

@@ -1,22 +1,26 @@
 """插件注册接口：插件在 ``register(api)`` 里拿到的句柄。
 
-一个领域插件（比如「英语」）往往要同时做几件事，所以 API 覆盖四个面：
+一个领域插件（比如「英语」）往往要同时做几件事，所以 API 覆盖这些面：
 
 - ``api.route(path, handler)``   → 挂到 ``/api/v1/plugins/<plugin_id>/<path>``
 - ``api.tool(fn)``               → 给 Tina 的工具（工具名 ``<plugin_id>_<fn_name>``）
 - ``api.on(event, fn)``          → 钩子（见 ``plugins/hooks.py``）
 - ``api.prompt_section(text)``   → 往系统提示词末尾追加领域说明
+- ``api.page(name, layout)``     → 声明式页面（C2，见 ``plugins/pages.py``）
+- ``api.extensions(slot, items)``→ 往宿主既有界面的扩展槽塞数据（见 ``plugins/extensions.py``）
 
 另外提供 ``api.data_dir``：插件自己的数据目录（``storage/plugins/<id>/data``），
 安装/升级/卸载都不会动它。内置插件和外部插件拿到的是同一个路径。
 
-插件**不碰前端代码**：要出界面就往实体的 ``extensions`` 槽里塞数据，
-前端用内置的通用渲染器画（audio / words / dict / iframe …）。
+插件**不碰前端代码**：要出界面就用声明式页面/扩展槽，
+前端用内置的通用渲染器和槽位组件画。插件自带任意 JS/HTML 是 C6（沙箱 iframe），
+本轮没做，见 ``docs/plugin-extension-design.md`` C6。
 """
 
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -25,6 +29,12 @@ from tina.agent.core.tools import Tools
 from . import hooks
 
 logger = logging.getLogger(__name__)
+
+# C2 页面 / 宿主扩展槽 / 宿主组件的权限常量（P3）。插件在 manifest.permissions 里声明；
+# 内置插件由 registry 注入 ALL_PERMISSIONS，自动拥有。
+UI_PAGE_PERMISSION = "ui_page"
+UI_SLOT_PERMISSION = "ui_slot"
+HOST_UI_PERMISSION = "host_ui"
 
 # 权限枚举：内置插件默认拥有全部；外部插件只能拿到 manifest 里声明的
 ALL_PERMISSIONS: frozenset[str] = frozenset(
@@ -36,10 +46,17 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
         "network",          # ctx.http / 外部登录
         "parser",           # 接管解析（官方）
         "upload_source",    # 注册上传入口（官方）
-        "ui_bundle",        # C6 前端包
+        "ui_bundle",        # C6 前端包（本轮未实现，先留枚举）
         "microphone",       # api.media.record
+        UI_PAGE_PERMISSION,  # api.page：C2 声明式页面
+        UI_SLOT_PERMISSION,  # api.extensions：宿主扩展槽数据
+        HOST_UI_PERMISSION,  # C2 host 组件（Tina 对话）；还要求内置/verified 信任
     }
 )
+
+#: ``api.state`` 的进程内锁：set 是「读文件 → 改一个键 → 原子替换」，
+#: 同进程两个线程同时写会丢更新（各自读到旧快照），这里串行化整段操作。
+_STATE_LOCK = threading.Lock()
 
 
 class PluginAPI:
@@ -57,6 +74,9 @@ class PluginAPI:
         self.tools = Tools(name=plugin_id)
         self.prompt_parts: list[str] = []
         self._tool_count = 0
+        # C2 声明式页面（已校验、可直接序列化）与宿主扩展槽数据
+        self.pages: list[dict] = []
+        self.extension_slots: dict[str, list[dict]] = {}
         # 用户在设置页填的配置（manifest 的 settings 声明 + storage/plugins/<id>/config.json）
         self._config: dict = {}
         # 权限：内置插件由 registry 注入 ALL_PERMISSIONS；外部插件只拿到自己声明的
@@ -148,6 +168,11 @@ class PluginAPI:
         root = config.user_storage_dir(key) if key else Path(config.device_storage_dir)
         d = root / "plugins" / self.plugin_id / "data"
         d.mkdir(parents=True, exist_ok=True)
+        if key:
+            # 设备级 → 用户级的历史数据搬家（幂等；未登录时不迁移）
+            from . import data_store
+
+            data_store.migrate_device_plugin_data_dirs(self.plugin_id)
         return d
 
     # ---- 数据（A1）----
@@ -228,6 +253,79 @@ class PluginAPI:
         if text:
             self.prompt_parts.append(text)
 
+    # ---- C2 声明式页面 ----
+
+    def page(
+        self,
+        name: str,
+        layout,
+        *,
+        title: Optional[str] = None,
+        icon: Optional[str] = None,
+    ) -> None:
+        """声明一个页面，前端路由 ``/plugins/<plugin_id>/page/<name>`` 渲染。
+
+        ``layout`` 是组件树：``{"type": "heading", "text": "..."}``，或组件数组。
+        组件白名单：heading / text / card / list / button / link / grid / divider。
+        按钮动作只允许调本插件已注册的接口::
+
+            api.page("wordbook", {
+                "type": "card",
+                "title": "单词本",
+                "children": [
+                    {"type": "text", "text": "共 12 个词"},
+                    {"type": "button", "label": "刷新",
+                     "action": {"type": "route", "path": "/api/v1/plugins/my-id/stats"}},
+                ],
+            })
+
+        需要 ``ui_page`` 权限；页面里用了宿主组件（``host`` / host 动作）时还需要
+        ``host_ui`` 权限。校验不过抛 ``AppError``（插件会加载失败，错误进日志）。
+        同名页面再次声明是覆盖（reload 幂等），不是追加。
+        """
+        if self._closed:
+            return
+        self.require(UI_PAGE_PERMISSION)
+        from . import pages as pages_module
+
+        page = pages_module.build_page(self.plugin_id, name, layout, title=title, icon=icon)
+        if pages_module.layout_uses_host(page["layout"]):
+            # 权限是注册阶段的第一道门；第二道门在 registry：外部插件还要
+            # trust=verified/official 才保留 host 页面，否则降级（见 host_ui.py）。
+            self.require(HOST_UI_PERMISSION)
+        if not any(item["name"] == name for item in self.pages):
+            if len(self.pages) >= pages_module.MAX_PAGES_PER_PLUGIN:
+                from ..core.errors import AppError
+
+                raise AppError(
+                    f"插件 {self.plugin_id} 最多声明 {pages_module.MAX_PAGES_PER_PLUGIN} 个页面",
+                    code="PLUGIN_PAGE_INVALID",
+                )
+        self.pages = [item for item in self.pages if item["name"] != name] + [page]
+
+    # ---- 宿主扩展槽 ----
+
+    def extensions(self, slot: str, items) -> None:
+        """往宿主既有界面的槽位注册一组数据，例如题目详情页底部::
+
+            api.extensions("quiz.question.detail", [
+                {"title": "生词", "text": "abandon：放弃", "links": [
+                    {"label": "打开单词本", "href": "/plugins/my-id/page/wordbook"},
+                ]},
+            ])
+
+        需要 ``ui_slot`` 权限；槽位白名单见 ``plugins/extensions.py`` 的
+        ``HOST_SLOTS``。同一插件多次调用是**覆盖**该槽位（reload 幂等）。
+        数据只在内存里，停用/卸载插件后槽位自动消失。
+        """
+        if self._closed:
+            return
+        self.require(UI_SLOT_PERMISSION)
+        from . import extensions as extensions_module
+
+        cleaned = extensions_module.build_slot(self.plugin_id, slot, items)
+        self.extension_slots[slot] = cleaned
+
     # ---- 汇总 ----
 
     def prompt_block(self) -> str:
@@ -243,6 +341,8 @@ class PluginAPI:
             "tools": self.tools.tools_names,
             "hooks": hooks.describe(),
             "prompt": bool(self.prompt_parts),
+            "pages": [item["name"] for item in self.pages],
+            "extensions": sorted(self.extension_slots),
         }
 
 class _PluginDataAPI:
@@ -342,7 +442,9 @@ class _PluginStateAPI:
         return data if isinstance(data, dict) else {}
 
     def get(self, namespace: str):
-        return self._read().get(str(namespace))
+        # 读也加锁：写操作是「读-改-原子替换」，读不能看到替换中间态
+        with _STATE_LOCK:
+            return self._read().get(str(namespace))
 
     def set(self, namespace: str, payload) -> None:
         import json
@@ -351,47 +453,50 @@ class _PluginStateAPI:
 
         from ..core.errors import AppError
 
-        data = self._read()
-        data[str(namespace)] = payload
-        text = json.dumps(data, ensure_ascii=False)
-        if len(text.encode("utf-8")) > self.MAX_BYTES:
-            raise AppError("插件状态文件超过 256KB", code="PLUGIN_DATA_TOO_LARGE")
-        path = self._path()
-        fd, tmp = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(text)
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(tmp, path)
-        except BaseException:
+        text = None
+        with _STATE_LOCK:
+            data = self._read()
+            data[str(namespace)] = payload
+            text = json.dumps(data, ensure_ascii=False)
+            if len(text.encode("utf-8")) > self.MAX_BYTES:
+                raise AppError("插件状态文件超过 256KB", code="PLUGIN_DATA_TOO_LARGE")
+            path = self._path()
+            fd, tmp = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
             try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(text)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp, path)
+            except BaseException:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise
 
     def delete(self, namespace: str) -> None:
         import json
         import os
         import tempfile
 
-        data = self._read()
-        if str(namespace) not in data:
-            return
-        data.pop(str(namespace), None)
-        path = self._path()
-        fd, tmp = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                fh.write(json.dumps(data, ensure_ascii=False))
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(tmp, path)
-        except BaseException:
+        with _STATE_LOCK:
+            data = self._read()
+            if str(namespace) not in data:
+                return
+            data.pop(str(namespace), None)
+            path = self._path()
+            fd, tmp = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")
             try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(json.dumps(data, ensure_ascii=False))
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp, path)
+            except BaseException:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+                raise
 

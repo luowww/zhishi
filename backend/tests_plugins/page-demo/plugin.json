@@ -1,0 +1,16 @@
+{
+  "id": "page-demo",
+  "name": "页面与扩展演示",
+  "version": "0.2.0",
+  "api_version": "1",
+  "entry": "main.py",
+  "description": "验证 C2 声明式页面（api.page）、宿主组件（host: tina.chat + split 布局）与宿主扩展槽（api.extensions）",
+  "permissions": ["ui_page", "ui_slot", "host_ui"],
+  "author": "知拾测试",
+  "features": [
+    "声明式页面：/plugins/page-demo/page/demo",
+    "Tina 嵌入分栏页：/plugins/page-demo/page/split",
+    "题目详情页扩展槽：quiz.question.detail",
+    "页面按钮调用插件接口：/stats"
+  ]
+}

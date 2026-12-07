@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import {
+  BookOpen,
   Loader2,
   PackagePlus,
   Plug,
@@ -302,6 +303,11 @@ export function PluginsPage() {
   /** 右栏详情：一个插件 */
   const detail = (plugin: PluginItem, isExternal: boolean) => {
     const pluginErrors = errors.filter((e) => e.plugin_id === plugin.plugin_id)
+    // C2 页面入口（P3）：有声明页面才有「打开页面」，默认开第一个
+    const firstPage = plugin.pages?.[0]
+    const pageHref = firstPage
+      ? `/plugins/${encodeURIComponent(plugin.plugin_id)}/page/${encodeURIComponent(firstPage.name)}`
+      : null
     return (
       <div className="p-5">
         <div className="flex items-start gap-3">
@@ -362,6 +368,17 @@ export function PluginsPage() {
             )}
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            {pageHref ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={busy !== null || !plugin.enabled}
+                onClick={() => navigate(pageHref)}
+              >
+                <BookOpen className="h-3.5 w-3.5" strokeWidth={2} />
+                打开页面
+              </Button>
+            ) : null}
             <Switch
               checked={plugin.enabled ?? false}
               disabled={busy !== null}
@@ -432,6 +449,36 @@ export function PluginsPage() {
               <dt className="w-20 shrink-0 text-ink-tertiary">提示词</dt>
               <dd className="text-ink-soft">{plugin.prompt ? "已注入 Tina" : "无"}</dd>
             </div>
+            {plugin.pages && plugin.pages.length > 0 ? (
+              <div className="flex gap-2">
+                <dt className="w-20 shrink-0 text-ink-tertiary">页面</dt>
+                <dd className="min-w-0 text-ink-soft">
+                  {plugin.pages.map((page) => page.title || page.name).join("、")}
+                  <span className="ml-1 text-caption text-ink-disabled">
+                    （{plugin.pages.length} 个）
+                  </span>
+                </dd>
+              </div>
+            ) : null}
+            {plugin.extensions && plugin.extensions.length > 0 ? (
+              <div className="flex gap-2">
+                <dt className="w-20 shrink-0 text-ink-tertiary">扩展槽</dt>
+                <dd className="min-w-0 break-all text-ink-soft">
+                  {plugin.extensions.join("、")}
+                </dd>
+              </div>
+            ) : null}
+            {plugin.host_ui ? (
+              <div className="flex gap-2">
+                <dt className="w-20 shrink-0 text-ink-tertiary">宿主组件</dt>
+                <dd className="text-ink-soft">
+                  可用
+                  <span className="ml-1 text-caption text-ink-disabled">
+                    （插件页面可嵌入 Tina 对话）
+                  </span>
+                </dd>
+              </div>
+            ) : null}
             {plugin.permissions && plugin.permissions.length > 0 ? (
               <div className="flex gap-2">
                 <dt className="w-20 shrink-0 text-ink-tertiary">权限</dt>

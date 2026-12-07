@@ -4,28 +4,50 @@
 - 主键 ``(plugin_id, namespace, record_id)``；本地库按用户分库，所以不存 user_key
 - ``namespace`` / ``record_id`` 只允许 ``[A-Za-z0-9_.:-]``，长度 ≤64
 - 单条 payload ≤64KB，单插件总量 ≤50MB
-- 删除写墓碑（``deleted=1``），同步时作为 delete 事件推出去
+- 删除写墓碑（``deleted=1``），同步时作为 delete 事件推出去；墓碑保留 30 天后
+  物理删除（契约 §2，靠写/拉路径上的惰性清理，无需额外定时线程）
 - 每次写入都进 ``plugin_data_outbox``（同一条记录只留最新一条）
+
+配额不变量（P2-15）：``PluginData.size_bytes`` 是 payload 的 UTF-8 字节数，
+写路径只对 ``(plugin_id, size_bytes)`` 索引做 SUM，不再把整插件 payload 拉进
+内存；旧库第一次写某个插件时按插件惰性回填一次 size_bytes。墓碑把 payload
+和 size_bytes 一起归零（删掉的数据立刻腾出配额，P2-16）。
 """
 
 from __future__ import annotations
 
+import logging
 import json
 import re
+import shutil
 import threading
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Optional
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..core.errors import AppError
 from ..models.plugin import PluginData, PluginDataOutbox
 
+logger = logging.getLogger(__name__)
+
 _WRITE_LOCK = threading.RLock()
 
 _KEY_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+# 插件 id：与 manifest / 目录名一致（小写字母、数字、_ -），用于拼 data_dir
+_PLUGIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 MAX_PAYLOAD_BYTES = 64 * 1024
 MAX_PLUGIN_BYTES = 50 * 1024 * 1024
+
+# 契约 §2：墓碑保留 30 天后物理删除
+TOMBSTONE_TTL_DAYS = 30
+# 惰性清理节流：写/拉路径上最多每小时扫一次墓碑，不引入常驻线程
+_PURGE_INTERVAL_SECONDS = 3600
+_purge_lock = threading.Lock()
+_last_purge_monotonic = 0.0
 
 
 def _now() -> datetime:
@@ -39,6 +61,13 @@ def _check_key(value: str, field: str) -> str:
             f"{field} 不合法：{text or '(空)'}（只允许字母、数字、_ . : -，1~64 位）",
             code="PLUGIN_DATA_INVALID",
         )
+    return text
+
+
+def _check_plugin_id(plugin_id: str) -> str:
+    text = str(plugin_id or "").strip()
+    if not _PLUGIN_ID_RE.match(text):
+        raise AppError(f"插件 id 不合法：{text or '(空)'}", code="PLUGIN_DATA_INVALID")
     return text
 
 
@@ -58,18 +87,82 @@ def _encode(payload: Any) -> str:
     return text
 
 
-def _plugin_size(db: Session, plugin_id: str, exclude: tuple[str, str] | None = None) -> int:
-    rows = (
-        db.query(PluginData.namespace, PluginData.record_id, PluginData.payload)
-        .filter(PluginData.plugin_id == plugin_id)
-        .all()
-    )
+def _size_of(text: Optional[str]) -> int:
+    return len((text or "").encode("utf-8"))
+
+
+def _to_naive_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value
+    return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _backfill_size_bytes(db: Session, plugin_id: str, *, batch: int = 2000) -> int:
+    """旧库（没有 size_bytes 列）第一次写某插件时按行回填，不把 payload 拉进 Python。
+
+    ``size_bytes == 0`` 且 payload 非空 = 升级前写入的行（墓碑 payload 已被归零，
+    不会命中）。SQLite 用 ``length(CAST(payload AS BLOB))``（字节数）一条 SQL 回填；
+    其它方言退回分批 Python 计算（本项目的本地库是 SQLite）。
+    """
+    bind = db.get_bind()
+    if bind is not None and bind.dialect.name == "sqlite":
+        from sqlalchemy import LargeBinary, cast, func
+
+        updated = (
+            db.query(PluginData)
+            .filter(
+                PluginData.plugin_id == plugin_id,
+                PluginData.size_bytes == 0,
+                PluginData.payload != "",
+            )
+            .update(
+                {
+                    PluginData.size_bytes: func.length(
+                        cast(PluginData.payload, LargeBinary)
+                    )
+                },
+                synchronize_session=False,
+            )
+        )
+        db.flush()
+        return int(updated or 0)
+
     total = 0
-    for namespace, record_id, payload in rows:
-        if exclude and (namespace, record_id) == exclude:
-            continue
-        total += len((payload or "").encode("utf-8"))
+    while True:
+        rows = (
+            db.query(PluginData)
+            .filter(
+                PluginData.plugin_id == plugin_id,
+                PluginData.size_bytes == 0,
+                PluginData.payload != "",
+            )
+            .limit(batch)
+            .all()
+        )
+        if not rows:
+            break
+        for row in rows:
+            row.size_bytes = _size_of(row.payload)
+        total += len(rows)
+        db.flush()
+        if len(rows) < batch:
+            break
     return total
+
+
+def _plugin_size(db: Session, plugin_id: str) -> int:
+    """插件已用字节数（只算活数据，墓碑 payload 已归零；走覆盖索引）。"""
+    backfilled = _backfill_size_bytes(db, plugin_id)
+    if backfilled:
+        # 回填用 SQL 直接改库，identity map 里的旧对象要重新读，否则下面
+        # 覆盖写减旧体积时会用到过期的 size_bytes。
+        db.expire_all()
+    total = (
+        db.query(func.coalesce(func.sum(PluginData.size_bytes), 0))
+        .filter(PluginData.plugin_id == plugin_id, PluginData.deleted == 0)
+        .scalar()
+    )
+    return int(total or 0)
 
 
 def set_record(
@@ -96,28 +189,34 @@ def _set_record_locked(
     *,
     schema_version: Optional[str] = None,
 ) -> dict[str, Any]:
+    plugin_id = _check_plugin_id(plugin_id)
     namespace = _check_key(namespace, "namespace")
     record_id = _check_key(record_id, "record_id")
     text = _encode(payload)
-
-    used = _plugin_size(db, plugin_id, exclude=(namespace, record_id))
-    if used + len(text.encode("utf-8")) > MAX_PLUGIN_BYTES:
-        raise AppError(
-            f"插件数据总量超过 {MAX_PLUGIN_BYTES // (1024 * 1024)}MB",
-            code="PLUGIN_DATA_TOO_LARGE",
-        )
+    new_size = _size_of(text)
 
     row = (
         db.query(PluginData)
         .filter_by(plugin_id=plugin_id, namespace=namespace, record_id=record_id)
         .one_or_none()
     )
+    used = _plugin_size(db, plugin_id)
+    if row is not None and not row.deleted:
+        # 覆盖写不算新增：先减掉这条记录的旧体积。
+        used -= int(row.size_bytes or 0)
+    if used + new_size > MAX_PLUGIN_BYTES:
+        raise AppError(
+            f"插件数据总量超过 {MAX_PLUGIN_BYTES // (1024 * 1024)}MB",
+            code="PLUGIN_DATA_TOO_LARGE",
+        )
+
     if row is None:
         row = PluginData(
             plugin_id=plugin_id,
             namespace=namespace,
             record_id=record_id,
             payload=text,
+            size_bytes=new_size,
             schema_version=str(schema_version or ""),
             rev=1,
             updated_at=_now(),
@@ -126,6 +225,7 @@ def _set_record_locked(
         db.add(row)
     else:
         row.payload = text
+        row.size_bytes = new_size
         row.schema_version = str(schema_version or row.schema_version or "")
         row.rev = int(row.rev or 0) + 1
         row.updated_at = _now()
@@ -134,6 +234,7 @@ def _set_record_locked(
     _enqueue(db, plugin_id, namespace, record_id, "upsert", text, row.schema_version, row.rev)
     db.commit()
     _schedule_push()
+    _maybe_purge_tombstones(db)
     return {"record_id": record_id, "rev": row.rev}
 
 
@@ -169,6 +270,11 @@ def list_records(
     cursor: Optional[str] = None,
 ) -> list[dict[str, Any]]:
     namespace = _check_key(namespace, "namespace")
+    try:
+        safe_limit = max(1, min(int(limit), 500))
+    except (TypeError, ValueError):
+        # 插件传 None / 非数字按默认值处理，不把 500 抛给插件（P3-30）
+        safe_limit = 100
     query = db.query(PluginData).filter(
         PluginData.plugin_id == plugin_id,
         PluginData.namespace == namespace,
@@ -176,7 +282,7 @@ def list_records(
     )
     if cursor:
         query = query.filter(PluginData.record_id > cursor)
-    rows = query.order_by(PluginData.record_id.asc()).limit(max(1, min(int(limit), 500))).all()
+    rows = query.order_by(PluginData.record_id.asc()).limit(safe_limit).all()
     out = []
     for row in rows:
         try:
@@ -193,6 +299,7 @@ def delete_record(db: Session, plugin_id: str, namespace: str, record_id: str) -
 
 
 def _delete_record_locked(db: Session, plugin_id: str, namespace: str, record_id: str) -> bool:
+    plugin_id = _check_plugin_id(plugin_id)
     namespace = _check_key(namespace, "namespace")
     record_id = _check_key(record_id, "record_id")
     row = (
@@ -205,14 +312,18 @@ def _delete_record_locked(db: Session, plugin_id: str, namespace: str, record_id
     row.deleted = 1
     row.rev = int(row.rev or 0) + 1
     row.updated_at = _now()
+    # 墓碑不需要 payload：立刻归零，删掉的数据马上腾出配额（P2-16）
+    row.payload = ""
+    row.size_bytes = 0
     _enqueue(db, plugin_id, namespace, record_id, "delete", None, row.schema_version, row.rev)
     db.commit()
     _schedule_push()
+    _maybe_purge_tombstones(db)
     return True
 
 
 def clear_plugin(db: Session, plugin_id: str) -> int:
-    """删除插件全部数据：写墓碑 + 入删除队列（让其它设备也删掉）。"""
+    """删除插件全部数据：写墓碑 + 入删除队列（让其它设备/云端也删掉）。"""
     with _WRITE_LOCK:
         rows = (
             db.query(PluginData)
@@ -224,6 +335,9 @@ def clear_plugin(db: Session, plugin_id: str) -> int:
             row.deleted = 1
             row.rev = int(row.rev or 0) + 1
             row.updated_at = now
+            # 墓碑归零 payload/体积：sync 只推 delete 事件，不需要再传内容
+            row.payload = ""
+            row.size_bytes = 0
             _enqueue(
                 db,
                 plugin_id,
@@ -238,6 +352,126 @@ def clear_plugin(db: Session, plugin_id: str) -> int:
         if rows:
             _schedule_push()
         return len(rows)
+
+
+def purge_plugin(db: Session, plugin_id: str, *, keep_outbox: bool = False) -> dict[str, int]:
+    """物理删除某插件的本地数据（卸载用；墓碑已在 :func:`clear_plugin` 写过）。
+
+    ``keep_outbox=True`` 时保留 outbox 里的 delete 事件：卸载时若云端删除没推成功，
+    这些事件会在后续 drain 时继续把删除推到云端（不会把数据留给重装后的自己）。
+    """
+    plugin_id = _check_plugin_id(plugin_id)
+    with _WRITE_LOCK:
+        records = (
+            db.query(PluginData)
+            .filter(PluginData.plugin_id == plugin_id)
+            .delete(synchronize_session=False)
+        )
+        outbox = 0
+        if not keep_outbox:
+            outbox = (
+                db.query(PluginDataOutbox)
+                .filter(PluginDataOutbox.plugin_id == plugin_id)
+                .delete(synchronize_session=False)
+            )
+        db.commit()
+    return {"records": int(records or 0), "outbox": int(outbox or 0)}
+
+
+def purge_tombstones(
+    db: Session, *, ttl_days: int = TOMBSTONE_TTL_DAYS, plugin_id: Optional[str] = None
+) -> int:
+    """物理删除超过 ``ttl_days`` 的墓碑（契约 §2：墓碑保留 30 天）。
+
+    删除事件仍在 outbox 里的不受影响；下次 pull 也不会把墓碑复活（服务端还留着
+    墓碑，本地没有行时 ``_apply_remote`` 直接跳过删除事件）。
+    """
+    cutoff = _to_naive_utc(_now() - timedelta(days=int(ttl_days)))
+    query = db.query(PluginData).filter(
+        PluginData.deleted == 1, PluginData.updated_at < cutoff
+    )
+    if plugin_id:
+        query = query.filter(PluginData.plugin_id == plugin_id)
+    count = query.delete(synchronize_session=False)
+    db.commit()
+    if count:
+        logger.info("清理插件墓碑 %s 条（保留 %s 天）", count, ttl_days)
+    return int(count or 0)
+
+
+def _maybe_purge_tombstones(db: Session) -> int:
+    """写/拉路径上的惰性墓碑清理：进程内最多每小时一次。"""
+    global _last_purge_monotonic
+    now_mono = time.monotonic()
+    if now_mono - _last_purge_monotonic < _PURGE_INTERVAL_SECONDS:
+        return 0
+    with _purge_lock:
+        if time.monotonic() - _last_purge_monotonic < _PURGE_INTERVAL_SECONDS:
+            return 0
+        try:
+            count = purge_tombstones(db)
+        except Exception:  # noqa: BLE001 - 清理失败不能影响本地读写
+            logger.warning("惰性清理插件墓碑失败", exc_info=True)
+            count = 0
+        _last_purge_monotonic = time.monotonic()
+        return count
+
+
+def reset_lazy_purge_clock() -> None:
+    """测试用：重置惰性清理节流。"""
+    global _last_purge_monotonic
+    _last_purge_monotonic = 0.0
+
+
+def migrate_device_plugin_data_dirs(plugin_id: str) -> dict[str, Any]:
+    """把设备级 ``plugins/<id>/data`` 迁移到当前用户 storage（P2-21，幂等）。
+
+    背景：未登录/启动预加载阶段 ``api.data_dir`` 指向设备级
+    ``<device_storage>/plugins/<id>/data``；登录后按用户级
+    ``<user_storage>/plugins/<id>/data``。旧版本插件写在设备级目录的数据在
+    升级后按用户级路径读不到（看起来"数据丢了"）。
+
+    语义：
+    - 只在已登录时迁移（未登录的 data_dir 本来就是设备级，没有"用户级"目标）；
+    - 目标目录优先：目标已有同名文件时保留目标、跳过该文件（不覆盖新旧任一版本）；
+    - 幂等：设备级目录不存在/为空时返回 moved=0；
+    - 迁移完删掉空的设备级 data 目录（插件代码目录不动）。
+
+    返回 ``{"moved": n, "skipped": [names], "source": str|None, "target": str|None}``。
+    调用点：``PluginAPI.data_dir`` 首次访问时调一次（api.py 由 P3 负责人接线）。
+    """
+    plugin_id = _check_plugin_id(plugin_id)
+    from ..core.config import config
+    from ..core.database import current_user_key
+
+    key = current_user_key()
+    if not key:
+        return {"moved": 0, "skipped": [], "source": None, "target": None}
+
+    source = Path(config.device_storage_dir) / "plugins" / plugin_id / "data"
+    target = Path(config.user_storage_dir(key)) / "plugins" / plugin_id / "data"
+    if not source.is_dir():
+        return {"moved": 0, "skipped": [], "source": str(source), "target": str(target)}
+
+    target.mkdir(parents=True, exist_ok=True)
+    moved = 0
+    skipped: list[str] = []
+    for child in sorted(source.iterdir(), key=lambda p: p.name):
+        dest = target / child.name
+        if dest.exists():
+            skipped.append(child.name)
+            continue
+        shutil.move(str(child), str(dest))
+        moved += 1
+    try:
+        source.rmdir()  # 只有搬空了才删得掉；还有跳过的文件就留着
+    except OSError:
+        pass
+    if moved or skipped:
+        logger.info(
+            "插件 %s 设备级数据目录迁移：moved=%s skipped=%s", plugin_id, moved, skipped
+        )
+    return {"moved": moved, "skipped": skipped, "source": str(source), "target": str(target)}
 
 
 def _schedule_push() -> None:

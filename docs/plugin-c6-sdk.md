@@ -3,6 +3,13 @@
 > 适用：需要在客户端里嵌入**自定义页面**（播放器、编辑器、可视化）的官方/审核插件。
 > 相关：[plugin-extension-design.md](./plugin-extension-design.md) §C2 / §C6 / §E5。
 > **状态：设计稿，尚未实现。v2 修正了 v1 的路径拼接、媒体鉴权、nonce 等错误。**
+>
+> **P3（2026-12）补充：本轮只落地了 C2 声明式页面（`api.page`）+ 宿主扩展槽
+> （`api.extensions`），C6 iframe/SDK 按计划**未开始**。原因写在
+> [plugin-extension-design.md](./plugin-extension-design.md) 的 C6 小节：
+> 需要静态托管、token 签发、签名媒体 URL、postMessage 握手、Android WebView
+> 沙箱实测，是一个独立的 8–10 人天里程碑（M6），不适合塞进界面层切片。
+> 本文件描述的协议不变，等 M6 实现时按此执行。**
 
 ## 1. 为什么需要 SDK
 

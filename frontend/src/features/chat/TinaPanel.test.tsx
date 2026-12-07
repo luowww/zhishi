@@ -138,6 +138,25 @@ describe("TinaPanel", () => {
     await waitFor(() => expect(chatApi.setQuizContext).toHaveBeenCalledWith("s1", "qs-1", "q-1"))
   })
 
+  it("pluginContext：随消息带给后端，但不进用户气泡", async () => {
+    renderPanel({
+      pluginContext: { plugin_id: "page-demo", page: "split", context: { word: "apple" } },
+    })
+    await waitFor(() => expect(screen.getByText("历史消息甲")).toBeInTheDocument())
+
+    const box = screen.getByPlaceholderText("有什么想问 Tina 的…")
+    fireEvent.change(box, { target: { value: "这个词什么意思" } })
+    fireEvent.keyDown(box, { key: "Enter" })
+
+    await waitFor(() => expect(chatApi.sendStream).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(chatApi.sendStream).mock.calls[0][0]).toMatchObject({
+      content: "这个词什么意思",
+      plugin_context: { plugin_id: "page-demo", page: "split", context: { word: "apple" } },
+    })
+    // 气泡里是用户原话，plugin_context 只走请求体
+    expect(screen.getByText("这个词什么意思")).toBeInTheDocument()
+  })
+
   it("/shuati：quiz_mode 事件把刷题面板挂到右侧画布栏", async () => {
     const onQuizMode = vi.fn()
     vi.mocked(chatApi.sendStream).mockImplementation(async (options) => {

@@ -734,11 +734,117 @@ async def install_plugin(request: Request) -> dict:
     }
 
 
+def _purge_plugin_local_data(plugin_id: str) -> dict:
+    """卸载插件时连带删除数据（设计 §12.6「卸载插件 → 连带删除数据」）。
+
+    清理范围（插件数据是**用户级**的，所以只清当前账号，别的账号的数据归他们自己）：
+
+    1. 本地 ``plugin_data`` + ``plugin_data_outbox``；
+    2. 用户级 ``<user_storage>/plugins/<id>/``（含 ``data/`` 和 ``api.state`` 的
+       ``state.json``）；
+    3. 设备级遗留 ``<device_storage>/plugins/<id>/``（未登录预加载时旧版本可能写过
+       数据到这里，P2-21 的旧目录）；
+    4. 云端：先给每条记录写墓碑 + outbox 的 delete 事件，立刻 push 一次。服务端
+       还没有 A1 契约 §3.3 的 ``DELETE /me/plugins/{id}/data``，所以复用现有
+       ``/sync/push`` 的 ``deleted=true`` 语义（LWW 时间戳是刚写的 now，云端会接受）。
+       **push 失败时不删删除事件**：outbox 保留，后续 drain 继续把删除推上去，
+       不会出现「本地删了、云端/其他设备还在」。
+    """
+    import logging
+    import shutil
+    from pathlib import Path
+
+    from ..core.database import SessionLocal, current_user_key
+    from ..plugins import data_store, data_sync
+
+    log = logging.getLogger(__name__)
+    stats: dict = {
+        "records_tombstoned": 0,
+        "records_purged": 0,
+        "outbox_purged": 0,
+        "cloud": "no_data",
+        "dirs_removed": [],
+    }
+
+    db = SessionLocal()
+    try:
+        # 1) 墓碑 + 删除事件（让云端和其它设备也删）
+        try:
+            stats["records_tombstoned"] = int(data_store.clear_plugin(db, plugin_id) or 0)
+        except Exception as exc:  # noqa: BLE001 - 卸载不能因为数据清理失败而回滚
+            log.warning("卸载 %s：写墓碑失败：%s", plugin_id, exc, exc_info=True)
+
+        # 2) 云端删除（复用 /sync/push；离线时保留 outbox 的删除事件）
+        #    注意：即使没有活数据，outbox 里也可能还躺着之前删除的待推事件，
+        #    卸载时也要尽力推掉，否则云端会永远保留已删数据。
+        try:
+            pending_outbox = int(
+                db.query(data_store.PluginDataOutbox)
+                .filter_by(plugin_id=plugin_id)
+                .count()
+                or 0
+            )
+        except Exception:  # noqa: BLE001
+            pending_outbox = 0
+        push_ok = False
+        pending = 0
+        if stats["records_tombstoned"] or pending_outbox:
+            try:
+                push_result = data_sync.push(db)
+                push_ok = bool(push_result.get("ok"))
+                pending = int(push_result.get("pending") or 0)
+                if not push_ok:
+                    stats["cloud"] = f"queued: {push_result.get('reason')}"
+                elif pending > 0:
+                    # 一次 push 最多 10 批；还有删除事件没推完，保留 outbox 继续 drain
+                    stats["cloud"] = f"queued: {pending} pending"
+                else:
+                    stats["cloud"] = "deleted"
+            except Exception as exc:  # noqa: BLE001
+                stats["cloud"] = f"queued: {exc}"
+                log.warning("卸载 %s：云端删除推送失败：%s", plugin_id, exc)
+
+        # 3) 本地物理删除；云端还没删干净时保留删除事件等下次 drain
+        try:
+            purged = data_store.purge_plugin(
+                db,
+                plugin_id,
+                keep_outbox=bool(stats["records_tombstoned"] or pending_outbox)
+                and (not push_ok or pending > 0),
+            )
+            stats["records_purged"] = int(purged.get("records") or 0)
+            stats["outbox_purged"] = int(purged.get("outbox") or 0)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("卸载 %s：清理本地 plugin_data 失败：%s", plugin_id, exc, exc_info=True)
+    finally:
+        db.close()
+
+    # 4) 删 data_dir / api.state：用户级 + 设备级遗留目录
+    roots = []
+    key = current_user_key()
+    if key:
+        roots.append(Path(config.user_storage_dir(key)))
+    roots.append(Path(config.device_storage_dir))
+    for root in roots:
+        target = root / "plugins" / plugin_id
+        if target.name != plugin_id or target.parent.name != "plugins":
+            continue  # 防御：只删 <storage>/plugins/<id> 这一层
+        if not target.is_dir():
+            continue
+        try:
+            shutil.rmtree(target)
+            stats["dirs_removed"].append(str(target))
+        except OSError as exc:
+            log.warning("卸载 %s：删除目录 %s 失败：%s", plugin_id, target, exc)
+    return stats
+
+
 @router.delete("/plugins/{plugin_id}")
 def delete_plugin(plugin_id: str) -> dict:
-    """卸载一个外部插件：删代码，**保留 ``data/``**。
+    """卸载一个外部插件：删代码**并连带删除数据**（设计 §12.6）。
 
     内置插件不能卸载（要停用请用 PATCH）。卸载后 reload，路由立刻消失。
+    数据清理见 :func:`_purge_plugin_local_data`；清理失败只记日志/回执，不回滚卸载。
     """
     from ..plugins import external
     from ..plugins.builtin import BUILTIN_PLUGINS
@@ -750,6 +856,16 @@ def delete_plugin(plugin_id: str) -> dict:
     # 先清内存里的模块，再删目录，最后 reload（扫描不到 → 钩子/路由一起消失）
     external.unload_plugin_modules(plugin_id)
     result = external.uninstall(plugin_id)
+    # 连带删除插件数据（本地 plugin_data/outbox/state/data_dir + 云端删除）
+    try:
+        data_cleanup = _purge_plugin_local_data(plugin_id)
+    except Exception as exc:  # noqa: BLE001 - 数据清理失败不能让卸载本身失败
+        data_cleanup = {"error": str(exc)}
+    if isinstance(result, dict) and result.get("data_kept"):
+        # external.uninstall 默认保留 data/；本接口按设计 §12.6 连带删除，
+        # 回执改成"代码和数据均已删除"，避免前端提示与事实不符。
+        result["data_kept"] = False
+        result["message"] = f"已卸载 {plugin_id}，代码与数据均已删除"
 
     plugins = dict(config.plugins)
     raw = plugins.get("external")
@@ -768,6 +884,7 @@ def delete_plugin(plugin_id: str) -> dict:
     return {
         "ok": True,
         "uninstall": result,
+        "data_cleanup": data_cleanup,
         "errors": status["errors"],
         "plugins_dir": status["plugins_dir"],
     }

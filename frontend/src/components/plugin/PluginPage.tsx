@@ -1,0 +1,201 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Link, useParams } from "react-router-dom"
+import { ArrowLeft, Loader2, Puzzle } from "lucide-react"
+
+import { AppShell } from "@/components/layout/AppShell"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { TinaChatPanel, type TinaChatPanelHandle } from "@/features/chat/TinaChatPanel"
+import {
+  pluginUiApi,
+  systemApi,
+  type PluginChatContext,
+  type PluginItem,
+  type PluginPageEntry,
+} from "@/lib/api"
+import { cn } from "@/lib/utils"
+
+import { PluginLayoutRenderer, type PluginHostAction } from "./PluginLayoutRenderer"
+
+/** host props.context 是外部输入：只挑扁平标量，脏数据直接丢。 */
+function scalarContext(value: unknown): Record<string, string | number | boolean> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return {}
+  const out: Record<string, string | number | boolean> = {}
+  for (const [key, raw] of Object.entries(value)) {
+    if (typeof raw === "string" || typeof raw === "number" || typeof raw === "boolean") {
+      out[key] = raw
+    }
+  }
+  return out
+}
+
+/**
+ * C2 插件页面宿主：``/plugins/:pluginId/page/:pageName``。
+ *
+ * 页面内容全部来自后端校验过的组件树（``GET /api/v1/plugins-ui/pages/{id}/{name}``），
+ * 这里只负责取数、加载/空态/错误态、以及多个页面之间的切换。
+ * 插件停用 / 卸载 / 页面被删 → 后端返回 404 → 这里显示友好空态，不白屏。
+ *
+ * 宿主组件（``host: tina.chat``）在这里接真实实现：左侧嵌 ``TinaChatPanel``，
+ * 页面按钮的 host 动作通过命令式 ``send(text, context)`` 发给它。
+ */
+export function PluginPage() {
+  const { pluginId = "", pageName } = useParams<{ pluginId: string; pageName?: string }>()
+  const [plugin, setPlugin] = useState<PluginItem | null>(null)
+  const [page, setPage] = useState<PluginPageEntry | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState("")
+  const chatRef = useRef<TinaChatPanelHandle>(null)
+
+  const load = useCallback(async () => {
+    if (!pluginId) return
+    setLoading(true)
+    setError("")
+    setPage(null)
+    try {
+      const status = await systemApi.getPlugins()
+      const found =
+        [...(status.builtin || []), ...(status.external || [])].find(
+          (item) => item.plugin_id === pluginId,
+        ) ?? null
+      setPlugin(found)
+
+      const pages = found?.pages ?? []
+      if (!found) {
+        setError("插件不存在或未加载")
+        return
+      }
+      if (pages.length === 0) {
+        setError("这个插件没有声明页面")
+        return
+      }
+      const target = pageName || pages[0].name
+      const entry = await pluginUiApi.getPage(pluginId, target)
+      setPage(entry)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "加载插件页面失败")
+    } finally {
+      setLoading(false)
+    }
+  }, [pluginId, pageName])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const pages = useMemo(() => plugin?.pages ?? [], [plugin])
+  const activeName = page?.name ?? pageName ?? pages[0]?.name ?? ""
+
+  // 面板级插件上下文：用户在 Tina 里手打消息也会带上 plugin_id/page
+  const chatPluginContext = useMemo<PluginChatContext | null>(
+    () => (page ? { plugin_id: pluginId, page: page.name } : null),
+    [page, pluginId],
+  )
+
+  const renderHost = useCallback(
+    (component: string, props: Record<string, unknown>) => {
+      if (component !== "tina.chat" || !chatPluginContext) return null
+      const context = scalarContext(props.context)
+      return (
+        <TinaChatPanel
+          ref={chatRef}
+          compact={props.compact !== false}
+          title={typeof props.title === "string" ? props.title : undefined}
+          placeholder={typeof props.placeholder === "string" ? props.placeholder : undefined}
+          initialMessage={
+            typeof props.initialMessage === "string" ? props.initialMessage : undefined
+          }
+          pluginContext={
+            Object.keys(context).length > 0
+              ? { ...chatPluginContext, context }
+              : chatPluginContext
+          }
+        />
+      )
+    },
+    [chatPluginContext],
+  )
+
+  // 页面按钮的 host 动作：目前只有 tina.chat 的 send
+  const handleHostAction = useCallback((action: PluginHostAction) => {
+    if (action.component !== "tina.chat" || action.method !== "send") return
+    chatRef.current?.send(action.args.text, action.args.context)
+  }, [])
+
+  return (
+    <AppShell maxWidth={1180}>
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <Button variant="ghost" size="sm" asChild>
+          <Link to="/plugins">
+            <ArrowLeft className="h-4 w-4" strokeWidth={2} />
+            插件
+          </Link>
+        </Button>
+        <div className="flex-1" />
+        {plugin?.source === "external" ? (
+          <Badge variant="neutral" size="sm">
+            第三方
+          </Badge>
+        ) : null}
+      </div>
+
+      <header className="mb-4 flex items-start gap-3">
+        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-sea-subtle text-sea">
+          <Puzzle className="h-5 w-5" strokeWidth={2} />
+        </div>
+        <div className="min-w-0 flex-1">
+          <h1 className="font-display text-[19px] font-semibold text-ink-primary">
+            {page?.title || plugin?.name || pluginId}
+          </h1>
+          <p className="mt-0.5 text-caption text-ink-tertiary">
+            {plugin?.name || pluginId}
+            {page ? ` · ${page.name}` : null}
+          </p>
+        </div>
+      </header>
+
+      {pages.length > 1 ? (
+        <nav className="mb-4 flex flex-wrap gap-1.5" aria-label="插件页面">
+          {pages.map((item) => (
+            <Link
+              key={item.name}
+              to={`/plugins/${encodeURIComponent(pluginId)}/page/${encodeURIComponent(item.name)}`}
+              className={cn(
+                "rounded-full px-3 py-1 text-caption font-medium transition-colors",
+                item.name === activeName
+                  ? "bg-sea text-paper"
+                  : "border border-line bg-paper text-ink-soft hover:border-sea/35",
+              )}
+            >
+              {item.title || item.name}
+            </Link>
+          ))}
+        </nav>
+      ) : null}
+
+      {loading ? (
+        <div className="flex items-center justify-center gap-2 py-16 text-body text-ink-soft">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          加载中…
+        </div>
+      ) : error ? (
+        <div className="rounded-lg border border-danger/30 bg-danger/10 px-4 py-3 text-body text-ink">
+          {error}
+        </div>
+      ) : page ? (
+        <article className="space-y-3">
+          <PluginLayoutRenderer
+            layout={page.layout}
+            renderHost={renderHost}
+            onHostAction={handleHostAction}
+          />
+        </article>
+      ) : (
+        <div className="flex flex-col items-center gap-2 py-16 text-center text-body text-ink-soft">
+          <Puzzle className="h-6 w-6 text-ink-tertiary" strokeWidth={2} />
+          <p>插件页面是空的</p>
+        </div>
+      )}
+    </AppShell>
+  )
+}

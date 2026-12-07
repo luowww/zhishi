@@ -168,3 +168,24 @@ M7 ──►（依赖 M6 的 manifest.ui）
 
 三件事做完，就有一个**能真实使用的听力精听功能**，同时验证了 C2 这条新链路。
 之后按 M3（录音）→ M4/M5（A1）→ M6（C6）推进。
+
+## 9. P3 实际落地（界面层垂直切片，2026-12）
+
+本轮做了 M2 里「C2 页面宿主 + 宿主扩展槽 + 宿主组件（Tina 嵌入）」的最小可运行切片，
+**没有做 M1 player 布局**，也**没有开始 M6 / C6**。
+
+| 项 | 计划（M2/M6） | 本轮实际 |
+|---|---|---|
+| 页面 API | `api.page(id=..., layout="list", columns=..., data=...)` | `api.page(name, layout)`，`layout` = 声明式组件树（heading/text/card/list/button/link/grid/divider/host/split） |
+| 前端路由 | `/plugins/:id/:page` | `/plugins/:pluginId/page[/:pageName]` |
+| 侧栏入口 | `data/nav.ts` 动态入口 | 插件详情页「打开页面」按钮（动态导航未做） |
+| player 布局 | C2.1 播放/字幕/AB/倍速 | 未做（等 M1 媒体组件） |
+| 扩展数据 | C3 实体维度 + 持久化 | `api.extensions(slot, items)` 页面维度、内存态，卸载即消失 |
+| 宿主组件 | 无计划（新增需求） | `host {component:"tina.chat"}` + `split`；`TinaChatPanel` 复用现有聊天面板；按钮 host 动作 → `POST /api/v1/chat` 的 `plugin_context`，只注入本轮 system prompt |
+| 权限 | E1 枚举 | `ALL_PERMISSIONS` 新增 `ui_page` / `ui_slot` / `host_ui`，注册时 `require`；`host_ui` 还要求内置或 verified/official 信任（不满足则页面降级、记错误） |
+| 未做 | — | **Tina→插件反向事件**（页面级事件总线）留给后续；C6 iframe/SDK 未开始（独立里程碑，见设计文档 C6） |
+| 落点文件 | `plugins/page.py`、`plugins/api.py`、`registry.py`、`api/plugins.py` | `plugins/pages.py`、`plugins/extensions.py`、`plugins/host_ui.py`、`api.py`、`registry.py`、`api/plugin_ui.py`、`api/chat.py`、`schemas/ai.py` |
+| 测试 | `test_plugin_pages.py` 等 | `test_plugin_pages.py`、`test_plugin_extensions.py`、`test_plugin_page_demo.py`、`test_plugin_host_ui.py` + `PluginLayoutRenderer.test.tsx`、`TinaChatPanel.test.tsx`、`TinaPanel.test.tsx`（pluginContext） |
+| 示例 | — | `backend/tests_plugins/page-demo`（demo + split 两页） |
+
+API 细节与组件表见 [plugin-c2-page-api.md](./plugin-c2-page-api.md)。

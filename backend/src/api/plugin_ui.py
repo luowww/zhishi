@@ -1,0 +1,67 @@
+"""插件 UI 只读接口：C2 声明式页面 + 宿主扩展槽。
+
+路径刻意用 ``/api/v1/plugins-ui`` 而不是 ``/api/v1/plugins/{id}``：
+后者是插件**自己的**路由命名空间（``registry._sync_routes`` 按插件 id 挂载），
+宿主接口混进去会有「插件路由 /pages 抢注」的风险。
+
+路由的挂载点在 ``PluginRegistry._sync_routes``（跟插件路由一起随 reload 重挂），
+所以 ``main.py`` 不需要改动。
+
+认证：这些接口都在 ``/api/v1`` 下，走 ``main.py`` 的会话中间件（要登录）。
+插件只负责提供数据，读写权限在注册阶段由 ``api.page`` / ``api.extensions`` 的
+``ui_page`` / ``ui_slot`` 权限检查。
+"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, HTTPException
+
+from ..plugins.extensions import HOST_SLOTS
+from ..plugins.registry import plugin_registry
+
+router = APIRouter(prefix="/api/v1/plugins-ui", tags=["plugin-ui"])
+
+
+@router.get("/pages")
+def list_pages(plugin_id: str | None = None) -> dict:
+    """所有启用插件的页面摘要（不含组件树），插件页入口用。"""
+    pages = plugin_registry.page_entries()
+    if plugin_id:
+        pages = [item for item in pages if item["plugin_id"] == plugin_id]
+    return {"pages": pages}
+
+
+@router.get("/pages/{plugin_id}/{page_name}")
+def get_page(plugin_id: str, page_name: str) -> dict:
+    """单个页面（含组件树）；插件停用 / 页面不存在 → 404。"""
+    entry = plugin_registry.page_entry(plugin_id, page_name)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="插件页面不存在或插件未启用")
+    return entry
+
+
+@router.get("/slots")
+def list_slots() -> dict:
+    """宿主支持的扩展槽白名单（前端/插件作者查可用槽位）。"""
+    return {
+        "slots": [
+            {
+                "name": name,
+                "title": str(meta.get("title") or name),
+                "description": str(meta.get("description") or ""),
+                "max_items": int(meta.get("max_items") or 0),
+            }
+            for name, meta in sorted(HOST_SLOTS.items())
+        ]
+    }
+
+
+@router.get("/extensions/{slot}")
+def get_slot(slot: str) -> dict:
+    """一个宿主槽位上所有插件的数据；未知槽位 404，没有数据返回空数组。"""
+    if slot not in HOST_SLOTS:
+        raise HTTPException(
+            status_code=404,
+            detail=f"未知扩展槽 {slot}（可用：{', '.join(sorted(HOST_SLOTS))}）",
+        )
+    return {"slot": slot, "items": plugin_registry.slot_entries(slot)}

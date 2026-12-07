@@ -275,6 +275,49 @@ api.page(id="wordbook", title="单词本", icon="book", group="main",
 主程序提供布局与组件，插件只给数据 → 视觉与原生一致。
 **不支持插件自带任意组件**（那是 C6）。
 
+> **P3 实际落地（2026-12，最小垂直切片）**
+>
+> 先落的是「声明式组件树」这一层，API 与上面的目标形态有一处差异：本轮
+> `page()` 的第二个参数直接是组件树，而不是 `layout="list"` + 列/数据源。
+> 好处是插件能表达任意卡片/列表/按钮组合，且**全部由主程序渲染**；
+> `list/table/player` 这些参数化布局等有真实需求（听力精听）时再往上加。
+>
+> ```python
+> api.page("demo", {
+>     "type": "grid", "columns": 1,
+>     "children": [
+>         {"type": "heading", "text": "页面演示"},
+>         {"type": "text", "text": "插件只给数据，不注入 JS。"},
+>         {"type": "button", "label": "刷新",
+>          "action": {"type": "route", "path": "/api/v1/plugins/my-id/stats"}},
+>     ],
+> }, title="演示", icon="layout")
+> ```
+>
+> | 项 | 本轮实现 | 未实现（后续） |
+> |---|---|---|
+> | 组件集 | heading / text / card / list / button / link / grid / divider | player（C2.1）、table、form、chart、图片 |
+> | 宿主组件 | `host {component:"tina.chat"}`（把 Tina 对话嵌进插件页）+ `split` 左右分栏 | 宿主组件白名单扩容（题库/资料/播放器组件）、Tina→插件反向事件 |
+> | 传上下文 | host 动作 `{type:"host",...,method:"send",args:{text,context}}` → 聊天接口 `plugin_context`（≤8KB、扁平标量、verified 信任校验，只注入本轮 system prompt、不写库） | 鉴权 token / 跨页面共享会话 / 反向事件 |
+> | 校验 | 类型/属性白名单、长度、深度、节点数、体积、链接协议、按钮只能调本插件接口或宿主白名单组件 | 内容审核（外链白名单、敏感词） |
+> | 权限 | `ui_page` / `ui_slot` / `host_ui`（加入 `ALL_PERMISSIONS`；`host_ui` 还要内置或 verified/official 信任，否则页面降级） | 官方/社区分级 |
+> | 端点 | `GET /api/v1/plugins-ui/pages`、`GET .../pages/{plugin_id}/{page_name}`；`POST /api/v1/chat` 新增 `plugin_context` | 侧边栏/导航入口（`group`）、按 layout 的列/数据源 |
+> | 前端 | `/plugins/:pluginId/page/:pageName` + 通用渲染器 + 可复用 `TinaChatPanel` | 动态导航项 |
+> | 示例 | `backend/tests_plugins/page-demo`（含 split 页） | — |
+>
+> 宿主扩展槽（`api.extensions`）同批落地：插件向主程序**既有页面**的槽位提交
+> 结构化数据，目前唯一真实槽位是题目详情页底部的 `quiz.question.detail`
+> （见 C3 的边界：C3 是实体维度、走持久化；本轮的槽位是页面维度、只在内存，
+> 卸载即消失）。详细 API 见 [plugin-c2-page-api.md](./plugin-c2-page-api.md)。
+>
+> **明确未实现（留给后续）**：
+>
+> 1. **Tina→插件反向事件**：目前只有插件→Tina（host 动作 / 上下文）。Tina 主动
+>    通知插件页面（如「用户刚问完这个词」→ 插件页面更新状态）需要页面级事件总线
+>    + 生命周期，本轮不做。
+> 2. **C6 iframe**：见下方 C6 小节，需要静态托管 / token / 签名媒体 / 审核 gating，
+>    是独立里程碑，本轮仍不开始。
+
 ### C2.1 `player` 布局（听力/朗读/视频）
 
 通用媒体布局，内置：播放/暂停、进度与缓冲、±秒、倍速（保调）、AB 循环、
@@ -347,6 +390,25 @@ manifest `settings` → 设置页渲染表单 → 保存后热 reload。
 - 仅 `review.status == approved` 且签名有效才加载
 - 不满足 → 降级到 C2 页面，不白屏
 - 取舍：iframe 内样式与原生不完全一致
+
+> **P3 明确不做 C6，原因：**
+>
+> 1. C6 不是「多写一个渲染器」：它需要一整套基础设施——`/plugin-ui` 静态托管
+>    （挂载顺序要在 SPA catch-all 之前）、插件 token 签发/校验、签名媒体 URL、
+>    postMessage 握手与来源校验、iframe 高度同步、审核 gating。按 M6 估算是
+>    8–10 人天，不是本轮的切片大小。
+> 2. 安全边界完全不同：C2 是「插件给数据，主程序渲染」，天然无脚本注入面；
+>    C6 要跑第三方 JS，Android WebView 的 sandbox 行为还没实测（设计 §5 P2 风险），
+>    在 APK 上单独验证前不能承诺。
+> 3. 本轮 C2 组件集已经覆盖「列表/卡片/按钮调接口」这类常见诉求；C6 留给
+>    录音波形、发音评分、词级 diff 这类 C2 表达不了的交互，和 M6 一起做。
+> 4. 需要在插件页里嵌 Tina 这种**宿主自带页面**的需求，本轮用 C2 `host` 组件
+>    （`tina.chat` + `split`）解决，走的是「主程序渲染自己的面板」，仍然没有
+>    第三方 JS 进主文档，和 C6 是两条路。C6 仍是「插件自己的前端包」，留给后续。
+>
+> 当前状态：`manifest.ui` 的白名单解析仍在（`external.py`），但**不加载任何
+> bundle**；`ui_bundle` 权限只是枚举占位。前端没有 iframe 宿主
+> （`PluginIframeHost.tsx` 不存在），不存在「没审核也偷偷加载」的路径。
 
 ### C7 打开外链（P2）
 

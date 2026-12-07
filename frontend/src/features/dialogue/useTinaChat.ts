@@ -1,15 +1,18 @@
 /**
- * 壳层对话状态：只负责「追加消息 + 调 chatApi + 会话续接」。
+ * 工作台对话状态：追加消息 + 调 chatApi + 会话续接。
  *
  * 关键约束（产品要求）：
  * - /tina 每次进入都是新对话：hook 不读 localStorage、不拉历史，session 只存在内存 ref 里
- * - 消息只追加不清空（连失败提示也是追加一条，不覆盖/回滚）
+ * - 消息只追加不清空（失败提示也是追加一条，不覆盖/回滚）
  * - 第一轮不带 session_id，拿到响应里的 session_id 后同一对话继续
+ * - **流式回复**：走 chatApi.sendStream（XHR/SSE，Android WebView 也能逐字），
+ *   先插一条空 assistant 消息，再按 chunk 逐字更新；结束后用完整回复兜底一次
  * - busy 期间禁止并发发送，避免后端一次建出两个会话
  */
 
 import { useCallback, useRef, useState } from "react"
 import { chatApi } from "@/lib/api"
+import { createSmoothStream } from "@/features/chat/smoothStream"
 import { newMessageId, stripMoodMarkup, toReadableError } from "./utils"
 
 export type TinaChatMessage = {
@@ -20,11 +23,11 @@ export type TinaChatMessage = {
   attachments?: string[]
   /** 失败提示：渲染成告警样式，而不是普通 Tina 回复 */
   failed?: boolean
+  /** 这条正在流式输出（渲染光标） */
+  streaming?: boolean
 }
 
-/** 非流式接口要等整段生成，给足时间；超时也不能让 UI 永远 busy */
 const CHAT_TIMEOUT_MS = 90_000
-
 const FALLBACK_REPLY = "我在。可以让我带你学一章、开一组题，或者点右上角画布直接翻资料。"
 
 function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
@@ -44,18 +47,21 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
 }
 
 export type SendOptions = {
-  /**
-   * 展示前改写回复（壳层用它剔除 [[jump:3]] 这类伴读指令）。
-   * 返回值只影响消息气泡，send() 仍返回原文本给壳层解析指令。
-   */
+  /** 展示前改写回复（壳层用它对 [[jump]] 指令做剥离） */
   transformReply?: (raw: string) => string
   /** 气泡里显示的文字（不传=发送内容）；用于「带上下文但只给用户看问题」 */
   displayText?: string
 }
 
+/** 流式过程中把未闭合的情绪标记半截隐藏掉，避免闪 `[NOR` */
+function streamingDisplay(raw: string): string {
+  return stripMoodMarkup(raw).replace(/\[[A-Z]{0,12}$/, "")
+}
+
 export function useTinaChat() {
   const [messages, setMessages] = useState<TinaChatMessage[]>([])
   const [busy, setBusy] = useState(false)
+  const [streaming, setStreaming] = useState(false)
   const sessionIdRef = useRef<string | null>(null)
   const busyRef = useRef(false)
 
@@ -77,47 +83,90 @@ export function useTinaChat() {
     [append],
   )
 
-  /** 发一条消息；返回 Tina 的原始回复（成功）或 null（失败/空消息） */
   const send = useCallback(
     async (text: string, attachmentIds: string[] = [], opts: SendOptions = {}): Promise<string | null> => {
       const content = text.trim()
       if (!content && attachmentIds.length === 0) return null
       if (busyRef.current) return null
 
+      const assistantId = newMessageId()
       pushUser(opts.displayText?.trim() || content, attachmentIds)
+      setMessages((prev) => [...prev, { id: assistantId, role: "ai", text: "", streaming: true }])
       busyRef.current = true
       setBusy(true)
+      setStreaming(true)
+
+      let displayedChars = 0
+      const smooth = createSmoothStream((piece) => {
+        displayedChars += piece.length
+        setMessages((prev) =>
+          prev.map((m) => (m.id === assistantId ? { ...m, text: streamingDisplay(m.text + piece) } : m)),
+        )
+      })
+
       try {
-        const res = (await withTimeout(
-          chatApi.send({
+        const raw = await withTimeout(
+          chatApi.sendStream({
             content,
             session_id: sessionIdRef.current ?? undefined,
-            stream: false,
             attachments: attachmentIds.length ? attachmentIds : undefined,
+            onChunk: (chunk) => {
+              if (chunk.session_id && !sessionIdRef.current) {
+                const sid = String(chunk.session_id)
+                if (sid) sessionIdRef.current = sid
+              }
+              // 只把正文塞进打字机；reasoning 不展示
+              if (typeof chunk.content === "string" && chunk.reasoning_content !== true) {
+                smooth.push(chunk.content, "text")
+              }
+            },
           }),
           CHAT_TIMEOUT_MS,
           "Tina 这边等太久了",
-        )) as { session_id?: unknown; content?: unknown; message?: unknown } | null
+        )
 
-        if (typeof res?.session_id === "string" && res.session_id) {
-          sessionIdRef.current = res.session_id
+        const reply = String(raw ?? "").trim() || FALLBACK_REPLY
+        const shown = opts.transformReply ? opts.transformReply(reply) || FALLBACK_REPLY : reply
+        const finalText = stripMoodMarkup(shown) || FALLBACK_REPLY
+
+        // 关键：SSE 可能在几百毫秒内把所有 chunk 都推完，而打字机还在排队。
+        // 若立刻用完整文本覆盖，用户看到的就是「整段一次性出现」——等队列排空再收尾。
+        const target = finalText.length
+        const deadline = Date.now() + 8000
+        while (displayedChars < target && Date.now() < deadline) {
+          await new Promise((resolve) => window.setTimeout(resolve, 60))
         }
-        const reply = String(res?.content ?? res?.message ?? "").trim() || FALLBACK_REPLY
-        const shownRaw = opts.transformReply ? opts.transformReply(reply) || FALLBACK_REPLY : reply
-        // 展示层去掉 [NORMAL] 等情绪标记；raw reply 仍返回给壳层解析 [[jump]] 指令
-        pushAi(stripMoodMarkup(shownRaw) || FALLBACK_REPLY)
+
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId ? { ...m, text: finalText, streaming: false } : m,
+          ),
+        )
         return reply
       } catch (err) {
         const reason = toReadableError(err, "消息没发出去")
-        pushAi(`${reason}\n\n可以再发一次，或者先点一张卡片开始。`, true)
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === assistantId
+              ? {
+                  ...m,
+                  text: `${reason}\n\n可以再发一次，或者先点一张卡片开始。`,
+                  failed: true,
+                  streaming: false,
+                }
+              : m,
+          ),
+        )
         return null
       } finally {
+        smooth.stop?.()
         busyRef.current = false
         setBusy(false)
+        setStreaming(false)
       }
     },
-    [pushAi, pushUser],
+    [pushUser],
   )
 
-  return { messages, busy, send, pushUser, pushAi }
+  return { messages, busy, streaming, send, pushUser, pushAi }
 }

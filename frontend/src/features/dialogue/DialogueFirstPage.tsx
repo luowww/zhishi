@@ -12,7 +12,7 @@
  * 画布向外发消息统一走 onAskTina：追加用户消息 → chatApi → 追加回复 → 执行指令。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { BookMarked, Sparkles } from "lucide-react"
 import { toast } from "sonner"
@@ -24,7 +24,6 @@ import { Button } from "@/components/ui/button"
 import { TimeMotif } from "@/components/decor/PaperMotifs"
 import { useAuth } from "@/context/AuthContext"
 import { useUI } from "@/context/UIContext"
-import { cn } from "@/lib/utils"
 
 import { Composer } from "./Composer"
 import { QuickCards } from "./QuickCards"
@@ -86,33 +85,26 @@ function MessageRow({ message }: { message: TinaChatMessage }) {
     )
   }
 
-  return (
-    <div className="flex gap-2.5 animate-msg-in">
-      <span
-        className={cn(
-          "mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold",
-          message.failed ? "bg-danger-soft text-danger" : "bg-sea-subtle text-sea",
-        )}
-        aria-hidden="true"
-      >
-        {message.failed ? "!" : "T"}
-      </span>
-      <div
-        className={cn(
-          "min-w-0 max-w-[86%] rounded-2xl rounded-tl-md px-3.5 py-2.5",
-          message.failed
-            ? "border border-danger/20 bg-danger-soft/60"
-            : "border border-line-soft bg-surface/80",
-        )}
-      >
-        {message.failed ? (
-          <p className="whitespace-pre-wrap text-body leading-relaxed text-danger">{message.text}</p>
-        ) : (
-          <MarkdownWithMath proseClass={markdownProseClass} className="text-body leading-relaxed">
-            {message.text}
-          </MarkdownWithMath>
-        )}
+  if (message.failed) {
+    return (
+      <div className="animate-msg-in rounded-lg border border-danger/20 bg-danger-soft/60 px-3.5 py-2.5 text-body leading-relaxed text-danger">
+        {message.text}
       </div>
+    )
+  }
+
+  // Tina 的回复平铺在页面上：不带头像、不带气泡框（用户明确要求）
+  return (
+    <div className="animate-msg-in">
+      <MarkdownWithMath proseClass={markdownProseClass} className="text-body leading-relaxed">
+        {message.text}
+      </MarkdownWithMath>
+      {message.streaming && (
+        <span
+          className="ml-0.5 inline-block h-[1.05em] w-[2px] translate-y-[2px] animate-pulse rounded-full bg-sea align-baseline"
+          aria-hidden="true"
+        />
+      )}
     </div>
   )
 }
@@ -120,16 +112,9 @@ function MessageRow({ message }: { message: TinaChatMessage }) {
 function WelcomeBlock({ onPick, disabled }: { onPick: (text: string) => void; disabled: boolean }) {
   return (
     <div className="animate-msg-in">
-      <div className="flex gap-2.5">
-        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-sea-subtle text-[11px] font-semibold text-sea">
-          T
-        </span>
-        <div className="max-w-[86%] rounded-2xl rounded-tl-md border border-line-soft bg-surface/80 px-3.5 py-2.5">
-          <p className="text-body leading-relaxed text-ink">
-            我是 Tina。可以从上面的卡片开始，也可以直接把问题丢给我——我能读你的资料、按目录讲、用题库测你。
-          </p>
-        </div>
-      </div>
+      <p className="text-body leading-relaxed text-ink">
+        我是 Tina。可以从上面的卡片开始，也可以直接把问题丢给我——我能读你的资料、按目录讲、用题库测你。
+      </p>
       <div className="mt-3 pl-9">
         <div className="flex items-center gap-1.5 text-caption text-ink-tertiary">
           <Sparkles className="h-3.5 w-3.5 text-sea" strokeWidth={2} />
@@ -221,7 +206,7 @@ export function DialogueFirstPage() {
     setSidebarCollapsed(true)
   }, [setSidebarCollapsed])
 
-  const { messages, busy, send } = useTinaChat()
+  const { messages, busy, streaming, send } = useTinaChat()
   const { docs, docsAreDemo, loading: docsLoading, refresh: refreshDocs } = useTinaDocs()
 
   // 画布：?canvas=learn 可直接展开（截图/深链用），?demo= 兼容旧原型参数
@@ -267,18 +252,19 @@ export function DialogueFirstPage() {
     else toast(message)
   }, [])
 
-  // 新消息 / 忙碌态变化时吸底
+  // 新消息/流式增量：只有用户本来就在底部时才自动吸底；用 auto 而不是 smooth，
+  // 避免「整页跳动」和流式时反复平滑滚动造成的抖动。
+  const autoFollowRef = useRef(true)
   const mountScrollRef = useRef(false)
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = scrollRef.current
     if (!el) return
-    // 首屏不要自动滚到底：移动端会把问候语/快捷卡滚出首屏
     if (!mountScrollRef.current) {
       mountScrollRef.current = true
       if (messages.length === 0) return
     }
-    el.scrollTo({ top: el.scrollHeight, behavior: messages.length > 2 ? "smooth" : "auto" })
-  }, [messages.length, busy])
+    if (autoFollowRef.current) el.scrollTop = el.scrollHeight
+  }, [messages, busy])
 
   /** 画布带来的上下文文本（伴读/图谱）只把用户真正问的问题显示在气泡里 */
   const displayTextFor = useCallback((content: string): string => {
@@ -397,7 +383,10 @@ export function DialogueFirstPage() {
   )
 
   const handleComposerSend = useCallback(
-    (text: string, attachmentIds: string[]) => sendAndHandle(text, attachmentIds),
+    (text: string, attachmentIds: string[]) => {
+      autoFollowRef.current = true
+      sendAndHandle(text, attachmentIds)
+    },
     [sendAndHandle],
   )
 
@@ -445,8 +434,15 @@ export function DialogueFirstPage() {
       <div className="relative flex h-full min-h-0">
         {/* ── 左/中：对话区 ── */}
         <section className="flex min-w-0 flex-1 flex-col">
-          <div ref={scrollRef} className="scroll-thin min-h-0 flex-1 overflow-y-auto">
-            <div className="mx-auto w-full max-w-[860px] px-4 py-6 md:px-8">
+          <div
+            ref={scrollRef}
+            className="scroll-thin min-h-0 flex-1 overflow-y-auto"
+            onScroll={(event) => {
+              const el = event.currentTarget
+              autoFollowRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
+            }}
+          >
+            <div className="mx-auto flex min-h-full w-full max-w-[860px] flex-col px-4 py-6 md:px-8">
               <header className="flex items-start justify-between gap-4">
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.18em] text-ink-disabled">
@@ -467,22 +463,31 @@ export function DialogueFirstPage() {
                 />
               </header>
 
-              <QuickCards onOpen={changeMode} className="mt-5" />
+              {messages.length === 0 ? (
+                <>
+                  <QuickCards onOpen={changeMode} className="mt-5" />
 
-              {docsAreDemo && (
-                <p className="mt-2.5 text-[11px] leading-relaxed text-ink-disabled animate-msg-in">
-                  画布里先用演示资料；点输入框的「上传资料」传自己的书，解析完会自动换过来。
-                </p>
+                  {docsAreDemo && (
+                    <p className="mt-2.5 text-[11px] leading-relaxed text-ink-disabled animate-msg-in">
+                      画布里先用演示资料；点输入框的「上传资料」传自己的书，解析完会自动换过来。
+                    </p>
+                  )}
+
+                  <div className="mt-6">
+                    <WelcomeBlock onPick={(text) => sendAndHandle(text)} disabled={busy} />
+                  </div>
+                </>
+              ) : (
+                // 对话态：消息贴底（mt-auto），新消息从下方顶上来；快捷卡自动隐藏
+                <div className="mt-auto space-y-4 pt-6">
+                  {messages.map((message) => (
+                    <MessageRow key={message.id} message={message} />
+                  ))}
+                  {busy && (!streaming || !messages.some((m) => m.streaming && m.text.trim())) && (
+                    <TypingDots />
+                  )}
+                </div>
               )}
-
-              <div className="mt-6 space-y-4">
-                {messages.length === 0 ? (
-                  <WelcomeBlock onPick={(text) => sendAndHandle(text)} disabled={busy} />
-                ) : (
-                  messages.map((message) => <MessageRow key={message.id} message={message} />)
-                )}
-                {busy && <TypingDots />}
-              </div>
             </div>
           </div>
 

@@ -301,9 +301,27 @@ class PluginRegistry:
 
         顺序很重要：依赖方先加载会拿不到依赖的能力，而且不会报错（静默降级），
         所以先解析依赖图再逐个加载；失败/依赖缺失只影响该插件及其依赖方。
+
+        开头先做**官方插件预装**：把 ``backend/official_plugins/<id>/`` 复制到
+        ``storage/plugins/<id>/`` 并写服务端官方台账（幂等；已存在不覆盖；失败只
+        warning 不阻断）。之后官方插件和普通外部插件走完全同一条加载/信任/启停链路。
         """
         from ..core.zhixu_client import _current_platform
         from .builtin import BUILTIN_PLUGINS
+
+        try:
+            preinstall_report = external.preinstall_official_plugins()
+        except Exception:  # noqa: BLE001 - 预装失败绝不能拖垮启动
+            preinstall_report = {}
+            logger.warning("官方插件预装失败，跳过", exc_info=True)
+        for item in (preinstall_report or {}).get("errors") or []:
+            # 预装失败要能在设置页/排查接口看到（复制失败不阻断，但也不能静默）
+            self._external_errors.append(
+                {
+                    "plugin_id": str(item.get("plugin_id") or "*"),
+                    "error": f"官方插件预装失败：{item.get('error') or '未知错误'}",
+                }
+            )
 
         self._external_found = {}
         self._external_trust = {}
@@ -638,10 +656,11 @@ class PluginRegistry:
     def _visible_pages(self, plugin_id: str, api: PluginAPI) -> list[dict]:
         """读路径再滤一次 host 页面（P2-1：防延迟注册/其它写路径绕过注册期校验）。
 
-        C2 动态数据源（list/stat 的 ``source.route``）同样在这里**再校验一次**：
+        C2 动态数据源（list/stat 的 ``source.route``）与 C2 表单提交
+        （``form.submit.route``）同样在这里**再校验一次**：
         页面可能在插件加载完成后被延迟注册（register 返回后的线程），那条路径不经过
         加载期守卫；这里按当前 ``api.routes`` 过滤，保证前端拿到的页面引用的接口
-        一定存在。
+        一定存在（GET 只读接口 / POST 写接口都按 ``(route, method)`` 精确匹配）。
 
         P3-3：读路径降级**不再静默**——首次过滤时写一条 warning（registry errors +
         插件日志 + logger），用 ``_page_source_warnings`` 去重，避免每次
@@ -653,6 +672,7 @@ class PluginRegistry:
             MAX_C6_NODES_PER_PAGE,
             c6_bundle_entries,
             count_c6_nodes,
+            form_limits_problem,
             layout_uses_c6,
             layout_uses_host,
         )
@@ -670,6 +690,15 @@ class PluginRegistry:
                 )
                 continue
             if not self._host_ui_trusted(plugin_id, api) and layout_uses_host(page["layout"]):
+                continue
+            # C2 表单：读路径再夹一次表单数/字段数（插件可在 register() 返回后直接
+            # 改写 api.pages 塞上百个 form / 超 10 字段的 form，绕过注册期 build_page
+            # 上限）；失败只降级该页 + warning。
+            form_problem = form_limits_problem(page["layout"])
+            if form_problem:
+                self._warn_page_form_degraded(
+                    plugin_id, api, page["name"], form_problem
+                )
                 continue
             # C6 页面：读路径再判一次信任（防延迟注册绕过注册期门）+ 文件存在性
             # （兜住加载完成后 bundle 被删/被替换）+ 单页节点数上限（插件可在
@@ -712,14 +741,32 @@ class PluginRegistry:
     def _warn_page_source_degraded(
         self, plugin_id: str, api: PluginAPI, page_name: str, detail: str
     ) -> None:
-        """读路径页面降级的可观测记录（去重；只记一次）。"""
+        """读路径页面降级的可观测记录（去重；只记一次）。
+
+        覆盖两类页面引用：动态数据源（``list``/``stat`` 的 ``source.route``）与
+        表单提交（``form.submit.route``）——它们都必须是本插件已注册的接口。
+        """
         key = (plugin_id, page_name, detail)
         if key in self._page_source_warnings:
             return
         self._page_source_warnings.add(key)
         warning = (
-            f"页面 {page_name} 的动态数据源不可用（{detail}），已在读路径降级"
+            f"页面 {page_name} 引用的接口不可用（{detail}），已在读路径降级"
         )
+        target = self._builtin_errors if api.official else self._external_errors
+        target.append({"plugin_id": plugin_id, "error": warning})
+        log_buffer.append(plugin_id, "warning", warning)
+        logger.warning("插件 %s %s", plugin_id, warning)
+
+    def _warn_page_form_degraded(
+        self, plugin_id: str, api: PluginAPI, page_name: str, detail: str
+    ) -> None:
+        """读路径表单上限降级的可观测记录（去重；只记一次）。"""
+        key = (plugin_id, page_name, f"form:{detail}")
+        if key in self._page_source_warnings:
+            return
+        self._page_source_warnings.add(key)
+        warning = f"页面 {page_name} 的表单超出上限（{detail}），已在读路径降级"
         target = self._builtin_errors if api.official else self._external_errors
         target.append({"plugin_id": plugin_id, "error": warning})
         log_buffer.append(plugin_id, "warning", warning)
@@ -729,8 +776,8 @@ class PluginRegistry:
     def _registered_route_pairs(api: PluginAPI) -> set[tuple[str, str]]:
         """插件已注册路由的 ``(path, METHOD)`` 集合（``api.routes`` 快照）。
 
-        route path 是**插件相对路径**（如 ``/words``），与页面 ``source.route``
-        同一个坐标系；method 统一大写后比较。
+        route path 是**插件相对路径**（如 ``/words``），与页面 ``source.route`` /
+        表单 ``submit.route`` 同一个坐标系；method 统一大写后比较。
         """
         return {
             (path, str(method).upper())
@@ -742,19 +789,28 @@ class PluginRegistry:
     def _page_missing_sources(
         page: dict, registered: set[tuple[str, str]]
     ) -> list[dict]:
-        """页面动态数据源里找不到已注册路由的那些（空列表 = 全部存在）。"""
-        from .pages import dynamic_source_entries
+        """页面引用的接口里找不到已注册路由的那些（空列表 = 全部存在）。
 
+        两类引用都查：
+        - 动态数据组件（``list`` 带 ``source`` / ``stat``）→ GET 只读接口；
+        - 表单提交（``form.submit``）→ POST 写接口。
+        """
+        from .pages import dynamic_source_entries, submit_source_entries
+
+        entries = [
+            *dynamic_source_entries(page.get("layout")),
+            *submit_source_entries(page.get("layout")),
+        ]
         return [
             entry
-            for entry in dynamic_source_entries(page.get("layout"))
+            for entry in entries
             if (entry["route"], entry["method"]) not in registered
         ]
 
     def _apply_page_source_guard(
         self, plugin_id: str, api: PluginAPI, errors: list[dict]
     ) -> list[str]:
-        """**插件加载完成后**校验页面动态数据源：route 必须是本插件已注册的接口。
+        """**插件加载完成后**校验页面动态数据源 / 表单提交：route 必须是本插件已注册的接口。
 
         为什么放在注册之后：``register()`` 里 ``api.page()`` 和 ``api.route()`` 的
         先后顺序不该影响结果（插件可以先声明页面再注册接口）。
@@ -1441,6 +1497,11 @@ class PluginRegistry:
                     "prompt": bool(api.prompt_parts) if api else False,
                     "source": "external",
                     "trust": self._external_trust.get(plugin_id, ""),
+                    # 官方只认服务端台账标记（official_source="server"）：
+                    # 预装官方 / 市场官方安装的 trust 是 official；包内自声明不算。
+                    "official": self._external_trust.get(plugin_id) == "official",
+                    # 预装官方插件「可停用不可卸载」：前端可据此隐藏删除按钮
+                    "preinstalled": external.is_preinstalled_official(plugin_id),
                     "data_dir": str(pkg.path / external.DATA_DIR_NAME),
                     "state": self._loader.get(plugin_id)["state"],
                     "state_reason": self._loader.get(plugin_id)["reason"],

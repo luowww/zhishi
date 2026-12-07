@@ -162,6 +162,130 @@ _PUBLIC_API = {
 #: POST /api/v1/plugins-ui/c6/{id}/index 以及其它 /api/v1 接口仍走会话鉴权。
 _C6_STATIC_PREFIX = "/api/v1/plugins-ui/c6/"
 
+#: C2 表单提交（带 ``X-Zhishi-Plugin-Form`` 头）的宿主侧硬约束。普通插件 POST
+#: 不带该头，行为完全不变（不误伤 english 的上传等既有写接口）。
+_FORM_GUARD_PATH_PREFIX = "/api/v1/plugins/"
+
+
+def _plugin_form_origin_ok(request: Request) -> bool:
+    """表单提交必须带 Origin 且与 Host 同源（缺 Origin 也拒绝）。
+
+    ``SameSite=Lax`` 是浏览器侧主防线；这里对**声明为表单提交**的请求再加一道
+    Origin 校验，避免未来 Cookie 策略/个别客户端丢 Origin 时整条链路裸奔。
+    """
+    origin = request.headers.get("origin")
+    host = request.headers.get("host")
+    if not origin or not host:
+        return False
+    from urllib.parse import urlparse
+
+    try:
+        return urlparse(origin).netloc == host
+    except ValueError:  # pragma: no cover - urlparse 对异常输入也能返回，防御式兜底
+        return False
+
+
+async def _read_plugin_form_body(request: Request) -> bytes | None:
+    """流式累计读取表单请求体，超过上限返回 ``None``（不把巨量 body 读进内存）。
+
+    Starlette 的 ``BaseHTTPMiddleware`` 里调用 ``request.stream()`` 会把下游 body
+    变成空；这里手动缓存到 ``request._body``（与 ``Request.body()`` 同名的私有缓存），
+    下游 FastAPI 仍能正常解析请求体。
+    """
+    from .plugins.pages import MAX_FORM_BODY_BYTES
+
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > MAX_FORM_BODY_BYTES:
+            return None
+        chunks.append(chunk)
+    raw = b"".join(chunks)
+    request._body = raw  # type: ignore[attr-defined] - Starlette 的 body 缓存
+    return raw
+
+
+async def _guard_plugin_form_request(request: Request) -> JSONResponse | None:
+    """C2 表单提交的宿主侧请求体校验（P2-1：把文档宣称的契约真正落地）。
+
+    只对「POST /api/v1/plugins/** + ``X-Zhishi-Plugin-Form: 1``」生效：
+
+    - Origin 必须存在且与 Host 同源（CSRF 纵深防御）；
+    - ``Content-Type`` 必须是 ``application/json``（宿主强制 JSON-only，不依赖插件
+      handler 自己怎么写）；
+    - body ≤ 64KB（先看 Content-Length 早拒，再看实际字节；超限 413）；
+    - body 必须是扁平 JSON 对象：≤10 字段、字段名白名单、值仅字符串/有限数字/
+      布尔、字符串 ≤2000 字符（不合法 400）。
+
+    校验通过后 ``request.body()`` 已缓存，下游 FastAPI 仍能正常解析请求体。
+    """
+    from .plugins.pages import (
+        FORM_REQUEST_HEADER,
+        FORM_REQUEST_HEADER_VALUE,
+        MAX_FORM_BODY_BYTES,
+        validate_form_request_body,
+    )
+
+    if request.method != "POST" or not request.url.path.startswith(
+        _FORM_GUARD_PATH_PREFIX
+    ):
+        return None
+    if request.headers.get(FORM_REQUEST_HEADER) != FORM_REQUEST_HEADER_VALUE:
+        return None
+    if not _plugin_form_origin_ok(request):
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "跨站请求被拒绝", "code": "PLUGIN_FORM_ORIGIN_DENIED"},
+        )
+    content_type = (
+        request.headers.get("content-type", "").split(";")[0].strip().lower()
+    )
+    if content_type != "application/json":
+        return JSONResponse(
+            status_code=400,
+            content={
+                "detail": "表单提交必须使用 Content-Type: application/json",
+                "code": "PLUGIN_FORM_INVALID",
+            },
+        )
+    declared = request.headers.get("content-length")
+    if declared is not None:
+        try:
+            declared_bytes = int(declared)
+        except ValueError:
+            declared_bytes = -1
+        if declared_bytes < 0:
+            return JSONResponse(
+                status_code=400,
+                content={"detail": "Content-Length 不合法", "code": "PLUGIN_FORM_INVALID"},
+            )
+        if declared_bytes > MAX_FORM_BODY_BYTES:
+            return JSONResponse(
+                status_code=413,
+                content={
+                    "detail": f"表单提交体超过 {MAX_FORM_BODY_BYTES} 字节上限",
+                    "code": "PLUGIN_FORM_PAYLOAD_TOO_LARGE",
+                },
+            )
+    raw = await _read_plugin_form_body(request)
+    if raw is None:
+        return JSONResponse(
+            status_code=413,
+            content={
+                "detail": f"表单提交体超过 {MAX_FORM_BODY_BYTES} 字节上限",
+                "code": "PLUGIN_FORM_PAYLOAD_TOO_LARGE",
+            },
+        )
+    try:
+        validate_form_request_body(raw)
+    except AppError as exc:
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.message, "code": exc.code},
+        )
+    return None
+
 
 @app.middleware("http")
 async def _auth_guard(request: Request, call_next):
@@ -200,6 +324,11 @@ async def _auth_guard(request: Request, call_next):
 
             if urlparse(origin).netloc != host:
                 return JSONResponse(status_code=403, content={"detail": "跨站请求被拒绝"})
+
+    # C2 表单提交：宿主强制 JSON Content-Type / Origin / 体积 / 扁平标量 / 字段白名单
+    rejection = await _guard_plugin_form_request(request)
+    if rejection is not None:
+        return rejection
 
     return await call_next(request)
 

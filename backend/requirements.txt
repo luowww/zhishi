@@ -19,6 +19,9 @@ python-multipart==0.0.6
 requests==2.31.0
 httpx==0.27.0
 
+# 密码学：市场 official 插件的 Ed25519 签名验签（plugins/market_client.py）
+cryptography>=41.0
+
 # 文档解析
 pymupdf>=1.24.0
 pdfplumber>=0.11.0

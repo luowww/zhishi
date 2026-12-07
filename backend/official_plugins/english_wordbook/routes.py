@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from ....core.errors import AppError
+from src.core.errors import AppError
 from . import store
 
 

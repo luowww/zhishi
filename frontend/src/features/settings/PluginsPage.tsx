@@ -42,6 +42,22 @@ import { cn } from "@/lib/utils"
 /** MCP 服务在左栏的伪插件 id（它不是插件，但要在同一个界面里看） */
 const MCP_KEY = "__mcp__"
 
+/** 后端 status 里新增的分发字段（lib/api.ts 的 PluginItem 尚未声明 preinstalled） */
+type DistributionPlugin = PluginItem & { preinstalled?: boolean }
+
+/**
+ * 是否「官方」：内置插件，或后端台账判定的 official 外部插件（预装/市场官方）。
+ * 注意不能只看 source === "external"：官方插件现在也走外部加载链路。
+ */
+function isOfficialPlugin(plugin: PluginItem): boolean {
+  return plugin.source !== "external" || plugin.official === true
+}
+
+/** 预装官方插件：可停用、不可卸载（后端 DELETE 会 400） */
+function isPreinstalledPlugin(plugin: PluginItem): boolean {
+  return Boolean((plugin as DistributionPlugin).preinstalled)
+}
+
 /**
  * 插件页：**左列表 / 右详情**（VS Code 扩展页那种）。
  *
@@ -103,17 +119,22 @@ export function PluginsPage() {
     () => builtin.filter((p) => matches(p, query)),
     [builtin, query],
   )
-  const shownExternal = useMemo(
-    () => external.filter((p) => matches(p, query)),
+  /** 外部插件里官方（预装 / 市场 official）与第三方分开显示 */
+  const shownOfficialExternal = useMemo(
+    () => external.filter((p) => isOfficialPlugin(p) && matches(p, query)),
+    [external, query],
+  )
+  const shownThirdParty = useMemo(
+    () => external.filter((p) => !isOfficialPlugin(p) && matches(p, query)),
     [external, query],
   )
 
   // 默认选中第一个；选中的插件被卸载了就回落到第一个
   const current = useMemo(() => {
     if (selected === MCP_KEY) return null
-    const pool = [...shownBuiltin, ...shownExternal]
+    const pool = [...shownBuiltin, ...shownOfficialExternal, ...shownThirdParty]
     return all.find((p) => p.plugin_id === selected) ?? pool[0] ?? all[0] ?? null
-  }, [all, shownBuiltin, shownExternal, selected])
+  }, [all, shownBuiltin, shownOfficialExternal, shownThirdParty, selected])
   const activeKey = selected === MCP_KEY ? MCP_KEY : current?.plugin_id ?? null
 
   // 切到某个插件时拉它的设置（内置插件没有 plugin.json，后端返回空声明）
@@ -257,6 +278,7 @@ export function PluginsPage() {
   /** 左栏的一条 */
   const row = (key: string, plugin: PluginItem, isExternal: boolean) => {
     const active = activeKey === key
+    const official = isOfficialPlugin(plugin)
     return (
       <button
         key={key}
@@ -273,7 +295,7 @@ export function PluginsPage() {
             active ? "bg-sea/15 text-sea" : "bg-paper-2 text-ink-soft",
           )}
         >
-          {isExternal ? (
+          {isExternal && !official ? (
             <PackagePlus className="h-3.5 w-3.5" strokeWidth={2} />
           ) : (
             <Puzzle className="h-3.5 w-3.5" strokeWidth={2} />
@@ -284,6 +306,11 @@ export function PluginsPage() {
             <span className="truncate text-small font-medium">
               {plugin.name || plugin.plugin_id}
             </span>
+            {official && isExternal ? (
+              <span className="shrink-0 rounded border border-sea/30 bg-sea-subtle px-1 text-caption text-sea">
+                官方
+              </span>
+            ) : null}
             {plugin.enabled ? null : (
               <span
                 className={
@@ -327,7 +354,7 @@ export function PluginsPage() {
       <div className="p-5">
         <div className="flex items-start gap-3">
           <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-sea-subtle text-sea">
-            {isExternal ? (
+            {isExternal && !isOfficialPlugin(plugin) ? (
               <PackagePlus className="h-5 w-5" strokeWidth={2} />
             ) : (
               <Puzzle className="h-5 w-5" strokeWidth={2} />
@@ -355,9 +382,16 @@ export function PluginsPage() {
                   {blockedLabel(plugin.state_reason)}
                 </Badge>
               ) : null}
-              {/* 来源按「谁开发的」说：官方 = 随主程序一起发布，第三方 = 自己装进来的 */}
-              <Badge variant="neutral" size="sm">
-                {isExternal ? "第三方" : "官方"}
+              {/* 来源按「谁开发的」说：官方 = 内置/预装/市场 official，第三方 = 自己装的 */}
+              <Badge
+                variant={isOfficialPlugin(plugin) ? "primary" : "neutral"}
+                size="sm"
+              >
+                {isPreinstalledPlugin(plugin)
+                  ? "官方 · 预装"
+                  : isOfficialPlugin(plugin)
+                    ? "官方"
+                    : "第三方"}
               </Badge>
             </div>
             <p className="mt-1 text-caption text-ink-tertiary break-all">
@@ -376,7 +410,17 @@ export function PluginsPage() {
                 </>
               ) : null}
             </p>
-            {isExternal ? null : (
+            {isPreinstalledPlugin(plugin) ? (
+              <p className="mt-0.5 text-caption text-ink-disabled">
+                预装官方插件：随主程序发布，默认启用；<strong>只能停用，不能卸载</strong>
+              </p>
+            ) : isExternal ? (
+              isOfficialPlugin(plugin) ? (
+                <p className="mt-0.5 text-caption text-ink-disabled">
+                  官方插件（市场 official + 服务端签名校验通过），可以停用或卸载
+                </p>
+              ) : null
+            ) : (
               <p className="mt-0.5 text-caption text-ink-disabled">
                 随主程序发布，不用安装；可以停用，或到服务器上改 config.yml
               </p>
@@ -400,7 +444,7 @@ export function PluginsPage() {
               onCheckedChange={(next) => void toggle(plugin.plugin_id, next)}
               aria-label={`${plugin.name || plugin.plugin_id} 开关`}
             />
-            {isExternal ? (
+            {isExternal && !isPreinstalledPlugin(plugin) ? (
               <Button
                 variant="ghost"
                 size="sm"
@@ -411,6 +455,13 @@ export function PluginsPage() {
                 <Trash2 className="w-3.5 h-3.5 mr-1" strokeWidth={2} />
                 卸载
               </Button>
+            ) : isPreinstalledPlugin(plugin) ? (
+              <span
+                className="text-caption text-ink-disabled"
+                title="预装官方插件只能停用（用左侧开关），不能卸载"
+              >
+                只能停用
+              </span>
             ) : null}
           </div>
         </div>
@@ -775,19 +826,24 @@ export function PluginsPage() {
         <aside className="w-[260px] shrink-0 overflow-y-auto scroll-thin rounded-lg border border-line-light bg-paper p-1.5">
           {loading ? (
             <p className="px-2.5 py-4 text-small text-ink-tertiary">加载中…</p>
-          ) : shownBuiltin.length + shownExternal.length === 0 && !mcp ? (
+          ) : shownBuiltin.length + shownOfficialExternal.length + shownThirdParty.length === 0 &&
+            !mcp ? (
             <p className="px-2.5 py-4 text-small text-ink-tertiary">还没有插件</p>
           ) : (
             <>
-              {shownBuiltin.length > 0 ? (
+              {shownBuiltin.length + shownOfficialExternal.length > 0 ? (
                 <>
-                  {groupTitle("官方", shownBuiltin.length)}
+                  {groupTitle(
+                    "官方",
+                    shownBuiltin.length + shownOfficialExternal.length,
+                  )}
                   {shownBuiltin.map((p) => row(p.plugin_id, p, false))}
+                  {shownOfficialExternal.map((p) => row(p.plugin_id, p, true))}
                 </>
               ) : null}
-              {groupTitle("第三方", shownExternal.length)}
-              {shownExternal.length > 0 ? (
-                shownExternal.map((p) => row(p.plugin_id, p, true))
+              {groupTitle("第三方", shownThirdParty.length)}
+              {shownThirdParty.length > 0 ? (
+                shownThirdParty.map((p) => row(p.plugin_id, p, true))
               ) : (
                 <p className="px-2.5 pb-2 text-caption text-ink-disabled">
                   {query.trim() ? "没有匹配的已安装插件" : "点右上角「安装插件」上传 zip"}

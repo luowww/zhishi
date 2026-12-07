@@ -4,7 +4,8 @@
  * 渲染器本身不拼 URL；宿主负责用 pluginId + 页面声明的相对 route 调 pluginUiApi，
  * 数据/错误都由渲染器按外部输入展示。
  */
-import { render, screen } from "@testing-library/react"
+import { render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -25,6 +26,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       ...actual.pluginUiApi,
       getPage: vi.fn(),
       loadSource: vi.fn(),
+      submitForm: vi.fn(),
     },
   }
 })
@@ -132,5 +134,35 @@ describe("PluginPage 动态数据注入", () => {
     expect(screen.getAllByRole("button", { name: "重试" }).length).toBeGreaterThan(0)
     // 页面标题等静态部分照常显示
     expect(screen.getByText("动态")).toBeInTheDocument()
+  })
+
+  it("表单提交用 pluginId + 页面声明的相对 route 注入 submitForm", async () => {
+    mockPage()
+    vi.mocked(pluginUiApi.getPage).mockResolvedValue({
+      plugin_id: "demo",
+      plugin_name: "演示插件",
+      name: "form",
+      title: "表单",
+      layout: {
+        type: "form",
+        fields: [{ name: "word", label: "单词", type: "text" }],
+        submit: { label: "添加", route: "/form/add", method: "POST" },
+      },
+    } as never)
+    vi.mocked(pluginUiApi.submitForm).mockResolvedValue({ ok: true })
+
+    renderPage()
+    const input = await screen.findByLabelText(/单词/)
+    await userEvent.type(input, "apple")
+    await userEvent.click(screen.getByRole("button", { name: "添加" }))
+
+    await waitFor(() =>
+      expect(pluginUiApi.submitForm).toHaveBeenCalledWith(
+        "demo",
+        "/form/add",
+        { word: "apple" },
+        expect.objectContaining({ signal: expect.anything() }),
+      ),
+    )
   })
 })

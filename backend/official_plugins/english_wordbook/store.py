@@ -82,7 +82,7 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from ....core.errors import AppError
+from src.core.errors import AppError
 
 #: 数据命名空间：一个插件可以有很多 namespace，生词本固定用 words。
 NAMESPACE = "words"

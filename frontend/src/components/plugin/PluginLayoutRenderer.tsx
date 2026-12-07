@@ -6,14 +6,19 @@ import { Button } from "@/components/ui/button"
 import { request } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
+import { PluginForm, type PluginFormDefinition, type PluginFormSubmitter } from "./PluginForm"
 import { safeLinkKind } from "./safeHref"
+
+/** 页面宿主注入的表单提交函数类型（转发自 PluginForm，方便宿主只依赖渲染器模块）。 */
+export type { PluginFormSubmitter }
 
 /**
  * C2 声明式页面的通用渲染器。
  *
  * 插件用 ``api.page(name, layout)`` 给一棵**组件树**（后端严格校验过），这里按
  * 白名单逐个画出来：heading / text / card / list / button / link / grid / divider
- * + stat（动态统计卡）+ host（嵌宿主组件，如 Tina 对话）+ split（左右两栏）。
+ * + stat（动态统计卡）+ host（嵌宿主组件，如 Tina 对话）+ split（左右两栏）
+ * + form（表单，字段 + POST 提交）。
  * 插件没有机会注入 JS 或样式，所以视觉与原生一致、也没有 XSS 面。
  *
  * 数据是外部输入：前端仍然按「可能是脏数据」处理——不认识的组件类型、
@@ -22,6 +27,10 @@ import { safeLinkKind } from "./safeHref"
  * 动态数据（list 带 source / stat）由页面宿主通过 ``loadSource`` 注入真实取数；
  * 渲染器自己拼不了 URL，也只有在拿到成功数据后才按字段路径渲染（字段截断、
  * 最多 100 条、非对象/数组不崩）。没注入时显示「当前环境不支持动态数据」。
+ *
+ * 表单（form）同理：页面宿主注入 ``submitForm`` 负责同源 JSON POST / 超时 /
+ * 体积上限 / 卸载 abort；渲染器只把表单值 + 页面声明的相对 route 交给它。
+ * 没注入时表单只读并提示「当前环境不支持提交」。
  *
  * 宿主组件（host）由页面宿主（``PluginPage``）通过 ``renderHost`` / ``onHostAction``
  * 注入真实实现；渲染器本身不 import 聊天栈，保持可测试、可复用。
@@ -110,6 +119,7 @@ export type PluginPageNode =
       title?: string
       height?: number
     }
+  | PluginFormDefinition
 
 /** 页面组件树：单个根节点，或一组根节点。 */
 export type PluginLayout = PluginPageNode | PluginPageNode[]
@@ -137,6 +147,8 @@ export interface PluginLayoutRendererProps {
   loadSource?: PluginLoadSource
   /** C6 自定义界面渲染；没有的话 c6 节点整块跳过（不自己拼 iframe URL） */
   renderC6?: PluginC6Renderer
+  /** 表单提交（form 组件）；没有的话表单只读并提示「当前环境不支持提交」 */
+  submitForm?: PluginFormSubmitter
 }
 
 /** 前端自己的防御上限（后端 MAX_DEPTH=6；脏数据也不能把递归打爆）。 */
@@ -155,6 +167,7 @@ type RenderCtx = {
   onHostAction?: (action: PluginHostAction) => void
   loadSource?: PluginLoadSource
   renderC6?: PluginC6Renderer
+  submitForm?: PluginFormSubmitter
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -284,13 +297,14 @@ const SOURCE_PARAM_RE = /^[A-Za-z0-9_.-]{1,64}$/
  *
  * 插件接口返回的字段是外部输入，可能带 RLO/零宽/控制字符做视觉伪装；
  * 这里在**渲染前剥离**（不是转义）C0/C1 控制符、U+2028/2029、双向控制符、
- * 零宽字符、BOM 与孤立代理项。静态页面文本在注册期被后端严拒，动态数据
- * 无法在注册期检查，只能在前端兜住（P3-1）。
+ * 零宽字符、软连字符/ALM/word joiner（U+00AD / U+061C / U+180E / U+2060-U+2064）、
+ * BOM、interlinear annotation（U+FFF9-U+FFFB）与孤立代理项。静态页面文本在注册期
+ * 被后端严拒，动态数据无法在注册期检查，只能在前端兜住（P3-1）。
  */
 function sanitizeDynamicText(text: string): string {
   return text
     .replace(/[\u0000-\u001F\u007F-\u009F]/g, "")
-    .replace(/[\u200B-\u200F\u2028-\u202E\u2066-\u2069\uFEFF]/g, "")
+    .replace(/[\u00AD\u061C\u180E\u200B-\u200F\u2028-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\uFFF9-\uFFFB]/g, "")
     .replace(/[\uD800-\uDFFF]/g, "")
 }
 
@@ -792,6 +806,11 @@ function renderNode(value: unknown, depth: number, ctx: RenderCtx): ReactNode {
       )
     }
 
+    case "form": {
+      // 表单组件自管字段校验/提交/成功失败态；渲染器只负责注入宿主的提交函数。
+      return <PluginForm node={node} submitForm={ctx.submitForm} />
+    }
+
     case "c6": {
       // C6 由页面宿主渲染（它负责换 token / 拼 URL / 管 iframe 生命周期）；
       // 渲染器不直接 import 网络层，也不自己拼 iframe 地址。
@@ -820,8 +839,9 @@ export function PluginLayoutRenderer({
   onHostAction,
   loadSource,
   renderC6,
+  submitForm,
 }: PluginLayoutRendererProps) {
-  const ctx: RenderCtx = { renderHost, onHostAction, loadSource, renderC6 }
+  const ctx: RenderCtx = { renderHost, onHostAction, loadSource, renderC6, submitForm }
   if (Array.isArray(layout)) {
     return (
       <div className="space-y-3">

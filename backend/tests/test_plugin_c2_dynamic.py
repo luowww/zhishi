@@ -571,7 +571,11 @@ def test_english_wordbook_page_uses_dynamic_stat_and_list(loaded_builtins):
 
 def test_wordbook_words_route_returns_total_for_dynamic_list(loaded_builtins, monkeypatch):
     """/words 必须返回 total，页面才能显示「共 N 条，已显示前 M 条」。"""
-    from src.plugins.builtin.english_wordbook import store
+    import sys
+
+    # 生词本已迁到 official_plugins，动态加载成 zhishi_plugin_english_wordbook；
+    # 路由 handler 引用的是**动态模块**的 store，monkeypatch 必须打在同一份模块上。
+    store = sys.modules["zhishi_plugin_english_wordbook.store"]
 
     api = plugin_registry._apis["english_wordbook"]
     handlers = {path: handler for path, handler, _methods in api.routes}

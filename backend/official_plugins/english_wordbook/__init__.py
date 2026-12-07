@@ -23,8 +23,8 @@
 - ``api.prompt``：一条 ``chat/system/append`` 规则，告诉模型何时用这些工具；
 - ``api.skill``：「单词讲解」「背单词」两个技能，``tools`` 引用本插件工具；
 - ``api.state``：每日目标 / 每日新词上限（用户级、**设备级、不上云**）；
-- ``api.on_install / on_uninstall``：**外部副本**的安装/卸载演示（内置插件由
-  registry 直接加载，不会走安装生命周期；见下）；
+- ``api.on_install / on_uninstall``：安装/卸载生命周期（市场/本地安装时执行；
+  **首次预装不跑 install 钩子**，见下）；
 - ``api.on_event``：订阅 ``answer.graded``，只写插件日志，不做业务耦合。
 
 **注册顺序很重要**：``@api.tool`` 注册的工具必须先于 ``api.skill(tools=[...])``，
@@ -32,12 +32,18 @@
 ``api.data`` / ``api.state``**（启动预加载时未登录会抛 401），数据操作全部放到工具 /
 路由 / 生命周期钩子里，由它们各自做未登录降级。
 
-**为什么示例词是「懒播种」而不是安装时播种**：内置插件是 registry 在启动时
-直接 ``register(api)`` 加载的，不会调用 ``run_lifecycle("install")``，而且内置
-插件不可卸载——``on_install`` 在内置形态下永远不会执行。所以示例词放在真实入口
+**为什么示例词是「懒播种」而不是安装时播种**：这个包现在是**预装官方插件**
+（``backend/official_plugins/english_wordbook/`` → 首次启动复制到
+``storage/plugins/english_wordbook/``），预装只是复制代码 + 写官方台账，**不跑
+``install`` 生命周期钩子**；只有用户从市场/本地真正「安装」（含升级）时才跑。
+而且预加载时用户通常还没登录，``api.data`` 会抛 401。所以示例词放在真实入口
 （``session`` / ``due`` / ``stats`` / ``list`` 工具、``GET /words`` / ``GET /stats``）
 首次访问时补；完成标记放 **``api.data``（meta/seed，随账号同步）** 保证幂等，
-``on_install`` 只对**搬成外部插件**的副本有意义。
+``on_install`` 只对市场/本地安装路径有意义（预装/懒播种不依赖它）。
+
+**导入约定**：本目录被动态加载成 ``zhishi_plugin_english_wordbook``（不是 ``src.*``
+的一部分），所以包内只用相对导入；需要主程序异常时写
+``from src.core.errors import AppError``，不要用 ``from ....core...``。
 
 **为什么复习会话状态放 ``api.data``、每日目标放 ``api.state``**：会话状态需要
 「正在学哪几个词」跨端可继续，放 data；每日新词上限是**本设备**的节奏设置，
@@ -48,7 +54,8 @@
 
 from __future__ import annotations
 
-from ....core.errors import AppError
+from src.core.errors import AppError
+
 from . import routes, store, tools
 
 PLUGIN = {
@@ -335,9 +342,9 @@ def register(api) -> None:
         icon="repeat",
     )
 
-    # ---- 6. 生命周期（只对**外部副本**有意义；内置形态走首次访问懒播种） ----
+    # ---- 6. 生命周期（市场/本地安装时执行；预装只复制代码，懒播种兜底） ----
     def on_install(ctx: dict) -> None:
-        """外部副本首次安装时播种示例词（内置插件不会触发 install 生命周期）。
+        """从市场/本地安装时播种示例词（预装不跑 install 钩子，靠懒播种兜底）。
 
         - ``first_install=False``（升级）直接跳过，避免空词本升级时莫名补示例词；
         - 数据/标记操作都在入口里做，未登录只 warning，不阻断安装。
@@ -358,8 +365,9 @@ def register(api) -> None:
     def on_uninstall(_ctx: dict) -> None:
         """卸载前统计词条数（数据随后由宿主清理，不会保留）。
 
-        内置插件不允许卸载，这个钩子只对搬成外部插件的副本生效；日志措辞必须
-        与真实语义一致（``api/system.py`` 在钩子之后会删本地 + 云端数据）。
+        预装官方插件不允许卸载（只能停用），所以这个钩子实际只在市场/本地安装的
+        副本上执行；日志措辞必须与真实语义一致（``api/system.py`` 在钩子之后会删
+        本地 + 云端数据）。
         """
         try:
             count = len(store.all_words(api))

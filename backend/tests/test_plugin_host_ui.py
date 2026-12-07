@@ -220,7 +220,12 @@ def test_verified_plugin_keeps_host_page(demo_plugin):
     item = _item()
     assert item["state"] == "ready"
     assert item["host_ui"] is True
-    assert [page["name"] for page in item["pages"]] == ["demo", "dynamic", "split"]
+    assert [page["name"] for page in item["pages"]] == [
+        "demo",
+        "dynamic",
+        "split",
+        "form",
+    ]
     assert plugin_registry.page_entry("page-demo", "split") is not None
     # P1-2：必须点名「真实存在且含 host 的页面」
     assert plugin_registry.host_ui_allowed("page-demo", "split") is True
@@ -235,7 +240,7 @@ def test_untrusted_host_page_is_degraded_not_rejected(demo_plugin):
     # 插件本身仍加载成功，只有用宿主组件的页面在注册阶段被丢弃
     assert item["state"] == "ready"
     assert item["host_ui"] is False
-    assert [page["name"] for page in item["pages"]] == ["demo", "dynamic"]
+    assert [page["name"] for page in item["pages"]] == ["demo", "dynamic", "form"]
     assert plugin_registry.page_entry("page-demo", "split") is None
     assert plugin_registry.host_ui_allowed("page-demo", "split") is False
     errors = [entry["error"] for entry in plugin_registry.status()["errors"]]

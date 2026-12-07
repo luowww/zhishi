@@ -36,9 +36,8 @@ from src.core.database import SessionLocal, default_engine, switch_user
 from src.core.user_context import account_key_for_email
 from src.models.plugin import PluginData
 from src.plugins import data_store, events, hooks, log_buffer
-from src.plugins.api import ALL_PERMISSIONS, _PluginDataAPI
-from src.plugins.builtin import BUILTIN_PLUGINS, english_wordbook, iter_builtin
-from src.plugins.builtin.english_wordbook import PROMPT_RULE, store
+from src.plugins.api import _PluginDataAPI
+from src.plugins.builtin import BUILTIN_PLUGINS
 from src.plugins.pages import (
     count_dynamic_nodes,
     count_host_nodes,
@@ -46,6 +45,12 @@ from src.plugins.pages import (
     layout_uses_host,
 )
 from src.plugins.registry import plugin_registry
+
+# 官方插件已从 builtin 迁到 backend/official_plugins（预装成外部插件，可停用/可市场
+# 升级）；静态导入走 ``official_plugins`` 包（backend 在 sys.path 上），与动态加载的
+# ``zhishi_plugin_english_wordbook`` 是同一份代码。
+from official_plugins import english_wordbook
+from official_plugins.english_wordbook import PROMPT_RULE, store
 
 PLUGIN_ID = "english_wordbook"
 NAMESPACE = "words"
@@ -70,18 +75,34 @@ PAGES = {"wordbook": "生词本", "review": "背单词"}
 
 @pytest.fixture(scope="module")
 def loaded():
-    """加载内置插件（module 级，避免每个用例都 reload 全局 registry）。
+    """加载预装官方插件（module 级，避免每个用例都 reload 全局 registry）。
+
+    生词本现在是 ``backend/official_plugins/english_wordbook``：首次加载时由
+    ``external.preinstall_official_plugins()`` 预装到 ``storage/plugins/``，再按
+    外部插件加载（台账 official_source="server" → trust_basis="official"）。
 
     其它测试文件会 ``hooks.clear()`` 做隔离（不 reload），所以这里发现钩子被清掉
     就主动 reload 一次；之后本模块内的用例复用同一份 api。
+
+    还会检查 ``trust_basis``：别的测试会 monkeypatch ``external.trust_of`` 再 reload
+    （例如 C6 信任门用例），那之后 english_wordbook 可能被加载成 verified 并留在
+    registry 里；生产环境不会出现（预装台账就是 official），测试里必须 reload 回真实
+    台账状态，否则「官方信任」断言会看到上一个测试的残留。
     """
     plugin_registry.status()
     api = plugin_registry._apis.get(PLUGIN_ID)
     hooks_ready = "install" in hooks.lifecycle_events_for(PLUGIN_ID)
-    if api is None or api.closed or not hooks_ready:
+    official_ready = api is not None and api.trust_basis == "official"
+    if api is None or api.closed or not hooks_ready or not official_ready:
         plugin_registry.reload()
         api = plugin_registry._apis.get(PLUGIN_ID)
-    assert api is not None, "内置插件 english_wordbook 未加载"
+    assert api is not None, "预装官方插件 english_wordbook 未加载"
+    # 关键：把本模块的 ``store`` 重绑到**真实加载的动态模块**（zhishi_plugin_*），
+    # 否则静态导入的副本与插件实际执行的模块是两个对象，monkeypatch 不生效。
+    global store
+    runtime_store = _runtime_store()
+    if runtime_store is not None and runtime_store is not store:
+        store = runtime_store
     return api
 
 
@@ -257,24 +278,52 @@ def _mark_seed_done(loaded) -> None:
     )
 
 
+def _runtime_store():
+    """真实被加载的 ``store`` 模块（外部插件动态加载成 ``zhishi_plugin_<id>.store``）。
+
+    静态导入 ``official_plugins.english_wordbook.store`` 只用于纯函数/常量；插件注册的
+    工具/路由引用的是**动态加载的模块**，所以任何 ``monkeypatch.setattr(store, ...)``
+    都必须打在动态模块上，否则不会影响已注册的工具/路由（两份模块对象）。
+    """
+    import sys
+
+    return sys.modules.get(f"zhishi_plugin_{PLUGIN_ID}.store")
+
+
 def _freeze(monkeypatch, when: datetime) -> None:
-    """固定 ``store.now_utc``（跨 UTC 日/到期时间测试用）。"""
-    monkeypatch.setattr(store, "now_utc", lambda: when)
+    """固定 ``store.now_utc``（跨 UTC 日/到期时间测试用）。
+
+    打在动态模块上：工具/路由里调用的是动态模块的 ``now_utc``。
+    """
+    target = _runtime_store() or store
+    monkeypatch.setattr(target, "now_utc", lambda: when)
 
 
 # ---------------------------------------------------------------- 加载 / 清单
 
 
-def test_plugin_listed_as_builtin(loaded):
-    assert PLUGIN_ID in BUILTIN_PLUGINS
+def test_plugin_is_preinstalled_official_external(loaded):
+    """生词本已从 builtin 迁到 official_plugins：官方身份不变，但走外部加载链路。"""
+    assert PLUGIN_ID not in BUILTIN_PLUGINS
     assert loaded.plugin_id == PLUGIN_ID
-    assert loaded.official is True
+    # P4-1：外部插件的 api.official 恒为 False（包内自声明不可信）；
+    # 官方身份来自服务端预装台账 official_source="server" → trust_basis="official"。
+    assert loaded.official is False
+    assert loaded.trust_basis == "official"
     assert loaded.host_trusted is True
-    assert loaded.trust_basis == "builtin"
+    assert loaded.ai_trusted is True
+    item = next(
+        row for row in plugin_registry.status()["external"] if row["plugin_id"] == PLUGIN_ID
+    )
+    assert item["official"] is True
+    assert item["trust"] == "official"
 
 
 def test_plugin_json_matches_metadata():
-    manifest_path = Path(english_wordbook.__file__).with_name("plugin.json")
+    from src.plugins import external
+
+    source_dir = external.official_plugins_source_root() / PLUGIN_ID
+    manifest_path = source_dir / "plugin.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert manifest["id"] == english_wordbook.PLUGIN["id"] == PLUGIN_ID
     assert manifest["official"] is True
@@ -287,14 +336,39 @@ def test_plugin_json_matches_metadata():
         "skill",
         "events",
     } <= set(manifest["permissions"])
-    merged = {pid: meta for pid, meta, _fn in iter_builtin()}[PLUGIN_ID]
+    # 静态导入的包与预装包源是同一份代码
+    assert Path(english_wordbook.__file__).resolve().parent == source_dir.resolve()
+    merged, err = external.read_manifest(source_dir)
+    assert err is None, err
     assert merged["name"] == "英语生词本"
     assert merged["version"] == "0.1.0"
-    assert merged["default_enabled"] is True
+    assert english_wordbook.PLUGIN["default_enabled"] is True
+
+
+def test_plugin_module_is_loaded_from_official_plugins_storage_copy():
+    """真实加载的是预装到 ``storage/plugins`` 的那份代码（不是包源目录）。"""
+    from src.plugins import external
+
+    assert external.plugin_dir(PLUGIN_ID).is_dir()
+    manifest, err = external.read_manifest(external.plugin_dir(PLUGIN_ID))
+    assert err is None, err
+    assert manifest["id"] == PLUGIN_ID
+    # 预装台账：服务端 official + source=preinstalled
+    ledger_path = external.plugins_root() / external.TRUST_FILE
+    record = json.loads(ledger_path.read_text(encoding="utf-8"))[PLUGIN_ID]
+    assert record["official"] is True
+    assert record["official_source"] == "server"
+    assert record["source"] == "preinstalled"
+    assert record["version"] == "0.1.0"
+    assert external.is_preinstalled_official(PLUGIN_ID) is True
 
 
 def test_registers_every_surface(loaded):
-    assert loaded.permissions == sorted(ALL_PERMISSIONS)
+    from src.plugins import external
+
+    manifest, _err = external.read_manifest(external.plugin_dir(PLUGIN_ID))
+    # 外部插件只拿到清单声明的权限（内置插件才是 ALL_PERMISSIONS）
+    assert loaded.permissions == sorted(manifest["permissions"])
     summary = loaded.summary()
     assert summary["routes"] == ["/words", "/stats"]
     assert summary["tools"] == TOOL_NAMES
@@ -307,13 +381,15 @@ def test_registers_every_surface(loaded):
     assert summary["event_listeners"] == ["answer.graded"]
 
 
-def test_builtin_status_exposes_pages_skills_and_trust(loaded):
+def test_official_status_exposes_pages_skills_and_trust(loaded):
     status = plugin_registry.status()
-    item = next(row for row in status["builtin"] if row["plugin_id"] == PLUGIN_ID)
+    item = next(row for row in status["external"] if row["plugin_id"] == PLUGIN_ID)
     assert item["enabled"] is True
     assert item["state"] == "ready"
-    assert item["source"] == "builtin"
+    assert item["source"] == "external"
     assert item["official"] is True
+    assert item["preinstalled"] is True
+    assert item["trust"] == "official"
     assert item["host_ui"] is True
     assert item["pages"] == [
         {"name": "wordbook", "title": "生词本", "icon": "book"},
@@ -1121,7 +1197,7 @@ def test_goal_tool_read_and_write_error_prefixes(db, user, loaded, monkeypatch):
 
         raise AppError("模拟读取失败", code="TEST_BOOM")
 
-    monkeypatch.setattr(store, "stats_data", boom)
+    monkeypatch.setattr(_runtime_store() or store, "stats_data", boom)
     assert "读取每日设置失败" in _tool(loaded, "goal")()
     assert "设置每日目标失败" not in _tool(loaded, "goal")()
 
@@ -1399,7 +1475,7 @@ def test_session_bad_payload_does_not_crash(db, user, loaded, monkeypatch):
 
 def test_session_single_round_limit_does_not_repeat(db, user, loaded, monkeypatch):
     """P3-1：单轮取词上限到达后结束本轮，不截断式去重（不会重复返回）。"""
-    monkeypatch.setattr(store, "SESSION_ASKED_LIMIT", 3)
+    monkeypatch.setattr(_runtime_store() or store, "SESSION_ASKED_LIMIT", 3)
     for index in range(5):
         _make_due(loaded, f"limit{index}")
     served: list[str] = []
@@ -1870,7 +1946,7 @@ def test_tools_do_not_raise_on_unexpected_exceptions(db, user, loaded, monkeypat
     def boom(*_args, **_kwargs):
         raise RuntimeError("模拟数据库锁")
 
-    monkeypatch.setattr(store, "review_word", boom)
+    monkeypatch.setattr(_runtime_store() or store, "review_word", boom)
     text = _tool(loaded, "review")(word="focus", rating="easy")
     assert isinstance(text, str)
     assert "记录复习失败" in text and "插件内部错误" in text

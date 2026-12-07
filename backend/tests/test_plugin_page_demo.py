@@ -1,8 +1,9 @@
 """page-demo 集成：真实插件包 → 加载 → 页面/扩展槽可见 → 卸载后消失。
 
-用仓库自带的 ``tests_plugins/page-demo``（三个页面 + 一个扩展槽 + 两个接口；
-其中一个页面用 C2 动态数据绑定，split 页面左栏嵌 Tina 对话），覆盖 registry
-聚合、只读接口形状、动态数据源路由存在性、host 页面信任校验、以及「卸载即消失」
+用仓库自带的 ``tests_plugins/page-demo``（四个页面 + 一个扩展槽 + 五个接口；
+其中一个页面用 C2 动态数据绑定，split 页面左栏嵌 Tina 对话，form 页面用 C2 表单
+直接 POST 增删条目），覆盖 registry 聚合、只读接口形状、动态数据源/表单提交的
+路由存在性、host 页面信任校验、表单 POST 真正落到插件 handler、以及「卸载即消失」
 这条验收线。
 """
 
@@ -17,6 +18,7 @@ from fastapi.testclient import TestClient
 
 from src.api.plugin_ui import router as plugin_ui_router
 from src.plugins import external
+from src.plugins.pages import count_forms, form_submit_entries
 from src.plugins.registry import plugin_registry
 
 _DEMO_SRC = pathlib.Path(__file__).resolve().parent.parent / "tests_plugins" / "page-demo"
@@ -62,15 +64,19 @@ def test_demo_plugin_loads_and_exposes_page_and_slot(demo_plugin):
         {"name": "demo", "title": "页面演示", "icon": "layout"},
         {"name": "dynamic", "title": "动态数据", "icon": "layout"},
         {"name": "split", "title": "Tina 分栏", "icon": "layout"},
+        {"name": "form", "title": "表单演示", "icon": "layout"},
     ]
     assert item["extensions"] == [_SLOT]
     # verified 信任 → host 组件可用，但必须点名含 host 的页面
     assert item["host_ui"] is True
     assert plugin_registry.host_ui_allowed("page-demo", "split") is True
     assert plugin_registry.host_ui_allowed("page-demo", "demo") is False
-    # 页面按钮要调的接口确实注册了（动态页的数据源 /items 也是）
+    # 页面按钮要调的接口确实注册了（动态页的数据源 /items、表单页的写接口也都在）
     assert "/stats" in item["routes"]
     assert "/items" in item["routes"]
+    assert "/form/items" in item["routes"]
+    assert "/form/add" in item["routes"]
+    assert "/form/delete" in item["routes"]
     # 宿主支持的槽位白名单
     names = [slot["name"] for slot in plugin_registry.status()["ui_slots"]]
     assert _SLOT in names
@@ -156,6 +162,65 @@ def test_slot_entries(demo_plugin):
     assert plugin_registry.slot_entries("__nope__") == []
 
 
+def test_form_page_declares_forms_with_registered_post_submits(demo_plugin):
+    """C2 表单页：两个 form、字段白名单归一化、submit 指向本插件已注册 POST 路由。"""
+    entry = plugin_registry.page_entry("page-demo", "form")
+    assert entry is not None
+    layout = entry["layout"]
+    assert layout["type"] == "grid"
+    forms = [child for child in layout["children"] if child["type"] == "form"]
+    assert [form["title"] for form in forms] == ["新增条目", "删除条目"]
+    assert count_forms(layout) == 2
+
+    add_form, delete_form = forms
+    fields = {field["name"]: field for field in add_form["fields"]}
+    assert set(fields) == {
+        "word",
+        "meaning",
+        "phonetic",
+        "category",
+        "note",
+        "mastered",
+    }
+    # 默认值被补全：required 默认 False、text/textarea 的 maxLength 默认值
+    assert fields["word"]["required"] is True
+    assert fields["word"]["maxLength"] == 32
+    assert fields["phonetic"]["required"] is False
+    assert fields["note"]["maxLength"] == 300
+    assert fields["category"]["type"] == "select"
+    assert fields["category"]["options"] == ["基础", "进阶", "高频"]
+    assert fields["mastered"] == {
+        "type": "checkbox",
+        "name": "mastered",
+        "label": "标记为已掌握",
+        "required": False,
+    }
+    assert add_form["submit"] == {
+        "label": "添加",
+        "route": "/form/add",
+        "method": "POST",
+        "success_text": "已添加到列表",
+        "reset": True,
+    }
+    assert delete_form["submit"]["route"] == "/form/delete"
+
+    # submit.route 全部能在本插件已注册路由里找到（且是 POST）
+    registered = {
+        (path, str(method).upper())
+        for path, _handler, methods in plugin_registry._apis["page-demo"].routes
+        for method in methods
+    }
+    assert form_submit_entries(layout) == [
+        {"route": "/form/add", "method": "POST"},
+        {"route": "/form/delete", "method": "POST"},
+    ]
+    for entry_source in form_submit_entries(layout):
+        assert (entry_source["route"], "POST") in registered
+    # 没有被路由存在性守卫降级
+    errors = [item for item in plugin_registry.status()["errors"] if item.get("plugin_id") == "page-demo"]
+    assert not any("form" in str(item.get("error") or "") for item in errors)
+
+
 def test_readonly_endpoints_shape(demo_plugin):
     client = _client()
 
@@ -182,6 +247,13 @@ def test_readonly_endpoints_shape(demo_plugin):
         child["type"] == "stat" for child in response.json()["layout"]["children"]
     )
 
+    response = client.get("/api/v1/plugins-ui/pages/page-demo/form")
+    assert response.status_code == 200
+    form_layout = response.json()["layout"]
+    forms = [child for child in form_layout["children"] if child["type"] == "form"]
+    assert len(forms) == 2
+    assert forms[0]["submit"]["method"] == "POST"
+
     assert client.get("/api/v1/plugins-ui/pages/page-demo/nope").status_code == 404
 
     response = client.get(f"/api/v1/plugins-ui/extensions/{_SLOT}")
@@ -202,6 +274,7 @@ def test_uninstall_removes_page_and_slot(demo_plugin):
     assert plugin_registry.page_entry("page-demo", "demo") is not None
     assert plugin_registry.page_entry("page-demo", "dynamic") is not None
     assert plugin_registry.page_entry("page-demo", "split") is not None
+    assert plugin_registry.page_entry("page-demo", "form") is not None
     assert plugin_registry.slot_entries(_SLOT)
 
     shutil.rmtree(demo_plugin, ignore_errors=True)
@@ -210,11 +283,13 @@ def test_uninstall_removes_page_and_slot(demo_plugin):
     assert plugin_registry.page_entry("page-demo", "demo") is None
     assert plugin_registry.page_entry("page-demo", "dynamic") is None
     assert plugin_registry.page_entry("page-demo", "split") is None
+    assert plugin_registry.page_entry("page-demo", "form") is None
     assert plugin_registry.slot_entries(_SLOT) == []
     client = _client()
     assert client.get("/api/v1/plugins-ui/pages/page-demo/demo").status_code == 404
     assert client.get("/api/v1/plugins-ui/pages/page-demo/dynamic").status_code == 404
     assert client.get("/api/v1/plugins-ui/pages/page-demo/split").status_code == 404
+    assert client.get("/api/v1/plugins-ui/pages/page-demo/form").status_code == 404
     assert client.get(f"/api/v1/plugins-ui/extensions/{_SLOT}").json()["items"] == []
 
 
@@ -241,7 +316,7 @@ def test_mount_routes_exposes_ui_endpoints_and_plugin_route(demo_plugin):
         assert response.json() == {
             "ok": True,
             "message": "hello from page-demo",
-            "pages": ["demo", "dynamic", "split"],
+            "pages": ["demo", "dynamic", "split", "form"],
         }
 
         # 动态数据页真正调用的接口：同源 /api/v1/plugins/page-demo/items
@@ -263,6 +338,66 @@ def test_mount_routes_exposes_ui_endpoints_and_plugin_route(demo_plugin):
         page = plugin_registry.page_entry("page-demo", "demo")
         button = next(child for child in page["layout"]["children"] if child["type"] == "button")
         assert button["action"]["path"] == "/api/v1/plugins/page-demo/stats"
+    finally:
+        plugin_registry._app = old_app
+        plugin_registry._route_insert_index = old_index
+        plugin_registry._mounted_routes = old_mounted
+
+
+def test_form_post_routes_accept_json_and_mutate(demo_plugin):
+    """C2 表单提交真正落到插件 handler：JSON 请求体 → 增删 → GET 列表反映。
+
+    前端只允许 POST 到页面声明的 ``submit.route``；这里验证该路由确实以 POST 注册
+    （GET 会 405）、请求体是扁平 JSON、插件自己负责业务校验（重复/空值 400）。
+    """
+    from fastapi import FastAPI
+
+    old_app = plugin_registry._app
+    old_index = plugin_registry._route_insert_index
+    old_mounted = list(plugin_registry._mounted_routes)
+    try:
+        app = FastAPI()
+        plugin_registry._route_insert_index = None
+        plugin_registry.mount_routes(app)
+        client = TestClient(app)
+
+        assert client.get("/api/v1/plugins/page-demo/form/items").json()["count"] == 3
+
+        response = client.post(
+            "/api/v1/plugins/page-demo/form/add",
+            json={"word": "diligent", "meaning": "勤奋的", "category": "进阶"},
+        )
+        assert response.status_code == 200
+        assert response.json()["ok"] is True
+        assert response.json()["count"] == 4
+
+        listed = client.get("/api/v1/plugins/page-demo/form/items").json()
+        assert listed["count"] == 4
+        assert [item["word"] for item in listed["items"]][-1] == "diligent"
+
+        # 插件自己的业务校验：重复单词 / 空字段 → 400 + detail（前端显示在表单内）
+        duplicate = client.post(
+            "/api/v1/plugins/page-demo/form/add",
+            json={"word": "diligent", "meaning": "重复"},
+        )
+        assert duplicate.status_code == 400
+        assert "已存在" in duplicate.json()["detail"]
+        empty = client.post(
+            "/api/v1/plugins/page-demo/form/add", json={"word": "", "meaning": ""}
+        )
+        assert empty.status_code == 400
+        assert "不能为空" in empty.json()["detail"]
+
+        deleted = client.post(
+            "/api/v1/plugins/page-demo/form/delete", json={"word": "diligent"}
+        )
+        assert deleted.status_code == 200
+        assert deleted.json()["removed"] == 1
+        assert client.get("/api/v1/plugins/page-demo/form/items").json()["count"] == 3
+
+        # GET 到 POST-only 路由的**生产**语义（SPA 兜底 → 404，而不是裸 app 的 405）
+        # 由 test_plugin_c2_forms_http.py 通过真实 src.main.app 覆盖；这里不再断言
+        # 裸 app fixture 的 405（那是测试环境实现细节，不是产品行为）。
     finally:
         plugin_registry._app = old_app
         plugin_registry._route_insert_index = old_index

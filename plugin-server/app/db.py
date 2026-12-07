@@ -28,11 +28,16 @@ SCHEMA_STATEMENTS = [
       summary TEXT NOT NULL DEFAULT '',
       owner_id TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'active',
+      official INTEGER NOT NULL DEFAULT 0,
       latest_version_id TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     )
     """,
+    # 兼容已有库：老库没有 official 列，启动时补上（PG 支持 ADD COLUMN IF NOT EXISTS）。
+    # official 是**插件级**标记（不是包内自声明）：客户端只在市场声明 official 且
+    # sha256 校验通过时才写服务端官方台账，见 backend plugins/external.py。
+    "ALTER TABLE plugins ADD COLUMN IF NOT EXISTS official INTEGER NOT NULL DEFAULT 0",
     """
     CREATE TABLE IF NOT EXISTS plugin_versions (
       id TEXT PRIMARY KEY,
@@ -42,6 +47,8 @@ SCHEMA_STATEMENTS = [
       size INTEGER NOT NULL,
       manifest TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'pending',
+      official INTEGER NOT NULL DEFAULT 0,
+      official_signature TEXT,
       uploaded_by TEXT NOT NULL,
       changelog TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL,
@@ -50,6 +57,10 @@ SCHEMA_STATEMENTS = [
       review_note TEXT NOT NULL DEFAULT ''
     )
     """,
+    # 兼容已有库：official 是**版本级**标记（签名只对该版本的 sha256 有效），
+    # 老版本升级后所有历史版本默认都不是 official（fail closed）。
+    "ALTER TABLE plugin_versions ADD COLUMN IF NOT EXISTS official INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE plugin_versions ADD COLUMN IF NOT EXISTS official_signature TEXT",
     """
     CREATE UNIQUE INDEX IF NOT EXISTS ux_plugin_version_live
       ON plugin_versions(plugin_id, version)

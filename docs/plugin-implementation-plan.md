@@ -300,6 +300,11 @@ install 时若插件加载失败，`on_install` 会跳过（回执 skipped，暂
 
 ## 11. 官方 reference 插件：英语生词本（2026-12）
 
+> **P5 更新（官方插件分发）**：生词本已从 `backend/src/plugins/builtin/english_wordbook/`
+> 迁到 **`backend/official_plugins/english_wordbook/`**，首次启动预装成外部插件
+> （可停用、可从市场升级，台账 `official`）。机制/发布/升级/卸载语义见
+> [official-plugin-distribution.md](./official-plugin-distribution.md)；下表的「参考版」实现内容不变。
+
 | 插件 | 状态 | 说明 |
 |---|---|---|
 | `english_wordbook`（`backend/src/plugins/builtin/english_wordbook/`） | ✅ 已实现参考版（含审计修复） | 用 `api.data` + `api.state`（懒播种标记）+ `api.tool` + `api.route` + `api.page`（split/host）+ `api.prompt` + `api.skill` + `on_install/on_uninstall`（外部副本）+ `on_event` 把 P2/P3/P4 拼成可运行产品；示例词走**真实入口懒播种**（内置插件不触发 install，失败可断点续播），record_id 用 NFC+casefold 的 sha1 防不同单词合并（旧 key 记录在 review/add 时兼容迁移），统计全量扫描不截断。完整 SM-2 与更多字段仍是后续增强；页面动态数据已由 C2 list/stat 提供，跨端同步走 A1/M5。实现讲解与照抄指南见 [english-wordbook-plugin.md](./english-wordbook-plugin.md)。 |

@@ -32,6 +32,7 @@ datas = [
 ]
 if FRONTEND_DIST.is_dir() and (FRONTEND_DIST / "index.html").is_file():
     datas.append((str(FRONTEND_DIST), "frontend_dist"))
+datas.append((str(BACKEND / "official_plugins"), "official_plugins"))
 
 binaries = []
 

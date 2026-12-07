@@ -24,7 +24,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 
-from .admin import LoginRateLimiter, create_admin_router, make_admin_auth
+from .admin import LoginRateLimiter, check_admin_origin, create_admin_router, make_admin_auth
 from .config import Settings, load_settings, validate_security_settings
 from .db import Database
 from .security import (
@@ -34,6 +34,7 @@ from .security import (
     sign_download,
     verify_download,
 )
+from .signing import load_private_key, public_key_b64, sign_version
 from .storage import BlobStore
 from .validation import ValidationError, inspect_zip
 
@@ -60,6 +61,10 @@ def _public_version(row: dict) -> dict:
         "size": row["size"],
         "changelog": row["changelog"],
         "status": row["status"],
+        # 版本级官方标记 + Ed25519 签名（对 "plugin_id|version|sha256" 签名）。
+        # 只有签名能在客户端还原并验签时，official 才成立；旧版本不继承。
+        "official": bool(row.get("official")),
+        "official_signature": row.get("official_signature"),
         "created_at": row["created_at"],
         "reviewed_at": row["reviewed_at"],
     }
@@ -71,6 +76,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     validate_security_settings(settings)
     db = Database(settings.database_url)
     store = BlobStore(settings.blob_dir)
+    # official 签名私钥：加载失败直接拒绝启动（不能静默退化为「无签名」）
+    signing_key = load_private_key(settings.signing_key)
 
     # 每次启动都按环境变量 upsert 种子账号：轮换 token 后旧 token 立即失效
     db.upsert_seed_user("admin", hash_token(settings.admin_token), is_admin=True, now=_now())
@@ -87,6 +94,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.store = store
     app.state.settings = settings
     app.state.login_limiter = login_limiter
+    app.state.signing_key = signing_key
+    app.state.signing_public_key = public_key_b64(signing_key)
 
     app.include_router(create_admin_router(db, settings, login_limiter))
 
@@ -123,6 +132,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "name": row["name"],
                     "summary": row["summary"],
                     "status": row["status"],
+                    # 官方标记（插件级，由管理员在审核后台设置；客户端据此决定是否写
+                    # 服务端 official 台账，仍要求 sha256 校验通过）
+                    "official": bool(row.get("official")),
                     "latest_version": row["latest_version"],
                     "updated_at": row["updated_at"],
                 }
@@ -145,6 +157,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "name": plugin["name"],
             "summary": plugin["summary"],
             "status": plugin["status"],
+            "official": bool(plugin.get("official")),
             "latest": _public_version(latest) if latest else None,
             "versions": [_public_version(v) for v in versions],
         }
@@ -289,7 +302,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> dict:
         rows = db.query(
             "SELECT v.*, p.name AS plugin_name, p.status AS plugin_status,"
-            " u.name AS uploader FROM plugin_versions v "
+            " p.official AS plugin_official, u.name AS uploader FROM plugin_versions v "
             "JOIN plugins p ON p.id = v.plugin_id LEFT JOIN users u ON u.id = v.uploaded_by "
             "WHERE v.status = ? ORDER BY v.created_at ASC",
             (status,),
@@ -300,6 +313,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "plugin_id": row["plugin_id"],
                 "plugin_name": row["plugin_name"],
                 "plugin_status": row["plugin_status"],
+                "plugin_official": bool(row.get("plugin_official")),
                 "version": row["version"],
                 "sha256": row["sha256"],
                 "size": row["size"],
@@ -319,8 +333,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def review(
         version_id: str,
         body: dict,
+        request: Request,
         admin: CurrentUser = Depends(admin_user),
     ) -> dict:
+        check_admin_origin(request)
         action = str(body.get("action") or "").strip()
         note = str(body.get("note") or "").strip()[:2000]
         if action not in ("approve", "reject"):
@@ -360,6 +376,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "UPDATE plugins SET latest_version_id = ?, status = 'active', updated_at = ? WHERE id = ?",
                     (version_id, _now(), row["plugin_id"]),
                 )
+                # 新版本成为 latest 后，**插件级官方标记自动失效**：新版本还没有
+                # 管理员签名，旧版本的签名不能继承给新版本（P2-2）。管理员需要
+                # 审核后显式重新标记 official，才会对 latest 签名。
+                db.execute(
+                    "UPDATE plugins SET official = 0 WHERE id = ?", (row["plugin_id"],)
+                )
         else:
             db.execute(
                 "UPDATE plugin_versions SET status = 'rejected', reviewed_by = ?, reviewed_at = ?,"
@@ -374,8 +396,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def revoke_plugin(
         plugin_id: str,
         body: dict,
+        request: Request,
         admin: CurrentUser = Depends(admin_user),
     ) -> dict:
+        check_admin_origin(request)
         note = str(body.get("note") or "").strip()[:2000]
         if not note:
             raise HTTPException(status_code=400, detail="下架必须填写备注（note 不能为空）")
@@ -387,14 +411,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         # 下架是插件级安全处置：所有 approved / pending 版本一起 revoke，
         # 避免「只撤 latest，其它 approved 版本仍可被下载 / 被复活」。
+        # P2-3：下架同时**清掉 official 与签名**——安全处置与官方信任必须联动；
+        # restore 不会自动恢复 official，需要管理员重新审核/标记。
         rows = db.query(
             "SELECT id FROM plugin_versions WHERE plugin_id = ?"
             " AND status IN ('approved', 'pending')",
             (plugin_id,),
         )
         db.execute(
-            "UPDATE plugins SET status = 'revoked', updated_at = ? WHERE id = ?",
+            "UPDATE plugins SET status = 'revoked', official = 0, updated_at = ? WHERE id = ?",
             (_now(), plugin_id),
+        )
+        db.execute(
+            "UPDATE plugin_versions SET official = 0, official_signature = NULL WHERE plugin_id = ?",
+            (plugin_id,),
         )
         for row in rows:
             db.execute(
@@ -409,13 +439,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def restore_plugin(
         plugin_id: str,
         body: dict,
+        request: Request,
         admin: CurrentUser = Depends(admin_user),
     ) -> dict:
-        """恢复被下架的插件（只解封插件，不复活历史版本）。
+        """恢复被下架的插件（只解封插件，不复活历史版本、不恢复 official）。
 
         恢复后插件状态回到 active，但此前被 revoke 的版本仍是 revoked；需要新版本
         重新审核通过才会成为 latest，避免「一次 restore 把有问题版本全放出来」。
+        official 已在下架时清空，恢复后必须由管理员显式重新标记（P2-3）。
         """
+        check_admin_origin(request)
         note = str(body.get("note") or "").strip()[:2000]
         plugin = db.one("SELECT * FROM plugins WHERE id = ?", (plugin_id,))
         if plugin is None:
@@ -428,6 +461,98 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         _audit(db, plugin["latest_version_id"] or "", admin.id, "restore", note)
         return {"ok": True, "status": "active", "restored": True}
+
+    @app.post("/api/v1/admin/plugins/{plugin_id}/official")
+    def set_plugin_official(
+        plugin_id: str,
+        body: dict,
+        request: Request,
+        admin: CurrentUser = Depends(admin_user),
+    ) -> dict:
+        """设置/取消插件的官方标记（审核后台按钮用）。
+
+        official 是**版本级 + 密码学签名**：标记时对 **当前 latest approved 版本** 的
+        ``plugin_id|version|sha256`` 用 Ed25519 私钥签名，签名随公开详情返回；客户端
+        必须验签通过才写 official 台账。旧版本不继承（新版本过审后插件级标记自动
+        失效，需要重新标记）。revoked 插件拒绝标记（P2-3）。
+        """
+        check_admin_origin(request)
+        if not isinstance(body, dict) or "official" not in body:
+            raise HTTPException(status_code=400, detail="请求体必须是 {\"official\": true/false}")
+        value = body.get("official")
+        if not isinstance(value, bool):
+            raise HTTPException(status_code=400, detail="official 必须是布尔值")
+        note = str(body.get("note") or "").strip()[:2000]
+        plugin = db.one("SELECT * FROM plugins WHERE id = ?", (plugin_id,))
+        if plugin is None:
+            raise HTTPException(status_code=404, detail="插件不存在")
+        if plugin["status"] == "revoked":
+            raise HTTPException(status_code=409, detail="插件已下架（revoked），不能标记 official")
+        if not value:
+            db.execute(
+                "UPDATE plugins SET official = 0, updated_at = ? WHERE id = ?",
+                (_now(), plugin_id),
+            )
+            db.execute(
+                "UPDATE plugin_versions SET official = 0, official_signature = NULL WHERE plugin_id = ?",
+                (plugin_id,),
+            )
+            _audit(
+                db,
+                plugin["latest_version_id"] or "",
+                admin.id,
+                "unofficial",
+                note,
+            )
+            return {"ok": True, "plugin_id": plugin_id, "official": False}
+
+        latest_id = plugin["latest_version_id"]
+        version_row = (
+            db.one("SELECT * FROM plugin_versions WHERE id = ? AND status = 'approved'", (latest_id,))
+            if latest_id
+            else None
+        )
+        if version_row is None:
+            raise HTTPException(
+                status_code=400,
+                detail="插件还没有已通过审核的版本，不能标记 official（先审核通过最新版本）",
+            )
+        signature = sign_version(
+            signing_key,
+            plugin_id,
+            version_row["version"],
+            version_row["sha256"],
+        )
+        # 只有 latest approved 版本拿到 official；其它版本一律清掉（旧版本不能继承）。
+        db.execute(
+            "UPDATE plugin_versions SET official = 0, official_signature = NULL WHERE plugin_id = ?",
+            (plugin_id,),
+        )
+        db.execute(
+            "UPDATE plugin_versions SET official = 1, official_signature = ? WHERE id = ?",
+            (signature, version_row["id"]),
+        )
+        db.execute(
+            "UPDATE plugins SET official = ?, updated_at = ? WHERE id = ?",
+            (1, _now(), plugin_id),
+        )
+        _audit(
+            db,
+            version_row["id"],
+            admin.id,
+            "official",
+            f"plugin_id={plugin_id} version={version_row['version']} "
+            f"sha256={version_row['sha256']} {note}".strip(),
+        )
+        return {
+            "ok": True,
+            "plugin_id": plugin_id,
+            "official": True,
+            "version": version_row["version"],
+            "sha256": version_row["sha256"],
+            "official_signature": signature,
+            "public_key": app.state.signing_public_key,
+        }
 
     @app.get("/api/v1/admin/stats")
     def stats(_: CurrentUser = Depends(admin_user)) -> dict:
@@ -470,6 +595,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "url": f"{base}/api/v1/download/{plugin_id}/{version}?exp={expires_at}&sig={sig}",
             "expires_at": expires_at,
             "sha256": row["sha256"],
+            # 版本级 official + 签名（客户端下载后按实际字节 sha256 重建签名串验签）
+            "official": bool(row.get("official")),
+            "official_signature": row.get("official_signature"),
         }
 
     @app.get("/api/v1/download/{plugin_id}/{version}")

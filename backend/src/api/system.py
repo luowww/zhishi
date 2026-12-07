@@ -468,11 +468,21 @@ def list_market_plugins(q: str | None = None) -> dict:
 
 @router.post("/plugins/market/install")
 def install_from_market(body: dict) -> dict:
-    """从市场下载并安装插件（下载后校验 sha256，再走本地安装流程）。
+    """从市场下载并安装插件（下载后校验 sha256 + official 签名，再走本地安装流程）。
 
     F10：与 ``POST /plugins/install`` 共用 ``_finish_plugin_install``——清卸载标记 →
     reload → 跑 ``install`` 生命周期钩子 → 回执带 ``lifecycle``。市场是主安装路径，
     不能只在本地 zip 入口接钩子（F10-2）。
+
+    安全（P1-1/P1-2）：
+
+    - **包内 manifest.id 必须等于请求的 plugin_id**：下载后先只读解析，不一致直接
+      400，绝不落到 ``storage/plugins/``（否则「装 demo」可替换预装官方插件）；
+    - official 只在「市场声明 + https/loopback + sha256 一致 + Ed25519 验签通过」
+      四条全过时才为 True（由 ``market_client.download_package`` 判定），否则降级
+      verified + warning，普通安装不受阻断；
+    - ``expected_plugin_id`` 再传给 ``install_package`` 兜一层（防 peek 与安装之间
+      包被换）。
     """
     import tempfile
     from pathlib import Path
@@ -489,8 +499,24 @@ def install_from_market(body: dict) -> dict:
     try:
         zip_path = tmp_dir / "package.zip"
         zip_path.write_bytes(package["content"])
+        # P1-2：先确认包内 id 与请求一致（install_package 里还会再校验一次）
+        manifest, manifest_err = external.peek_package_manifest(zip_path)
+        if manifest_err or manifest is None:
+            raise AppError(f"插件包清单不合法：{manifest_err or '无法读取 plugin.json'}")
+        if str(manifest.get("id")) != plugin_id:
+            raise AppError(
+                f"市场返回的插件包 id 是「{manifest.get('id')}」，与请求的「{plugin_id}」"
+                "不一致，已拒绝安装（包可能被替换或市场返回错误）",
+                status_code=400,
+                code="PLUGIN_ID_MISMATCH",
+            )
+        official = bool(package.get("official"))
         result = external.install_from_zip(
-            zip_path, source="market", expected_sha256=package["sha256"]
+            zip_path,
+            source="market",
+            expected_sha256=package["sha256"],
+            official=official,
+            expected_plugin_id=plugin_id,
         )
     finally:
         import shutil
@@ -502,6 +528,10 @@ def install_from_market(body: dict) -> dict:
         "ok": True,
         "install": result,
         "version": package["version"],
+        "official": bool(result.get("official")),
+        "official_declared": bool(package.get("official_declared")),
+        "official_reason": package.get("official_reason"),
+        "trust": result.get("trust"),
         "state": (installed or {}).get("state"),
         "state_reason": (installed or {}).get("state_reason"),
         "plugin": installed,
@@ -1117,6 +1147,18 @@ def delete_plugin(plugin_id: str) -> dict:
     plugin_id = str(plugin_id or "").strip()
     if plugin_id in BUILTIN_PLUGINS:
         raise AppError(f"{plugin_id} 是内置插件，不能卸载；要停用请用 PATCH /plugins/{plugin_id}")
+    # 预装官方插件（backend/official_plugins → 首次启动预装）只能停用不能卸载：
+    # 卸载会删代码 + 清本地/云端数据，而官方插件是随主程序发布的常驻能力。
+    # 台账被删/损坏时仍按「包源里有这个官方包」保护（P3-6：不能让坏台账绕过卸载保护）。
+    if external.is_preinstalled_official(plugin_id) or (
+        external.is_official_package_id(plugin_id) and not external.install_record(plugin_id)
+    ):
+        raise AppError(
+            f"{plugin_id} 是预装官方插件，只能停用不能卸载；"
+            f"要停用请用 PATCH /api/v1/system/plugins/{plugin_id} 传 enabled=false",
+            status_code=400,
+            code="OFFICIAL_PLUGIN_PREINSTALLED",
+        )
 
     # 1) 卸载钩子：删除代码/数据之前执行；report 里如实带 failed/timed_out
     lifecycle = plugin_registry.run_lifecycle(plugin_id, "uninstall")

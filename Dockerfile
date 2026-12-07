@@ -40,6 +40,7 @@ RUN pip install --upgrade pip \
 COPY backend/src /app/backend/src
 COPY backend/prompts /app/backend/prompts
 COPY backend/skills /app/backend/skills
+COPY backend/official_plugins /app/backend/official_plugins
 COPY backend/config.yml.example /app/backend/config.yml
 COPY docker/entrypoint.sh /app/entrypoint.sh
 

@@ -9,6 +9,10 @@
   拒绝默认凭据和过短密钥（见 :func:`validate_security_settings`）。
 - ``PLUGIN_SERVER_ADMIN_TOKEN`` / ``PLUGIN_SERVER_DEV_TOKEN`` / ``PLUGIN_SERVER_HMAC_SECRET``：
   非 dev 环境必须显式设置且 ≥16 字符。
+- ``PLUGIN_SERVER_SIGNING_KEY``：**official 签名的 Ed25519 私钥**（32 字节 base64 种子
+  或 PKCS8 PEM）。非 dev 环境不允许用默认 dev 种子；用
+  ``scripts/generate_plugin_signing_key.py`` 生成，并把公钥配置到客户端
+  ``config.yml`` 的 ``plugins.market_public_key``。
 - ``PLUGIN_SERVER_SECURE_COOKIES``：``auto``（默认）/ ``true`` / ``false``。
   auto 时，ASGI 请求 scheme 为 https，或请求头 ``X-Forwarded-Proto: https``（需 uvicorn
   信任代理，见 README「HTTPS 反向代理」）才给会话 cookie 加 ``Secure``；显式 ``true``
@@ -21,6 +25,8 @@ import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
+
+from .signing import DEFAULT_SIGNING_KEY
 
 DEFAULT_ADMIN_TOKEN = "dev-admin-token"
 DEFAULT_DEV_TOKEN = "dev-user-token"
@@ -44,6 +50,8 @@ class Settings:
     admin_token: str
     dev_token: str
     hmac_secret: str
+    #: official 版权签名的 Ed25519 私钥（base64 种子或 PKCS8 PEM）
+    signing_key: str = DEFAULT_SIGNING_KEY
     download_ttl: int = 600
     max_zip_bytes: int = 20 * 1024 * 1024
     max_zip_entries: int = 5000
@@ -83,6 +91,7 @@ def load_settings(data_dir: str | os.PathLike[str] | None = None) -> Settings:
         admin_token=os.getenv("PLUGIN_SERVER_ADMIN_TOKEN", DEFAULT_ADMIN_TOKEN),
         dev_token=os.getenv("PLUGIN_SERVER_DEV_TOKEN", DEFAULT_DEV_TOKEN),
         hmac_secret=os.getenv("PLUGIN_SERVER_HMAC_SECRET", DEFAULT_HMAC_SECRET),
+        signing_key=os.getenv("PLUGIN_SERVER_SIGNING_KEY", DEFAULT_SIGNING_KEY),
         secure_cookies=_parse_secure_cookies(
             os.getenv("PLUGIN_SERVER_SECURE_COOKIES", "auto")
         ),
@@ -108,6 +117,8 @@ def validate_security_settings(settings: Settings) -> list[str]:
         problems.append("PLUGIN_SERVER_DEV_TOKEN 仍是默认值或短于 16 字符")
     if _weak(settings.hmac_secret, DEFAULT_HMAC_SECRET):
         problems.append("PLUGIN_SERVER_HMAC_SECRET 仍是默认值或短于 16 字符")
+    if not settings.signing_key or settings.signing_key.strip() == DEFAULT_SIGNING_KEY:
+        problems.append("PLUGIN_SERVER_SIGNING_KEY 仍是开发默认种子（official 签名私钥必须独立生成）")
     if settings.is_production and settings.secure_cookies is False:
         problems.append("生产环境不允许 PLUGIN_SERVER_SECURE_COOKIES=false")
 

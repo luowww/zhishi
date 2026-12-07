@@ -24,7 +24,7 @@ DB 锁 / 磁盘满 / 非 ``AppError`` 的异常不会裸抛给模型，只写插
 import functools
 from typing import Callable
 
-from ....core.errors import AppError
+from src.core.errors import AppError
 from . import store
 
 #: review 的评分说明（模型据此选 rating）。

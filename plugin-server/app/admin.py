@@ -47,6 +47,7 @@ import re
 import secrets
 import threading
 import time
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
@@ -59,6 +60,35 @@ SESSION_COOKIE = "market_admin_session"
 SESSION_TTL = 8 * 60 * 60  # 8 小时（需求上限：≤8h）
 
 logger = logging.getLogger("plugin_server.admin")
+
+
+def check_admin_origin(request: Request) -> None:
+    """管理写接口的 Origin/Referer 校验（CSRF 防线，配合 SameSite=Lax）。
+
+    为什么 SameSite=Lax 不够：``localhost:8790`` 与本机其它端口是 **same-site**
+    （SameSite 不比较端口），恶意页面 ``fetch(..., {credentials:"include"})`` 仍会带
+    cookie；子域被控时同理。所以**有** Origin/Referer 时必须与当前后台同源；没有时
+    放行（curl / 自动化没有 Origin，它们本来就要带 Bearer token 或显式会话）。
+
+    ``Origin: null``（sandbox iframe / 某些重定向）一律拒绝。
+    """
+    origin = request.headers.get("origin")
+    referer = request.headers.get("referer")
+    candidate = origin if origin is not None else referer
+    if candidate is None:
+        return
+    text = candidate.strip()
+    if not text or text.lower() == "null":
+        raise HTTPException(status_code=403, detail="跨站请求被拒绝（Origin 校验失败）")
+    parsed = urlsplit(text)
+    expected_host = request.headers.get("host") or request.url.netloc
+    # 去掉默认端口后比较 host:port；协议在反代后面可能被改写，所以只比 host。
+    expected = expected_host.strip().lower()
+    actual = (parsed.netloc or "").lower()
+    if not actual or actual != expected:
+        raise HTTPException(status_code=403, detail="跨站请求被拒绝（Origin 与后台不同源）")
+    if parsed.scheme not in ("http", "https"):
+        raise HTTPException(status_code=403, detail="跨站请求被拒绝（Origin 协议非法）")
 
 
 # ---------------------------------------------------------------- 登录限流
@@ -216,7 +246,7 @@ def make_admin_auth(db: Database, settings: Settings):
 def _queue_rows(db: Database, status: str) -> list[dict]:
     return db.query(
         "SELECT v.*, p.name AS plugin_name, p.status AS plugin_status,"
-        " u.name AS uploader FROM plugin_versions v "
+        " p.official AS plugin_official, u.name AS uploader FROM plugin_versions v "
         "JOIN plugins p ON p.id = v.plugin_id LEFT JOIN users u ON u.id = v.uploaded_by "
         "WHERE v.status = ? ORDER BY v.created_at ASC",
         (status,),
@@ -260,6 +290,28 @@ def _status_pill(status: object) -> str:
     label = _STATUS_LABELS.get(raw, raw or "—")
     safe_class = re.sub(r"[^a-z_]", "", raw.lower())
     return f'<span class="pill pill-{safe_class}">{_esc(label)}</span>'
+
+
+def _official_pill(flag: object) -> str:
+    """官方标记展示：官方 / 普通（插件级字段，不是包内自声明）。"""
+    if bool(flag):
+        return '<span class="pill pill-official">官方</span>'
+    return '<span class="pill">普通</span>'
+
+
+def _official_action(row: dict) -> str:
+    """官方标记切换按钮（插件级；后台只有管理员能点）。"""
+    plugin_id = _esc(row["plugin_id"])
+    official = bool(row.get("plugin_official"))
+    if official:
+        return (
+            '<button type="button" class="btn ghost" data-action="unofficial"'
+            f' data-plugin-id="{plugin_id}">取消官方</button>'
+        )
+    return (
+        '<button type="button" class="btn primary" data-action="official"'
+        f' data-plugin-id="{plugin_id}">设为官方</button>'
+    )
 
 
 def _fmt_size(value: object) -> str:
@@ -309,6 +361,7 @@ def _pending_row(row: dict) -> str:
         f'<td class="mono" title="{_esc(row["sha256"])}">{sha}</td>'
         f'<td class="mono">{_esc(row["created_at"])}</td>'
         f"<td>{_status_pill(plugin_status)}</td>"
+        f"<td>{_official_pill(row.get('plugin_official'))}</td>"
         '<td class="actions">'
         f'<button type="button"{approve_attrs} data-version-id="{version_id}">通过</button>'
         f'<button type="button" class="btn danger" data-action="reject" data-version-id="{version_id}">驳回</button>'
@@ -328,7 +381,9 @@ def _approved_row(row: dict) -> str:
         f'<td class="mono" title="{_esc(row["sha256"])}">{sha}</td>'
         f'<td class="mono">{_esc(row["created_at"])}</td>'
         f'<td class="note">{_esc(row.get("review_note") or "—")}</td>'
+        f"<td>{_official_pill(row.get('plugin_official'))}</td>"
         '<td class="actions">'
+        f"{_official_action(row)}"
         f'<button type="button" class="btn danger" data-action="revoke" data-plugin-id="{plugin_id}">下架</button>'
         "</td></tr>"
     )
@@ -380,7 +435,7 @@ def _revoked_rows(rows: list[dict]) -> list[str]:
 
 def _pending_table(rows: list[dict]) -> str:
     return _table(
-        ["插件", "版本", "上传者", "Changelog", "大小", "SHA-256", "提交时间", "插件状态", "操作"],
+        ["插件", "版本", "上传者", "Changelog", "大小", "SHA-256", "提交时间", "插件状态", "官方", "操作"],
         [_pending_row(row) for row in rows],
         "暂无待审版本",
     )
@@ -388,7 +443,7 @@ def _pending_table(rows: list[dict]) -> str:
 
 def _approved_table(rows: list[dict]) -> str:
     return _table(
-        ["插件", "版本", "上传者", "大小", "SHA-256", "提交时间", "审核备注", "操作"],
+        ["插件", "版本", "上传者", "大小", "SHA-256", "提交时间", "审核备注", "官方", "操作"],
         [_approved_row(row) for row in rows],
         "暂无已通过版本",
     )
@@ -484,6 +539,7 @@ td.actions .btn { margin-right: 6px; }
 .pill-rejected { background: #fdecea; color: #b42318; }
 .pill-revoked { background: #f1e8ff; color: #5b2a9e; }
 .pill-withdrawn { background: #eef1f7; color: #55607a; }
+.pill-official { background: #e8f0ff; color: #1f4fbf; font-weight: 600; }
 .btn {
   font: inherit; font-size: .85rem; border-radius: 7px; padding: 6px 12px;
   border: 1px solid transparent; cursor: pointer;
@@ -710,6 +766,16 @@ _DASH_JS = """
     return cell;
   }
 
+  function officialCell(row, flag) {
+    var cell = document.createElement('td');
+    var pill = document.createElement('span');
+    pill.className = flag ? 'pill pill-official' : 'pill';
+    pill.textContent = flag ? '官方' : '普通';
+    cell.appendChild(pill);
+    row.appendChild(cell);
+    return cell;
+  }
+
   function emptyState(text) {
     var p = document.createElement('p');
     p.className = 'empty';
@@ -755,7 +821,7 @@ _DASH_JS = """
   function fillPending(items) {
     var panel = document.getElementById('panel-pending');
     if (!items.length) { panel.replaceChildren(emptyState('暂无待审版本')); return; }
-    var table = buildTable(['插件', '版本', '上传者', 'Changelog', '大小', 'SHA-256', '提交时间', '插件状态', '操作']);
+    var table = buildTable(['插件', '版本', '上传者', 'Changelog', '大小', 'SHA-256', '提交时间', '插件状态', '官方', '操作']);
     var tbody = table.querySelector('tbody');
     items.forEach(function (item) {
       var row = tbody.insertRow();
@@ -767,6 +833,7 @@ _DASH_JS = """
       addCell(row, shortSha(item.sha256), 'mono').title = item.sha256 || '';
       addCell(row, item.created_at, 'mono');
       statusCell(row, item.plugin_status);
+      officialCell(row, item.plugin_official);
       var actions = row.insertCell();
       actions.className = 'actions';
       var approve = actionButton('通过', 'approve', { versionId: item.version_id });
@@ -783,7 +850,7 @@ _DASH_JS = """
   function fillApproved(items) {
     var panel = document.getElementById('panel-approved');
     if (!items.length) { panel.replaceChildren(emptyState('暂无已通过版本')); return; }
-    var table = buildTable(['插件', '版本', '上传者', '大小', 'SHA-256', '提交时间', '审核备注', '操作']);
+    var table = buildTable(['插件', '版本', '上传者', '大小', 'SHA-256', '提交时间', '审核备注', '官方', '操作']);
     var tbody = table.querySelector('tbody');
     items.forEach(function (item) {
       var row = tbody.insertRow();
@@ -794,8 +861,16 @@ _DASH_JS = """
       addCell(row, shortSha(item.sha256), 'mono').title = item.sha256 || '';
       addCell(row, item.created_at, 'mono');
       addCell(row, item.review_note, 'note');
+      officialCell(row, item.plugin_official);
       var actions = row.insertCell();
       actions.className = 'actions';
+      if (item.plugin_official) {
+        var uno = actionButton('取消官方', 'unofficial', { pluginId: item.plugin_id });
+        uno.className = 'btn ghost';
+        actions.appendChild(uno);
+      } else {
+        actions.appendChild(actionButton('设为官方', 'official', { pluginId: item.plugin_id }));
+      }
       actions.appendChild(actionButton('下架', 'revoke', { pluginId: item.plugin_id }));
     });
     panel.replaceChildren(table);
@@ -918,6 +993,20 @@ _DASH_JS = """
           body: JSON.stringify({ note: restoreNote })
         });
         toast('已恢复上架状态，列表已刷新', 'ok');
+      } else if (action === 'official') {
+        if (!window.confirm('确认把该插件标记为官方？官方标记会让客户端在 sha256 校验通过后写入服务端 official 台账。')) return;
+        await api('/api/v1/admin/plugins/' + encodeURIComponent(button.dataset.pluginId) + '/official', {
+          method: 'POST',
+          body: JSON.stringify({ official: true })
+        });
+        toast('已标记为官方，列表已刷新', 'ok');
+      } else if (action === 'unofficial') {
+        if (!window.confirm('确认取消该插件的官方标记？已安装的客户端不会自动降级，但后续安装会按普通插件处理。')) return;
+        await api('/api/v1/admin/plugins/' + encodeURIComponent(button.dataset.pluginId) + '/official', {
+          method: 'POST',
+          body: JSON.stringify({ official: false })
+        });
+        toast('已取消官方标记，列表已刷新', 'ok');
       } else {
         return;
       }

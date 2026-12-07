@@ -20,13 +20,18 @@
     ``host_ui`` 权限，且只有内置 / verified 外部插件可用
 - 链接只允许站内绝对路径（``/quiz``）或 ``https://`` 外链，``javascript:`` / 协议
   相对地址 / ``data:`` 一律拒绝
+- ``form`` 组件（C2 表单，v1）让插件页面能真正**写**：声明字段（text / number /
+  textarea / select / checkbox）和一个提交动作 ``submit``（只允许 POST 到本插件
+  已注册的接口）。前端同源 JSON POST，成功/失败都显示在表单内；提交体只有
+  ``{字段名: 值}``，字段名/类型/长度全部白名单。**不新增权限**：页面仍走
+  ``ui_page`` 信任门，写接口仍然是插件自己的路由（主程序鉴权）。
 
 **严格校验发生在插件注册阶段**：非法声明直接抛 ``AppError``（code
 ``PLUGIN_PAGE_INVALID``），不会把半成品推给前端。前端仍然按「外部输入」渲染，
 遇到不认识的组件类型整块跳过（registry 只下发校验过的页面，这是第二道防线）。
 
-这里刻意不做播放器（C2.1 ``player`` 布局）、表格、表单：它们需要专门的交互组件，
-等 M1/M2 落地时再在 ``COMPONENT_TYPES`` 里加，前端同步加渲染分支。
+这里刻意不做播放器（C2.1 ``player`` 布局）、表格：它们需要专门的交互组件，
+等后续版本再在 ``COMPONENT_TYPES`` 里加，前端同步加渲染分支。
 """
 
 from __future__ import annotations
@@ -53,6 +58,8 @@ COMPONENT_TYPES: frozenset[str] = frozenset(
         "host",
         "split",
         "c6",
+        # C2 表单（v1）：一个 form 节点声明字段 + POST 提交动作
+        "form",
     }
 )
 
@@ -83,6 +90,32 @@ MAX_DYNAMIC_NODES_PER_PAGE = 3
 #: 每页最多几个 C6 组件（sandbox iframe）。一页多个 iframe 会建多个文档、
 #: 高度/握手互相干扰，v1 明确只允许 1 个。
 MAX_C6_NODES_PER_PAGE = 1
+#: 单页最多几个表单（C2 form）。一个表单就是一组写操作，太多会让人不知道提交哪个；
+#: 需要更多请拆页面。
+MAX_FORMS_PER_PAGE = 2
+#: 单个表单最多几个字段（提交体只有 ≤10 个键，宿主中间件也按同一上限校验请求体）。
+MAX_FORM_FIELDS = 10
+#: 表单标题 / 字段 label / placeholder / 提交按钮文案 / 成功文案上限。
+MAX_FORM_TITLE = 200
+MAX_FIELD_LABEL = 60
+MAX_FIELD_PLACEHOLDER = 200
+MAX_SUBMIT_LABEL = 60
+MAX_SUBMIT_SUCCESS_TEXT = 200
+#: 文本/多行文本字段的 maxLength 上限（默认值见 ``FORM_FIELD_DEFAULT_MAX_LENGTH``）。
+MAX_FIELD_MAX_LENGTH = 2000
+#: 单个表单字段值的字符上限（= ``MAX_FIELD_MAX_LENGTH``；后端中间件强制）。
+MAX_FORM_VALUE_CHARS = 2000
+#: 下拉框选项上限 / 单个选项文本上限。
+MAX_SELECT_OPTIONS = 20
+MAX_SELECT_OPTION_TEXT = 64
+#: 一次表单提交的 JSON 请求体上限（64KB）：必须自洽覆盖「10 字段 × 2000 字符」
+#: 的合法组合（10 × 2000 个 ASCII ≈ 20KB + JSON 开销；UTF-8 中文最多 ~60KB）。
+#: 宿主中间件对带 ``X-Zhishi-Plugin-Form`` 头的 POST 强制这个上限（超限 413）。
+MAX_FORM_BODY_BYTES = 64 * 1024
+#: 前端提交 C2 表单时带的请求头：宿主据此识别「这是表单提交」并强制 JSON/体积/
+#: 扁平标量/字段白名单；普通插件 POST（如 english 的上传）不带该头，行为不变。
+FORM_REQUEST_HEADER = "X-Zhishi-Plugin-Form"
+FORM_REQUEST_HEADER_VALUE = "1"
 
 MAX_HEADING_TEXT = 300
 MAX_BODY_TEXT = 4000
@@ -142,10 +175,25 @@ _ALLOWED_METHODS = frozenset({"GET", "POST"})
 CONTEXT_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 #: 这些键名会被前端当对象属性展开，跨语言时容易踩原型链/特殊语义，直接拒收。
 FORBIDDEN_CONTEXT_KEYS = frozenset({"constructor", "prototype", "__proto__"})
+#: 表单字段名：小写字母开头，只含小写字母/数字/下划线，最长 32。
+#: 与 ``CONTEXT_KEY_RE`` 同一套字符集（提交体就是扁平 JSON 对象）。
+FORM_FIELD_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+#: 表单字段类型白名单：text / number 对应 HTML ``<input>``，
+#: textarea / select / checkbox 与 HTML 元素同名。
+FORM_FIELD_TYPES: frozenset[str] = frozenset(
+    {"text", "number", "textarea", "select", "checkbox"}
+)
+#: 文本类字段省略 ``maxLength`` 时的默认值（前端输入框也会带上这个上限）。
+FORM_FIELD_DEFAULT_MAX_LENGTH: dict[str, int] = {"text": 200, "textarea": 1000}
 
 #: 双向控制符 / 零宽字符 / 行分隔符：会造成视觉欺骗（RLO 反转文案）或 prompt 换行注入。
+#: 除经典 bidi 控制符外，补齐 ALM（U+061C）、WORD JOINER / 不可见运算符（U+2060-U+2064）、
+#: 软连字符（U+00AD）、蒙古文元音分隔符（U+180E）与 interlinear annotation（U+FFF9-U+FFFB）。
 _FORBIDDEN_FORMAT_CHARS = frozenset(
     {
+        0x00AD,  # SOFT HYPHEN
+        0x061C,  # ARABIC LETTER MARK
+        0x180E,  # MONGOLIAN VOWEL SEPARATOR
         0x200B,  # ZERO WIDTH SPACE
         0x200C,  # ZERO WIDTH NON-JOINER
         0x200D,  # ZERO WIDTH JOINER
@@ -158,11 +206,19 @@ _FORBIDDEN_FORMAT_CHARS = frozenset(
         0x202C,  # PDF
         0x202D,  # LRO
         0x202E,  # RLO
+        0x2060,  # WORD JOINER
+        0x2061,  # FUNCTION APPLICATION
+        0x2062,  # INVISIBLE TIMES
+        0x2063,  # INVISIBLE SEPARATOR
+        0x2064,  # INVISIBLE PLUS
         0x2066,  # LRI
         0x2067,  # RLI
         0x2068,  # FSI
         0x2069,  # PDI
         0xFEFF,  # BOM / ZERO WIDTH NO-BREAK SPACE
+        0xFFF9,  # INTERLINEAR ANNOTATION ANCHOR
+        0xFFFA,  # INTERLINEAR ANNOTATION SEPARATOR
+        0xFFFB,  # INTERLINEAR ANNOTATION TERMINATOR
     }
 )
 
@@ -186,6 +242,23 @@ _ALLOWED_DYNAMIC_LIST_KEYS = frozenset({"type", "source", "empty", "item"})
 #: item 映射只允许这三个人类可读的槽位，值是被渲染记录的字段名。
 _ALLOWED_ITEM_KEYS = frozenset({"title", "subtitle", "badge"})
 
+#: 表单节点 / 提交动作 / 字段类型各自的属性白名单。
+_ALLOWED_FORM_KEYS = frozenset({"type", "title", "fields", "submit"})
+_ALLOWED_FORM_SUBMIT_KEYS = frozenset(
+    {"label", "route", "method", "success_text", "reset"}
+)
+_FORM_FIELD_COMMON_KEYS = frozenset(
+    {"name", "label", "type", "required", "placeholder"}
+)
+_FORM_FIELD_MAX_LENGTH_KEYS = _FORM_FIELD_COMMON_KEYS | {"maxLength"}
+_ALLOWED_FORM_FIELD_KEYS: dict[str, frozenset[str]] = {
+    "text": _FORM_FIELD_MAX_LENGTH_KEYS,
+    "textarea": _FORM_FIELD_MAX_LENGTH_KEYS,
+    "number": _FORM_FIELD_COMMON_KEYS,
+    "select": _FORM_FIELD_COMMON_KEYS | {"options"},
+    "checkbox": _FORM_FIELD_COMMON_KEYS - {"placeholder"},
+}
+
 #: 每种组件允许出现的属性（``type`` 必须存在）。
 _ALLOWED_KEYS: dict[str, frozenset[str]] = {
     "heading": frozenset({"type", "text", "level"}),
@@ -203,6 +276,8 @@ _ALLOWED_KEYS: dict[str, frozenset[str]] = {
     "split": frozenset({"type", "left", "right", "ratio"}),
     # C6：bundle = 插件目录内 .html 相对路径；height 由页面声明（前端仍会夹取上限）
     "c6": frozenset({"type", "bundle", "title", "height"}),
+    # C2 表单：title + fields（字段描述数组）+ submit（POST 到本插件接口）
+    "form": _ALLOWED_FORM_KEYS,
 }
 
 
@@ -627,6 +702,247 @@ def _validate_action(plugin_id: str, value: Any, path: str) -> dict:
     _fail(path + ".type", f"未知动作类型 {action_type!r}（支持 route / host）")
 
 
+# ---- 表单（C2 form）----
+
+
+def _validate_field_name(value: Any, path: str) -> str:
+    """表单字段名：提交体 JSON 的键，必须是小写字母开头的 [a-z0-9_]，最长 32。
+
+    与 ``CONTEXT_KEY_RE`` 同一套字符集，并拒绝 ``__proto__`` 等保留名——
+    前端会把这些键展开进对象，跨语言的原型链语义必须在这里挡掉。
+    """
+    if not isinstance(value, str):
+        _fail(path, "字段名必须是小写字母开头的 [a-z0-9_]，最长 32")
+    if value in FORBIDDEN_CONTEXT_KEYS:
+        _fail(path, f"字段名 {value!r} 保留，不允许作为表单字段")
+    if not FORM_FIELD_NAME_RE.match(value):
+        _fail(path, "字段名必须是小写字母开头的 [a-z0-9_]，最长 32")
+    return value
+
+
+def _validate_select_options(value: Any, path: str) -> list[str]:
+    """select 字段的选项：1~20 个非空单行字符串，不能重复。"""
+    if not isinstance(value, list) or not value:
+        _fail(path, "必须是 1~20 个非空字符串的数组")
+    if len(value) > MAX_SELECT_OPTIONS:
+        _fail(path, f"最多 {MAX_SELECT_OPTIONS} 个选项（当前 {len(value)}）")
+    cleaned: list[str] = []
+    for i, item in enumerate(value):
+        text = _clean_text(item, f"{path}[{i}]", MAX_SELECT_OPTION_TEXT)
+        if text in cleaned:
+            _fail(f"{path}[{i}]", f"选项重复：{text!r}")
+        cleaned.append(text)
+    return cleaned
+
+
+def _validate_form_field(value: Any, path: str) -> dict:
+    """校验一个表单字段描述 ``{name, label, type, required, placeholder?, ...}``。
+
+    属性按字段类型分别白名单：``maxLength`` 只给 text/textarea、``options`` 只给
+    select、checkbox 不吃 placeholder；写了不支持的属性直接报错（与组件白名单一致）。
+    """
+    if not isinstance(value, dict):
+        _fail(path, "字段必须是对象 {name, label, type, ...}")
+    field_type = value.get("type")
+    if not isinstance(field_type, str) or field_type not in FORM_FIELD_TYPES:
+        _fail(
+            path + ".type",
+            f"未知字段类型 {field_type!r}（允许：{', '.join(sorted(FORM_FIELD_TYPES))}）",
+        )
+    allowed = _ALLOWED_FORM_FIELD_KEYS[field_type]
+    unknown = set(value) - allowed
+    if unknown:
+        _fail(
+            path,
+            f"字段 {field_type} 不支持属性 {sorted(unknown)}（允许：{sorted(allowed)}）",
+        )
+
+    cleaned: dict[str, Any] = {"type": field_type}
+    cleaned["name"] = _validate_field_name(value.get("name"), path + ".name")
+    cleaned["label"] = _clean_text(value.get("label"), path + ".label", MAX_FIELD_LABEL)
+    required = value.get("required", False)
+    if not isinstance(required, bool):
+        _fail(path + ".required", "必须是布尔值")
+    cleaned["required"] = required
+
+    if "placeholder" in value:
+        placeholder = _clean_text(
+            value.get("placeholder"),
+            path + ".placeholder",
+            MAX_FIELD_PLACEHOLDER,
+            required=False,
+        )
+        if placeholder:
+            cleaned["placeholder"] = placeholder
+
+    if field_type in FORM_FIELD_DEFAULT_MAX_LENGTH:
+        max_length = value.get("maxLength", FORM_FIELD_DEFAULT_MAX_LENGTH[field_type])
+        if (
+            not isinstance(max_length, int)
+            or isinstance(max_length, bool)
+            or not 1 <= max_length <= MAX_FIELD_MAX_LENGTH
+        ):
+            _fail(
+                path + ".maxLength",
+                f"只支持 1~{MAX_FIELD_MAX_LENGTH} 的整数",
+            )
+        cleaned["maxLength"] = max_length
+
+    if field_type == "select":
+        cleaned["options"] = _validate_select_options(
+            value.get("options"), path + ".options"
+        )
+    return cleaned
+
+
+def _validate_form_submit(value: Any, path: str) -> dict:
+    """表单提交动作 ``{label, route, method, success_text?, reset?}``。
+
+    ``route`` 与动态数据源（``source.route``）**同一套白名单**：只能是本插件自己的
+    相对路径（不含插件前缀），写法和 ``source.route`` 完全一致；是否存在由 registry
+    在插件加载完成后按 ``api.routes`` 校验（找不到只降级该页面）。
+    ``method`` 只允许 POST：表单是写操作，v1 不提供「用 GET 提交表单」。
+    """
+    if not isinstance(value, dict):
+        _fail(path, "必须是对象 {label, route, method, ...}")
+    unknown = set(value) - _ALLOWED_FORM_SUBMIT_KEYS
+    if unknown:
+        _fail(
+            path,
+            f"表单提交不支持属性 {sorted(unknown)}"
+            f"（允许：{sorted(_ALLOWED_FORM_SUBMIT_KEYS)}）",
+        )
+    cleaned: dict[str, Any] = {
+        "label": _clean_text(value.get("label"), path + ".label", MAX_SUBMIT_LABEL),
+        "route": _validate_source_route(value.get("route"), path + ".route"),
+    }
+    method = value.get("method", "POST")
+    if not isinstance(method, str) or method.strip().upper() != "POST":
+        _fail(path + ".method", "表单提交只支持 POST（页面不会用插件身份做其它写操作）")
+    cleaned["method"] = "POST"
+    success_text = _clean_text(
+        value.get("success_text"),
+        path + ".success_text",
+        MAX_SUBMIT_SUCCESS_TEXT,
+        required=False,
+    )
+    if success_text:
+        cleaned["success_text"] = success_text
+    reset = value.get("reset", False)
+    if not isinstance(reset, bool):
+        _fail(path + ".reset", "必须是布尔值")
+    cleaned["reset"] = reset
+    return cleaned
+
+
+def _validate_form(value: dict, path: str) -> dict:
+    """校验 ``form`` 节点：标题 + ≤10 个字段 + 提交动作。"""
+    cleaned: dict[str, Any] = {"type": "form"}
+    title = _clean_text(
+        value.get("title"), path + ".title", MAX_FORM_TITLE, required=False
+    )
+    if title:
+        cleaned["title"] = title
+    fields = value.get("fields")
+    if not isinstance(fields, list) or not fields:
+        _fail(path + ".fields", "必须是非空字段数组")
+    if len(fields) > MAX_FORM_FIELDS:
+        _fail(path + ".fields", f"最多 {MAX_FORM_FIELDS} 个字段（当前 {len(fields)}）")
+    cleaned_fields: list[dict] = []
+    names: set[str] = set()
+    for i, field in enumerate(fields):
+        field_path = f"{path}.fields[{i}]"
+        cleaned_field = _validate_form_field(field, field_path)
+        if cleaned_field["name"] in names:
+            _fail(field_path + ".name", f"字段名重复：{cleaned_field['name']!r}")
+        names.add(cleaned_field["name"])
+        cleaned_fields.append(cleaned_field)
+    cleaned["fields"] = cleaned_fields
+    if "submit" not in value:
+        _fail(path + ".submit", "form 必须声明 submit 提交动作")
+    cleaned["submit"] = _validate_form_submit(value.get("submit"), path + ".submit")
+    return cleaned
+
+
+def validate_form_request_body(raw: Any) -> dict[str, Any]:
+    """校验一次 C2 表单提交的请求体（宿主中间件调用，服务端真实边界）。
+
+    前端在 ``X-Zhishi-Plugin-Form: 1`` 的请求里声明「这是表单提交」；后端据此
+    强制与声明/文档一致的契约（普通插件 POST 不带该头，行为不变）：
+
+    - 体积 ≤ ``MAX_FORM_BODY_BYTES``（64KB）→ 否则 413 ``PLUGIN_FORM_PAYLOAD_TOO_LARGE``；
+    - 合法 UTF-8 JSON、顶层必须是对象（不能是数组/标量）→ 否则 400；
+    - 扁平标量：值只能是字符串 / 整数 / 有限浮点 / 布尔，**不允许**嵌套对象、数组、
+      null（textarea 的换行属于正文，不在这里拒绝）；
+    - 键数 ≤ ``MAX_FORM_FIELDS``；键名走 ``FORM_FIELD_NAME_RE`` 并拒绝
+      ``__proto__`` / ``constructor`` / ``prototype``（原型链语义保留名）；
+    - 字符串值 ≤ ``MAX_FORM_VALUE_CHARS`` 字符（字段 ``maxLength`` 上限）。
+    """
+    if not isinstance(raw, (bytes, bytearray)):
+        raise AppError(
+            "表单提交体不合法", status_code=400, code="PLUGIN_FORM_INVALID"
+        )
+    if len(raw) > MAX_FORM_BODY_BYTES:
+        raise AppError(
+            f"表单提交体超过 {MAX_FORM_BODY_BYTES} 字节上限（当前 {len(raw)}）",
+            status_code=413,
+            code="PLUGIN_FORM_PAYLOAD_TOO_LARGE",
+        )
+    try:
+        data = json.loads(bytes(raw).decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise AppError(
+            "表单提交体必须是合法 JSON", status_code=400, code="PLUGIN_FORM_INVALID"
+        ) from None
+    if not isinstance(data, dict):
+        raise AppError(
+            "表单提交体顶层必须是 JSON 对象", status_code=400, code="PLUGIN_FORM_INVALID"
+        )
+    if len(data) > MAX_FORM_FIELDS:
+        raise AppError(
+            f"表单最多 {MAX_FORM_FIELDS} 个字段（当前 {len(data)}）",
+            status_code=400,
+            code="PLUGIN_FORM_INVALID",
+        )
+    cleaned: dict[str, Any] = {}
+    for key, value in data.items():
+        if not isinstance(key, str) or not FORM_FIELD_NAME_RE.match(key):
+            raise AppError(
+                "表单字段名不合法（小写字母开头，只含小写字母/数字/下划线，最长 32）",
+                status_code=400,
+                code="PLUGIN_FORM_INVALID",
+            )
+        if key in FORBIDDEN_CONTEXT_KEYS:
+            raise AppError(
+                f"表单字段名 {key!r} 保留", status_code=400, code="PLUGIN_FORM_INVALID"
+            )
+        if isinstance(value, bool):
+            cleaned[key] = value
+        elif isinstance(value, int):
+            cleaned[key] = value
+        elif isinstance(value, float):
+            if not math.isfinite(value):
+                raise AppError(
+                    "表单数字必须是有限值", status_code=400, code="PLUGIN_FORM_INVALID"
+                )
+            cleaned[key] = value
+        elif isinstance(value, str):
+            if len(value) > MAX_FORM_VALUE_CHARS:
+                raise AppError(
+                    f"表单字段 {key!r} 超过 {MAX_FORM_VALUE_CHARS} 字符上限",
+                    status_code=400,
+                    code="PLUGIN_FORM_INVALID",
+                )
+            cleaned[key] = value
+        else:
+            raise AppError(
+                "表单字段值只支持字符串/数字/布尔",
+                status_code=400,
+                code="PLUGIN_FORM_INVALID",
+            )
+    return cleaned
+
+
 def _validate_children(
     plugin_id: str,
     value: Any,
@@ -784,6 +1100,11 @@ def _validate_node(
         props = _validate_host_props(component, node.get("props"), path + ".props")
         if props:
             cleaned["props"] = props
+
+    elif node_type == "form":
+        # 表单字段是 form 的 ``fields`` 描述数组（不是通用组件子节点），
+        # 所以字段数/字段属性白名单都在 _validate_form 里单独校验。
+        cleaned = _validate_form(node, path)
 
     elif node_type == "split":
         for side in ("left", "right"):
@@ -1009,6 +1330,59 @@ def dynamic_source_entries(layout: Any) -> list[dict]:
     return entries
 
 
+# ---- 表单（form）walker ----
+
+
+def count_forms(layout: Any) -> int:
+    """组件树里的 form 节点数量（注册阶段限制 ``MAX_FORMS_PER_PAGE``）。"""
+    return sum(1 for node in _walk_layout_nodes(layout) if node.get("type") == "form")
+
+
+def form_submit_entries(layout: Any) -> list[dict]:
+    """组件树里所有表单提交动作（``{route, method: "POST"}``）。
+
+    registry 用它做**路由存在性校验**：``submit.route`` 必须是本插件已注册的 POST
+    路由。返回顺序稳定（先序遍历），method 固定大写 ``POST``，方便测试与 warning 文案。
+    深度由 ``_walk_layout_nodes`` 的 ``MAX_LAYOUT_WALK_DEPTH`` 兜底。
+    """
+    entries: list[dict] = []
+    for node in _walk_layout_nodes(layout):
+        if node.get("type") != "form":
+            continue
+        submit = node.get("submit")
+        if isinstance(submit, dict) and isinstance(submit.get("route"), str):
+            entries.append({"route": submit["route"], "method": "POST"})
+    return entries
+
+
+def submit_source_entries(layout: Any) -> list[dict]:
+    """页面引用的**写接口**（目前只有 form 的 submit）——registry 路由校验用。"""
+    return form_submit_entries(layout)
+
+
+def form_limits_problem(layout: Any) -> Optional[str]:
+    """读路径复核 form 数量/字段数（防插件加载后改写 ``api.pages`` 绕过注册期上限）。
+
+    注册期 ``build_page`` 已经卡过 ≤2 表单、≤10 字段；但插件可以在 ``register()``
+    返回后直接改写 ``api.pages``（或延迟注册），读路径必须再夹一次。返回可读问题
+    描述（供 registry 降级 + warning）；``None`` 表示正常。walker 有
+    ``MAX_LAYOUT_WALK_DEPTH`` 兜底，不会 RecursionError。
+    """
+    forms = 0
+    for node in _walk_layout_nodes(layout):
+        if node.get("type") != "form":
+            continue
+        forms += 1
+        fields = node.get("fields")
+        if not isinstance(fields, list) or not fields:
+            return "表单字段结构非法（fields 必须是非空数组）"
+        if len(fields) > MAX_FORM_FIELDS:
+            return f"表单字段数 {len(fields)} 超过上限 {MAX_FORM_FIELDS}"
+    if forms > MAX_FORMS_PER_PAGE:
+        return f"表单数 {forms} 超过每页上限 {MAX_FORMS_PER_PAGE}"
+    return None
+
+
 def build_page(
     plugin_id: str,
     name: Any,
@@ -1063,6 +1437,14 @@ def build_page(
             "layout",
             f"每页最多 {MAX_C6_NODES_PER_PAGE} 个 C6 组件（当前 {c6_count}）；"
             "需要多个自定义界面请拆成多个页面",
+        )
+
+    form_count = count_forms(cleaned_layout)
+    if form_count > MAX_FORMS_PER_PAGE:
+        _fail(
+            "layout",
+            f"每页最多 {MAX_FORMS_PER_PAGE} 个表单（当前 {form_count}）；"
+            "需要更多表单请拆成多个页面",
         )
 
     clean_icon: str | None = None

@@ -30,6 +30,7 @@ $env:PLUGIN_SERVER_ENV="production"                 # dev / test / production（
 $env:PLUGIN_SERVER_ADMIN_TOKEN="change-me-admin-token"   # ≥16 字符
 $env:PLUGIN_SERVER_DEV_TOKEN="change-me-dev-token"       # ≥16 字符
 $env:PLUGIN_SERVER_HMAC_SECRET="change-me-hmac-secret"   # ≥16 字符
+$env:PLUGIN_SERVER_SIGNING_KEY="<base64 32 字节种子 或 PKCS8 PEM>"  # official 签名私钥（保密）
 $env:PLUGIN_SERVER_SECURE_COOKIES="auto"            # auto / true / false
 uvicorn app.main:app --host 127.0.0.1 --port 8790
 ```
@@ -43,6 +44,27 @@ uvicorn app.main:app --host 127.0.0.1 --port 8790
 轮换 `PLUGIN_SERVER_HMAC_SECRET` 只会让已签发的**下载链接**失效；审核后台会话是
 服务端 PG 会话表（opaque sid），不受 HMAC 轮换影响，请用后台「退出登录」或删除
 `admin_sessions` 行来吊销。
+
+### official 插件签名（对外发布必读）
+
+官方身份不是数据库里的布尔值：管理员在后台点「设为官方」时，市场用 **Ed25519 私钥**
+对 **当前 latest approved 版本** 的 `plugin_id|version|sha256` 签名，签名随公开详情
+/download-url 返回；客户端必须用本地配置的公钥验签通过才写 official 台账。
+
+1. 生成密钥（仓库根目录）：
+
+   ```bash
+   python scripts/generate_plugin_signing_key.py
+   ```
+
+   把输出的 `PLUGIN_SERVER_SIGNING_KEY` 配到市场环境变量（**保密**），把
+   `plugins.market_public_key` 配到客户端 `config.yml`（可公开，**不要**通过网络下发）。
+2. 生产环境（`PLUGIN_SERVER_ENV` 非 dev）使用代码里的开发默认种子会**拒绝启动**。
+3. 轮换密钥：重新生成 → 市场换私钥并重新标记 official（旧签名对旧版本仍有效，但
+   客户端新公钥只认新签名）→ 客户端更新公钥。旧版本不会继承新标记。
+4. 下架（revoke）会清空 official 与签名；restore 不恢复 official，需要重新标记。
+5. 客户端只接受 **https 或本机 loopback** 市场的 official；明文远程市场一律降级为
+   `verified`。
 
 ### HTTPS 反向代理（对外部署必读）
 
@@ -77,7 +99,8 @@ Caddy/nginx 示例：Caddy 默认转发 `X-Forwarded-Proto`；nginx 需
 | GET | `/api/v1/admin/reviews?status=pending` | 管理员 | 审核队列（status 也支持 approved / rejected / revoked） |
 | POST | `/api/v1/admin/reviews/{version_id}` | 管理员 | `{"action":"approve"\|"reject","note":"..."}`；**reject 时 note 必填** |
 | POST | `/api/v1/admin/plugins/{id}/revoke` | 管理员 | 下架：**所有 approved/pending 版本一起 revoked**；note 必填 |
-| POST | `/api/v1/admin/plugins/{id}/restore` | 管理员 | 恢复被下架插件（只解封插件，**不复活历史版本**） |
+| POST | `/api/v1/admin/plugins/{id}/restore` | 管理员 | 恢复被下架插件（只解封插件，**不复活历史版本、不恢复 official**） |
+| POST | `/api/v1/admin/plugins/{id}/official` | 管理员 | `{"official": true/false}`：对 latest approved 版本签名/取消 official；写接口校验 Origin |
 | GET | `/api/v1/admin/stats` | 管理员 | 统计（plugins/versions/pending/approved/rejected/revoked/downloads） |
 | GET | `/api/v1/plugins/{id}/versions/{v}/download-url` | 登录 | 拿 600s 签名下载链接 |
 | GET | `/api/v1/download/{id}/{v}?exp=&sig=` | 登录 | 实际下载（校验签名 + 查库状态） |

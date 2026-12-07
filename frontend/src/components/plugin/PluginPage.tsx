@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils"
 import {
   PluginLayoutRenderer,
   type PluginC6Renderer,
+  type PluginFormSubmitter,
   type PluginHostAction,
   type PluginLoadSource,
 } from "./PluginLayoutRenderer"
@@ -109,6 +110,14 @@ export function PluginPage() {
   // 超时/体积上限；options.signal 让组件卸载时真正 abort 在途请求。
   const loadSource = useCallback<PluginLoadSource>(
     (route, method, options) => pluginUiApi.loadSource(pluginId, route, method, options),
+    [pluginId],
+  )
+
+  // 页面表单（C2 form）的提交函数：同源 JSON POST 本插件的写接口。
+  // 路由来自页面声明的相对 submit.route，宿主负责前缀/credentials/超时/体积上限；
+  // options.signal 让表单卸载时真正 abort 在途请求。
+  const submitForm = useCallback<PluginFormSubmitter>(
+    (route, values, options) => pluginUiApi.submitForm(pluginId, route, values, options),
     [pluginId],
   )
 
@@ -228,6 +237,7 @@ export function PluginPage() {
             onHostAction={handleHostAction}
             loadSource={loadSource}
             renderC6={renderC6}
+            submitForm={submitForm}
           />
         </article>
       ) : (

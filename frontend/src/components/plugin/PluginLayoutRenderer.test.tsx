@@ -349,19 +349,19 @@ describe("PluginLayoutRenderer 动态数据", () => {
 
   it("动态字段剥离控制符/双向字符，错误文案同样净化", async () => {
     const loadSource = vi.fn().mockResolvedValue({
-      words: [{ word: "a\u202Eb\u200Bc" }],
+      words: [{ word: "a\u202Eb\u200Bc\u061Cd\u00ADe\u2060f" }],
     })
     const { unmount } = renderLayout(
       { ...DYNAMIC_LIST, item: { title: "word" } },
       { loadSource },
     )
-    expect(await screen.findByText("abc")).toBeInTheDocument()
+    expect(await screen.findByText("abcdef")).toBeInTheDocument()
     expect(document.body.textContent).not.toContain("\u202e")
     unmount()
 
-    const failing = vi.fn().mockRejectedValue(new Error("bad\u202Emsg\u200B"))
+    const failing = vi.fn().mockRejectedValue(new Error("bad\u202Emsg\u200B\u061C!"))
     renderLayout(DYNAMIC_LIST, { loadSource: failing })
-    expect(await screen.findByText("badmsg")).toBeInTheDocument()
+    expect(await screen.findByText("badmsg!")).toBeInTheDocument()
   })
 
   it("item 字段映射拒绝 __proto__/constructor/prototype", async () => {
@@ -423,5 +423,59 @@ describe("PluginLayoutRenderer 动态数据", () => {
 
     renderLayout({ type: "c6", bundle: "ui/index.html" })
     expect(screen.queryByTestId("c6-slot")).toBeNull()
+  })
+})
+
+// ---- C2 表单（form）----
+
+function formNode() {
+  return {
+    type: "form",
+    title: "新增条目",
+    fields: [
+      { name: "word", label: "单词", type: "text", required: true },
+    ],
+    submit: { label: "添加", route: "/form/add", method: "POST", success_text: "已添加" },
+  }
+}
+
+describe("PluginLayoutRenderer 表单", () => {
+  it("form 节点渲染表单，提交交给注入的 submitForm", async () => {
+    const user = userEvent.setup()
+    const submitForm = vi.fn().mockResolvedValue({ ok: true })
+    renderLayout(
+      {
+        type: "grid",
+        columns: 1,
+        children: [{ type: "heading", text: "页面" }, formNode()],
+      },
+      { submitForm },
+    )
+
+    expect(screen.getByRole("form", { name: "新增条目" })).toBeInTheDocument()
+    await user.type(screen.getByLabelText(/单词/), "apple")
+    await user.click(screen.getByRole("button", { name: "添加" }))
+
+    await waitFor(() =>
+      expect(submitForm).toHaveBeenCalledWith(
+        "/form/add",
+        { word: "apple" },
+        expect.objectContaining({ signal: expect.anything() }),
+      ),
+    )
+    expect(await screen.findByText("已添加")).toBeInTheDocument()
+    // 其它内容照常渲染
+    expect(screen.getByText("页面")).toBeInTheDocument()
+  })
+
+  it("没有注入 submitForm 时表单只读提示，其它内容照常", () => {
+    renderLayout({
+      type: "grid",
+      columns: 1,
+      children: [formNode(), { type: "text", text: "后面的内容照常渲染" }],
+    })
+    expect(screen.getByText("当前环境不支持提交")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "添加" })).toBeDisabled()
+    expect(screen.getByText("后面的内容照常渲染")).toBeInTheDocument()
   })
 })

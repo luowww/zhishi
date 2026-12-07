@@ -1661,6 +1661,29 @@ const PLUGIN_ID_RE = /^[a-z0-9_-]{1,64}$/
 /** 动态 query 参数 key/value：与后端 pages.SOURCE_PARAM_RE 对齐 */
 const PLUGIN_SOURCE_PARAM_RE = /^[A-Za-z0-9_.-]{1,64}$/
 
+/** C2 表单提交超时：**覆盖到 body 读完**（表单是写操作，不能无限转圈）。 */
+const PLUGIN_FORM_TIMEOUT_MS = 8000
+/** 表单提交成功响应体上限（流式累计）；表单通常只回 `{ok: true}` 这类小 JSON。 */
+const PLUGIN_FORM_MAX_BYTES = 64 * 1024
+/** 表单提交错误响应体上限：只读 detail 文案（8KB），不把 500 的巨量 body 读进内存。 */
+const PLUGIN_FORM_MAX_ERROR_BYTES = 8 * 1024
+/** 表单提交请求体上限（与后端 pages.MAX_FORM_BODY_BYTES 对齐：64KB）。 */
+const PLUGIN_FORM_MAX_BODY_BYTES = 64 * 1024
+/** 一次提交最多几个字段（与后端 pages.MAX_FORM_FIELDS 对齐）。 */
+const PLUGIN_FORM_MAX_FIELDS = 10
+/** 单个字段值的字符上限（前端兜底；具体 maxLength 由页面声明）。 */
+const PLUGIN_FORM_MAX_VALUE_CHARS = 2000
+/** 表单字段名：与后端 pages.FORM_FIELD_NAME_RE 一致。 */
+const PLUGIN_FORM_FIELD_RE = /^[a-z][a-z0-9_]{0,31}$/
+/** C2 表单提交标记头：宿主中间件据此强制 JSON/体积/扁平标量/字段白名单契约。 */
+const PLUGIN_FORM_REQUEST_HEADER = "X-Zhishi-Plugin-Form"
+/** 会踩原型链语义的字段名：与后端 FORBIDDEN_CONTEXT_KEYS 一致。 */
+const FORBIDDEN_FORM_FIELD_NAMES = new Set([
+  "__proto__",
+  "constructor",
+  "prototype",
+])
+
 /** 动态数据源的 GET query 参数（值已归一化成字符串；≤5 个）。 */
 export type PluginSourceParams = Record<string, string>
 
@@ -1941,6 +1964,219 @@ export async function loadPluginSource(
   }
 }
 
+/** 表单提交的扁平值：只允许字符串/有限数字/布尔（与后端「提交体 = 扁平 JSON」一致）。 */
+export type PluginFormValue = string | number | boolean
+/** 一次表单提交的请求体（键是页面声明的字段名）。 */
+export type PluginFormValues = Record<string, PluginFormValue>
+/** 表单提交选项：组件卸载时用 signal 取消在途请求。 */
+export type PluginFormSubmitOptions = {
+  signal?: AbortSignal
+}
+
+/**
+ * 校验并序列化表单提交体（前端第二道防线）。
+ *
+ * 页面声明已经过后端严格校验，但组件树仍按「外部输入」处理：
+ * 字段名只允许 `[a-z][a-z0-9_]{0,31}`，拒绝 `__proto__` / `constructor` /
+ * `prototype`；值只能是字符串/有限数字/布尔（禁止嵌套对象/数组）；≤10 个字段、
+ * 单值 ≤2000 字、序列化后 ≤16KB。非法时抛可读错误，**不发请求**。
+ */
+function buildPluginFormBody(values: unknown): string {
+  if (typeof values !== "object" || values === null || Array.isArray(values)) {
+    throw new Error("表单数据不合法")
+  }
+  const entries = Object.entries(values as Record<string, unknown>)
+  if (entries.length > PLUGIN_FORM_MAX_FIELDS) {
+    throw new Error(`表单最多 ${PLUGIN_FORM_MAX_FIELDS} 个字段`)
+  }
+  const cleaned: PluginFormValues = {}
+  for (const [key, raw] of entries) {
+    if (!PLUGIN_FORM_FIELD_RE.test(key) || FORBIDDEN_FORM_FIELD_NAMES.has(key)) {
+      throw new Error("表单字段名不合法")
+    }
+    if (typeof raw === "boolean") {
+      cleaned[key] = raw
+    } else if (typeof raw === "number") {
+      if (!Number.isFinite(raw)) throw new Error("表单数字必须是有限值")
+      cleaned[key] = raw
+    } else if (typeof raw === "string") {
+      if (raw.length > PLUGIN_FORM_MAX_VALUE_CHARS) {
+        throw new Error("表单字段值过长")
+      }
+      cleaned[key] = raw
+    } else {
+      throw new Error("表单字段值只支持字符串/数字/布尔")
+    }
+  }
+  const json = JSON.stringify(cleaned)
+  const bytes = new TextEncoder().encode(json).byteLength
+  if (bytes > PLUGIN_FORM_MAX_BODY_BYTES) {
+    // P2-3：文案带出实际大小/上限，用户才知道删多少；64KB 能覆盖 10×2000 字符。
+    throw new Error(
+      `表单内容过大（${bytes} 字节，上限 ${PLUGIN_FORM_MAX_BODY_BYTES / 1024}KB），请精简字段后重试`,
+    )
+  }
+  return json
+}
+
+/**
+ * 提交 C2 表单（``form`` 组件的 submit 动作）。
+ *
+ * - **同源** JSON POST ``/api/v1/plugins/<pluginId><route>``，``credentials: "include"``；
+ *   只允许 POST（页面不会借插件身份做其它写操作），``pluginId`` / ``route`` /
+ *   提交体都过白名单；请求带 ``X-Zhishi-Plugin-Form: 1``，宿主中间件据此强制
+ *   「JSON-only + ≤64KB + 扁平标量 + ≤10 字段」契约（普通插件 POST 不带该头，行为不变）；
+ * - ``redirect: "error"`` 且校验 ``res.redirected/res.url``——插件 handler 返回 3xx
+ *   也不能跳出插件前缀/跨域；CSRF 防护 = 会话 Cookie ``SameSite=Lax`` + 宿主对
+ *   表单请求强制 Origin 同源 + JSON-only 约定（不是只靠 Content-Type）；
+ * - **8s 总超时**（覆盖 body 读取）；成功 body 流式累计 ≤64KB、错误 body ≤8KB；
+ *   ``options.signal``（组件卸载）可取消在途请求；
+ * - 非 2xx / 超时 / 重定向 / 非 JSON / 响应体过大都抛可读错误，由表单组件显示在
+ *   表单内（不 alert）；返回 ``unknown``，调用方不要直接展示。
+ */
+export async function submitPluginForm(
+  pluginId: unknown,
+  route: unknown,
+  values: unknown,
+  options: PluginFormSubmitOptions = {},
+): Promise<unknown> {
+  if (!isSafePluginId(pluginId)) {
+    throw new Error("插件 id 不合法")
+  }
+  if (!isSafePluginSourceRoute(route)) {
+    throw new Error("表单提交地址不合法")
+  }
+  const body = buildPluginFormBody(values)
+  const path = `/api/v1/plugins/${pluginId}${route}`
+
+  // 预期响应 URL：同源 + 精确 path；重定向后的 res.url 必然对不上
+  let expectedUrl: string
+  try {
+    expectedUrl = new URL(`${getApiBase()}${path}`, window.location.href).href
+  } catch {
+    throw new Error("表单提交地址不合法")
+  }
+
+  const controller = new AbortController()
+  const outer = options.signal
+  let timedOut = false
+  let outerAborted = false
+  const onOuterAbort = () => {
+    outerAborted = true
+    controller.abort()
+  }
+  if (outer) {
+    if (outer.aborted) {
+      outerAborted = true
+      controller.abort()
+    } else {
+      outer.addEventListener("abort", onOuterAbort, { once: true })
+    }
+  }
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, PLUGIN_FORM_TIMEOUT_MS)
+  const cleanup = () => {
+    clearTimeout(timer)
+    outer?.removeEventListener("abort", onOuterAbort)
+  }
+  const abortReason = () =>
+    timedOut
+      ? "提交超时，请重试"
+      : outerAborted
+        ? "提交已取消"
+        : "提交失败，请重试"
+
+  try {
+    let res: Response
+    try {
+      res = await fetch(expectedUrl, {
+        method: "POST",
+        credentials: "include",
+        redirect: "error",
+        signal: controller.signal,
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          // 宿主中间件据此强制「JSON + ≤64KB + 扁平标量 + ≤10 字段」契约；
+          // 普通插件 POST 不带这个头，行为不变。
+          [PLUGIN_FORM_REQUEST_HEADER]: "1",
+        },
+        body,
+      })
+    } catch (err) {
+      if (controller.signal.aborted || (err as { name?: string } | null)?.name === "AbortError") {
+        throw new Error(abortReason())
+      }
+      throw new Error("提交失败，请检查网络后重试")
+    }
+
+    // redirect:"error" 已在浏览器层阻止跟随；这里再兜一层：
+    // 不认重定向、不认非预期 URL（同源 && 精确 path）。
+    if (res.redirected) {
+      throw new Error("插件接口不允许重定向")
+    }
+    if (!res.url || res.url !== expectedUrl) {
+      throw new Error("插件接口返回了意外的地址（已阻止重定向）")
+    }
+
+    if (!res.ok) {
+      if (res.status === 401) {
+        window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+      }
+      let message = `插件接口返回错误（HTTP ${res.status}）`
+      try {
+        const bytes = await readBodyLimited(
+          res,
+          PLUGIN_FORM_MAX_ERROR_BYTES,
+          controller.signal,
+          true,
+        )
+        const parsed = JSON.parse(new TextDecoder().decode(bytes)) as {
+          detail?: unknown
+        } | null
+        if (parsed && typeof parsed === "object" && typeof parsed.detail === "string") {
+          message = parsed.detail
+        }
+      } catch {
+        if (controller.signal.aborted) throw new Error(abortReason())
+        /* 错误体读不出来（非 JSON/中断）：保留带状态码的默认文案 */
+      }
+      throw new Error(message)
+    }
+
+    if (res.status === 204) return null
+
+    // 先看 Content-Length 早失败（chunked/gzip 时可能没有，流式读取仍会兜住）
+    const declared = Number(res.headers.get("content-length") ?? "")
+    if (Number.isFinite(declared) && declared > PLUGIN_FORM_MAX_BYTES) {
+      throw new Error("插件接口响应过大，已停止处理")
+    }
+
+    let bytes: Uint8Array
+    try {
+      bytes = await readBodyLimited(
+        res,
+        PLUGIN_FORM_MAX_BYTES,
+        controller.signal,
+        false,
+      )
+    } catch (err) {
+      if (controller.signal.aborted) throw new Error(abortReason())
+      throw err
+    }
+    if (bytes.byteLength === 0) return null
+    try {
+      return JSON.parse(new TextDecoder().decode(bytes)) as unknown
+    } catch {
+      throw new Error("插件接口返回的不是 JSON")
+    }
+  } finally {
+    cleanup()
+  }
+}
+
 /** C2 插件页面 / 宿主扩展槽的只读接口（后端 src/api/plugin_ui.py） */
 export const pluginUiApi = {
   /** 所有启用插件的页面摘要；传 pluginId 只看一个插件（不含 layout） */
@@ -1967,6 +2203,19 @@ export const pluginUiApi = {
     options: PluginSourceLoadOptions = {},
   ) {
     return loadPluginSource(pluginId, route, method, options)
+  },
+  /**
+   * 页面表单提交（C2 form）：同源 JSON POST 本插件的写接口。
+   * 渲染器不拼 URL——页面宿主把它注入渲染器，用页面声明的 ``submit.route`` 提交。
+   * ``options.signal`` 用于组件卸载时取消在途请求。
+   */
+  submitForm(
+    pluginId: string,
+    route: string,
+    values: PluginFormValues,
+    options: PluginFormSubmitOptions = {},
+  ) {
+    return submitPluginForm(pluginId, route, values, options)
   },
   /**
    * C6 自定义界面入口（P5）：为页面声明里的 ``{"type": "c6"}`` 换一个短期

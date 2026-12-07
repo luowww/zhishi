@@ -1,4 +1,4 @@
-# C2 声明式页面 / 宿主扩展槽 / 宿主组件 API（P3 已实现，含 C2 动态数据绑定）
+# C2 声明式页面 / 宿主扩展槽 / 宿主组件 API（P3 已实现，含 C2 动态数据绑定 + 表单）
 
 > 适用：想给知拾加界面的插件作者（官方 + 社区）。
 > 相关：[plugin-extension-design.md](./plugin-extension-design.md) C2 / C6 / C3、
@@ -17,8 +17,13 @@
 接口（`source`），前端同源拉取后按字段路径渲染列表/统计（见 §1.5）。插件仍然
 不写前端代码，只声明「数据从哪来、取哪个字段」。
 
-插件自带任意 JS/HTML 是 C6（sandbox iframe），**本轮仍未实现**，原因见设计文档 C6；
-Tina→插件的反向事件（Tina 主动通知插件页面）也未实现，留给后续版本。
+页面还可以用 `form` 组件做**增删改**：声明字段（文本/数字/多行文本/下拉/勾选）
+和一个 POST 提交动作，前端同源 JSON POST 到插件自己的写接口，成功/失败都显示在
+表单内（见 §1.6）。表单是插件页面**唯一带字段校验的声明式写入口**（`button` 的
+`route` 动作也允许 POST，但没有请求体/字段声明），不需要 LLM/对话参与。
+
+插件自带任意 JS/HTML 是 C6（sandbox iframe），见 [plugin-c6-sdk.md](./plugin-c6-sdk.md)；
+Tina→插件的反向事件（Tina 主动通知插件页面）仍未实现，留给后续版本。
 
 ---
 
@@ -82,6 +87,7 @@ def register(api):
 | `divider` | 无 | 分隔线 |
 | `host` | `component`（白名单，目前 `tina.chat`）、`props`（见 §2） | 嵌入宿主组件；需要 `host_ui` 权限 + verified 信任 |
 | `split` | `left` / `right`（各一个组件节点）、`ratio`（左栏占比 0.2–0.8，默认 0.5） | 左右两栏，典型用法：左 host · 右插件内容 |
+| `form` | `title`（可选，≤200）、`fields`（1–10 个字段描述）、`submit`（POST 提交动作） | **表单（写操作）**：字段 + POST 到本插件已注册接口，见 §1.6 |
 
 **属性也是白名单**：写了未知属性（例如 `onclick`、`html`）会直接报错，
 不会被静默忽略。
@@ -128,6 +134,8 @@ def register(api):
 | 单个容器子节点 | 50 |
 | **每页 host 节点** | **1 个**（多个 host 会抢同一个面板句柄/建多个会话） |
 | **每页动态数据组件** | **3 个**（带 `source` 的 `list` / `stat`；太多请求会放大后端压力） |
+| **每页表单** | **2 个**（一个表单就是一组写操作；更多请拆页面） |
+| **单个表单字段** | **10 个**（提交体也是扁平 JSON ≤10 个键） |
 | 页面序列化体积 | 128KB |
 
 **文本安全**：标题/按钮文案/标签/`initialMessage`/上下文值等元数据必须是**单行**，
@@ -224,10 +232,13 @@ number / string（其它类型前端显示 `—`，不崩）。
    `res.redirected === false` 且 `res.url` 等于预期的同源 URL；插件 handler 返回 3xx
    不会跳到 `/api/v1/system/*`、别的插件或跨域地址，页面直接显示错误态。
 3. **接口必须真实存在**：registry 在插件 `register()` 完成后（不是页面声明时，
-   所以声明顺序随意）校验 `source.route` 能在该插件已注册路由（`api.routes`）里找到；
-   找不到 → **只降级该页面**（从可见页面移除 + warning 进插件错误/日志），
-   插件本身和其它页面照常可用。读路径会再过滤一次（兜住加载完成后延迟注册/畸形页面），
-   并**记一条去重 warning**（P3-3），不再静默消失。
+   所以页面/路由的声明顺序随意）校验 `source.route` 能在该插件已注册路由
+   （`api.routes`）里找到；找不到 → **只降级该页面**（从可见页面移除 + warning 进
+   插件错误/日志），插件本身和其它页面照常可用。**加载期守卫会永久移除缺路由的
+   页面，读路径只负责过滤/降级、不会恢复**——路由必须在 `register()` 内同步注册完，
+   不能等到 `register()` 返回后的线程再补（那种页面会消失到下一次 reload）。读路径
+   会再滤一次并**记一条去重 warning**（P3-3），不再静默消失。表单的 `submit.route`
+   走**同一个**守卫（按 `(route, POST)` 精确匹配），见 §1.6。
 4. **字段路径白名单**：`items_path` / `total_path` / `value_path` / `item` 映射只允许
    `^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$`，不允许数组下标、`*`、
    空格或其它特殊字符；并拒绝原型链保留名（`__proto__` / `constructor` / `prototype`）。
@@ -255,6 +266,197 @@ number / string（其它类型前端显示 `—`，不崩）。
 **为什么用「相对 route + 局部降级」而不是让插件写 URL**：插件是外部输入，
 不能让声明里的地址变成任意 URL（SSRF/跨域/借身份）；也不能因为一个页面写错接口
 就让整个插件加载失败——降级 + 可观测 warning 是 P2/P3 一贯的策略。
+
+### 1.6 表单：`form`（v1，带字段校验的声明式写入口）
+
+`form` 让插件页面直接**增 / 删 / 改**，不必依赖 LLM 或对话。一个表单 = 一组字段
+描述 + 一个 POST 提交动作；提交体是扁平 JSON `{字段名: 值}`，发到**本插件自己的**
+写接口。前端负责本地校验、提交中禁用、成功/失败文案；**业务校验（必填的真实含义、
+去重、长度、权限）仍然必须由插件 handler 自己做**——宿主只保证「结构契约」
+（JSON 对象 / ≤64KB / 扁平标量 / ≤10 字段 / 字段名白名单 / 字符串 ≤2000 字符），
+不替你判断业务合法性。
+
+```python
+api.route("/words", list_words)                      # GET：动态列表数据源
+api.route("/words/add", add_word, methods=("POST",)) # POST：表单提交目标
+api.route("/words/delete", delete_word, methods=("POST",))
+
+api.page(
+    "wordbook",
+    {
+        "type": "grid",
+        "columns": 1,
+        "children": [
+            {"type": "heading", "text": "生词本", "level": 2},
+            # 动态列表（§1.5）：表单提交后不会自动刷新，切页/重进会重新拉取
+            {
+                "type": "list",
+                "source": {"route": "/words", "method": "GET", "items_path": "words"},
+                "empty": "还没有词",
+                "item": {"title": "word", "subtitle": "meaning"},
+            },
+            # 表单：添加单词
+            {
+                "type": "form",
+                "title": "添加单词",
+                "fields": [
+                    {"name": "word", "label": "单词", "type": "text",
+                     "required": True, "maxLength": 32},
+                    {"name": "meaning", "label": "释义", "type": "text",
+                     "required": True, "maxLength": 100},
+                    {"name": "phonetic", "label": "音标", "type": "text",
+                     "placeholder": "可选，如 /əˈbændən/", "maxLength": 64},
+                    {"name": "example", "label": "例句", "type": "textarea",
+                     "maxLength": 300},
+                    {"name": "kind", "label": "分类", "type": "select",
+                     "options": ["基础", "进阶"]},
+                    {"name": "mastered", "label": "已掌握", "type": "checkbox"},
+                ],
+                "submit": {
+                    "label": "添加",
+                    "route": "/words/add",
+                    "method": "POST",
+                    "success_text": "已添加",
+                    "reset": True,          # 成功后清空字段（默认 False）
+                },
+            },
+            # 表单：按单词删除（v1 的 list 不支持逐行按钮，用「输入要删除的词」表单）
+            {
+                "type": "form",
+                "title": "删除单词",
+                "fields": [
+                    {"name": "word", "label": "要删除的单词", "type": "text",
+                     "required": True, "maxLength": 32},
+                ],
+                "submit": {"label": "删除", "route": "/words/delete", "method": "POST",
+                           "success_text": "已删除", "reset": True},
+            },
+        ],
+    },
+    title="生词本",
+)
+```
+
+**`form` 结构**
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `title` | 否 | 表单标题（≤200，单行） |
+| `fields` | ✅ | 1–10 个字段描述对象，见下表；字段名不可重复 |
+| `submit` | ✅ | 提交动作 `{label, route, method, success_text?, reset?}` |
+
+**字段结构**（`fields[]`）
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `name` | ✅ | 提交体 JSON 的键。正则 `^[a-z][a-z0-9_]{0,31}$`（小写字母开头，只含小写字母/数字/下划线，≤32）；拒绝 `__proto__` / `constructor` / `prototype`；同一表单内唯一 |
+| `label` | ✅ | 显示名（≤60，单行，拒绝控制字符/双向字符） |
+| `type` | ✅ | 字段类型白名单：`text` / `number`（对应 `<input>`）、`textarea`、`select`、`checkbox` |
+| `required` | 否 | bool，默认 `false`；`select` 必选时初始为空（显示「请选择」），`checkbox` 必勾 |
+| `placeholder` | 否 | 占位文案（≤200，单行）；`checkbox` 不接受该属性；`select` 的 placeholder 用作空选项文案（非必选时默认「未选择」） |
+| `maxLength` | 否 | 仅 `text` / `textarea`：1–2000 的整数；默认 text=200、textarea=1000。前端输入框带上该上限，提交前再校验一次 |
+| `options` | 仅 `select` ✅ | 1–20 个非空单行字符串（每个 ≤64）；值即展示文本，不能重复 |
+
+**属性按字段类型白名单**：例如给 `number` 写 `maxLength`、给 `text` 写 `options`、
+给 `checkbox` 写 `placeholder` 都会**直接报错**（不会被静默忽略）。
+
+**`submit` 结构**
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `label` | ✅ | 提交按钮文案（≤60，单行） |
+| `route` | ✅ | 本插件**相对路径**（如 `/words/add`），规则与动态数据源 `source.route` **完全相同**：以 `/` 开头，不允许协议/域名、`..`、`.`/`..` 路径段、反斜杠、查询串/片段、空白 |
+| `method` | 否 | **只允许 `POST`**（省略默认 POST；写 GET/PUT/DELETE 直接报错） |
+| `success_text` | 否 | 成功后在表单内显示的文案（≤200，单行）；默认「提交成功」 |
+| `reset` | 否 | bool，默认 `false`；成功提交后是否清空字段 |
+
+**提交协议（前端 → 插件接口）**
+
+```
+POST /api/v1/plugins/<plugin_id><submit.route>
+Content-Type: application/json
+X-Zhishi-Plugin-Form: 1
+Origin: <同源页面>
+Cookie: <会话>（credentials: include）
+
+{"word": "abandon", "meaning": "放弃", "goal": 20, "mastered": true}
+```
+
+- `X-Zhishi-Plugin-Form: 1` 是「这是 C2 表单提交」的标记：宿主中间件据此强制
+  JSON Content-Type、≤64KB、扁平标量、≤10 字段、字段名白名单、字符串 ≤2000 字符，
+  并**要求 `Origin` 存在且与 `Host` 同源**。普通插件 POST（如 english 的音频上传）
+  不带该头，行为完全不变。
+- 校验失败由宿主直接返回、插件 handler 不会执行：`400` 结构/类型/字段名问题
+  （code `PLUGIN_FORM_INVALID`）、`413` 请求体超过 64KB（code
+  `PLUGIN_FORM_PAYLOAD_TOO_LARGE`）、`403` 缺 Origin/跨站（code
+  `PLUGIN_FORM_ORIGIN_DENIED`）。前端把这些 `detail` 显示在表单内。
+- 提交体是**扁平 JSON**：值只允许字符串 / 有限数字（IEEE754 double）/ 布尔，禁止
+  嵌套对象/数组/`null`；`text` / `textarea` / `select` 值为字符串，`number` 值是
+  JSON 数字，`checkbox` 值是布尔。**可选字段为空时不发送该键**（`checkbox` 例外：
+  总是发送 `true`/`false`；非必选 `select` 默认空选项「未选择」，不选就不发送）。
+  宿主**不 trim**、不做业务校验——`"  "` 也会原样到达，handler 自己 trim；`number`
+  超过 2^53 会丢精度，整数/范围约束由插件自己判。
+- 插件 handler 收到的是普通 JSON body。用 FastAPI 时自行选择 pydantic 模型或
+  `def add_word(body: dict)`；**必须重新校验业务规则**（前端/宿主的校验只是结构
+  边界）。响应体建议回小 JSON（如 `{"ok": true, "count": 3}`）；非 2xx 时把可读
+  原因放进 `{"detail": "..."}`，前端会显示在表单内。
+
+**安全边界 / 失败语义（v1）**
+
+1. **不新增权限**：表单仍然只是 C2 页面的一部分，走 `ui_page` 信任门；写接口是
+   插件自己注册的普通路由，由主程序鉴权/插件自己校验，宿主不会替插件提权。
+2. **submit.route 与 source.route 同一套白名单**：只能是本插件相对路径
+   （拒绝协议/域名、`//host`、`..`、`.`/`..` 路径段、反斜杠、`?`/`#`、空白和
+   `A-Za-z0-9/_.-` 之外的字符）。前端只把它拼成同源
+   `/api/v1/plugins/<plugin_id><route>`，不会跟随跳转。
+3. **接口必须真实存在且是 POST**：registry 在插件 `register()` 完成后校验
+   `(submit.route, POST)` 能在该插件已注册路由里精确匹配；找不到 → **只降级该页面**
+   （从可见页面移除 + warning 进插件错误/日志），插件本体和其它页面照常可用。
+   **注意：加载期守卫会永久移除缺路由的页面，读路径只负责「降级/过滤」、不会恢复**
+   ——所以 `submit.route` 必须在 `register()` 内同步注册完成；依赖 `register()`
+   返回后的线程/回调补注册的页面会消失到下一次 reload。读路径另会复查**表单数/
+   字段数**上限（防插件加载后直接改写 `api.pages` 绕过注册期校验，超限同样降级 +
+   去重 warning）。注意：同名路由只注册了 GET 也算「不存在」。
+4. **服务端请求体有界（真实边界）**：带 `X-Zhishi-Plugin-Form` 头的 POST 由宿主
+   中间件强制 `application/json`、body ≤64KB（先按 `Content-Length` 早拒；没有
+   Content-Length 时**流式累计、超限即停**，超限一律 `413`）、顶层必须是对象、
+   ≤10 字段、字段名白名单 + 保留名拒绝、值仅 str/有限数字/bool、字符串 ≤2000 字符。
+   前端同样拦截（不通过**不发请求**）。**组合上限**：≤2 表单/页、≤10 字段/表单、
+   单值 ≤2000 字符的合法声明在 64KB 内可容纳（10 × 2000 ASCII ≈ 20KB）；全中文
+   写满时最坏约 60KB，极端组合接近上限，超限时前端文案会带出实际字节数/上限。
+5. **同源 + CSRF 真实防线**：浏览器侧主防线是会话 Cookie `SameSite=Lax`（跨站
+   `<form>` 不携带 Cookie）；宿主只对**带 form 头**的写请求额外要求 `Origin` 存在且
+   与 `Host` 同源（缺 Origin 直接 403）；前端用 `credentials: "include"`、显式
+   `Content-Type: application/json`、`redirect: "error"` 并校验
+   `res.redirected`/`res.url`，handler 返回 3xx 不会跳去别的插件/宿主接口/跨域。
+   「JSON-only」是前端约定 + 宿主强制的结果，**不单独当作 CSRF 防线**；本轮仍不做
+   CSRF token。
+6. **超时/体积/取消**：8s 总超时**覆盖到 body 读完**；成功响应体流式累计 ≤64KB、
+   超限立即中止；错误响应体只读 ≤8KB 取 `detail`；表单组件卸载/切页时 abort 在途
+   请求，迟到响应不再 setState。
+7. **展示安全**：成功/失败文案在表单内展示（`role="status"` / `role="alert"`），
+   **不使用 `alert()`**；服务端 `detail` 先剥离控制符/双向字符/零宽字符（含
+   U+061C、U+2060–U+2064、U+00AD、U+180E、U+FFF9–U+FFFB）并截断，再作为纯文本
+   渲染（不注入 HTML）。
+8. **提交结果不改变页面其它部分**：v1 表单提交成功后**不会自动刷新**同页的动态
+   `list` / `stat`（数据源是独立只读请求）；用户切页/重进或点页面按钮重新拉取
+   才看到新数据。需要「提交后立即看到列表变化」请等后续版本的跨组件刷新能力。
+9. **at-least-once 语义**：8s 超时/网络中断时，服务端可能已经写入成功（前端看到的
+   是「超时」而不是「失败」）。插件写接口应尽量按业务键幂等去重；文档不承诺一次
+   点击只执行一次。
+10. **示例 `page-demo` 的存储限制**：它的表单页把条目放在 `register()` 的闭包内存
+    里——进程内**所有账号共享**、reload/卸载即清空、不跨端同步。真实插件请用
+    `api.data`（用户级、跨端同步；manifest 声明 `plugin_data` 权限）并在读写时
+    自己按用户隔离；不要照抄示例的闭包列表。
+
+**v1 未实现（明确不做，避免误用）**
+
+- 不做**多步/条件表单**、不做字段间联动校验、不做文件上传；
+- 不做 `list` 行内删除按钮（用「输入要删除的词」的表单，见示例）；
+- 不做表单提交后的自动刷新/局部重载（见上一条）；
+- 不提供 `GET` 提交、不提供 `PUT/PATCH/DELETE` 方法；
+- 不做 CSRF token（`SameSite=Lax` + 表单请求 Origin 校验 + form 头契约已覆盖浏览器
+  场景；将来若支持非 JSON 表单再补 token）。
 
 ---
 
@@ -455,9 +657,10 @@ P4 又加了两个向后兼容字段（见 [plugin-prompt-skill-api.md](./plugin
 
 | 文件 | 作用 |
 |---|---|
-| `frontend/src/components/plugin/PluginPage.tsx` | 页面宿主：取数、加载/空/错误态、多页切换、host 组件接线（Tina 面板 + host 动作）、注入动态数据加载器 `loadSource` |
-| `frontend/src/components/plugin/PluginLayoutRenderer.tsx` | 组件树渲染器（白名单 + 防御式跳过脏数据；host/split 通过注入的 renderHost/onHostAction 渲染；动态 list/stat 通过注入的 loadSource 取数，自管加载/空/错误/重试；链接用 `safeLinkKind`） |
-| `frontend/src/lib/api.ts` | `loadPluginSource()`：pluginId/route/params 白名单、同源 GET + credentials、`redirect:"error"` + `res.url` 校验、8s 总超时（含 body）、成功 body 流式 ≤256KB / 错误 body ≤8KB、非 2xx/非 JSON 报错、可选 `signal` 取消（`pluginUiApi.loadSource` 包装） |
+| `frontend/src/components/plugin/PluginPage.tsx` | 页面宿主：取数、加载/空/错误态、多页切换、host 组件接线（Tina 面板 + host 动作）、注入动态数据加载器 `loadSource` 与表单提交器 `submitForm` |
+| `frontend/src/components/plugin/PluginLayoutRenderer.tsx` | 组件树渲染器（白名单 + 防御式跳过脏数据；host/split 通过注入的 renderHost/onHostAction 渲染；动态 list/stat 通过注入的 loadSource 取数，自管加载/空/错误/重试；form 通过注入的 submitForm 提交；链接用 `safeLinkKind`） |
+| `frontend/src/components/plugin/PluginForm.tsx` | **表单组件**：字段渲染（text/number/textarea/select/checkbox）、本地必填/长度校验、提交中禁用、成功/失败文案（剥控制符）、reset、卸载 abort |
+| `frontend/src/lib/api.ts` | `loadPluginSource()`：pluginId/route/params 白名单、同源 GET + credentials、`redirect:"error"` + `res.url` 校验、8s 总超时（含 body）、成功 body 流式 ≤256KB / 错误 body ≤8KB、非 2xx/非 JSON 报错、可选 `signal` 取消；`submitPluginForm()`：同源 JSON POST（带 `X-Zhishi-Plugin-Form: 1`、字段名/值/大小白名单、8s、成功 64KB / 错误 8KB、`signal` 取消，`pluginUiApi.submitForm` 包装）；后端 `main.py::_auth_guard` 对带该头的 POST 强制 JSON/Origin/体积/扁平标量/字段白名单 |
 | `frontend/src/components/plugin/safeHref.ts` | 页面/扩展槽共用的链接白名单（站内 / http(s) / 非法；拦反斜杠与协议相对地址） |
 | `frontend/src/features/chat/TinaChatPanel.tsx` | 可复用 Tina 面板（compact / pluginContext / initialMessage / 命令式 send） |
 | `frontend/src/components/plugin/PluginSlot.tsx` | 宿主槽位组件，无数据时什么都不渲染 |
@@ -475,19 +678,35 @@ P4 又加了两个向后兼容字段（见 [plugin-prompt-skill-api.md](./plugin
   映射 word/meaning/phonetic）从本插件 `GET /items` 拉数据
 - `api.page("split", ...)`：左栏 `host: tina.chat`，右栏插件内容 + 「让 Tina 看 apple」
   按钮（host 动作带 `context`）
+- `api.page("form", ...)`：**C2 表单示例**——`stat` + `list` 展示 `GET /form/items`
+  的条目，两个 `form` 分别 `POST /form/add` / `POST /form/delete` 增删条目
+  （提交成功/失败显示在表单内，`success_text` + `reset`）
 - `api.extensions("quiz.question.detail", ...)`：题目详情页两张卡片
 - `api.route("/stats", ...)` / `api.route("/items", ...)`：页面按钮/动态组件的数据源
+- `api.route("/form/items", ...)`（GET）/ `api.route("/form/add", ...)`、
+  `api.route("/form/delete", ...)`（POST）：表单页的列表数据源与写接口
 
-内置官方参考插件 `english_wordbook` 的生词本页也用了动态绑定：
+> **示例的数据存储限制**：`page-demo` 的表单条目存在 `register()` 的闭包内存里
+> （进程内所有账号共享、reload/卸载清空、不跨端同步）。真实插件请用 `api.data`
+> 并按用户隔离，见 §1.6 第 10 条。
+
+官方参考插件 `english_wordbook` 的生词本页也用了动态绑定：
 `split` 左栏 host Tina，右栏 `stat`（总词数，`GET /stats`）+ `list`
 （`params.limit=100`、`GET /words` 返回 `total`，页面提示「共 N 条，已显示前 M 条」）
-+ 两个 host 动作按钮。
++ 两个 host 动作按钮。（表单版生词本页由另一任务落地，本文件只描述框架能力。）
 
 后端测试：`backend/tests/test_plugin_pages.py`、`test_plugin_c2_dynamic.py`、
-`test_plugin_extensions.py`、`test_plugin_page_demo.py`、`test_plugin_host_ui.py`、
-`test_plugin_english_wordbook.py`；
+`test_plugin_c2_forms.py`（表单校验矩阵/请求体校验/路由存在性降级/读路径 form
+上限/提交行为）、`test_plugin_c2_forms_http.py`（真实 `src.main.app`：401/403、
+Content-Type/体积/扁平标量 400/413、10×2000 合法组合、普通 POST 不受影响、
+POST-only 路由 GET 的生产状态码）、`test_plugin_extensions.py`、
+`test_plugin_page_demo.py`、`test_plugin_host_ui.py`、`test_plugin_english_wordbook.py`；
 前端测试：`PluginLayoutRenderer.test.tsx`（动态成功/空/错误/重试/截断/总数提示/
-控制符净化/卸载 abort/脏数据）、`PluginPage.test.tsx`（loadSource 注入 + params）、
-`pluginSource.test.ts`（pluginId/route/params 白名单、重定向拒绝、body 阶段超时、
-流式 256KB 中止、错误体 8KB 上限、外层取消）、`TinaChatPanel.test.tsx`、
-`TinaPanel.test.tsx`。
+控制符净化/卸载 abort/脏数据、表单注入）、`PluginForm.test.tsx`（字段渲染/必填/
+长度/非必选 select 不发送未选项/提交成功失败/重置/禁用/脏数据/卸载 abort/
+与真实 `submitPluginForm` 的组合链路）、`pluginSource.test.ts`
+（pluginId/route/params 白名单、重定向拒绝、body 阶段超时、流式 256KB 中止、
+错误体 8KB 上限、外层取消）、`pluginSubmit.test.ts`（表单提交白名单、JSON POST +
+`X-Zhishi-Plugin-Form` 头、8s 超时、64KB/8KB 上限、10×2000 合法组合、重定向拒绝、
+401 事件、取消）、`PluginPage.test.tsx`（loadSource / submitForm 注入）、
+`TinaChatPanel.test.tsx`、`TinaPanel.test.tsx`。

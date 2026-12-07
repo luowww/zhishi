@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import base64
 import io
 import json
 import logging
@@ -74,6 +75,8 @@ def build_settings(tmp_path: Path, **overrides) -> Settings:
         admin_token=ADMIN_TOKEN,
         dev_token=DEV_TOKEN,
         hmac_secret="test-secret",
+        # 固定测试签名私钥（32 字节 base64），避免用生产/开发默认种子
+        signing_key=base64.b64encode(b"test-signing-key-32-bytes-long!!").decode(),
         download_ttl=600,
         max_zip_bytes=1024 * 1024,
         max_zip_entries=100,

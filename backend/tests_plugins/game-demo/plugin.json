@@ -1,0 +1,15 @@
+{
+  "id": "game-demo",
+  "name": "小游戏合集",
+  "version": "0.1.3",
+  "api_version": "1",
+  "entry": "__init__.py",
+  "description": "演示插件无需编译：C6 沙箱页（2048）+ C2 声明式页（猜数字）",
+  "author": "知拾官方示例",
+  "permissions": [
+    "ui_page",
+    "ui_c6",
+    "host_ui",
+    "plugin_data"
+  ]
+}

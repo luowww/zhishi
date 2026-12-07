@@ -52,6 +52,7 @@ from typing import Any, Iterator, Optional
 
 from ..core.config import config
 from ..core.errors import AppError
+from ..core.paths import resource_dir
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +81,16 @@ _REQUIRED_FIELDS = ("id", "name", "version", "api_version", "entry")
 _MAX_ZIP_BYTES = 20 * 1024 * 1024
 _MAX_ZIP_ENTRIES = 5000
 
+# 官方插件包源目录名（与 ``backend/`` 同级下的 ``official_plugins/``）。
+# 官方插件第一次启动时从这里复制到 ``storage/plugins/<id>/``，之后与市场装的外部
+# 插件完全同构：能停用、能升级、台账带服务端 official 标记。
+OFFICIAL_PLUGINS_DIRNAME = "official_plugins"
+
+#: 预装来源标记（台账 ``source``）：只有这种来源才「可停用不可卸载」。
+PREINSTALL_SOURCE = "preinstalled"
+#: 允许用环境变量覆盖官方插件包源目录（特殊打包布局 / 测试用）。
+OFFICIAL_PLUGINS_DIR_ENV = "ZHISHI_OFFICIAL_PLUGINS_DIR"
+
 # 插件可运行的平台；缺省表示全平台
 ALLOWED_PLATFORMS = frozenset({"android", "desktop"})
 
@@ -99,6 +110,25 @@ _ledger_lock = threading.Lock()
 def plugins_root() -> Path:
     """外部插件根目录：``<device_storage_dir>/plugins``（设备级，不随账号切换）。"""
     return Path(config.device_storage_dir) / "plugins"
+
+
+def official_plugins_source_root() -> Path:
+    """官方插件包源目录（只读，随主程序发布）。
+
+    解析顺序：
+    1. 环境变量 ``ZHISHI_OFFICIAL_PLUGINS_DIR``（特殊打包布局 / 测试）；
+    2. ``core.paths.resource_dir() / "official_plugins"``——和 ``prompts`` / ``skills``
+       **同一套冻结/Android 机制**：开发时是 ``backend/official_plugins``；
+       PyInstaller 冻结时是 ``sys._MEIPASS/official_plugins``（spec 的 ``datas`` 需带上）；
+       Android（Chaquopy）由构建把目录复制到 Python 资源根。
+
+    目录结构：``<root>/<plugin_id>/{plugin.json, ...}``。
+    不用 ``__file__.parents[2]``：冻结/Android 下相对层级不可靠（P1-4）。
+    """
+    override = os.getenv(OFFICIAL_PLUGINS_DIR_ENV, "").strip()
+    if override:
+        return Path(override).expanduser()
+    return resource_dir() / OFFICIAL_PLUGINS_DIRNAME
 
 
 def plugin_dir(plugin_id: str) -> Path:
@@ -740,32 +770,80 @@ def _read_ledger() -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _write_ledger(data: dict) -> None:
+def _write_ledger_unlocked(data: dict) -> None:
+    """写台账（调用方必须已持有 ``_ledger_lock``）。"""
     root = plugins_root()
     root.mkdir(parents=True, exist_ok=True)
     path = root / TRUST_FILE
     tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _write_ledger(data: dict) -> None:
     with _ledger_lock:
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp, path)
+        _write_ledger_unlocked(data)
 
 
-def _record_install(plugin_id: str, record: dict) -> None:
-    data = _read_ledger()
-    data[plugin_id] = record
+def _record_install(plugin_id: str, record: dict) -> bool:
+    """读-改-写在**同一把锁**内完成（P3-1：并发安装不会丢台账条目）。
+
+    返回是否写入成功；失败只 warning（调用方决定是否升级成错误，预装会据此报
+    ``report.errors`` 并在下次启动自愈，绝不静默吞掉）。
+    """
     try:
-        _write_ledger(data)
+        with _ledger_lock:
+            data = _read_ledger()
+            data[plugin_id] = record
+            _write_ledger_unlocked(data)
+        return True
     except OSError:
         logger.warning("写插件安装台账失败（不影响插件本身）", exc_info=True)
+        return False
 
 
-def _forget_install(plugin_id: str) -> None:
-    data = _read_ledger()
-    if data.pop(plugin_id, None) is not None:
-        try:
-            _write_ledger(data)
-        except OSError:
-            logger.warning("更新插件安装台账失败", exc_info=True)
+def _forget_install(plugin_id: str) -> bool:
+    try:
+        with _ledger_lock:
+            data = _read_ledger()
+            if data.pop(plugin_id, None) is None:
+                return True
+            _write_ledger_unlocked(data)
+        return True
+    except OSError:
+        logger.warning("更新插件安装台账失败", exc_info=True)
+        return False
+
+
+def _server_official_healthy(pkg: "ExternalPlugin", record: dict) -> bool:
+    """服务端 official 台账与安装目录内容是否一致（P2-1：official 不能只凭一个 JSON）。
+
+    台账里记「安装目录代码树摘要」（``tree_sha256``，不含 ``data/``）。预装台账的
+    ``sha256`` 本身就是这个树摘要（两者相同）；市场安装的 ``sha256`` 是 zip 哈希，
+    但安装后同样会记 ``tree_sha256``，所以市场 official 被篡改也会 fail-closed。
+    """
+    expected = str(
+        record.get("tree_sha256") or record.get("sha256") or ""
+    ).strip().lower()
+    source = str(record.get("source") or "").strip().lower()
+    if source != PREINSTALL_SOURCE and not record.get("tree_sha256"):
+        # 历史台账（本轮之前市场官方安装）没有 tree_sha256：无法比较目录树，只能
+        # 依赖安装时的 zip sha（下一版本安装会补上 tree_sha256）。
+        return True
+    if not expected:
+        return False
+    try:
+        actual = _sha256_tree(pkg.path, skip_data=True).lower()
+    except OSError:  # pragma: no cover - 读文件失败按不可信处理
+        logger.warning("校验官方插件 %s 内容失败", pkg.plugin_id, exc_info=True)
+        return False
+    if actual != expected:
+        logger.warning(
+            "官方插件 %s 的代码内容与安装台账不一致（可能被篡改），已降级为不可信",
+            pkg.plugin_id,
+        )
+        return False
+    return True
 
 
 def trust_of(pkg: ExternalPlugin) -> tuple[bool, str]:
@@ -785,6 +863,8 @@ def trust_of(pkg: ExternalPlugin) -> tuple[bool, str]:
     """
     record = _read_ledger().get(pkg.plugin_id) or {}
     if _server_official(record):
+        if not _server_official_healthy(pkg, record):
+            return False, "untrusted"
         return True, "official"
     trust = str(record.get("trust") or "").strip().lower()
     if trust in ("verified", "explicit"):
@@ -829,6 +909,36 @@ def _server_official(record: dict) -> bool:
     return source == SERVER_OFFICIAL_SOURCE or bool(signed_by)
 
 
+def install_record(plugin_id: str) -> dict:
+    """读某个插件的安装台账（没有返回空 dict；只读，不触发预装）。"""
+    return dict(_read_ledger().get(str(plugin_id or "").strip()) or {})
+
+
+def is_official_package_id(plugin_id: str) -> bool:
+    """``official_plugins/<id>/`` 是否是随主程序发布的官方包源。"""
+    plugin_id = str(plugin_id or "").strip()
+    if not plugin_id or not _ID_RE.match(plugin_id):
+        return False
+    src = official_plugins_source_root() / plugin_id
+    return src.is_dir() and (src / MANIFEST_NAME).is_file()
+
+
+def is_preinstalled_official(plugin_id: str) -> bool:
+    """这个插件是不是**随主程序预装**的官方插件（卸载语义不同）。
+
+    判定条件（三者同时成立）：台账带服务端 official 标记 + ``source == "preinstalled"``。
+    预装插件可以停用（PATCH enable/disable），但**不能卸载**：``DELETE /plugins/{id}``
+    返回 400「预装官方插件只能停用」（见 ``api/system.py``）。
+
+    从市场升级/重装过的同名插件，``source`` 会变成 ``market``（台账更新），因此
+    不再算「预装」；它仍然是 official（信任级别不变）。
+    """
+    record = _read_ledger().get(str(plugin_id or "").strip()) or {}
+    if not _server_official(record):
+        return False
+    return str(record.get("source") or "").strip().lower() == PREINSTALL_SOURCE
+
+
 def verify_signature(manifest: dict, plugin_path: Path, public_key: Optional[str] = None) -> str:
     """签名校验钩子（**本轮没有实现算法**）。
 
@@ -853,6 +963,53 @@ def _sha256_file(path: Path) -> str:
         for chunk in iter(lambda: f.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _sha256_tree(root: Path, *, skip_data: bool = False) -> str:
+    """算「包内容」的稳定摘要（预装没有 zip 文件，用它写台账 sha256）。
+
+    按相对路径排序，逐个混入 ``相对路径 + \\0 + 文件字节 + \\0``；跳过
+    ``__pycache__`` / ``*.pyc``（它们随 Python 版本变化，不该影响包摘要）。
+    ``skip_data=True`` 时跳过第一段是 ``data`` 的目录（运行期数据，属于用户）。
+    """
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        rel_parts = path.relative_to(root).parts
+        if "__pycache__" in rel_parts or path.name.endswith(".pyc"):
+            continue
+        if skip_data and rel_parts and rel_parts[0].lower() == DATA_DIR_NAME:
+            continue
+        digest.update("/".join(rel_parts).encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def _contains_symlink(root: Path) -> bool:
+    """源目录里是否有符号链接（P2-4/P3：拒绝跟随链接，避免把源外文件带进安装目录）。"""
+    try:
+        if root.is_symlink():
+            return True
+        for path in root.rglob("*"):
+            if path.is_symlink():
+                return True
+    except OSError:  # pragma: no cover - 读目录失败按「有链接」保守处理
+        return True
+    return False
+
+
+def _tree_stats(root: Path) -> tuple[int, int]:
+    """源目录的 ``(文件数, 总字节数)``（预装也套 20MB/5000 条上限）。"""
+    files = 0
+    total = 0
+    for path in root.rglob("*"):
+        if path.is_file():
+            files += 1
+            total += path.stat().st_size
+    return files, total
 
 
 def _now() -> str:
@@ -890,8 +1047,9 @@ def _extract_zip(zip_path: Path, dest: Path) -> bool:
                 continue
             if ".." in parts:
                 raise AppError(f"压缩包里有非法路径：{info.filename}")
-            if parts[0] == DATA_DIR_NAME:
+            if parts[0].lower() == DATA_DIR_NAME:
                 # 运行期数据不该进安装包；旧版本的 data/ 由安装流程自己保留
+                # （大小写不敏感：Windows 上 Data/ 不能被当成代码落进安装目录）
                 skipped_data = True
                 continue
             target = dest.joinpath(*parts)
@@ -935,31 +1093,54 @@ def _find_manifest_root(dest: Path) -> Path:
     return candidates[0]
 
 
+def _stage_ignore(_directory: str, names: list[str]) -> set[str]:
+    """copytree 忽略规则：``data/``（大小写不敏感）、pycache、*.pyc。"""
+    return {
+        name
+        for name in names
+        if name.lower() == DATA_DIR_NAME
+        or name == "__pycache__"
+        or name.endswith(".pyc")
+    }
+
+
 def _stage_from_dir(src_dir: Path) -> tuple[Path, bool]:
-    """把本地目录拷进 plugins 根下的临时目录（跳过 data/），返回 (包目录, 是否跳过 data)。"""
+    """把本地目录拷进 plugins 根下的临时目录（跳过 data/），返回 (包目录, 是否跳过 data)。
+
+    - 拒绝符号链接（P2-4：不跟随链接，避免把源外文件带进安装目录）；
+    - 复制/中途失败时清掉自己的 staging 目录（P3-2：不留 ``.staging-*`` 垃圾）。
+    """
     if not src_dir.is_dir():
         raise AppError(f"目录不存在：{src_dir}")
+    if _contains_symlink(src_dir):
+        raise AppError(f"插件目录包含符号链接，拒绝安装/预装：{src_dir}")
     staging = _staging_dir()
     pkg_root = staging / "pkg"
-    skipped_data = (src_dir / DATA_DIR_NAME).exists()
-    shutil.copytree(
-        src_dir,
-        pkg_root,
-        ignore=shutil.ignore_patterns(DATA_DIR_NAME, "__pycache__", "*.pyc"),
+    skipped_data = any(
+        child.name.lower() == DATA_DIR_NAME for child in src_dir.iterdir()
     )
+    try:
+        shutil.copytree(src_dir, pkg_root, ignore=_stage_ignore)
+    except OSError as exc:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise AppError(f"复制插件目录失败：{exc}") from exc
     return pkg_root, skipped_data
 
 
-def _replace_atomically(staged: Path, plugin_id: str) -> dict:
+def _replace_atomically(staged: Path, plugin_id: str, *, force: bool = False) -> dict:
     """把 ``staged`` 目录原子替换到 ``storage/plugins/<id>/``，旧版本备份成 ``<id>.bak``。
 
     失败必须回滚：先备份、再替换，替换失败就把备份换回来，**不能把已装好的版本搞坏**。
+
+    ``force=True``（仅预装自愈用）：即使目标目录不是合法插件（篡改/半删残留），
+    也允许替换——预装官方目录的唯一事实来源是随程序发布的包源，``data/`` 仍会搬回。
+    普通安装保持严格：不覆盖「不是插件却有用户数据」的目录。
     """
     root = plugins_root()
     target = root / plugin_id
     backup = root / f"{plugin_id}{BACKUP_SUFFIX}"
 
-    if target.is_dir():
+    if target.is_dir() and not force:
         names = {p.name for p in target.iterdir()}
         # 目录里已经有东西、但既不是插件也不是「卸载后只剩 data/」的残留 —— 拒绝覆盖，
         # 免得把用户数据（比如英语插件历史遗留的 papers/）当成旧版本打进 .bak
@@ -1003,19 +1184,230 @@ def _replace_atomically(staged: Path, plugin_id: str) -> dict:
     return {"had_previous": had_previous, "backup": str(backup) if had_previous else None, "data_moved": data_moved}
 
 
+def _preinstall_ledger_record(manifest: dict, package_sha256: str) -> dict:
+    return {
+        "version": manifest["version"],
+        "api_version": manifest["api_version"],
+        "source": PREINSTALL_SOURCE,
+        "trust": "official",
+        # 服务端签名标记：只有预装/市场官方安装这两条服务端路径会写
+        "official": True,
+        "official_source": SERVER_OFFICIAL_SOURCE,
+        "sha256": package_sha256,
+        # 安装目录代码树摘要（加载前校验；预装时与 sha256 相同，因为 sha256 就是树摘要）
+        "tree_sha256": package_sha256,
+        "installed_at": _now(),
+    }
+
+
+def _preinstall_repair_reason(plugin_id: str, record: dict) -> str:
+    """检查已存在的安装目录是否健康；返回修复原因（空串 = 健康，跳过）。
+
+    P1-3：预装不能「target 存在就跳过」——台账丢失 / 半删 / 只剩 data/ / 代码被
+    篡改都要自愈。健康条件：
+
+    - 目录里有合法 ``plugin.json`` 且 id 匹配；
+    - 台账是服务端 official；
+    - 预装来源（``source == preinstalled``）时，目录内容树摘要必须与台账 sha256 一致。
+    - 市场官方升级过（``source == market``）的目录不按包源覆盖（升级是用户意图）。
+    """
+    target = plugin_dir(plugin_id)
+    if not target.exists():
+        return "安装目录不存在"
+    if not target.is_dir():
+        return "安装路径不是目录"
+    if not (target / MANIFEST_NAME).is_file():
+        return "缺少 plugin.json（半删除 / 只剩 data 残留）"
+    installed_manifest, err = read_manifest(target)
+    if err or installed_manifest is None or str(installed_manifest.get("id")) != plugin_id:
+        return f"安装目录清单不合法（{err or 'id 不匹配'}）"
+    if not _server_official(record):
+        return "安装台账缺失或不是服务端官方记录"
+    source = str(record.get("source") or "").strip().lower()
+    if source == PREINSTALL_SOURCE:
+        expected = str(record.get("sha256") or "").strip().lower()
+        try:
+            actual = _sha256_tree(target, skip_data=True).lower()
+        except OSError:  # pragma: no cover - 读失败按需要修复处理
+            return "读取安装目录失败"
+        if not expected or actual != expected:
+            return "安装目录内容与预装台账不一致（可能被篡改）"
+    return ""
+
+
+def preinstall_official_plugins() -> dict:
+    """首次启动预装官方插件（幂等 + 自愈；失败只 warning，绝不阻断启动）。
+
+    对 ``backend/official_plugins/<id>/``（经 ``core.paths.resource_dir()`` 解析，
+    兼容开发/PyInstaller/Android 布局）里的每个插件包：
+
+    - 目标不存在 → 复制代码（跳过 ``data/`` / ``__pycache__``）并写官方台账；
+    - 目标存在但**台账缺失/非 official、缺 plugin.json、只剩 data/、或代码与台账
+      摘要不一致** → 用包源重新 stage 覆盖（保留 ``data/``）并重写台账（P1-3 自愈）；
+    - 目标健康 → 跳过（幂等；市场官方升级过的目录不降级覆盖）；
+    - 复制/写台账失败 → 只记 ``report.errors[]`` + 进程 warning，下次启动自动重试；
+    - 源目录缺失/不可读 → **明确 warning**（打包漏了 official_plugins 不能静默，P1-4）；
+    - 默认启用：预装**不写** ``plugins.external.<id>``，用户停用后重启不会复活。
+
+    返回 ``{"installed": [...], "repaired": [...], "skipped": [...], "errors": [...]}``。
+    """
+    report: dict = {"installed": [], "repaired": [], "skipped": [], "errors": []}
+    source_root = official_plugins_source_root()
+    if not source_root.is_dir():
+        message = (
+            f"官方插件包源目录不存在：{source_root}（打包/Android 资源可能漏了 "
+            f"{OFFICIAL_PLUGINS_DIRNAME}/，官方插件不会被预装）"
+        )
+        report["errors"].append({"plugin_id": "*", "error": message})
+        logger.warning(message)
+        return report
+    try:
+        candidates = sorted(source_root.iterdir())
+    except OSError as exc:  # pragma: no cover - 权限/盘符异常
+        report["errors"].append({"plugin_id": "*", "error": f"读取官方插件目录失败：{exc}"})
+        logger.warning("读取官方插件目录失败（不影响启动）：%s", exc)
+        return report
+
+    for src in candidates:
+        if not src.is_dir() or src.name.startswith((".", "_")):
+            continue
+        plugin_id = src.name
+        try:
+            manifest, err = read_manifest(src)
+            if err or manifest is None:
+                raise AppError(f"插件清单不合法：{err}")
+            if str(manifest["id"]) != plugin_id:
+                raise AppError(
+                    f"plugin.json 的 id={manifest['id']} 与目录名 {plugin_id} 不一致"
+                )
+            if plugin_id in _builtin_ids():
+                report["skipped"].append(
+                    {"plugin_id": plugin_id, "reason": "与内置插件同 id，交给内置加载"}
+                )
+                continue
+
+            # 源包安全约束（P2-4/P3-5）：拒绝符号链接 + 20MB/5000 文件上限
+            if _contains_symlink(src):
+                raise AppError("官方插件包源包含符号链接，拒绝预装")
+            file_count, total_bytes = _tree_stats(src)
+            if file_count > _MAX_ZIP_ENTRIES:
+                raise AppError(f"官方插件包源文件太多（{file_count} 个），拒绝预装")
+            if total_bytes > _MAX_ZIP_BYTES:
+                raise AppError(
+                    f"官方插件包源超过 {_MAX_ZIP_BYTES // (1024 * 1024)}MB，拒绝预装"
+                )
+
+            record = _read_ledger().get(plugin_id) or {}
+            repair_reason = _preinstall_repair_reason(plugin_id, record)
+            if not repair_reason:
+                report["skipped"].append(
+                    {
+                        "plugin_id": plugin_id,
+                        "reason": "已是最新官方预装（幂等跳过）",
+                        "source": str(record.get("source") or ""),
+                    }
+                )
+                continue
+
+            # 复制到 plugins 根目录下的临时目录再原子替换（同一文件系统，避免半装目录）
+            cleanup_root: Optional[Path] = None
+            try:
+                staged_root, _skipped_data = _stage_from_dir(src)
+                cleanup_root = staged_root.parent
+                # force=True：目标可能是被篡改/半删的残留，预装是官方目录的事实来源
+                _replace_atomically(staged_root, plugin_id, force=True)
+            finally:
+                if cleanup_root is not None:
+                    shutil.rmtree(cleanup_root, ignore_errors=True)
+
+            target = plugin_dir(plugin_id)
+            package_sha256 = _sha256_tree(target, skip_data=True)
+            ledger_record = _preinstall_ledger_record(manifest, package_sha256)
+            if not _record_install(plugin_id, ledger_record):
+                raise AppError("写安装台账失败（下次启动会重试，预装目录已就位）")
+            saved = _read_ledger().get(plugin_id) or {}
+            if str(saved.get("sha256") or "") != package_sha256:
+                raise AppError("安装台账写入校验失败（下次启动会重试）")
+
+            item = {
+                "plugin_id": plugin_id,
+                "version": manifest["version"],
+                "sha256": package_sha256,
+                "path": str(target),
+            }
+            existed = bool(record) or repair_reason != "安装目录不存在"
+            if existed:
+                item["reason"] = repair_reason
+                report["repaired"].append(item)
+                logger.info(
+                    "官方插件已自愈预装：%s v%s（%s）→ %s",
+                    plugin_id,
+                    manifest["version"],
+                    repair_reason,
+                    target,
+                )
+            else:
+                report["installed"].append(item)
+                logger.info(
+                    "官方插件已预装：%s v%s → %s", plugin_id, manifest["version"], target
+                )
+        except Exception as exc:  # noqa: BLE001 - 预装失败不能拖垮启动
+            report["errors"].append({"plugin_id": plugin_id, "error": str(exc)})
+            logger.warning("官方插件 %s 预装失败（不影响启动）：%s", plugin_id, exc)
+    return report
+
+
+def peek_package_manifest(package: Path) -> tuple[Optional[dict], Optional[str]]:
+    """只读地解析插件包（zip）里的 ``plugin.json``，**不落盘到 storage**。
+
+    市场安装必须先确认「下载到的包 id == 请求的 plugin_id」，否则一个被控市场/中间人
+    可以让「安装 demo」的请求实际替换预装官方插件（P1-2）。返回 ``(manifest, error)``。
+    目录包直接读；zip 包按安装同款安全规则解压到临时目录后读清单。
+    """
+    package = Path(package)
+    if package.is_dir():
+        return read_manifest(package)
+    if not package.is_file():
+        return None, f"插件包不存在：{package}"
+    staging = _staging_dir()
+    try:
+        _extract_zip(package, staging)
+        root = _find_manifest_root(staging)
+        return read_manifest(root)
+    except AppError as exc:
+        return None, exc.message
+    except OSError as exc:  # pragma: no cover - 极端 IO 异常
+        return None, f"读取插件包失败：{exc}"
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
 def install_package(
     package: Path,
     *,
     source: str = "local",
     expected_sha256: Optional[str] = None,
     public_key: Optional[str] = None,
+    official: bool = False,
+    expected_plugin_id: Optional[str] = None,
 ) -> dict:
     """安装一个「已经拿到的」插件包（zip 或目录）。
 
     远端安装将来只需要补「下载」一步，然后调这个函数——校验/替换/回滚全在这里。
     返回安装结果 dict（**不负责 reload**，调用方 reload 后一起返回状态）。
+
+    ``expected_plugin_id``：市场安装必须传「请求的 plugin_id」；包内 manifest.id
+    与之不一致 → 400 拒绝（P1-2：防止「装 demo」实际替换预装官方插件）。
+
+    ``official=True`` 只允许**服务端官方分发**用（当前唯一入口是
+    ``POST /system/plugins/market/install``：市场声明 official + sha256 校验通过）。
+    绝不允许从包内 ``plugin.json`` 读取 official（P4-1：自封官方 = 提权）：
+    这里要求 ``source == "market"`` 且提供了 ``expected_sha256`` 且实际校验通过，
+    否则降级为普通安装（日志 warning），台账不写服务端 official 标记。
     """
     package = Path(package)
+    official_requested = bool(official)
+    expected_plugin_id = str(expected_plugin_id or "").strip() or None
     plugins_root().mkdir(parents=True, exist_ok=True)
 
     if package.is_dir():
@@ -1054,6 +1446,15 @@ def install_package(
         assert manifest is not None
         plugin_id = str(manifest["id"])
 
+        # P1-2：市场请求的是 A，包内却是 B → 拒绝（否则可替换任意同机插件，含预装官方）
+        if expected_plugin_id and plugin_id != expected_plugin_id:
+            raise AppError(
+                f"安装包内的插件 id「{plugin_id}」与请求的「{expected_plugin_id}」不一致，"
+                "已拒绝安装（包可能被替换或市场返回错误）",
+                status_code=400,
+                code="PLUGIN_ID_MISMATCH",
+            )
+
         # 内置插件的目录（storage/plugins/english/）是它自己的数据区（卷子、音频）。
         # 外部包用同名 id 装进去会污染这些数据；而且扫描时会被当数据区跳过 ——
         # 装了不加载、status 里也看不到，用户只会以为「装成功了但没反应」。
@@ -1062,6 +1463,17 @@ def install_package(
             raise AppError(
                 f"插件 id「{plugin_id}」与内置插件重名，不能作为外部插件安装；"
                 "请换一个 id 重新打包（内置插件想停用，到设置 → 插件里关掉即可）"
+            )
+
+        # P2-7：预装官方插件的「升级/替换」只能走 official 渠道。非官方包（本地 zip、
+        # 自填 sha256 的 verified 包）不得静默覆盖官方目录——否则一次安装就把
+        # 「不可卸载的官方」降级成可卸载的第三方代码。
+        if not official and is_preinstalled_official(plugin_id):
+            raise AppError(
+                f"{plugin_id} 是预装官方插件，只能通过官方渠道（市场 official + 签名校验）"
+                "升级/替换；已拒绝这次非官方安装",
+                status_code=400,
+                code="OFFICIAL_PLUGIN_REQUIRES_OFFICIAL_UPGRADE",
             )
 
         entry_path = staged_root / _entry_relative(str(manifest["entry"]))
@@ -1078,35 +1490,53 @@ def install_package(
         # 信任级别：sha256 校验通过 > 用户显式安装（安装接口本身就是明确动作）。
         # **绝不从包内 manifest 读取 official**（P4-1）：任意安装包写 "official": true
         # 就能自封官方、拿到 prompt override / host_ui / 提示词技能信任，这是提权不是声明。
-        # official 只能来自内置插件（随主程序编译）或将来真正实现的服务端签发/签名校验
-        # （内部管理员接口显式传入，不读包内容）。
-        # TODO(P5)：等服务端签发/签名校验落地后，在这里接受**内部调用方**的
-        # ``official=...`` 参数（仅管理员接口可传），不要恢复读 manifest。
+        # official 只能来自服务端官方分发：调用方（市场安装入口）显式传 official=True，
+        # 且必须 source="market" + sha256 已校验通过；否则一律降级并打 warning。
         if expected_sha256:
             trust = "verified"
         else:
             trust = "explicit"
 
+        official = bool(official) and str(source or "").strip().lower() == "market"
+        official = official and bool(expected_sha256) and bool(package_sha256)
+        if official:
+            trust = "official"
+        elif official_requested:
+            logger.warning(
+                "插件 %s 的官方标记被忽略：只有「来源 market + 提供 sha256 且校验通过」"
+                "的安装才允许写服务端 official 台账",
+                plugin_id,
+            )
+
         replaced = _replace_atomically(staged_root, plugin_id)
     finally:
         shutil.rmtree(cleanup_root, ignore_errors=True)
 
-    _record_install(
-        plugin_id,
-        {
-            "version": manifest["version"],
-            "api_version": manifest["api_version"],
-            "source": source,
-            "trust": trust,
-            # P4-1：安装路径永远不写 official（包内自声明不可信）。
-            # 台账里的 official 只允许未来的服务端签发/管理员接口写入。
-            "official": False,
-            "sha256": package_sha256,
-            "installed_at": _now(),
-        },
-    )
+    install_record: dict = {
+        "version": manifest["version"],
+        "api_version": manifest["api_version"],
+        "source": source,
+        "trust": trust,
+        # official 只由服务端官方分发写入；包内自声明不可信（P4-1）。
+        "official": bool(official),
+        "sha256": package_sha256,
+        # 安装目录代码树摘要：加载前校验（P2-1，市场 official 被篡改也 fail-closed）
+        "tree_sha256": _sha256_tree(plugin_dir(plugin_id), skip_data=True),
+        "installed_at": _now(),
+    }
+    if official:
+        # 服务端签发标记：trust_of 只认带这个标记的 official（见 _server_official）
+        install_record["official_source"] = SERVER_OFFICIAL_SOURCE
+    _record_install(plugin_id, install_record)
 
-    logger.info("外部插件已安装：%s v%s（来源 %s，信任 %s）", plugin_id, manifest["version"], source, trust)
+    logger.info(
+        "外部插件已安装：%s v%s（来源 %s，信任 %s%s）",
+        plugin_id,
+        manifest["version"],
+        source,
+        trust,
+        "，官方" if official else "",
+    )
     return {
         "plugin_id": plugin_id,
         "name": manifest["name"],
@@ -1114,9 +1544,9 @@ def install_package(
         "api_version": manifest["api_version"],
         "source": source,
         "trust": trust,
-        # 安装结果里的 official 恒为 False（与台账一致）；包内声明只作为展示信息
-        # （``manifest.official``），不参与信任判定。
-        "official": False,
+        # 安装结果里的 official 与台账一致：只有服务端官方分发才是 True；
+        # 包内声明只作为展示信息（``manifest.official``），不参与信任判定。
+        "official": bool(official),
         "installed_to": str(plugin_dir(plugin_id)),
         "backup": replaced["backup"],
         "upgraded": replaced["had_previous"],
@@ -1129,17 +1559,42 @@ def install_package(
 
 
 def install_from_zip(
-    zip_path: Path, *, source: str = "local", expected_sha256: Optional[str] = None
+    zip_path: Path,
+    *,
+    source: str = "local",
+    expected_sha256: Optional[str] = None,
+    official: bool = False,
+    expected_plugin_id: Optional[str] = None,
 ) -> dict:
-    """从 zip 安装（上传 / 本地文件）。"""
-    return install_package(Path(zip_path), source=source, expected_sha256=expected_sha256)
+    """从 zip 安装（上传 / 本地文件 / 市场下载）。
+
+    ``official=True`` 仅市场官方分发入口使用；见 :func:`install_package` 的校验条件。
+    """
+    return install_package(
+        Path(zip_path),
+        source=source,
+        expected_sha256=expected_sha256,
+        official=official,
+        expected_plugin_id=expected_plugin_id,
+    )
 
 
 def install_from_directory(
-    src_dir: Path, *, source: str = "local", expected_sha256: Optional[str] = None
+    src_dir: Path,
+    *,
+    source: str = "local",
+    expected_sha256: Optional[str] = None,
+    official: bool = False,
+    expected_plugin_id: Optional[str] = None,
 ) -> dict:
     """从本地目录安装（用户把目录丢在别处，指定路径装进来）。"""
-    return install_package(Path(src_dir), source=source, expected_sha256=expected_sha256)
+    return install_package(
+        Path(src_dir),
+        source=source,
+        expected_sha256=expected_sha256,
+        official=official,
+        expected_plugin_id=expected_plugin_id,
+    )
 
 
 def install_from_remote(
@@ -1188,10 +1643,21 @@ def uninstall(plugin_id: str) -> dict:
     """卸载外部插件：删代码，**保留 ``data/``**。
 
     返回 ``{removed_code, data_kept, path, message}``；没装过就报 404 语义的 AppError。
+    **预装官方插件不允许卸载**（可停用不可卸载）：返回 400 明确错误，调用方
+    （``DELETE /system/plugins/{id}``）也先做同一个判断，这里再兜一层。
     """
     plugin_id = str(plugin_id or "").strip()
     if not _ID_RE.match(plugin_id):
         raise AppError(f"插件 id 不合法：{plugin_id}")
+    if is_preinstalled_official(plugin_id) or (
+        is_official_package_id(plugin_id) and not install_record(plugin_id)
+    ):
+        raise AppError(
+            f"{plugin_id} 是预装官方插件，只能停用不能卸载；"
+            f"请用 PATCH /api/v1/system/plugins/{plugin_id} 传 enabled=false",
+            status_code=400,
+            code="OFFICIAL_PLUGIN_PREINSTALLED",
+        )
     target = plugin_dir(plugin_id)
     if not target.is_dir():
         # 目录已经不在了：台账也可能残留，顺手清掉再报 404（幂等卸载路径）

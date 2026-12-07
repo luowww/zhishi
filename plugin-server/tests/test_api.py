@@ -1,27 +1,48 @@
-"""插件市场服务器的 API 测试（TestClient + 临时数据目录）。"""
+"""插件市场服务器的 API 测试。
+
+**测试也跑 PostgreSQL**：每个用例先把 ``public`` schema 删掉重建，
+保证互不干扰。连接串从 ``PLUGIN_SERVER_TEST_DATABASE_URL`` 读，例如：
+
+    PLUGIN_SERVER_TEST_DATABASE_URL=postgresql://plugin_market:pw@127.0.0.1:5432/plugin_market_test
+"""
 
 from __future__ import annotations
 
 import io
 import json
+import os
 import zipfile
 
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from app.config import Settings
-from app.main import create_app
+TEST_DB = os.environ.get("PLUGIN_SERVER_TEST_DATABASE_URL", "")
+# 模块级 create_app() 会在 import 时读默认配置，必须先把 URL 指到测试库
+os.environ.setdefault("PLUGIN_SERVER_DATABASE_URL", TEST_DB)
+
+from app.config import Settings  # noqa: E402
+from app.main import create_app  # noqa: E402
+if not TEST_DB:
+    pytest.skip(
+        "需要 PostgreSQL：设置 PLUGIN_SERVER_TEST_DATABASE_URL",
+        allow_module_level=True,
+    )
 
 ADMIN = {"Authorization": "Bearer test-admin"}
 DEV = {"Authorization": "Bearer test-dev"}
-DEV2 = {"Authorization": "Bearer test-dev2"}
 
 
 @pytest.fixture()
 def client(tmp_path):
+    # 每个用例重置 schema：表结构由 app 启动时重建
+    with psycopg.connect(TEST_DB, autocommit=True) as conn:
+        conn.execute("DROP SCHEMA public CASCADE")
+        conn.execute("CREATE SCHEMA public")
+
     settings = Settings(
         data_dir=tmp_path,
-        database_url=str(tmp_path / "market.db"),
+        database_url=TEST_DB,
         admin_token="test-admin",
         dev_token="test-dev",
         hmac_secret="test-secret",
@@ -109,8 +130,6 @@ def test_approve_then_download(client):
     assert detail["latest"]["version"] == "1.0.0"
 
     url = client.get("/api/v1/plugins/demo/versions/1.0.0/download-url", headers=DEV).json()["url"]
-    path = url.split("127.0.0.1", 1)[-1] if "127.0.0.1" in url else url
-    # TestClient 的 base_url 是 http://testserver
     path = url.replace("http://testserver", "")
     r = client.get(path, headers=DEV)
     assert r.status_code == 200

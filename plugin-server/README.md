@@ -1,7 +1,7 @@
 # 知拾插件市场服务器（plugin-server）
 
 一个**独立部署**的最小插件市场：上传 zip → 审核队列 → 通过后才能被下载安装。
-不依赖 zhixu、不依赖 PG/对象存储，一个进程 + 一个 SQLite + 一个数据目录。
+不依赖 zhixu；**数据库用 PostgreSQL**，包体走本地内容寻址目录（以后可换 S3）。
 
 设计来源见 [../docs/plugin-server-research.md](../docs/plugin-server-research.md)：
 - 状态机抄 **Modrinth**（pending / approved / rejected / withdrawn / revoked）
@@ -11,10 +11,21 @@
 
 ## 运行
 
+先建库（示例）：
+
+```sql
+CREATE ROLE plugin_market LOGIN PASSWORD '...' CREATEDB;
+CREATE DATABASE plugin_market OWNER plugin_market;
+CREATE DATABASE plugin_market_test OWNER plugin_market;
+```
+
+启动：
+
 ```bash
 cd plugin-server
 python -m venv .venv && .venv\Scripts\pip install -r requirements.txt
 $env:PLUGIN_SERVER_DATA="./data"
+$env:PLUGIN_SERVER_DATABASE_URL="postgresql://plugin_market:***@127.0.0.1:5432/plugin_market"
 $env:PLUGIN_SERVER_ADMIN_TOKEN="change-me-admin"
 $env:PLUGIN_SERVER_DEV_TOKEN="change-me-dev"
 $env:PLUGIN_SERVER_HMAC_SECRET="change-me-hmac"
@@ -73,17 +84,22 @@ plugin:  active ──revoke──► revoked
 ## 数据布局
 
 ```
+PostgreSQL: users / plugins / plugin_versions / reviews / downloads
 data/
-├─ market.db                 # SQLite
 └─ blobs/ab/<sha256>.zip     # 内容寻址，天然去重
 ```
 
 ## 测试
 
+测试**也跑 PostgreSQL**（每个用例 `DROP SCHEMA public CASCADE` 后重建，互不干扰）：
+
 ```bash
 cd plugin-server
+$env:PLUGIN_SERVER_TEST_DATABASE_URL="postgresql://plugin_market:***@127.0.0.1:5432/plugin_market_test"
 python -m pytest tests -q
 ```
+
+没设这个环境变量时测试会 skip（不会偷偷退回 SQLite）。
 
 覆盖：上传进队列、审核前不可下载、四眼拦截、通过后可下载、驳回后可重传、
 重复版本 409、撤回、下架后下载 404、manifest id 不一致、zip 穿越、坏包、过期签名、未登录。

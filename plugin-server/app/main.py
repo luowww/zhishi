@@ -66,7 +66,7 @@ def _public_version(row: dict) -> dict:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or load_settings()
-    db = Database(settings.db_path)
+    db = Database(settings.database_url)
     store = BlobStore(settings.blob_dir)
 
     # 首次启动种两个账号（开发用；生产请通过环境变量换 token）

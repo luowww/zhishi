@@ -1,111 +1,119 @@
-"""SQLite 存储层：用户、插件、版本、审核记录、下载记录。
+"""数据库层：PostgreSQL（psycopg 3）。
 
-表结构沿用调研文档（docs/plugin-server-research.md）：
-
-- ``plugin_versions`` **不可变**：同一个 (plugin_id, version) 只允许一条未被驳回的记录，
-  驳回后可以重新上传同版本（部分唯一索引）。
-- ``plugins.latest_version_id`` 是"当前上架版本"的指针 → 回滚 = 改指针。
-- ``reviews`` 只增不删，保留完整审计。
+只支持 PG：生产就是 PG，测试也跑 PG（每个用例重置 public schema）。
+SQL 用 ``?`` 占位符书写，发送前统一替换成 ``%s``。
 """
 
 from __future__ import annotations
 
-import sqlite3
 import threading
+import uuid
 from pathlib import Path
 from typing import Any, Iterable
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS users (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL UNIQUE,
-  token_hash TEXT NOT NULL UNIQUE,
-  is_admin INTEGER NOT NULL DEFAULT 0,
-  created_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS plugins (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  summary TEXT NOT NULL DEFAULT '',
-  owner_id TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'active',   -- active | hidden | revoked
-  latest_version_id TEXT,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS plugin_versions (
-  id TEXT PRIMARY KEY,
-  plugin_id TEXT NOT NULL,
-  version TEXT NOT NULL,
-  sha256 TEXT NOT NULL,
-  size INTEGER NOT NULL,
-  manifest TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'pending',  -- pending | approved | rejected | withdrawn | revoked
-  uploaded_by TEXT NOT NULL,
-  changelog TEXT NOT NULL DEFAULT '',
-  created_at TEXT NOT NULL,
-  reviewed_by TEXT,
-  reviewed_at TEXT,
-  review_note TEXT NOT NULL DEFAULT ''
-);
-
--- 同一插件同一版本只允许一条"未驳回"记录；驳回/撤回后可以重传
-CREATE UNIQUE INDEX IF NOT EXISTS ux_plugin_version_live
-  ON plugin_versions(plugin_id, version)
-  WHERE status NOT IN ('rejected', 'withdrawn');
-
-CREATE INDEX IF NOT EXISTS ix_versions_plugin ON plugin_versions(plugin_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS ix_versions_status ON plugin_versions(status, created_at);
-
-CREATE TABLE IF NOT EXISTS reviews (
-  id TEXT PRIMARY KEY,
-  version_id TEXT NOT NULL,
-  reviewer_id TEXT NOT NULL,
-  action TEXT NOT NULL,                    -- approve | reject | revoke | withdraw
-  note TEXT NOT NULL DEFAULT '',
-  created_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS downloads (
-  id TEXT PRIMARY KEY,
-  plugin_id TEXT NOT NULL,
-  version_id TEXT NOT NULL,
-  user_id TEXT,
-  created_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS ix_downloads_plugin ON downloads(plugin_id, created_at);
-"""
+SCHEMA_STATEMENTS = [
+    """
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL UNIQUE,
+      token_hash TEXT NOT NULL UNIQUE,
+      is_admin INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS plugins (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      summary TEXT NOT NULL DEFAULT '',
+      owner_id TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active',
+      latest_version_id TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS plugin_versions (
+      id TEXT PRIMARY KEY,
+      plugin_id TEXT NOT NULL,
+      version TEXT NOT NULL,
+      sha256 TEXT NOT NULL,
+      size INTEGER NOT NULL,
+      manifest TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      uploaded_by TEXT NOT NULL,
+      changelog TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      reviewed_by TEXT,
+      reviewed_at TEXT,
+      review_note TEXT NOT NULL DEFAULT ''
+    )
+    """,
+    """
+    CREATE UNIQUE INDEX IF NOT EXISTS ux_plugin_version_live
+      ON plugin_versions(plugin_id, version)
+      WHERE status NOT IN ('rejected', 'withdrawn')
+    """,
+    "CREATE INDEX IF NOT EXISTS ix_versions_plugin ON plugin_versions(plugin_id, created_at DESC)",
+    "CREATE INDEX IF NOT EXISTS ix_versions_status ON plugin_versions(status, created_at)",
+    """
+    CREATE TABLE IF NOT EXISTS reviews (
+      id TEXT PRIMARY KEY,
+      version_id TEXT NOT NULL,
+      reviewer_id TEXT NOT NULL,
+      action TEXT NOT NULL,
+      note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS downloads (
+      id TEXT PRIMARY KEY,
+      plugin_id TEXT NOT NULL,
+      version_id TEXT NOT NULL,
+      user_id TEXT,
+      created_at TEXT NOT NULL
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS ix_downloads_plugin ON downloads(plugin_id, created_at)",
+]
 
 
 class Database:
-    """一个连接 + 一把锁。插件市场并发很低，这样最简单也最不容易出错。"""
+    """一个连接 + 一把锁；插件市场并发很低。"""
 
-    def __init__(self, path: str | Path) -> None:
-        self.path = str(path)
+    def __init__(self, url: str | Path) -> None:
+        self.url = str(url)
+        if not (self.url.startswith("postgresql://") or self.url.startswith("postgres://")):
+            raise ValueError(
+                "只支持 PostgreSQL（PLUGIN_SERVER_DATABASE_URL=postgresql://...）；"
+                "测试请设 PLUGIN_SERVER_TEST_DATABASE_URL"
+            )
         self._lock = threading.RLock()
-        self._conn = sqlite3.connect(self.path, check_same_thread=False)
-        self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.execute("PRAGMA foreign_keys=ON")
-        with self._lock:
-            self._conn.executescript(SCHEMA)
-            self._conn.commit()
 
-    # ---- 基础 ----
+        import psycopg
+        from psycopg.rows import dict_row
 
-    def execute(self, sql: str, params: Iterable[Any] = ()) -> sqlite3.Cursor:
-        with self._lock:
-            cur = self._conn.execute(sql, tuple(params))
-            self._conn.commit()
-            return cur
+        self._conn = psycopg.connect(self.url, row_factory=dict_row, autocommit=True)
+        self._init_schema()
+
+    def _init_schema(self) -> None:
+        with self._lock, self._conn.cursor() as cur:
+            for statement in SCHEMA_STATEMENTS:
+                cur.execute(statement)
+
+    def _q(self, sql: str) -> str:
+        return sql.replace("?", "%s")
+
+    def execute(self, sql: str, params: Iterable[Any] = ()) -> None:
+        with self._lock, self._conn.cursor() as cur:
+            cur.execute(self._q(sql), tuple(params))
 
     def query(self, sql: str, params: Iterable[Any] = ()) -> list[dict[str, Any]]:
-        with self._lock:
-            rows = self._conn.execute(sql, tuple(params)).fetchall()
-        return [dict(row) for row in rows]
+        with self._lock, self._conn.cursor() as cur:
+            cur.execute(self._q(sql), tuple(params))
+            return [dict(row) for row in cur.fetchall()]
 
     def one(self, sql: str, params: Iterable[Any] = ()) -> dict[str, Any] | None:
         rows = self.query(sql, params)
@@ -124,8 +132,6 @@ class Database:
         existing = self.one("SELECT * FROM users WHERE name = ?", (name,))
         if existing:
             return existing
-        import uuid
-
         uid = uuid.uuid4().hex
         self.execute(
             "INSERT INTO users(id, name, token_hash, is_admin, created_at) VALUES (?,?,?,?,?)",

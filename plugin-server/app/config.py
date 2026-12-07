@@ -1,7 +1,7 @@
 """插件市场服务器的配置。
 
-刻意保持"一个进程 + 一个 SQLite + 一个数据目录"：插件包是内容寻址的 zip，
-量级很小，不需要 PG/对象存储/队列。以后要换 S3 只需替换 storage.BlobStore。
+生产：PostgreSQL（``PLUGIN_SERVER_DATABASE_URL=postgresql://...``）。
+单测：SQLite（临时文件），保证零外部依赖。
 """
 
 from __future__ import annotations
@@ -23,10 +23,6 @@ class Settings:
     max_zip_entries: int = 5000
 
     @property
-    def db_path(self) -> Path:
-        return Path(self.database_url)
-
-    @property
     def blob_dir(self) -> Path:
         return self.data_dir / "blobs"
 
@@ -34,9 +30,10 @@ class Settings:
 def load_settings(data_dir: str | os.PathLike[str] | None = None) -> Settings:
     root = Path(data_dir or os.getenv("PLUGIN_SERVER_DATA") or "./data").resolve()
     root.mkdir(parents=True, exist_ok=True)
+    database_url = os.getenv("PLUGIN_SERVER_DATABASE_URL") or str(root / "market.db")
     return Settings(
         data_dir=root,
-        database_url=str(root / "market.db"),
+        database_url=database_url,
         admin_token=os.getenv("PLUGIN_SERVER_ADMIN_TOKEN", "dev-admin-token"),
         dev_token=os.getenv("PLUGIN_SERVER_DEV_TOKEN", "dev-user-token"),
         hmac_secret=os.getenv("PLUGIN_SERVER_HMAC_SECRET", "dev-hmac-secret"),

@@ -96,6 +96,12 @@ from src.main import app  # noqa: E402
 logger.info("真后端已加载：%d 条路由", len(app.routes))
 
 
+# 移除真后端先注册的 /health，让下方的 Android 平台 /health 生效而不被遮蔽
+app.router.routes[:] = [
+    r for r in app.router.routes if getattr(r, "path", None) != "/health"
+]
+
+
 @app.get("/health")
 def health() -> dict:
     """WebView 起来后先打这个，确认服务活着（真后端也有 /health，这里补平台信息）。"""

@@ -4,6 +4,7 @@ import { ArrowUp, Bot, FileText, Loader2, StickyNote, X } from "lucide-react"
 import { MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
 import { companionApi, documentImageBase, notesApi, type CompanionMessage, type NoteItem } from "@/lib/api"
 import { cn } from "@/lib/utils"
+import { isPlainEnterSubmit, syncTextareaHeight } from "@/lib/sanitizeHtml"
 import { humanizeError, humanizeStreamErrorText } from "@/lib/errors"
 import { InlineErrorCard } from "@/components/blocks/InlineErrorCard"
 
@@ -47,7 +48,12 @@ export function ReadingAssistSidebar({
   const [tips, setTips] = useState<NoteItem[]>([])
   const [tipsLoading, setTipsLoading] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
   const loadIdRef = useRef<string>("")
+
+  useEffect(() => {
+    syncTextareaHeight(inputRef.current, 120)
+  }, [input])
 
   useEffect(() => {
     if (!open || tab !== "ai" || historyLoaded) return
@@ -303,15 +309,20 @@ export function ReadingAssistSidebar({
             <div className="rounded-[28px] border border-line bg-surface shadow-xs focus-within:border-line-strong focus-within:shadow-card transition-fine">
               <div className="flex items-end gap-2 pl-4 pr-2 py-1.5">
                 <textarea
+                  ref={inputRef}
                   value={input}
-                  onChange={(e) => setInput(e.target.value)}
+                  onChange={(e) => {
+                    setInput(e.target.value)
+                    syncTextareaHeight(e.currentTarget, 120)
+                  }}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
+                    if (isPlainEnterSubmit(e)) {
                       e.preventDefault()
                       void send()
                     }
                   }}
                   rows={1}
+                  style={{ overflowY: "hidden" }}
                   placeholder="围绕本页提问…"
                   className="flex-1 min-h-[36px] max-h-[120px] resize-none bg-transparent py-1.5 text-small text-ink placeholder:text-ink-disabled focus:outline-none leading-6"
                 />

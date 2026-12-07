@@ -143,22 +143,22 @@ scratch/
 # æ•°æ®åº“å¤‡ä»½ï¼ˆéƒ¨ç½²å‰è‡ªåŠ¨ç”Ÿæˆï¼Œä½“ç§¯å¤§ä¸”å«ç”¨æˆ·æ•°æ®ï¼Œä¸å…¥åº“ï¼‰
 data/*.db.bak-*
 
-# ´ò°üÓÃµÄ¸É¾»ºó¶ËÄ¿Â¼£¨ÁÙÊ±²úÎï£¬ÓÉ packaging ½Å±¾Éú³É£©
+# æ‰“åŒ…ç”¨çš„å¹²å‡€åç«¯ç›®å½•ï¼ˆä¸´æ—¶äº§ç‰©ï¼Œç”± packaging è„šæœ¬ç”Ÿæˆï¼‰
 desktop/app/backend-clean/
 
-# °²×¿Êµ»ú½ØÍ¼£¨±£ÁôÒ»ÕÅ×ö¼ÇÂ¼£¬ÆäÓàºöÂÔ£©
+# å®‰å“å®æœºæˆªå›¾ï¼ˆä¿ç•™ä¸€å¼ åšè®°å½•ï¼Œå…¶ä½™å¿½ç•¥ï¼‰
 Screenshot_*.jpg
-# playwright µ÷ÊÔ²úÎï
+# playwright è°ƒè¯•äº§ç‰©
 .playwright-mcp/
-# apk ·½°¸µÄ´ò°ü²úÎï£¨README ºÍ scripts ÒªÌá½»£©
-apkÉú³É¼¼Êõ·½°¸/*.zip
+# apk æ–¹æ¡ˆçš„æ‰“åŒ…äº§ç‰©ï¼ˆREADME å’Œ scripts è¦æäº¤ï¼‰
+apkç”ŸæˆæŠ€æœ¯æ–¹æ¡ˆ/*.zip
 
-# ´ò³öÀ´µÄ APK£¨ÑéÖ¤²úÎï£¬²»½ø²Ö¿â£©
+# æ‰“å‡ºæ¥çš„ APKï¼ˆéªŒè¯äº§ç‰©ï¼Œä¸è¿›ä»“åº“ï¼‰
 android-probe/out/
 android-probe/**/build/
 android-probe/.gradle/
 
-# Android ´ò°üÊ±ÓÉ CI ¸´ÖÆ½øÈ¥£¨²»ÒªÌá½»£©
+# Android æ‰“åŒ…æ—¶ç”± CI å¤åˆ¶è¿›å»ï¼ˆä¸è¦æäº¤ï¼‰
 android-probe/app/src/main/python/src/
 android-probe/app/src/main/python/prompts/
 android-probe/app/src/main/python/web/
@@ -171,7 +171,7 @@ data/users/
 data/active_user.json
 data/*.db.pre-multiuser.bak
 
-# Ë½Ô¿¾ø²»Èë¿â
+# ç§é’¥ç»ä¸å…¥åº“
 docs/ssh_key/
 *.pem
 

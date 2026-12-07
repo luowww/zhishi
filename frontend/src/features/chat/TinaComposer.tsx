@@ -6,6 +6,7 @@ import {
 } from "@/components/blocks/ImageAttachments"
 import { useImageAttachments } from "@/hooks/useImageAttachments"
 import { cn } from "@/lib/utils"
+import { isPlainEnterSubmit } from "@/lib/sanitizeHtml"
 import { SLASH_COMMANDS, isGlitchCmd } from "@/features/chat/tinaGlitch"
 
 export interface TinaComposerProps {
@@ -135,7 +136,7 @@ export function TinaComposer({
                   setInput(slashHits[slashIndex]?.cmd || slashHits[0].cmd)
                   return
                 }
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (isPlainEnterSubmit(e)) {
                   e.preventDefault()
                   if (slashOpen && !isGlitchCmd(input) && input.trim() !== slashHits[slashIndex]?.cmd) {
                     setInput(slashHits[slashIndex]?.cmd || slashHits[0].cmd)

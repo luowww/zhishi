@@ -1,4 +1,4 @@
-﻿import { lazy, Suspense, useEffect, useState } from "react"
+﻿import { useEffect, useState } from "react"
 import { Routes, Route, Navigate, useParams } from "react-router-dom"
 import { useAuth } from "@/context/AuthContext"
 import { isServerConfigured } from "@/lib/api"
@@ -38,14 +38,6 @@ import { DocParsePage } from "@/features/doc-parse/DocParsePage"
 import { TasksPage } from "@/features/tasks/TasksPage"
 import { EnglishPapersPage } from "@/features/english/EnglishPapersPage"
 import { EnglishPaperPage } from "@/features/english/PaperPage"
-
-const DevStyleLabPage = import.meta.env.DEV
-  ? lazy(() =>
-      import("@/features/style-lab/StyleLabPage").then((m) => ({
-        default: m.StyleLabPage,
-      })),
-    )
-  : null
 
 function RequireServer({ children }: { children: React.ReactElement }) {
   const { checkServer, authPhase } = useAuth()
@@ -106,22 +98,6 @@ export function AppRoutes() {
       <Route path="/setup" element={<ServerSetupPage />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
-      {DevStyleLabPage ? (
-        <Route
-          path="/dev/style-lab"
-          element={
-            <Suspense
-              fallback={
-                <div className="min-h-dvh flex items-center justify-center text-body text-ink-soft">
-                  正在加载样式对比台...
-                </div>
-              }
-            >
-              <DevStyleLabPage />
-            </Suspense>
-          }
-        />
-      ) : null}
       <Route path="/onboarding" element={<RequireServer><OnboardingPage /></RequireServer>} />
       <Route path="/" element={<RequireServer><DashboardPage /></RequireServer>} />
       <Route path="/chat" element={<RequireServer><ChatPage /></RequireServer>} />

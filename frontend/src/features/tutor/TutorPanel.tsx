@@ -16,6 +16,7 @@ import {
 import { ThinkingLabel, ThinkingPeek } from "@/components/blocks/ThinkingLabel"
 import { StreamingInk } from "@/components/blocks/StreamingInk"
 import { cn } from "@/lib/utils"
+import { isPlainEnterSubmit, syncTextareaHeight } from "@/lib/sanitizeHtml"
 import { humanizeError, humanizeStreamErrorText } from "@/lib/errors"
 import { InlineErrorCard } from "@/components/blocks/InlineErrorCard"
 
@@ -115,10 +116,15 @@ export const TutorPanel = forwardRef<TutorPanelHandle, TutorPanelProps>(function
   const [error, setError] = useState<string | null>(null)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
   const userScrolledUpRef = useRef(false)
   const pendingMessageRef = useRef<string | null>(null)
   const sessionRef = useRef<TutorSession | null>(null)
   const sendingRef = useRef(false)
+
+  useEffect(() => {
+    syncTextareaHeight(inputRef.current, 140)
+  }, [input])
 
   const isAtBottom = () => {
     const el = scrollContainerRef.current
@@ -267,7 +273,7 @@ export const TutorPanel = forwardRef<TutorPanelHandle, TutorPanelProps>(function
   }), [loading, sendText])
 
   const handleSend = () => {
-    if (sendingRef.current) return
+    if (sendingRef.current || loading || !!error || attachments.uploading || !sessionRef.current) return
     const ids = attachments.ids
     if (!input.trim() && ids.length === 0) return
     attachments.clear()
@@ -359,8 +365,12 @@ export const TutorPanel = forwardRef<TutorPanelHandle, TutorPanelProps>(function
               disabled={loading || !!error || sending || attachments.uploading}
             />
             <textarea
+              ref={inputRef}
               value={input}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => {
+                setInput(e.target.value)
+                syncTextareaHeight(e.currentTarget, 140)
+              }}
               onPaste={(e) => {
                 const files = e.clipboardData?.files
                 if (files?.length && Array.from(files).some((f) => f.type.startsWith("image/"))) {
@@ -369,7 +379,7 @@ export const TutorPanel = forwardRef<TutorPanelHandle, TutorPanelProps>(function
                 }
               }}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (isPlainEnterSubmit(e)) {
                   e.preventDefault()
                   handleSend()
                 }
@@ -377,6 +387,7 @@ export const TutorPanel = forwardRef<TutorPanelHandle, TutorPanelProps>(function
               placeholder="输入你的疑问…（可粘贴或添加图片）"
               rows={1}
               disabled={loading || !!error || sending}
+              style={{ overflowY: "hidden" }}
               className="flex-1 min-h-[36px] max-h-[140px] resize-none bg-transparent py-1.5 text-[15px] text-ink placeholder:text-ink-disabled focus:outline-none leading-6"
             />
             <button

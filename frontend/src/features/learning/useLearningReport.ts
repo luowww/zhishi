@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { useLocation, useNavigate } from "react-router-dom"
 
 import { reportsApi, trainingApi } from "@/lib/api"
 import type { LearningReport, TargetedTrainingActiveSession } from "@/types"
@@ -125,9 +125,11 @@ interface UseLearningReportOptions {
 export function useLearningReport(options: UseLearningReportOptions = {}) {
   const { initialReportId, trackActiveSession = false, syncTick = 0 } = options
   const navigate = useNavigate()
+  const location = useLocation()
   const mounted = useRef(true)
   const lock = useRef(false)
   const revision = useRef(0)
+  const selectedRouteId = useRef<string | undefined>(undefined)
 
   const [latest, setLatest] = useState<LearningReport | null>(null)
   const [reports, setReports] = useState<LearningReport[]>([])
@@ -144,6 +146,11 @@ export function useLearningReport(options: UseLearningReportOptions = {}) {
   }, [])
 
   useEffect(() => {
+    if (selectedRouteId.current && selectedRouteId.current === initialReportId && syncTick === 0) {
+      selectedRouteId.current = undefined
+      return
+    }
+    selectedRouteId.current = undefined
     let ignore = false
     const current = revision.current
     setLoading(true)
@@ -172,8 +179,8 @@ export function useLearningReport(options: UseLearningReportOptions = {}) {
   const isHistoryView = Boolean(newestId && currentId && newestId !== currentId)
 
   useEffect(() => {
+    setActiveSession(null)
     if (!trackActiveSession || !currentId) {
-      setActiveSession(null)
       return
     }
     let ignore = false
@@ -235,7 +242,19 @@ export function useLearningReport(options: UseLearningReportOptions = {}) {
     try {
       const full = reportId ? await reportsApi.get(reportId) : report
       if (mounted.current && isValidReport(full)) {
+        setActiveSession(null)
         setLatest(full)
+        const nextId = reportIdOf(full)
+        if (nextId && location.pathname.startsWith(LEARNING_REPORT_ROUTE)) {
+          const targetPath =
+            newestId && nextId === newestId
+              ? LEARNING_REPORT_ROUTE
+              : `${LEARNING_REPORT_ROUTE}/${encodeURIComponent(nextId)}`
+          if (location.pathname !== targetPath) {
+            selectedRouteId.current = nextId === newestId ? undefined : nextId
+            navigate(targetPath, { replace: true })
+          }
+        }
       }
     } catch (caught: unknown) {
       if (mounted.current) {

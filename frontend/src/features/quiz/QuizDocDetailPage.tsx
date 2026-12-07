@@ -135,6 +135,7 @@ export function QuizDocDetailPage() {
   const [reparseError, setReparseError] = useState<string | null>(null)
   /** 重新提取目录（重跑目录 Agent，和「重新解析 PDF」是两件事） */
   const [reparseTocOpen, setReparseTocOpen] = useState(false)
+  const [failedCoverId, setFailedCoverId] = useState<string | null>(null)
 
   const docFromList = useMemo(() => documents.find((d) => d.id === docId), [documents, docId])
   const [fallbackDoc, setFallbackDoc] = useState<KnowledgeDoc | null>(null)
@@ -656,13 +657,20 @@ export function QuizDocDetailPage() {
       <div className="grid grid-cols-1 md:grid-cols-[minmax(0,240px)_minmax(0,1fr)] gap-6 md:gap-8 mb-8 short:mb-6">
         {/* 左侧：封面 */}
         <div className="space-y-3">
-          <div className="aspect-[3/4] max-h-[340px] short:max-h-[300px] rounded-xl overflow-hidden border border-line-soft bg-gradient-to-br from-primary/10 to-surface-soft shadow-xs">
-            <img src={getThumbnailUrl(doc.id)} alt={doc.name} className="w-full h-full object-cover"
-              onError={(e) => {
-                const el = e.currentTarget; el.style.display = "none"
-                const p = el.parentElement!; p.classList.add("flex", "items-center", "justify-center")
-                p.innerHTML = `<div class="flex flex-col items-center gap-2 text-ink-tertiary"><svg class="w-12 h-12" stroke="currentColor" fill="none" viewBox="0 0 24 24" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625..."/></svg><span class="text-caption">${doc.name}</span></div>`
-              }} />
+          <div className="aspect-[3/4] max-h-[340px] short:max-h-[300px] rounded-xl overflow-hidden border border-line-soft bg-gradient-to-br from-primary/10 to-surface-soft shadow-xs flex items-center justify-center">
+            {failedCoverId === doc.id ? (
+              <div className="flex flex-col items-center gap-2 px-4 text-center text-ink-tertiary">
+                <FileText className="w-12 h-12" strokeWidth={1.5} />
+                <span className="text-caption line-clamp-3">{doc.name}</span>
+              </div>
+            ) : (
+              <img
+                src={getThumbnailUrl(doc.id)}
+                alt={doc.name}
+                className="w-full h-full object-cover"
+                onError={() => setFailedCoverId(doc.id)}
+              />
+            )}
           </div>
           <div>
             <h1 className="text-card-title font-semibold text-ink-primary mb-1">{doc.name}</h1>

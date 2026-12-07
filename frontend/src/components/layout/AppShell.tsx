@@ -1,4 +1,4 @@
-import type { ReactNode } from "react"
+import { useEffect, type ReactNode } from "react"
 import { useLocation } from "react-router-dom"
 
 import { Sidebar } from "./Sidebar"
@@ -29,6 +29,19 @@ export function AppShell({ children, maxWidth = 1180, noPadding = false }: AppSh
   const keyboardInset = useKeyboardInset()
 
   useOverflowDebug(new URLSearchParams(search).has("overflow"), pathname)
+
+  useEffect(() => {
+    setMobileMenuOpen(false)
+  }, [pathname, setMobileMenuOpen])
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileMenuOpen(false)
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [mobileMenuOpen, setMobileMenuOpen])
 
   return (
     <div className="relative flex h-dvh overflow-hidden bg-paper text-ink">
@@ -66,12 +79,8 @@ export function AppShell({ children, maxWidth = 1180, noPadding = false }: AppSh
           className={cn(
             "flex-1 min-h-0 bg-paper",
             noPadding
-              ? "overflow-hidden"
-              : "overflow-y-auto overscroll-contain scroll-thin [scrollbar-gutter:stable] px-4 pt-5 pb-6 sm:px-6 lg:px-8 lg:pt-6 lg:pb-8",
-            keyboardInset > 80 &&
-              (noPadding
-                ? "pb-[env(safe-area-inset-bottom)]"
-                : "pb-[max(1.5rem,env(safe-area-inset-bottom))]"),
+              ? "overflow-hidden pb-[env(safe-area-inset-bottom)]"
+              : "overflow-y-auto overscroll-contain scroll-thin [scrollbar-gutter:stable] px-4 pt-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-6 lg:px-8 lg:pt-6 lg:pb-8",
           )}
           style={keyboardInset > 80 ? { paddingBottom: `${keyboardInset}px` } : undefined}
         >

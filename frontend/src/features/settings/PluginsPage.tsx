@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { systemApi, type PluginItem, type PluginsStatus } from "@/lib/api"
 import { cn } from "@/lib/utils"
+import { isSafeExternalUrl } from "@/lib/sanitizeHtml"
 
 /** MCP 服务在左栏的伪插件 id（它不是插件，但要在同一个界面里看） */
 const MCP_KEY = "__mcp__"
@@ -282,14 +283,18 @@ export function PluginsPage() {
               {plugin.homepage ? (
                 <>
                   {" · "}
-                  <a
-                    href={plugin.homepage}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-sea hover:underline"
-                  >
-                    {plugin.homepage}
-                  </a>
+                  {isSafeExternalUrl(plugin.homepage) ? (
+                    <a
+                      href={plugin.homepage}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-sea hover:underline"
+                    >
+                      {plugin.homepage}
+                    </a>
+                  ) : (
+                    <span>{plugin.homepage}</span>
+                  )}
                 </>
               ) : null}
             </p>

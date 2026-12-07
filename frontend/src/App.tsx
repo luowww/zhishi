@@ -1,5 +1,5 @@
 import { BrowserRouter } from "react-router-dom"
-import { lazy, Suspense, useEffect } from "react"
+import { useEffect } from "react"
 import { ThemeProvider, useTheme } from "next-themes"
 import { toast } from "sonner"
 import { UIProvider } from "@/context/UIContext"
@@ -15,14 +15,6 @@ import { useActiveTime } from "@/hooks/useActiveTime"
 import { achievementsApi, tasksApi } from "@/lib/api"
 import { BRAND_CONFIG } from "@/lib/brand"
 import { noticeTodayTasks } from "@/lib/taskNotify"
-
-const DevStylePreviewOverlay = import.meta.env.DEV
-  ? lazy(() =>
-      import("@/features/style-lab/DevStylePreviewOverlay").then((m) => ({
-        default: m.DevStylePreviewOverlay,
-      })),
-    )
-  : null
 
 function ThemeMetaSync() {
   const { resolvedTheme } = useTheme()
@@ -128,11 +120,6 @@ function App() {
                 <AuthenticatedWatchers />
                 <Toaster closeButton />
                 <TinaEscapeOverlay />
-                {DevStylePreviewOverlay ? (
-                  <Suspense fallback={null}>
-                    <DevStylePreviewOverlay />
-                  </Suspense>
-                ) : null}
               </TinaCrisisProvider>
             </SyncStatusProvider>
           </BrowserRouter>

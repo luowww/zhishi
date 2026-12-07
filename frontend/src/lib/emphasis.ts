@@ -8,8 +8,8 @@
 
 const STORAGE_KEY = "zhishi.emphasisColor"
 
-/** 默认墨绿（浅色沉稳，深色自动切高明度竹绿） */
-export const DEFAULT_EMPHASIS_COLOR = "#1B6B46"
+/** 默认雾青（浅色沉稳，深色自动切高明度雾青） */
+export const DEFAULT_EMPHASIS_COLOR = "#55716F"
 
 export interface EmphasisPreset {
   label: string
@@ -21,6 +21,7 @@ export interface EmphasisPreset {
 
 /** 预设色（同时兼容旧存档 HEX） */
 export const EMPHASIS_PRESETS: EmphasisPreset[] = [
+  { label: "雾青", value: "#55716F", darkValue: "#85ACA8" },
   { label: "竹绿", value: "#1B6B46", darkValue: "#5AD382" },
   { label: "暖琥珀", value: "#B85D19", darkValue: "#F5A84B" },
   { label: "晴蓝", value: "#1C6E8C", darkValue: "#5AC8FA" },

@@ -110,13 +110,25 @@ _CURSOR_SLACK = timedelta(seconds=60)
 #: 服务器一批撑满（has_more）时最多续拉几次。200 批 × 500 条 = 10 万条：
 #: 首次全量（实测 1 万条分段）必须能在一轮里拉完，否则下一轮又从头发起、
 #: 永远追不上新数据（曾经设 20 批，10497 条要 21 批，结果差最后一批卡死）。
+from contextvars import ContextVar
+
 _MAX_PULL_BATCHES = 200
-_PULL_DEPTH: list[int] = [0]
+_PULL_DEPTH_VAR: ContextVar[int] = ContextVar("sync_pull_depth", default=0)
 
 #: 本轮 pull 中「本地更新、云端较旧」的记录：拉完要反向推上去。
-#: 用户要的语义是「打开页面先对账，谁新用谁」——本地新就必须把云端补上，
-#: 否则另一台设备永远看到旧数据（原来只保护本地，从不回推）。
+#: 用 ContextVar 绑定到单次异步 pull 调用，避免并发 pull 互相污染。
 _LOCAL_WINS: list[tuple[str, str, dict]] = []
+_LOCAL_WINS_VAR: ContextVar[list[tuple[str, str, dict]] | None] = ContextVar(
+    "sync_local_wins", default=None
+)
+
+
+def _record_local_win(table_name: str, record_id: str, payload: dict) -> None:
+    wins = _LOCAL_WINS_VAR.get()
+    if wins is not None:
+        wins.append((table_name, record_id, payload))
+    else:
+        _LOCAL_WINS.append((table_name, record_id, payload))
 
 
 # ---------------------------------------------------------------- 小工具
@@ -867,11 +879,11 @@ def _write_learning_path(db: Session, record: dict) -> int:
         return 1
     if incoming_chapters < local_chapters:
         # 本地的更全：保留本地，但要把云端补上（否则另一台设备永远看到旧目录）
-        _LOCAL_WINS.append(("document_learning_paths", str(row.id), _row_payload(row)))
+        _record_local_win("document_learning_paths", str(row.id), _row_payload(row))
         return 0
 
     if not _apply_fields(row, payload, _LEARNING_PATH_FIELDS):
-        _LOCAL_WINS.append(("document_learning_paths", str(row.id), _row_payload(row)))
+        _record_local_win("document_learning_paths", str(row.id), _row_payload(row))
         return 0  # 本地更新，保留本地（同样要回推）
     return 1
 
@@ -1672,8 +1684,36 @@ class SyncService:
                 "failed_tables": sorted(failed_tables),
                 "write_failures": list(write_failures),
             }
-        if _PULL_DEPTH[0] == 0:
-            _LOCAL_WINS.clear()  # 新一轮 pull：清掉上一轮残留
+        depth = _PULL_DEPTH_VAR.get()
+        local_wins_token = None
+        if depth == 0:
+            local_wins_token = _LOCAL_WINS_VAR.set([])  # 新一轮 pull：绑定本任务独立列表
+
+        try:
+            return await self._pull_once(
+                db,
+                wanted=wanted,
+                limit=limit,
+                since_override=since_override,
+                failed_tables=failed_tables,
+                write_failures=write_failures,
+                depth=depth,
+            )
+        finally:
+            if local_wins_token is not None:
+                _LOCAL_WINS_VAR.reset(local_wins_token)
+
+    async def _pull_once(
+        self,
+        db: Session,
+        *,
+        wanted: list[str],
+        limit: int,
+        since_override: str | None,
+        failed_tables: set[str],
+        write_failures: list[dict[str, str]],
+        depth: int,
+    ) -> dict[str, Any]:
 
         token = _access_token(db)
         if not token:
@@ -1770,8 +1810,8 @@ class SyncService:
         # 这一批被撑满（has_more）：必须接着拉下一批。
         # 服务器一批最多 limit 条，早期实现只拉一批就收工 —— 分段 497 条把 500 的
         # 配额占满后，文档表/墓碑永远轮不到（实测：笔记本少了两本书，删除也进不来）。
-        if resp.get("has_more") and _PULL_DEPTH[0] < _MAX_PULL_BATCHES:
-            _PULL_DEPTH[0] += 1
+        if resp.get("has_more") and depth < _MAX_PULL_BATCHES:
+            depth_token = _PULL_DEPTH_VAR.set(depth + 1)
             try:
                 nxt = await self.pull(
                     db,
@@ -1785,17 +1825,17 @@ class SyncService:
                     _write_failures=write_failures,
                 )
             finally:
-                _PULL_DEPTH[0] -= 1
+                _PULL_DEPTH_VAR.reset(depth_token)
             for name, value in (nxt.get("tables") or {}).items():
                 counts[name] = counts.get(name, 0) + int(value or 0)
             skipped.extend(nxt.get("skipped") or [])
             server_time = _parse_dt(nxt.get("server_time")) or server_time
-            if _PULL_DEPTH[0] == 0:
+            if depth == 0:
                 logger.info("pull 连续拉取完成（含续拉批次）：%s", counts)
 
         # 只有最外层在整轮续批完成后推进游标。这样无论失败发生在第几批，
         # 失败表都保留本轮开始前的游标；其它成功表推进到最后一批的水位线。
-        if _PULL_DEPTH[0] == 0:
+        if depth == 0:
             # 所有「写回成功」的请求表都推进游标（包括这次没数据的）：
             # 否则它永远是 None，_pull_cursor 会一直退回全量（每 5 分钟全表重拉）。
             # 任一记录异常的表不推进，让下一轮从旧游标重拉；其它表不受影响。
@@ -1826,9 +1866,10 @@ class SyncService:
 
         # 对账回推：本轮里「本地更新、云端较旧」的记录，拉完立刻推上去。
         # 只在最外层做一次（续批共用同一个列表），避免每批都触发推送。
-        if _PULL_DEPTH[0] == 0 and _LOCAL_WINS:
-            pending = list(_LOCAL_WINS)
-            _LOCAL_WINS.clear()
+        local_wins = _LOCAL_WINS_VAR.get()
+        if depth == 0 and local_wins:
+            pending = list(local_wins)
+            local_wins.clear()
             for table_name, rid, payload in pending:
                 try:
                     self.enqueue(db, table_name, rid, "upsert", payload)

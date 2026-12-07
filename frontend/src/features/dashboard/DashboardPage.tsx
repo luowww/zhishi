@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react"
 import { Link, useNavigate } from "react-router-dom"
 import { ArrowRight, CheckCircle2, Clock, Flame, Pencil, Target } from "lucide-react"
+import { toast } from "sonner"
 import { AppShell } from "@/components/layout/AppShell"
 import { DayCompleteCard, TaskRefillHint, TodayTaskSection } from "@/components/blocks/DayCompleteCard"
 import { TaskAgentWriting } from "@/components/blocks/TaskAgentWriting"
@@ -134,6 +135,8 @@ export function DashboardPage() {
       const res = await tasksApi.ensureToday()
       setToday(res)
       setEditingGoal(false)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "保存学习目标失败，请稍后重试")
     } finally {
       setSavingGoal(false)
     }
@@ -357,6 +360,9 @@ export function DashboardPage() {
                         .then((res) => {
                           setToday(res)
                           noticeTodayTasks(res)
+                        })
+                        .catch((err: unknown) => {
+                          toast.error(err instanceof Error ? err.message : "刷新任务失败，请稍后重试")
                         })
                         .finally(() => setTasksLoading(false))
                     }}

@@ -1,4 +1,4 @@
-import { useEffect, useState, type DragEvent, type HTMLAttributes, type ReactNode } from "react"
+import { useEffect, useRef, useState, type DragEvent, type HTMLAttributes, type ReactNode } from "react"
 import {
   ArrowUp,
   BookOpen,
@@ -25,6 +25,7 @@ import {
   type NoteItem,
 } from "@/lib/api"
 import { cn } from "@/lib/utils"
+import { isPlainEnterSubmit, syncTextareaHeight } from "@/lib/sanitizeHtml"
 
 type TabKey = "tina" | "tip" | "question" | "material" | "outline"
 
@@ -240,6 +241,11 @@ export function NoteSidebar({ documentId, onInsert }: NoteSidebarProps) {
   const [msgs, setMsgs] = useState<Array<{ role: string; content: string }>>([])
   const [tinaInput, setTinaInput] = useState("")
   const [busy, setBusy] = useState(false)
+  const tinaInputRef = useRef<HTMLTextAreaElement>(null)
+
+  useEffect(() => {
+    syncTextareaHeight(tinaInputRef.current, 110)
+  }, [tinaInput])
 
   useEffect(() => {
     let cancelled = false
@@ -565,16 +571,21 @@ export function NoteSidebar({ documentId, onInsert }: NoteSidebarProps) {
             <div className="mt-2 shrink-0 rounded-[28px] border border-line bg-surface shadow-xs focus-within:border-line-strong focus-within:shadow-card transition-fine">
               <div className="flex items-end gap-2 pl-3.5 pr-1.5 py-1.5">
                 <textarea
+                  ref={tinaInputRef}
                   value={tinaInput}
-                  onChange={(e) => setTinaInput(e.target.value)}
+                  onChange={(e) => {
+                    setTinaInput(e.target.value)
+                    syncTextareaHeight(e.currentTarget, 110)
+                  }}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
+                    if (isPlainEnterSubmit(e)) {
                       e.preventDefault()
                       void sendTina()
                     }
                   }}
                   placeholder="问 Tina…"
                   rows={1}
+                  style={{ overflowY: "hidden" }}
                   className="flex-1 min-h-[32px] max-h-[110px] resize-none bg-transparent py-1 text-caption text-ink placeholder:text-ink-disabled focus:outline-none leading-5"
                 />
                 <button

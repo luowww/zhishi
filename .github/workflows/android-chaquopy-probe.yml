@@ -95,9 +95,10 @@ jobs:
       # 要放在这一层（和 server.py 同级）。
       - name: 复制后端源码和提示词到 python 包
         run: |
-          rm -rf android-probe/app/src/main/python/src android-probe/app/src/main/python/prompts
+          rm -rf android-probe/app/src/main/python/src android-probe/app/src/main/python/prompts android-probe/app/src/main/python/skills
           cp -r backend/src android-probe/app/src/main/python/src
           cp -r backend/prompts android-probe/app/src/main/python/prompts
+          if [ -d backend/skills ]; then cp -r backend/skills android-probe/app/src/main/python/skills; fi
           find android-probe/app/src/main/python -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true
           echo "python 包内容：" && du -sh android-probe/app/src/main/python/*
 

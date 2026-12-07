@@ -23,8 +23,8 @@ const config: CapacitorConfig = {
   appName: "竹渐",
   webDir: "dist",
   android: {
-    // 与 PWA 一致的浅灰背景色，避免启动/回弹时闪白
-    backgroundColor: "#F4F6F7",
+    // 与 PWA 一致的暖白背景色，避免启动/回弹时闪白
+    backgroundColor: "#FAF9F8",
   },
 }
 

@@ -667,12 +667,12 @@
 /* 关键词强调色（双模自动切换） */
 .md-emphasis strong,
 .md-emphasis b {
-  color: var(--emphasis-color, #1B6B46);
+  color: var(--emphasis-color, #55716F);
   font-weight: 600;
 }
 .md-strong-color strong,
 .md-strong-color b {
-  color: var(--emphasis-color, #1B6B46);
+  color: var(--emphasis-color, #55716F);
 }
 .md-emphasis p {
   margin: 0.25em 0;
@@ -946,7 +946,7 @@
    移动端 & iOS / iPadOS 红线兼容
    ============================================================ */
 @media screen and (max-width: 768px) {
-  input,
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
   textarea,
   select,
   [contenteditable="true"] {

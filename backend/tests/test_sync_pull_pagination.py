@@ -51,7 +51,6 @@ def test_pull_follows_has_more(db, monkeypatch, tmp_path):
     monkeypatch.setattr(
         sync_mod.storage, "document_dir", lambda doc_id: tmp_path / doc_id
     )
-    monkeypatch.setattr(sync_mod, "_PULL_DEPTH", [0])
 
     result = asyncio.run(sync_mod.sync_service.pull(db, tables=["documents"]))
 
@@ -77,7 +76,6 @@ def test_pull_stops_when_no_more(db, monkeypatch, tmp_path):
     monkeypatch.setattr(
         sync_mod.storage, "document_dir", lambda doc_id: tmp_path / doc_id
     )
-    monkeypatch.setattr(sync_mod, "_PULL_DEPTH", [0])
 
     asyncio.run(sync_mod.sync_service.pull(db, tables=["documents"]))
     assert len(calls) == 1

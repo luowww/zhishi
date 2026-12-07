@@ -7,6 +7,7 @@ import { useAuth } from "@/context/AuthContext"
 import { kbApi, chatApi, onboardingApi, profileApi, type OnboardingUiItem } from "@/lib/api"
 import { notifyCompletedTasks } from "@/lib/taskNotify"
 import { cn } from "@/lib/utils"
+import { isPlainEnterSubmit, syncTextareaHeight } from "@/lib/sanitizeHtml"
 
 type RailId = "meet" | "goal" | "docs" | "done"
 type RailMark = "" | "on" | "done" | "skip"
@@ -212,6 +213,10 @@ export function OnboardingPage() {
     },
     [setNickname]
   )
+
+  useEffect(() => {
+    syncTextareaHeight(inputRef.current, 160)
+  }, [input])
 
   const send = useCallback(
     async (text: string, opts?: { kickoff?: boolean; hideUser?: boolean }) => {
@@ -504,6 +509,7 @@ export function OnboardingPage() {
                         onDragOver={(e) => e.preventDefault()}
                         onDrop={(e) => {
                           e.preventDefault()
+                          if (m.locked || busy) return
                           void takeFile(e.dataTransfer.files?.[0])
                         }}
                       >
@@ -577,13 +583,17 @@ export function OnboardingPage() {
                     rows={1}
                     value={input}
                     disabled={busy}
-                    onChange={(e) => setInput(e.target.value)}
+                    onChange={(e) => {
+                      setInput(e.target.value)
+                      syncTextareaHeight(e.currentTarget, 160)
+                    }}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" && !e.shiftKey) {
+                      if (isPlainEnterSubmit(e)) {
                         e.preventDefault()
                         ;(e.currentTarget.form as HTMLFormElement | null)?.requestSubmit()
                       }
                     }}
+                    style={{ overflowY: "hidden" }}
                     placeholder="回复 Tina…"
                     className="flex-1 min-h-[36px] max-h-[160px] py-1.5 bg-transparent border-0 text-[15px] leading-6 text-ink resize-none focus:outline-none focus:ring-0 placeholder:text-ink-disabled disabled:opacity-50"
                   />

@@ -78,6 +78,13 @@ describe("T3 · errors.ts 全站报错人话化", () => {
     expect(res2?.action?.to).toBe("/settings#llm")
 
     expect(humanizeStreamErrorText("拉格朗日中值定理要求函数在闭区间连续。")).toBeNull()
+    expect(
+      humanizeStreamErrorText(
+        "The court revoked the company's operating license after the audit, and the document was not authenticated by a notary.",
+      ),
+    ).toBeNull()
+    expect(humanizeStreamErrorText("网关凭据无效，请重新登录")).not.toBeNull()
+    expect(humanizeStreamErrorText("APIRequestFailed: invalid_api_key")).not.toBeNull()
   })
 
   it("ApiError 透传已结构化的 message 与 action", () => {

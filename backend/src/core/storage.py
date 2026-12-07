@@ -35,6 +35,20 @@ _PAGE_HEAD_RE = re.compile(r"^#{1,3}\s*第\s*(\d+)\s*页\b")
 _UPLOAD_NAME_RE = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9]+$")
 
 
+def _safe_child(parent: Path, name: str) -> Path | None:
+    """将单个路径段解析到 parent 下，阻止目录穿越（.. / 分隔符 / 空字节 / 软链逃逸）。"""
+    raw = str(name or "").strip()
+    if not raw or raw in (".", "..") or "/" in raw or "\\" in raw or "\x00" in raw:
+        return None
+    root = parent.resolve()
+    candidate = (root / raw).resolve()
+    try:
+        candidate.relative_to(root)
+    except ValueError:
+        return None
+    return candidate
+
+
 def _with_page_heading(num: int, text: str) -> str:
     body = (text or "").strip()
     m = _PAGE_HEAD_RE.match(body)
@@ -69,7 +83,11 @@ class StorageService:
     # ---- 文档文件夹 ----
 
     def document_dir(self, doc_id: str) -> Path:
-        d = self.base / "documents" / doc_id
+        docs_root = self.base / "documents"
+        docs_root.mkdir(parents=True, exist_ok=True)
+        d = _safe_child(docs_root, doc_id)
+        if d is None:
+            raise ValueError("非法文档路径")
         d.mkdir(parents=True, exist_ok=True)
         return d
 
@@ -175,13 +193,19 @@ class StorageService:
 
     def save_image(self, doc_id: str, file_name: str, content: bytes) -> Path:
         """保存图片到文档 images 目录。"""
-        path = self.images_dir(doc_id) / file_name
+        path = _safe_child(self.images_dir(doc_id), file_name)
+        if path is None:
+            raise ValueError("非法图片文件名")
         path.write_bytes(content)
         return path
 
     def read_image(self, doc_id: str, file_name: str) -> bytes | None:
-        path = self.images_dir(doc_id) / file_name
-        if path.is_file():
+        try:
+            images = self.images_dir(doc_id)
+        except ValueError:
+            return None
+        path = _safe_child(images, file_name)
+        if path is not None and path.is_file():
             return path.read_bytes()
         return None
 
@@ -242,13 +266,15 @@ class StorageService:
         return d
 
     def save_thumbnail(self, doc_id: str, content: bytes) -> Path:
-        path = self.thumbnail_dir() / f"{doc_id}.png"
+        path = _safe_child(self.thumbnail_dir(), f"{doc_id}.png")
+        if path is None:
+            raise ValueError("非法缩略图路径")
         path.write_bytes(content)
         return path
 
     def read_thumbnail(self, doc_id: str) -> bytes | None:
-        path = self.thumbnail_dir() / f"{doc_id}.png"
-        if path.is_file():
+        path = _safe_child(self.thumbnail_dir(), f"{doc_id}.png")
+        if path is not None and path.is_file():
             return path.read_bytes()
         return None
 
@@ -262,8 +288,8 @@ class StorageService:
         return False
 
     def delete_thumbnail(self, doc_id: str) -> bool:
-        path = self.thumbnail_dir() / f"{doc_id}.png"
-        if path.exists():
+        path = _safe_child(self.thumbnail_dir(), f"{doc_id}.png")
+        if path is not None and path.exists():
             path.unlink()
             return True
         return False

@@ -50,7 +50,9 @@ const TIMEOUT_RE = /aborted|timeout|timed out|etimedout/i
 const LLM_KEY_ERROR_RE =
   /apirequestfailed|authentication fails|invalid_api_key|incorrect api key|authentication_error|invalid x-api-key|api key.*invalid|tina\.env.*key|deepseek.*401/i
 const GATEWAY_AUTH_RE =
-  /网关凭据无效|gateway.*(401|403|unauthorized|expired)|revoked|token.*(expired|invalid)|invalid_token|not authenticated|credentials.*invalid/i
+  /网关凭据无效|gateway.*(401|403|unauthorized|expired)|(?:token|key|session|credential|凭据|账号).{0,24}revoked|revoked.{0,24}(?:token|key|session|credential)|token.*(expired|invalid)|invalid_token|"detail"\s*:\s*"not authenticated"|^(?:error:\s*)?not authenticated\.?$|credentials.*invalid/i
+const STREAM_UNWRAPPED_ERROR_RE =
+  /^(?:apirequestfailed|error code:\s*\d+|网关凭据无效|{"(?:detail|error)"|{'(?:detail|error)'|invalid_api_key|invalid_token|not authenticated\.?$)/i
 const RAW_TECHNICAL_RE =
   /apirequestfailed|traceback|error code:\s*\d+|\{'error':|\{"error":|\{"detail":|httpx\.|uvicorn|sqlalchemy|pydantic|validation error|status code \d+/i
 
@@ -248,7 +250,10 @@ export function humanizeStreamErrorText(content: string): HumanizedError | null 
     }
   }
 
-  if (LLM_KEY_ERROR_RE.test(trimmed) || GATEWAY_AUTH_RE.test(trimmed)) {
+  if (
+    STREAM_UNWRAPPED_ERROR_RE.test(trimmed) &&
+    (LLM_KEY_ERROR_RE.test(trimmed) || GATEWAY_AUTH_RE.test(trimmed))
+  ) {
     return humanizeError(new Error(trimmed), { context: "chat" })
   }
 

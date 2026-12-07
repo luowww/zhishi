@@ -127,7 +127,11 @@ def logout(
     response: Response,
     db: Session = Depends(get_db),
 ):
+    from ..core.user_context import current_user_key
+
     auth_service.delete_session(db, request.cookies.get(auth_service.SESSION_COOKIE))
+    if zhixu_accounts.get_account(db) is not None or current_user_key() is not None:
+        zhixu_accounts.clear_account(db)
     _clear_session_cookie(response)
     return {"ok": True}
 
@@ -209,21 +213,8 @@ async def zhixu_login(
     gateway_key = str(payload.get("api_key") or "").strip()
     gateway_base = str(payload.get("llm_base_url") or "").strip()
 
-    # 本地也没有 key（新设备 / 旧版本升级上来的）→ 主动建一把。
-    # zhixu 的 api_key 是账号级的，明文只在创建时返回一次；第二台设备登录
-    # 只会拿到 api_key_prefix，拿不到明文。不主动建的话这台设备永远用不了网关。
-    if not gateway_key:
-        existing = zhixu_accounts.get_account(db)
-        if existing is None or not existing.api_key:
-            try:
-                created = await client.create_api_key(token, name="zhishi 客户端")
-                gateway_key = str((created or {}).get("api_key") or "").strip()
-                if gateway_key:
-                    logger.info("已为本设备新建 LLM 网关 key")
-            except Exception:  # noqa: BLE001 - 建 key 失败不影响登录
-                logger.warning("新建 LLM 网关 key 失败", exc_info=True)
-
-    zhixu_accounts.save_account(
+    # 先切库并保存账号凭据，确保检查的是目标账号库而非上一个账号的库。
+    account = zhixu_accounts.save_account(
         db,
         email=username,
         access_token=token,
@@ -231,6 +222,26 @@ async def zhixu_login(
         api_key=gateway_key,
         llm_base_url=gateway_base,
     )
+
+    # 目标账号本地也没有 key（新设备 / 旧版本升级上来的）→ 主动建一把。
+    # zhixu 的 api_key 是账号级的，明文只在创建时返回一次；第二台设备登录
+    # 只会拿到 api_key_prefix，拿不到明文。不主动建的话这台设备永远用不了网关。
+    if not gateway_key and not account.api_key:
+        try:
+            created = await client.create_api_key(token, name="zhishi 客户端")
+            gateway_key = str((created or {}).get("api_key") or "").strip()
+            if gateway_key:
+                zhixu_accounts.save_account(
+                    db,
+                    email=username,
+                    access_token=token,
+                    base_url=client.base_url,
+                    api_key=gateway_key,
+                    llm_base_url=gateway_base,
+                )
+                logger.info("已为本设备新建 LLM 网关 key")
+        except Exception:  # noqa: BLE001 - 建 key 失败不影响登录
+            logger.warning("新建 LLM 网关 key 失败", exc_info=True)
     # 重新登录成功：清掉「被踢下线」标记
     try:
         from ..services.zhixu_auth import clear_revoked
@@ -288,6 +299,8 @@ async def zhixu_register(body: auth_schemas.ZhixuRegisterIn):
             body.password,
             (body.verification_code or "").strip(),
             confirmed_adult=bool(body.confirmed_adult),
+            agreed_terms=bool(body.agreed_terms),
+            agreed_privacy=bool(body.agreed_privacy),
         )
     except ZhixuError as exc:
         raise _as_app_error(exc) from exc

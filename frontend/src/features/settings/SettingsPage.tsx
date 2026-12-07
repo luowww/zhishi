@@ -785,7 +785,14 @@ export function SettingsPage() {
               }
               control={
                 !zhixu?.logged_in && zhixu?.configured ? (
-                  <Button variant="secondary" size="sm" onClick={() => navigate("/login")}>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={async () => {
+                      await logout()
+                      navigate("/login", { replace: true })
+                    }}
+                  >
                     去登录
                   </Button>
                 ) : null
@@ -809,7 +816,7 @@ export function SettingsPage() {
                 <Button
                   variant="secondary"
                   size="sm"
-                  disabled={syncing}
+                  disabled={syncing || !zhixu?.logged_in}
                   onClick={() => void runSync()}
                 >
                   {syncing ? (

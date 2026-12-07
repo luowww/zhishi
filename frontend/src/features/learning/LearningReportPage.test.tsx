@@ -61,6 +61,7 @@ describe("LearningReportPage · 学习报告二级页", () => {
       <MemoryRouter initialEntries={["/analytics/report"]}>
         <Routes>
           <Route path="/analytics/report" element={<LearningReportPage />} />
+          <Route path="/analytics/report/:reportId" element={<LearningReportPage />} />
         </Routes>
       </MemoryRouter>,
     )
@@ -87,11 +88,47 @@ describe("LearningReportPage · 学习报告二级页", () => {
       <MemoryRouter initialEntries={["/analytics/report"]}>
         <Routes>
           <Route path="/analytics/report" element={<LearningReportPage />} />
+          <Route path="/analytics/report/:reportId" element={<LearningReportPage />} />
         </Routes>
       </MemoryRouter>,
     )
 
     expect(await screen.findByText("还没有学习报告")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "生成学习报告" })).toBeInTheDocument()
+  })
+
+  it("切换历史报告时立即清除旧报告的 activeSession 避免误点进入旧训练", async () => {
+    const user = userEvent.setup()
+    listReportsMock.mockResolvedValue({ reports: [reportNew, reportOld], total: 2 })
+    getLatestReportMock.mockResolvedValue(reportNew)
+    getReportMock.mockImplementation(async (id: string) =>
+      id === "rep-1" ? reportOld : reportNew,
+    )
+    let resolveOldSession!: (v: null) => void
+    getActiveSessionMock.mockImplementation((reportId: string) => {
+      if (reportId === "rep-2") {
+        return Promise.resolve({ id: "sess-2", report_id: "rep-2", status: "active" })
+      }
+      return new Promise<null>((resolve) => {
+        resolveOldSession = resolve
+      })
+    })
+
+    render(
+      <MemoryRouter initialEntries={["/analytics/report/rep-2"]}>
+        <Routes>
+          <Route path="/analytics/report" element={<LearningReportPage />} />
+          <Route path="/analytics/report/:reportId" element={<LearningReportPage />} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByRole("button", { name: /继续训练/ })).toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: /历史报告 2/ }))
+    await user.click(screen.getByRole("button", { name: /阶段学习报告 · 12 月第 1 周/ }))
+
+    expect(await screen.findByText(/历史版本正文内容/)).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /继续训练/ })).not.toBeInTheDocument()
+    resolveOldSession(null)
   })
 })

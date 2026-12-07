@@ -18,10 +18,11 @@ export function AttachMenuButton({
 }) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
+  const menuOpen = open && !disabled
 
   useEffect(() => {
-    if (!open) return
-    const onDown = (e: MouseEvent) => {
+    if (!menuOpen) return
+    const onDown = (e: PointerEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
         setOpen(false)
       }
@@ -29,13 +30,13 @@ export function AttachMenuButton({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false)
     }
-    document.addEventListener("mousedown", onDown)
+    document.addEventListener("pointerdown", onDown)
     window.addEventListener("keydown", onKey)
     return () => {
-      document.removeEventListener("mousedown", onDown)
+      document.removeEventListener("pointerdown", onDown)
       window.removeEventListener("keydown", onKey)
     }
-  }, [open])
+  }, [menuOpen])
 
   return (
     <div ref={rootRef} className={cn("relative shrink-0", className)}>
@@ -44,22 +45,22 @@ export function AttachMenuButton({
         disabled={disabled}
         onClick={() => setOpen((v) => !v)}
         aria-label="添加附件"
-        aria-expanded={open}
+        aria-expanded={menuOpen}
         aria-haspopup="menu"
         title="添加图片或拍照（也可直接粘贴截图）"
         className={cn(
           "inline-flex h-9 w-9 items-center justify-center rounded-full bg-paper-2 text-ink transition-fine focus-ring active:scale-[0.96]",
           "can-hover:hover:bg-paper-deep disabled:opacity-45 disabled:pointer-events-none",
-          open && "bg-paper-deep",
+          menuOpen && "bg-paper-deep",
         )}
       >
         <Plus
-          className={cn("h-[18px] w-[18px] transition-transform duration-150", open && "rotate-45")}
+          className={cn("h-[18px] w-[18px] transition-transform duration-150", menuOpen && "rotate-45")}
           strokeWidth={2}
         />
       </button>
 
-      {open && (
+      {menuOpen && (
         <div
           role="menu"
           className="absolute left-0 bottom-full mb-2.5 w-40 rounded-2xl border border-line bg-popover p-1.5 shadow-md z-30 animate-in fade-in-0 zoom-in-95 duration-150"

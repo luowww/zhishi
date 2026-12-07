@@ -32,7 +32,7 @@
 | **M2** | C2 页面宿主 | `api.page(layout="player")` + `/plugins/:id/:page` 路由 + 侧栏入口 | 3–4 | 插件声明页面 → 出现在导航 → 打开可播 | ✅ C2 页面宿主/侧栏已交付；`layout="player"` 未做（随 M1） |
 | **M3** | 录音 | Electron permission handler；Android `RECORD_AUDIO` + `onPermissionRequest`；WAV 16k 转码 | 3–4 | 跟读录音可回放；拒绝权限只禁用录音，不影响播放 | ❌ 未交付：无 Electron 权限 handler / Android RECORD_AUDIO / WAV 转码（B-3） |
 | **M4** | A1 本地数据 | `plugin_data` + `plugin_data_outbox` + `api.data`/`api.state` + 用户级 `data_dir` | 8–10 | 未登录抛错；换账号隔离；埋点数据能存 | ✅ 已交付：`api.data`/`api.state`/用户级 `data_dir` + 同步 outbox（28 用例） |
-| **M5** | A1 跨端同步 | 独立队列 + zhixu 三接口 + 游标/墓碑/LWW | 10–12 | 两实例 A 写 B 读；断网恢复 drain；tombstone 不复活 | ✅ 同步逻辑/游标/墓碑/LWW 已交付；⚠️ 双实例端到端待验证（V-1） |
+| **M5** | A1 跨端同步 | 独立队列 + zhixu 三接口 + 游标/墓碑/LWW | 10–12 | 两实例 A 写 B 读；断网恢复 drain；tombstone 不复活 | ✅ 双实例端到端已验证（Web+Android）：A 写 B 读 / 删除不复活 / 断网恢复 drain；注意 zhixu 平台设备限额 Web=1、Android=2（同平台第二台会踢掉第一台） |
 | **M6** | C6 SDK + iframe | `/plugin-ui` 静态托管、token 端点、签名媒体 URL、SDK | 8–10 | SDK v2 主链路（见 `plugin-c6-sdk.md`）| ⚠️ 5/7：静态托管/token/SDK 主链路已交付；媒体签名 URL + iframe 错误上报未实现（B-4） |
 | **M7** | 加载队列 | 拓扑排序、状态机、5s 超时、失败隔离、可观测 | 6–8 | `/system/plugins` 看到状态；依赖缺失 blocked 不阻塞启动 | ✅ 已交付：拓扑/状态机/超时/失败隔离/status 可观测 |
 | **M8** | 生词本 | `english-wordbook` + SM-2 + 页面 | 6–8 | 平板收藏 → 电脑同题带释义；间隔按 ease 变化 | ✅ 参考版已交付；简化间隔重复（非完整 SM-2），双设备 e2e 待验证（V-2） |

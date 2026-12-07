@@ -457,3 +457,24 @@ m.get("/api/v1/admin/stats", headers={"Authorization": "Bearer live-admin"})
 eview-material-pipeline-adversarial.md：增加「修复状态」表（P1 全修、P2 关键项修复、P2-8 遗留）
 - 
 eview-nav-admin-adversarial.md：增加「修复状态」表（A/B 全部 P1/P2 已修 + Origin 校验）
+
+
+---
+
+## 5. M5 双实例端到端验收（2026-12-07 晚）
+
+原报告 V-1（「F6-3 / M5-3 两实例端到端」未验证）已补齐。用两个独立数据目录的客户端实例
+（B: `17781` Web；C: `17782` Android）登录同一 zhixu 测试账号，安装同一个 `plugin_data` 探针插件：
+
+| 用例 | 结果 | 证据 |
+|---|---|---|
+| 两实例 A 写 B 读 | ✅ PASS | B `POST /plugins/m5-probe/put` → B `POST /system/plugins/data/sync`（push 1）→ C sync（pull applied 1）→ C `GET /plugins/m5-probe/get` 返回 `{v:42}` |
+| tombstone 不复活 | ✅ PASS | B `POST /del` → push 1 → C pull（deleted 1）→ C get `null`；再各同步一轮仍 `null` |
+| 断网恢复 drain | ✅ PASS | 断开隧道后 B 写入 + sync → `push.ok=false`；恢复隧道后 sync → `push.pushed=1`、C pull applied 1、C 读到 `{v:42}` |
+
+**过程中确认的宿主约束（不是缺陷，但需要写进文档/验收口径）**：
+zhixu 按平台限制同时在线设备数（Web=1 / Android=2 / 安装版=1），**两台都声明 Web 会互相踢下线**
+（第二台登录后第一台 `sync/push` 返回 401）。双设备同步验收必须使用**不同平台**（如 Web + Android）。
+
+至此 M5 的验收条款「两实例 A 写 B 读 / 断网恢复 drain / tombstone 不复活」全部有真实环境证据；
+仍未覆盖的是「断网期间进程重启后 outbox 持久化」与「服务端多副本一致性」。

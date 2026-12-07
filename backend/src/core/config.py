@@ -294,6 +294,26 @@ class Config:
         return "http://127.0.0.1:8765"
 
     @property
+    def zhixu_gateway_base_url(self) -> str:
+        """LLM/OCR 网关地址覆盖（config.yml 的 ``zhixu.gateway_base_url`` 或 env）。
+
+        用途：zhixu 下发的 ``llm_base_url`` 是**对外地址**（公网域名/IP），但本机
+        通过反代/隧道访问时要用另一个地址（典型：``127.0.0.1:8769`` 隧道）。
+        配了就以它为准（需写到 ``/v1`` 这一层，例如 ``http://127.0.0.1:8769/v1``）。
+        """
+        import os
+
+        env = os.environ.get("ZHIXU_GATEWAY_BASE_URL", "").strip()
+        if env:
+            return env.rstrip("/")
+        raw = self._data.get("zhixu") or {}
+        if isinstance(raw, dict):
+            value = str(raw.get("gateway_base_url") or "").strip()
+            if value:
+                return value.rstrip("/")
+        return ""
+
+    @property
     def zhixu_timeout(self) -> float:
         """调 zhixu 的超时秒数（config.yml 的 ``zhixu.timeout_seconds``，默认 15）。"""
         raw = self._data.get("zhixu") or {}

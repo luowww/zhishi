@@ -568,6 +568,25 @@ def test_llm_base_kept_when_gateway_is_on_another_host(db, monkeypatch):
     assert gateway.gateway_credentials(db)[1] == GATEWAY_BASE
 
 
+def test_llm_base_override_for_public_gateway_via_tunnel(db, monkeypatch):
+    """zhixu 下发的是公网网关地址，本机经反代/隧道访问：必须用覆盖地址。
+
+    症状对照：同步走 ``zhixu.base_url`` 正常，聊天却全 502——因为 LLM 还在打公网。
+    """
+    monkeypatch.setitem(config._data, "zhixu", {"base_url": "http://127.0.0.1:8769"})
+    _account_on(
+        db,
+        base_url="http://127.0.0.1:8769",
+        llm_base_url="http://111.231.255.88:8769/v1",
+    )
+    monkeypatch.setenv("ZHIXU_GATEWAY_BASE_URL", "http://127.0.0.1:8769/v1/")
+    assert gateway.gateway_credentials(db)[1] == "http://127.0.0.1:8769/v1"
+
+    monkeypatch.delenv("ZHIXU_GATEWAY_BASE_URL")
+    # 没覆盖时保持原行为（不能乱改分属不同主机的合法配置）
+    assert gateway.gateway_credentials(db)[1] == "http://111.231.255.88:8769/v1"
+
+
 def test_llm_base_untouched_when_address_unchanged(db, monkeypatch):
     monkeypatch.setitem(config._data, "zhixu", {"base_url": "http://127.0.0.1:8765"})
     _account_on(db, base_url="http://127.0.0.1:8765", llm_base_url="http://127.0.0.1:8765/v1")

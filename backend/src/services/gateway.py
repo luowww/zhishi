@@ -98,6 +98,10 @@ def aligned_llm_base(account: Optional[ZhixuAccount]) -> str:
     """
     if account is None:
         return ""
+    # 显式覆盖优先：zhixu 下发的是对外地址，本机可能要通过反代/隧道访问
+    override = str(getattr(config, "zhixu_gateway_base_url", "") or "").strip().rstrip("/")
+    if override:
+        return override
     stored = str(account.llm_base_url or "").strip().rstrip("/")
     if not stored:
         return ""

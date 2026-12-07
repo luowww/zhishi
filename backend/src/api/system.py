@@ -330,6 +330,14 @@ def _write_plugin_toggle(plugin_id: str, enabled: bool) -> str:
     return source
 
 
+@router.post("/plugins/data/sync")
+def sync_plugin_data() -> dict:
+    """手动触发插件数据同步（push + pull）。"""
+    from ..plugins import data_sync
+
+    return data_sync.sync_now()
+
+
 @router.get("/plugins/market")
 def list_market_plugins(q: str | None = None) -> dict:
     """插件市场目录（代理到独立市场服务器）。

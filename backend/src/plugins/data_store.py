@@ -111,6 +111,7 @@ def set_record(
 
     _enqueue(db, plugin_id, namespace, record_id, "upsert", text, row.schema_version, row.rev)
     db.commit()
+    _schedule_push()
     return {"record_id": record_id, "rev": row.rev}
 
 
@@ -179,6 +180,7 @@ def delete_record(db: Session, plugin_id: str, namespace: str, record_id: str) -
     row.updated_at = _now()
     _enqueue(db, plugin_id, namespace, record_id, "delete", None, row.schema_version, row.rev)
     db.commit()
+    _schedule_push()
     return True
 
 
@@ -189,6 +191,16 @@ def clear_plugin(db: Session, plugin_id: str) -> int:
     db.query(PluginDataOutbox).filter(PluginDataOutbox.plugin_id == plugin_id).delete()
     db.commit()
     return len(rows)
+
+
+def _schedule_push() -> None:
+    """写入后延迟合并推送（失败不影响本地写入）。"""
+    try:
+        from .data_sync import schedule_push
+
+        schedule_push()
+    except Exception:  # noqa: BLE001 - 同步是后台能力，不能污染本地写
+        pass
 
 
 def _enqueue(

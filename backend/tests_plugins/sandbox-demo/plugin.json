@@ -1,0 +1,21 @@
+{
+  "id": "sandbox-demo",
+  "name": "沙箱隔离演示",
+  "version": "0.1.0",
+  "api_version": "1",
+  "entry": "main.py",
+  "description": "E3 进程隔离测试插件：崩溃 / 卡死 / 宿主模块探测 / api.data 与 api.state 代理 / 工具",
+  "permissions": ["plugin_data", "storage:write", "events", "prompt", "ui_page"],
+  "author": "知拾测试",
+  "features": [
+    "GET /ping：返回子进程 pid（证明不在宿主进程里）",
+    "GET /boom：抛 AppError（验证错误语义穿过 RPC）",
+    "GET /crash：os._exit(7)（验证崩溃隔离）",
+    "GET /hang：sleep 30s（验证 5s 调用超时 + 杀子进程）",
+    "GET /probe：探测能不能 import src.core.database / src.core.config",
+    "POST /data、POST /state：验证 api.data / api.state 走 RPC 回宿主执行",
+    "GET /data-dir：验证 api.data_dir 由宿主下发",
+    "工具 sandbox_echo（echo_tool）：验证工具调用穿过沙箱",
+    "工具 sandbox_slow（slow_tool）：验证工具超时隔离"
+  ]
+}

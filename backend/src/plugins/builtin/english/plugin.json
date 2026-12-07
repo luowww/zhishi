@@ -1,10 +1,10 @@
 {
   "id": "english",
   "name": "英语",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "api_version": "1",
   "entry": "__init__.py",
   "official": true,
-  "description": "英文题的发音与生词、英语卷子（卷面 + 听力 + 做题）、查词",
-  "permissions": ["kb:read", "storage:write"]
+  "description": "英文题的发音与生词、英语卷子（卷面 + 听力 + 做题 + 资料流水线抽取题目）、查词",
+  "permissions": ["kb:read", "storage:write", "plugin_data", "material"]
 }

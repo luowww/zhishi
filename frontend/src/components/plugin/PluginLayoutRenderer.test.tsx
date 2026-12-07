@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter } from "react-router-dom"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { request } from "@/lib/api"
 import {
@@ -10,7 +10,18 @@ import {
   type PluginLayout,
 } from "./PluginLayoutRenderer"
 
-vi.mock("@/lib/api", () => ({ request: vi.fn() }))
+vi.mock("@/lib/api", () => ({ request: vi.fn(), getApiBase: () => "" }))
+
+// jsdom 不实现媒体播放；player 卸载时会 pause()，这里替到文件结束（auto cleanup
+// 发生在 afterEach，若先 restore 再卸载会刷 not-implemented 噪音）
+beforeAll(() => {
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(() => Promise.resolve())
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {})
+})
+
+afterAll(() => {
+  vi.restoreAllMocks()
+})
 
 function renderLayout(layout: unknown, props: Record<string, unknown> = {}) {
   return render(
@@ -476,6 +487,42 @@ describe("PluginLayoutRenderer 表单", () => {
     })
     expect(screen.getByText("当前环境不支持提交")).toBeInTheDocument()
     expect(screen.getByRole("button", { name: "添加" })).toBeDisabled()
+    expect(screen.getByText("后面的内容照常渲染")).toBeInTheDocument()
+  })
+})
+
+// ---- M1 player 节点 ----
+
+describe("PluginLayoutRenderer 播放器", () => {
+  it("player 节点渲染播放器：标题 / 音频地址 / 逐句时间轴", () => {
+    const { container } = renderLayout({
+      type: "player",
+      src: "/api/v1/plugins/demo/audio/a1",
+      title: "听力 1",
+      cues: [
+        { start: 0, end: 3, text: "第一句" },
+        { start: 3.5, end: 7, text: "第二句" },
+      ],
+    })
+
+    expect(screen.getByText("听力 1")).toBeInTheDocument()
+    const audio = container.querySelector("audio")
+    expect(audio).not.toBeNull()
+    expect(audio).toHaveAttribute("src", "/api/v1/plugins/demo/audio/a1")
+    expect(screen.getByText("第一句")).toBeInTheDocument()
+    expect(screen.getByText("第二句")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "播放" })).toBeInTheDocument()
+  })
+
+  it("player 的脏数据整块跳过，其它内容照常（不白屏）", () => {
+    const layout = [
+      { type: "player", src: "javascript:alert(1)" },
+      { type: "player" },
+      { type: "player", src: "/\\evil.example/a.mp3" },
+      { type: "text", text: "后面的内容照常渲染" },
+    ] as unknown as PluginLayout
+    const { container } = renderLayout(layout)
+    expect(container.querySelector("audio")).toBeNull()
     expect(screen.getByText("后面的内容照常渲染")).toBeInTheDocument()
   })
 })

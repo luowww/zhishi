@@ -1,18 +1,26 @@
 """英语插件：英文题挂发音和生词，外加「卷子」（卷面 + 听力 + 做题）。
 
-四个面都用上了（见 ``plugins/api.py``）：
+几个面都用上了（见 ``plugins/api.py``）：
 
 - ``api.route``：``/dict``（查词）、``/dict/batch``（批量查词）、``/papers``（卷子 CRUD、
-  听力音频上传/播放，见 ``routes.py``）
+  听力音频上传/播放，见 ``routes.py``）、``/papers/imported``（资料流水线抽取结果）
 - ``api.tool``：``english_lookup_word`` / ``english_list_english_papers``（见 ``tools.py``）
 - ``api.on``：``question.presented`` 挂发音按钮 + 生词 chip
 - ``api.prompt_section``：告诉 Tina 英语题的讲法
+- ``api.material_kind`` / ``api.material_handler``：声明「英语试卷」资料类型，宿主解析完成
+  后用宿主 LLM 分类，命中后交给本插件用 LLM 抽取结构化卷子，结果存 ``api.data``
+  （见 ``exam_paper.py`` 与 ``docs/plugin-material-pipeline.md``）
 
 发音**不依赖任何外部服务**：交给浏览器 / 系统 TTS（Web Speech API），插件只给
 ``{text, lang}``；以后要接真人录音或云端 TTS，把 ``audio.src`` 填上，前端会自动优先用 src。
 
 产出挂在实体的 ``extensions.english`` 上（``audio`` / ``words`` / ``paper``），
-前端用内置渲染器画——插件不碰前端代码。
+前端用内置渲染器画——插件不碰前端代码。资料流水线的结构化结果不挂实体扩展，
+而是 ``api.data``（用户级、跨端同步），由 ``GET /papers/imported[...]`` 读取。
+
+**与 material-demo 的命名约定**：资料类型 ``english_exam_paper`` 归本插件（内置官方）；
+演示插件 ``backend/tests_plugins/material-demo`` 使用 ``demo_english_paper``，两者
+**不共用 kind_id**——流水线按全局唯一 id 排重，后加载插件撞名会丢弃该类型。
 """
 
 from __future__ import annotations
@@ -21,12 +29,15 @@ import builtins
 import re
 
 from ...hooks import add_extension
-from . import routes, tools
+from . import exam_paper, routes, tools
 
 PLUGIN = {
     "id": "english",
     "name": "英语",
-    "description": "英文题的发音与生词、卷子（卷面 + 听力 + 做题）、查词（浏览器 TTS，无需联网）",
+    "description": (
+        "英文题的发音与生词、卷子（卷面 + 听力 + 做题）、查词（浏览器 TTS，无需联网）；"
+        "内置「英语试卷」资料类型，解析完成后自动抽取题目结构化结果"
+    ),
     "default_enabled": True,
 }
 
@@ -146,10 +157,19 @@ def register(api) -> None:
     api.route("/dict/batch", routes.dict_batch, methods=("POST",))
     api.route("/papers", routes.list_papers_route)
     api.route("/papers", routes.create_paper_route, methods=("POST",))
+    # 注意顺序：/papers/imported 必须早于 /papers/{paper_id} 注册，否则会被
+    # paper_id 路径参数吃掉（FastAPI 按注册顺序匹配，先到先得）。
+    for path, handler, methods in routes.build_imported_routes(api):
+        api.route(path, handler, methods=methods)
     api.route("/papers/{paper_id}", routes.get_paper_route)
     api.route("/papers/{paper_id}", routes.delete_paper_route, methods=("DELETE",))
     api.route("/papers/{paper_id}/audio", routes.upload_audio_route, methods=("POST",))
     api.route("/papers/{paper_id}/audio/{audio_id}", routes.get_audio_route)
+
+    # ---- 资料类型流水线（官方插件 demo → 真业务）----
+    # 声明 english_exam_paper + 处理钩子：宿主分类命中后调本插件用 ctx.llm 抽取
+    # 结构化卷子，结果存 api.data("papers", document_id)；宿主题库默认不写。
+    exam_paper.register_material(api)
 
     # ---- 工具 ----
     api.tool(tools.lookup_word)
@@ -164,4 +184,6 @@ def register(api) -> None:
         "需要发音时提醒用户点题干旁的发音按钮（不要用音标符号硬凑）。\n"
         "学生要查单词可以直接调 english_lookup_word（只查单个词，别整句）。"
         "学生问「卷子/听力」时用 english_list_english_papers 看看上传过哪些卷子。"
+        "上传英语试卷后系统会自动识别并抽取题目（卷子页可查看已导入的试卷），"
+        "不用手工逐题录入。"
     )

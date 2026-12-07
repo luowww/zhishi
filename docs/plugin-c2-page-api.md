@@ -88,6 +88,7 @@ def register(api):
 | `host` | `component`（白名单，目前 `tina.chat`）、`props`（见 §2） | 嵌入宿主组件；需要 `host_ui` 权限 + verified 信任 |
 | `split` | `left` / `right`（各一个组件节点）、`ratio`（左栏占比 0.2–0.8，默认 0.5） | 左右两栏，典型用法：左 host · 右插件内容 |
 | `form` | `title`（可选，≤200）、`fields`（1–10 个字段描述）、`submit`（POST 提交动作） | **表单（写操作）**：字段 + POST 到本插件已注册接口，见 §1.6 |
+| `player` | `src`（站内绝对路径或 https）、`title`（可选，≤100）、`cues`（可选，≤200 条 `{start, end, text?}`，秒） | **听力播放器（M1）**：播放/暂停/进度/倍速/逐句跳/AB 循环，见 §1.7 |
 
 **属性也是白名单**：写了未知属性（例如 `onclick`、`html`）会直接报错，
 不会被静默忽略。
@@ -135,6 +136,8 @@ def register(api):
 | **每页 host 节点** | **1 个**（多个 host 会抢同一个面板句柄/建多个会话） |
 | **每页动态数据组件** | **3 个**（带 `source` 的 `list` / `stat`；太多请求会放大后端压力） |
 | **每页表单** | **2 个**（一个表单就是一组写操作；更多请拆页面） |
+| **每页 player** | **2 个**（一段听力一个播放器；多段请合成播放列表/拆页面） |
+| **player cue** | **200 条**；每条 `0 <= start < end <= 24h`，按 `start` 升序 |
 | **单个表单字段** | **10 个**（提交体也是扁平 JSON ≤10 个键） |
 | 页面序列化体积 | 128KB |
 
@@ -458,6 +461,46 @@ Cookie: <会话>（credentials: include）
 - 不提供 `GET` 提交、不提供 `PUT/PATCH/DELETE` 方法；
 - 不做 CSRF token（`SameSite=Lax` + 表单请求 Origin 校验 + form 头契约已覆盖浏览器
   场景；将来若支持非 JSON 表单再补 token）。
+
+---
+
+### 1.7 听力播放器：`player`（M1）
+
+插件声明一段音频 + 可选字幕时间轴，宿主渲染统一的播放器（播放/暂停、进度、倍速
+0.75/1/1.25/1.5、逐句跳转、AB 循环）。插件不写播放器代码，也不经 iframe
+（C2 走会话 Cookie，音频 Range 由主程序路由支持）。
+
+```python
+api.page("listening", {
+    "type": "grid",
+    "columns": 1,
+    "children": [
+        {"type": "heading", "text": "听力精听"},
+        {"type": "player",
+         "src": "/api/v1/plugins/english/papers/p1/audio/a1",
+         "title": "听力 1",
+         "cues": [
+             {"start": 0, "end": 4.2, "text": "M: Excuse me, where is the library?"},
+             {"start": 4.2, "end": 9.8, "text": "W: It's next to the science building."},
+         ]},
+    ],
+})
+```
+
+**契约**
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `src` | ✅ | 站内绝对路径（`/api/v1/plugins/<id>/...`）或 `https://` 外链；规则与 `link.href` 相同（拒绝 `javascript:`/`data:`/`http://`/`//host`/反斜杠/空白） |
+| `title` | 否 | 播放器标题（≤100，单行） |
+| `cues` | 否 | 字幕/逐句时间轴 `[{start, end, text?}]`：秒（浮点或整数）、`0 <= start < end <= 86400`、按 `start` 升序、≤200 条；`text` 可选（≤300，单行）。没有 `cues` 时播放器只显示进度与 AB，不显示字幕 |
+
+- 前端渲染器对 `src` 再做一次 `safeLinkKind()` 白名单；脏节点整块跳过，不白屏。
+- 前端播放器组件 API / 卷子页接线 / 「逐句时间从哪来」见
+  [plugin-m1-player.md](./plugin-m1-player.md)。
+- **未实现（完整 C2.1 player 布局）**：多音轨、字幕轨切换、录音/回放、断点续播、
+  自动跟随高亮、键盘快捷键、`initial.positionMs`。需要这些能力时在
+  `COMPONENT_TYPES` 加字段并在前端补渲染分支，不要偷塞进 `host`/`c6`。
 
 ---
 

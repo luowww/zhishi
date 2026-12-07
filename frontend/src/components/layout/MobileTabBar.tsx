@@ -9,8 +9,9 @@ import { cn } from "@/lib/utils"
  * 刷题不再单独占一格：它的入口在学习首页（右上角「刷题记录」），与桌面侧栏一致。
  */
 const TABS = [
-  { to: "/", label: "首页", icon: Home, end: true },
-  { to: "/chat", label: "Tina", icon: MessageSquare, end: false },
+  // 首页 = Dashboard（/home）；`/` 默认进 Tina 工作台（/tina）
+  { to: "/home", label: "首页", icon: Home, end: true },
+  { to: "/tina", label: "Tina", icon: MessageSquare, end: false },
   { to: "/quiz", label: "资料", icon: Library, end: true },
   { to: "/study", label: "学习", icon: GraduationCap, end: false },
   { to: "/notes", label: "笔记", icon: NotebookPen, end: false },
@@ -28,7 +29,7 @@ export function MobileTabBar() {
     >
       <div className="flex">
         {TABS.map((tab) => {
-          const blocked = locked && tab.to !== "/chat"
+          const blocked = locked && tab.to !== "/tina"
           return (
             <NavLink
               key={tab.to}

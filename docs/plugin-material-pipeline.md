@@ -6,7 +6,8 @@
 > `backend/src/plugins/registry.py`（`status.kinds` / 派发 / 停用清理）、
 > `backend/src/services/material_pipeline.py`、
 > `backend/src/services/kb.py`（解析完成点触发）。
-> 示例插件：`backend/tests_plugins/material-demo`。
+> 示例插件：`backend/tests_plugins/material-demo`（演示类型 `demo_english_paper`）。
+> 官方真业务示例：内置 `english` 插件（`english_exam_paper` → 英语卷子抽取，见 §11）。
 
 ## 1. 它解决什么问题
 
@@ -73,7 +74,9 @@ def register(api):
 
 > `@api.on_event` 需要 `events` 权限；不订阅事件不影响流水线。
 
-示例插件 `backend/tests_plugins/material-demo` 是上面这段的完整可跑版本。
+示例插件 `backend/tests_plugins/material-demo` 是上面这段的完整可跑版本
+（它声明的 id 是 **`demo_english_paper`**；`english_exam_paper` 归内置 `english`
+插件，全局唯一，撞名时后加载的类型会被丢弃而不是静默覆盖，见 §3.1 / §11）。
 测试中把 LLM 调用 monkeypatch 掉，**不会产生真实费用**。
 
 ## 3. API 契约
@@ -307,9 +310,12 @@ manifest 声明 `events` 权限，用 `@api.on_event("material.classified")`。
 | 数据边界 | 资料 id/文件名会进事件 payload（与 `document.imported` 一致）；`material.processed` 不含结构化内容；流水线日志只带条数/体积；`ctx.meta` 请勿写全文 |
 | 账号边界 | 入队时记录账号库；入口、`ctx.llm`/`ctx.log`、handler 返回后都校验；不一致 → 结果丢弃 + warning + 重试（已发生的插件侧写入无法回滚，见 §9） |
 
-> **不是「安全隔离」**：插件与宿主同进程、完全可信（可 `import` 去读 storage）。
+> **不是「安全隔离」**：能进资料流水线的插件只有内置 / `verified` / `official`
+> （信任门，见 `PluginAPI.material_trusted`），它们都在**宿主进程内**、完全可信
+> （可 `import` 去读 storage）。`explicit` / `allow_unsigned` 插件即使跑在沙箱子进程里
+> （E3 v1），其 `api.material_kind` / `api.material_handler` 也会被信任门丢弃。
 > 上面是**产品数据边界 + 防御性校验**，防误用/无意声明，不防恶意插件；恶意插件
-> 需要子进程隔离（插件体系 P2 事项）才能挡。
+> 要 OS 级隔离/权限强制（E1 + E3 后续）才能挡。
 
 ## 9. 已知限制 / 未实现项
 
@@ -339,8 +345,9 @@ manifest 声明 `events` 权限，用 `@api.on_event("material.classified")`。
 9. **结构化结果检查是浅校验**：`_normalize_result` 只做 list/dict/长度上限校验
    （questions 截 500 条、tags 截 50 条），不做逐题字段校验——宿主不写库，坏数据
    责任在插件。
-10. **不提供「处理结果」查询接口**：结构化结果归插件，插件要展示就自己注册
+10. **宿主不提供「处理结果」查询接口**：结构化结果归插件，插件要展示就自己注册
     `api.route` / `api.page`；宿主侧只有 `status.kinds` / `status.material` / 插件日志。
+    官方 `english` 插件的读取路由见 §11.4（`/papers/imported[...]`）。
 11. **多端同步拿到的资料不自动进流水线**：其它设备通过同步重建 `parsed.md` 的路径
     不触发 `document.imported`，不会自动分类；需要该端重新解析或调 reprocess。
 12. **卸载清理依赖插件数据卸载路径**：结构化结果存在 `api.data` 时，卸载插件的
@@ -379,11 +386,143 @@ Content-Type: application/json
 批量的做法：先 `GET /api/v1/kb/documents`（或你自己的资料清单）拿到
 `document_id` 列表，逐条调用（建议客户端串行/小并发，避免把队列打满）。
 
-## 11. 相关文档
+## 11. 官方插件示例：英语试卷（内置 `english` 插件）
+
+`backend/tests_plugins/material-demo` 是「最小示例」；**真业务**示例是内置官方
+`english` 插件（`backend/src/plugins/builtin/english/exam_paper.py`）——它把
+「资料类型流水线」接进了已有的英语卷子功能（卷面 / 听力 / 做题）。
+
+### 11.1 注册的形状
+
+```python
+# english/exam_paper.py：register_material(api)，由 english.register() 调用
+api.material_kind(
+    "english_exam_paper",
+    "英语试卷",
+    "英语试卷或练习卷：通常包含听力、单项选择、完形填空、阅读理解、写作等题型，"
+    "题干与选项以英文为主，可能带中文说明。",
+    examples=["中考英语真题卷", "Unit 3 单元测试卷", "高一英语期中考试卷（含听力）"],
+    priority=10,          # 内置官方类型排在演示/第三方类型前面
+)
+api.material_handler("english_exam_paper", build_handler(api))
+```
+
+- **id 归内置 english 插件所有**；演示插件 `material-demo` 已改用
+  `demo_english_paper`（两者业务含义都是「英语试卷」，但 kind_id 全局唯一，
+  撞名时后加载的类型被丢弃——不是静默覆盖，见 §3.1）。第三方插件想接英语试卷
+  请用**自己的** id（如 `acme_exam_paper`），在 handler 里做自己的事。
+- 两个类型同时启用没问题：分类器按 id/描述区分，各自派发到自己的 handler。
+
+### 11.2 handler 数据流
+
+```
+宿主解析完成 → LLM 分类命中 english_exam_paper
+  → english.exam_paper.handle_material(api, ctx)
+      1. 算正文 sha256（ctx.text，宿主已截断到 ≤20000 字）
+      2. api.data.get("papers", document_id)：同一正文 + 同一 extract_version
+         → 直接跳过（不调 LLM、不写库）
+      3. ctx.text_for_prompt(8000) → ctx.llm(prompt, timeout=60)
+         期望 LLM 严格输出：
+         {"title": "...", "questions": [
+            {"stem": "...", "options": ["A. …", "B. …"],
+             "answer": "B", "type": "single_choice"}]}
+      4. 归一化 / 去重 / 裁剪（题目 ≤120，单条 payload ≤56KB，硬上限 64KB）
+      5. api.data.set("papers", document_id, payload)   # 用户级、跨端同步
+      6. return {"store": true, "structured": {paper, questions, tags}}
+```
+
+**宿主题库默认不写**（§5）：即使返回 `store: true` + 非空 `questions`，
+宿主的 `GlobalQuestion` / `Document.tags` 都不会被改；结构化结果只存在于
+`api.data`，由插件自己的读取路由/页面消费。
+
+### 11.3 `api.data` 记录形状
+
+namespace `papers`，`record_id = document_id`（UUID 自身合法；含非法字符时回落
+sha256）：
+
+```json
+{
+  "schema": "english_exam_paper/v1",
+  "extract_version": 1,
+  "kind_id": "english_exam_paper",
+  "document_id": "……",
+  "title": "Unit 3 单元测试卷",
+  "questions": [
+    {"stem": "What does the man want to buy?",
+     "options": [{"key": "A", "text": "A. Apples"}, {"key": "B", "text": "B. Books"}],
+     "answer": "B", "type": "single_choice"}
+  ],
+  "question_count": 1,
+  "page_count": 2,
+  "source_sha256": "……",
+  "text_len": 20000,
+  "text_truncated": false,
+  "truncated": false,
+  "questions_dropped": 0,
+  "extracted_at": "2026-12-08T00:00:00+00:00"
+}
+```
+
+- `page_count` 来自 `ctx.meta`（宿主解析元数据），不是让 LLM 猜。
+- **幂等**：`record_id` 与 document 一一对应，重复处理只是 upsert；同正文同
+  `extract_version` 时连 LLM 都不会再调；正文变化（重解析）才重抽覆盖。
+- **大小**：`api.data` 单条硬上限 64KB（`data_store.MAX_PAYLOAD_BYTES`）；
+  超过时从末尾丢题并写 `questions_dropped` / `truncated`，前端可提示「已截断」。
+- **降级**：LLM 失败 / 超时 / 非法 JSON / 没解析出题目 / 未登录 / 写库失败 →
+  handler 只写 warning 级插件日志并返回 `{"store": false}`，**不抛异常**、
+  不阻塞上传；已有结果不会被一次失败覆盖。
+- **隐私**：抽取会把正文前 8000 字交给宿主 LLM 网关（数据可能离开设备，见 §8）；
+  插件日志只记条数/体积，不记题目正文。
+
+### 11.4 读取接口（卷子页/前端怎么读）
+
+插件路由（`backend/src/plugins/builtin/english/routes.py`，前缀
+`/api/v1/plugins/english`）：
+
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| GET | `/papers/imported?limit=20&offset=0` | 抽取结果列表（按抽取时间倒序）：`{ok, papers:[{document_id,title,question_count,page_count,truncated,extracted_at,kind_id}], total, limit, offset, next_offset}` |
+| GET | `/papers/imported/{document_id}` | 单份完整结果：`{ok, paper:{…11.3 的完整记录…}}`；没有结果 404 |
+
+- **登录**：`/api/v1/*` 由 `main.py` 的 `_auth_guard` 统一保护，未登录 **401**；
+  `api.data` 是用户级数据，天然按登录账号隔离。
+- 未命中分类 / 还在排队 / 抽取降级时没有记录 → 单份接口 404，列表里不出现。
+  （进程内直调 handler 时 `api.data` 未登录会返回 `{ok:false, code:"PLUGIN_DATA_NOT_LOGGED_IN"}`，
+  真实 HTTP 路径下由鉴权中间件先返回 401。）
+- 前端示例（卷子页拿到 document_id 后）：
+
+```ts
+const res = await fetch(
+  `/api/v1/plugins/english/papers/imported/${encodeURIComponent(documentId)}`,
+  { credentials: "include" },
+);
+if (res.ok) {
+  const { paper } = await res.json(); // {title, questions, page_count, truncated, …}
+  // 画标题 + 题目列表（paper.questions[i].stem/options/answer）
+}
+```
+
+- 只读接口不写题库；要在 Tina 里做题/判分/记错题，仍然归插件自己的业务。
+- 重新抽取：正文改了会自动重抽；改过插件提示词后想重跑已处理的资料，用
+  `POST /api/v1/system/plugins/material/reprocess {"document_id": "…"}`（§10）。
+
+### 11.5 定向测试
+
+`backend/tests/test_plugin_english_material.py`（mock 掉
+`material_pipeline._call_classifier` / `_generate_text`，**不产生真实费用**）覆盖：
+注册 / `material` 权限门 / 信任门、`english_exam_paper` 归属、与
+`material-demo` 的 `demo_english_paper` 不撞名、分类命中 → handler → `api.data`
+入库、宿主题库不写、幂等（重复处理不重复调 LLM/写库）、LLM 异常/超时/非法 JSON
+降级、payload 裁剪、读取路由（进程内 + 真实 HTTP 登录 200 / 未登录 401）。
+
+## 12. 相关文档
 
 - 领域表/扩展点总览：[plugin-extension-design.md](./plugin-extension-design.md)（B5）
 - 业务事件总线：[plugin-developer-guide.md](./plugin-developer-guide.md) §6（F10）
 - 插件数据（`api.data`）：[plugin-a1-contract.md](./plugin-a1-contract.md)
-- 示例插件：`backend/tests_plugins/material-demo`
-- 定向测试：`backend/tests/test_plugin_material_pipeline.py`
+- 示例插件：`backend/tests_plugins/material-demo`（`demo_english_paper`）
+- 官方真业务示例：`backend/src/plugins/builtin/english/exam_paper.py`
+  （`english_exam_paper`，见 §11）
+- 定向测试：`backend/tests/test_plugin_material_pipeline.py`、
+  `backend/tests/test_plugin_english_material.py`
 - 对抗审查报告：`docs/review-material-pipeline-adversarial.md`

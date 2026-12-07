@@ -20,13 +20,24 @@
 
 信任边界（别含糊）
 ------------------
-外部插件是**进程内 Python 代码 = 完全信任**：能读整个数据库、能删文件。
+**E3 v1（2026-12）起按信任分层加载**：
+
+- ``verified`` / ``official``（以及内置插件）：仍**进程内** Python 代码 = 完全信任，
+  能读整个数据库、能删文件；
+- ``explicit`` / ``allow_unsigned``（不可信）：代码在**独立子进程**里运行
+  （``plugins/sandbox/``），不 import 宿主模块、拿不到 DB/Session，``api.data`` 等
+  走 JSON-RPC 回宿主执行；单次调用 5s 超时直接杀子进程。详见
+  ``docs/plugin-sandbox-isolation.md``。
+
 所以默认只加载安装台账可信的插件：安装时 sha256 校验通过（``verified``）或
 用户通过安装接口显式安装（``explicit``）；手动拷进 ``storage/plugins/`` 的目录
 需要 ``plugins.allow_unsigned: true`` 才加载（记为 ``allow_unsigned``）。
 **包内 manifest 的 ``official`` 字段不参与信任判定**；``official`` 只来自内置插件或
 服务端写入台账且带签发标记（``official_source == "server"`` / ``signed_by``）的插件。
 签名这一轮只留 ``signature`` 字段和校验钩子（没有公钥就跳过），**没有假装做了**。
+
+注意：进程隔离是安全加固，**不是 OS 级沙箱**——子进程仍与宿主同用户、同文件系统，
+插件仍能读写用户文件。开放社区插件前仍需 E1 运行时权限强制 + E4 数据声明。
 
 加载失败只记 errors，绝不抛给主流程。
 """

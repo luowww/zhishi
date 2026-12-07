@@ -29,6 +29,7 @@ import { QuizQuestionListPage } from "@/features/quiz/QuizQuestionListPage"
 import { QuizGroupDetailPage } from "@/features/quiz/QuizGroupDetailPage"
 import { QuizPracticePage } from "@/features/quiz/QuizPracticePage"
 import { StudyPlanPage } from "@/features/quiz/StudyPlanPage"
+import { StudyGraphPage } from "@/features/study/StudyGraphPage"
 import { StudyHistoryPage } from "@/features/study/StudyHistoryPage"
 import { StudyHomePage } from "@/features/study/StudyHomePage"
 import { StudyWorkspacePage } from "@/features/study/StudyWorkspacePage"
@@ -101,9 +102,11 @@ export function AppRoutes() {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
       <Route path="/onboarding" element={<RequireServer><OnboardingPage /></RequireServer>} />
-      <Route path="/" element={<RequireServer><DashboardPage /></RequireServer>} />
+      {/* 默认入口：对话优先的 Tina 工作台。Dashboard 保留在 /home（侧栏「首页」） */}
+      <Route path="/" element={<Navigate to="/tina" replace />} />
+      <Route path="/home" element={<RequireServer><DashboardPage /></RequireServer>} />
       <Route path="/chat" element={<RequireServer><ChatPage /></RequireServer>} />
-      <Route path="/tina" element={<DialogueFirstPage />} />
+      <Route path="/tina" element={<RequireServer><DialogueFirstPage /></RequireServer>} />
       <Route path="/notes" element={<RequireServer><NotesPage /></RequireServer>} />
       <Route path="/notes/new" element={<RequireServer><NoteEditorPage /></RequireServer>} />
       <Route path="/notes/:noteId/edit" element={<RequireServer><NoteEditorPage /></RequireServer>} />
@@ -115,7 +118,7 @@ export function AppRoutes() {
       <Route path="/analytics" element={<RequireServer><LearningAnalyticsPage /></RequireServer>} />
       <Route path="/training/targeted/*" element={<RequireServer><TargetedTrainingPage /></RequireServer>} />
       <Route path="/achievements" element={<Navigate to="/analytics" replace />} />
-      <Route path="/plans" element={<Navigate to="/" replace />} />
+      <Route path="/plans" element={<Navigate to="/home" replace />} />
       <Route path="/profile" element={<RequireServer><ProfilePage /></RequireServer>} />
       <Route path="/settings" element={<RequireServer><SettingsPage /></RequireServer>} />
       <Route path="/settings/prompts/:category?/:name?" element={<RequireServer><PromptsPage /></RequireServer>} />
@@ -128,6 +131,7 @@ export function AppRoutes() {
       <Route path="/settings/plugins" element={<Navigate to="/plugins" replace />} />
       {/* ─── 学习：学习首页 / 章节关卡 / 刷题记录 ─── */}
       <Route path="/study" element={<RequireServer><StudyHomePage /></RequireServer>} />
+      <Route path="/study/graph" element={<RequireServer><StudyGraphPage /></RequireServer>} />
       <Route path="/study/workspace/:docId" element={<RequireServer><StudyWorkspacePage /></RequireServer>} />
       <Route path="/study/chapter/:planId" element={<RequireServer><StudyPlanPage /></RequireServer>} />
       <Route path="/study/history/:planId" element={<RequireServer><StudyHistoryPage /></RequireServer>} />

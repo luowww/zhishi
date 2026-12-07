@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -56,6 +57,7 @@ from . import (
     material_kinds,
     plugin_skills,
     prompt_fragments,
+    sandbox,
     skills,
 )
 from .api import ALL_PERMISSIONS, HOST_UI_PERMISSION, UI_C6_PERMISSION, PluginAPI
@@ -436,78 +438,157 @@ class PluginRegistry:
             # 幂等：先清钩子 + 清模块，reload 时不会叠加、也不会拿到旧代码
             hooks.unregister_plugin(plugin_id)
             external.unload_plugin_modules(plugin_id)
-            try:
-                meta, register = external.load_plugin(pkg)
-            except Exception as exc:
-                logger.warning("外部插件 %s 加载失败", plugin_id, exc_info=True)
-                self._external_errors.append(
-                    {"plugin_id": plugin_id, "error": f"加载失败：{exc}", "path": str(pkg.path)}
-                )
-                log_buffer.append(plugin_id, "error", f"加载失败：{exc}")
-                self._loader.set(plugin_id, loader.FAILED, error=str(exc))
-                external.unload_plugin_modules(plugin_id)
-                unavailable.add(plugin_id)
-                continue
 
-            # 外部插件只拿到自己声明的权限；official 由服务端签发，不信任包内声明。
-            # host_trusted：注册阶段 api.page() 用它判断能否保留 host 页面（P2-1）。
-            # c6_trusted：C6 自定义界面的信任门，与 host 同一套来源判定。
-            api = PluginAPI(
-                plugin_id,
-                permissions=list(pkg.manifest.get("permissions") or []),
-                official=False,
-                host_trusted=self._external_trust.get(plugin_id) in _host_trust_bases(),
-                trust_basis=self._external_trust.get(plugin_id, ""),
-                c6_trusted=self._external_trust.get(plugin_id) in _host_trust_bases(),
-            )
-            # 把「用户填的配置 + 清单默认值」注入，插件在 register() 里读 api.config
-            try:
-                api.set_config(
-                    external.resolved_config(pkg.manifest, external.read_config(plugin_id))
-                )
-            except Exception:  # 配置坏了也不该让插件加载失败
-                logger.warning("插件 %s 配置读取失败，按默认值", plugin_id, exc_info=True)
+            # 信任分层（E3）：内置 / official / verified 仍进程内；explicit /
+            # allow_unsigned（不可信）走子进程。子进程里的插件代码不在宿主进程执行，
+            # 注册元数据回传后由宿主**真 PluginAPI** 再走一遍权限/信任门。
+            trust_basis = self._external_trust.get(plugin_id, "")
+            api = self._build_external_api(plugin_id, pkg, trust_basis)
+            if sandbox.should_isolate(trust_basis):
+                ok, error, meta = self._register_sandboxed(plugin_id, pkg, api, trust_basis)
+            else:
+                ok, error, meta = self._register_in_process(plugin_id, pkg, api)
 
-            ok, error = self._loader.load(plugin_id, lambda: register(api))
             if not ok:
                 api.close()
+                sandbox.manager.stop(plugin_id)
                 self._external_errors.append(
-                    {"plugin_id": plugin_id, "error": f"register(api) 失败：{error}", "path": str(pkg.path)}
+                    {"plugin_id": plugin_id, "error": error or "", "path": str(pkg.path)}
                 )
-                log_buffer.append(plugin_id, "error", f"register(api) 失败：{error}")
+                log_buffer.append(plugin_id, "error", error or "")
+                self._loader.set(plugin_id, loader.FAILED, error=error or "")
+                logger.warning("外部插件 %s 加载失败：%s", plugin_id, error)
                 hooks.unregister_plugin(plugin_id)
                 external.unload_plugin_modules(plugin_id)
                 # 依赖它的插件在轮到时会因为 unavailable 被 blocked（见循环开头）
                 unavailable.add(plugin_id)
                 continue
 
-            self._apis[plugin_id] = api
-            self._external_active.add(plugin_id)
-            self._collect_host_ui_warnings(plugin_id, api)
-            self._collect_c6_warnings(plugin_id, api)
-            # C2：页面动态数据源必须指向本插件已注册接口；找不到只降级该页面
-            self._apply_page_source_guard(plugin_id, api, self._external_errors)
-            # C6：bundle 文件必须存在；缺失只降级该页面（不拖垮插件）
-            self._apply_c6_bundle_guard(plugin_id, api, self._external_errors)
-            self._collect_ai_warnings(plugin_id, api)
-            self._collect_material_warnings(plugin_id, api)
-            self._loader.set(plugin_id, loader.READY)
-            if api.tools.tools:
-                self._external_tools.append(api.tools)
-            # 清单里的 description 是可选的，插件自己的 PLUGIN 元信息兜底
-            if not pkg.manifest.get("description") and meta.get("description"):
-                pkg.manifest["description"] = str(meta["description"])
-            log_buffer.append(
-                plugin_id, "info", f"已加载 v{pkg.version}（信任依据 {self._external_trust.get(plugin_id, "")}）"
+            self._finish_external_loaded(plugin_id, pkg, api, meta or {})
+
+    # ---- 外部插件加载（进程内 / 沙箱）----
+
+    def _build_external_api(self, plugin_id: str, pkg, trust_basis: str) -> PluginAPI:
+        """外部插件只拿到自己声明的权限；official 由服务端签发，不信任包内声明。
+
+        host_trusted / c6_trusted：与信任依据绑定（verified/official 才有），沙箱
+        不会放宽这两个门——注册元数据回传后宿主仍按同一套规则过滤。
+        """
+        trusted = trust_basis in _host_trust_bases()
+        api = PluginAPI(
+            plugin_id,
+            permissions=list(pkg.manifest.get("permissions") or []),
+            official=False,
+            host_trusted=trusted,
+            trust_basis=trust_basis,
+            c6_trusted=trusted,
+        )
+        # 把「用户填的配置 + 清单默认值」注入，插件在 register() 里读 api.config
+        try:
+            api.set_config(
+                external.resolved_config(pkg.manifest, external.read_config(plugin_id))
             )
-            logger.info(
-                "外部插件已加载：%s v%s（%d 个工具、%d 个接口，信任依据 %s）",
+        except Exception:  # 配置坏了也不该让插件加载失败
+            logger.warning("插件 %s 配置读取失败，按默认值", plugin_id, exc_info=True)
+        return api
+
+    def _register_in_process(self, plugin_id: str, pkg, api: PluginAPI):
+        """可信插件：宿主进程内 import + register（原有行为不变）。"""
+        try:
+            meta, register = external.load_plugin(pkg)
+        except Exception as exc:
+            logger.warning("外部插件 %s 加载失败", plugin_id, exc_info=True)
+            return False, f"加载失败：{exc}", {}
+        ok, error = self._loader.load(plugin_id, lambda: register(api))
+        if not ok:
+            return False, f"register(api) 失败：{error}", {}
+        return True, None, meta or {}
+
+    def _register_sandboxed(
+        self, plugin_id: str, pkg, api: PluginAPI, trust_basis: str
+    ):
+        """不可信插件：起子进程加载，注册元数据用宿主真 API 复核。
+
+        沙箱起不来（打包 exe / Android / 无解释器）时 **fail-closed**：返回失败、
+        插件标 failed，绝不偷偷回退到宿主进程内执行。
+        """
+        self._loader.set(plugin_id, loader.LOADING)
+        started = time.monotonic()
+        try:
+            client = sandbox.manager.start(
                 plugin_id,
-                pkg.version,
-                len(api.tools.tools),
-                len(api.routes),
-                self._external_trust.get(plugin_id, ""),
+                plugin_dir=pkg.path,
+                entry=str(pkg.manifest.get("entry") or ""),
+                config=api.config,
+                permissions=api.permissions,
+                trust_basis=trust_basis,
+                on_failure=lambda reason: self._on_sandbox_failure(plugin_id, reason),
+                on_registration_error=lambda message: self._on_sandbox_registration_error(
+                    plugin_id, message
+                ),
             )
+            metadata = client.metadata
+            sandbox.apply_registration(api, client, metadata)
+        except sandbox.SandboxError as exc:
+            sandbox.manager.stop(plugin_id)
+            return False, f"沙箱隔离加载失败：{exc}", {}
+        except Exception as exc:  # noqa: BLE001 - 注册元数据被宿主门拒绝等
+            sandbox.manager.stop(plugin_id)
+            logger.warning("不可信插件 %s 沙箱注册失败", plugin_id, exc_info=True)
+            return False, f"沙箱插件注册失败：{exc}", {}
+        duration = int((time.monotonic() - started) * 1000)
+        self._loader.set(plugin_id, loader.LOADED, duration_ms=duration)
+        meta = metadata.get("plugin") if isinstance(metadata, dict) else {}
+        return True, None, meta if isinstance(meta, dict) else {}
+
+    def _finish_external_loaded(self, plugin_id: str, pkg, api: PluginAPI, meta: dict) -> None:
+        """加载成功后的公共收尾：收集降级 warning、守卫、工具表、状态与日志。"""
+        self._apis[plugin_id] = api
+        self._external_active.add(plugin_id)
+        self._collect_host_ui_warnings(plugin_id, api)
+        self._collect_c6_warnings(plugin_id, api)
+        # C2：页面动态数据源必须指向本插件已注册接口；找不到只降级该页面
+        self._apply_page_source_guard(plugin_id, api, self._external_errors)
+        # C6：bundle 文件必须存在；缺失只降级该页面（不拖垮插件）
+        self._apply_c6_bundle_guard(plugin_id, api, self._external_errors)
+        self._collect_ai_warnings(plugin_id, api)
+        self._collect_material_warnings(plugin_id, api)
+        self._loader.set(plugin_id, loader.READY)
+        if api.tools.tools:
+            self._external_tools.append(api.tools)
+        # 清单里的 description 是可选的，插件自己的 PLUGIN 元信息兜底
+        if not pkg.manifest.get("description") and meta.get("description"):
+            pkg.manifest["description"] = str(meta["description"])
+        isolation = sandbox.manager.info(plugin_id)
+        suffix = f"，沙箱子进程 pid={isolation.get('pid')}" if isolation else ""
+        log_buffer.append(
+            plugin_id,
+            "info",
+            f"已加载 v{pkg.version}（信任依据 {self._external_trust.get(plugin_id, '')}{suffix}）",
+        )
+        logger.info(
+            "外部插件已加载：%s v%s（%d 个工具、%d 个接口，信任依据 %s%s）",
+            plugin_id,
+            pkg.version,
+            len(api.tools.tools),
+            len(api.routes),
+            self._external_trust.get(plugin_id, ""),
+            suffix,
+        )
+
+    def _on_sandbox_failure(self, plugin_id: str, reason: str) -> None:
+        """子进程崩溃/超时：只把该插件标 failed，其它插件不受影响。"""
+        message = f"沙箱子进程失败：{reason}"
+        self._loader.set(plugin_id, loader.FAILED, error=message)
+        self._external_errors.append({"plugin_id": plugin_id, "error": message})
+        log_buffer.append(plugin_id, "error", message)
+        logger.error("插件 %s %s", plugin_id, message)
+
+    def _on_sandbox_registration_error(self, plugin_id: str, message: str) -> None:
+        """沙箱插件延迟注册被宿主门拒绝（只记录/降级，不拖垮正在跑的插件）。"""
+        self._external_errors.append({"plugin_id": plugin_id, "error": message})
+        log_buffer.append(plugin_id, "warning", message)
+        logger.warning("插件 %s %s", plugin_id, message)
 
     # ---- 宿主组件（C2 host）信任校验 ----
 
@@ -1675,6 +1756,11 @@ class PluginRegistry:
                     ],
                 }
             )
+            # E3：不可信插件的子进程信息（pid/存活/失败原因/重启次数）。
+            # 没进沙箱的插件没有这个字段（前端按缺失处理）。
+            isolation = sandbox.manager.info(plugin_id)
+            if isolation is not None:
+                item["isolation"] = isolation
             ext_list.append(item)
 
         mcp_servers: dict[str, list[str]] = {}
@@ -1727,6 +1813,8 @@ class PluginRegistry:
             ],
             # 外部插件相关（设置页展示用）
             "plugins_dir": str(external.plugins_root()),
+            # E3 进程隔离：策略（哪些信任依据进子进程）+ 当前隔离中的插件与安全边界
+            "sandbox": sandbox.manager.snapshot(),
             "api_version": external.PLUGIN_API_VERSION,
             "allow_unsigned": config.plugins_allow_unsigned,
             # 宿主支持的扩展槽白名单（P3；前端 PluginSlot 从这里知道能挂哪些名字）
@@ -1770,6 +1858,8 @@ class PluginRegistry:
                 t for t in self._builtin_tools if getattr(t, "name", None) != plugin_id
             ]
         hooks.unregister_plugin(plugin_id)
+        # E3：停掉该插件的沙箱子进程（卸载/停用/reload 都不留孤儿）
+        sandbox.manager.stop(plugin_id)
         if api is not None:
             api.close()
         return {"plugin_id": plugin_id, "detached": api is not None}
@@ -1892,6 +1982,14 @@ class PluginRegistry:
         所以事件监听不会重复、停用后也不会再收到事件。
         """
         with self._lock:
+            # E3：先停掉所有不可信插件的沙箱子进程（reload 会重新起，避免孤儿进程
+            # 与旧代码继续运行）
+            try:
+                stopped = sandbox.manager.stop_all()
+                if stopped:
+                    logger.info("插件 reload：已停止 %d 个沙箱子进程", stopped)
+            except Exception:  # noqa: BLE001 - 停子进程失败不能阻塞 reload
+                logger.warning("停止沙箱子进程失败（继续 reload）", exc_info=True)
             if self._client is not None:
                 try:
                     self._client.close()

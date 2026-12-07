@@ -3,7 +3,10 @@
 演示插件作者要做的两件事：
 
 1. ``api.material_kind(...)``：告诉宿主「我认识哪类资料」。这里声明
-   ``english_exam_paper``（英语试卷），examples 会给分类器看，越具体越准。
+   ``demo_english_paper``（演示用英语试卷），examples 会给分类器看，越具体越准。
+   **刻意不用 ``english_exam_paper``**：那个 id 归内置官方 ``english`` 插件所有
+   （真业务：英语试卷 → 抽取题目存 ``api.data``），资料类型全局唯一，演示插件
+   用同一个 id 会在加载顺序上撞名（后加载的那个类型被丢弃）。
 2. ``api.material_handler(kind_id, fn)``：命中后怎么处理。``fn(ctx)`` 同步/异步
    均可，ctx 里有 ``document_id/file_name/mime/text/meta/kind_id/log/llm``。
 
@@ -31,7 +34,8 @@ PLUGIN = {
 }
 
 #: 声明给宿主分类器的资料类型 id（全局唯一，插件作者自己起名）。
-KIND_ID = "english_exam_paper"
+#: 用 ``demo_`` 前缀与内置官方 english 插件的 ``english_exam_paper`` 区分开。
+KIND_ID = "demo_english_paper"
 
 #: 单份资料最多保留多少道题（示例插件也做上限，避免 LLM 输出把日志刷爆）。
 MAX_QUESTIONS = 100
@@ -127,7 +131,7 @@ def register(api) -> None:
         priority=100,
     )
 
-    # 2) 处理钩子：宿主分类命中 english_exam_paper 后，在后台线程里调用。
+    # 2) 处理钩子：宿主分类命中 demo_english_paper 后，在后台线程里调用。
     def handle(ctx):
         ctx.log(
             f"收到资料：{ctx.file_name}（mime={ctx.mime}，正文 {len(ctx.text)} 字，"

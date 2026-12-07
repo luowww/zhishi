@@ -136,15 +136,24 @@ api.route("/dict", lookup, methods=("GET",))   # ✅ 当前签名：route(path, 
 
 - 路径最终是 `/api/v1/plugins/<插件id>/<path>` ✅
 - 目前**所有插件路由都要求登录**（全局中间件拦截）；`auth="public"` 📋 尚未实现
-- 官方插件 handler 可以用 `Depends(get_db)`；**社区插件目前也没有隔离**（见下方警告）
+- 官方插件 handler 可以用 `Depends(get_db)`；**不可信（社区/explicit）插件没有 DB**（见下方边界）
 
-> ⚠️ **现状说明**：社区插件当前在主进程内加载，能 `import` 主程序、能拿数据库连接。
+> ⚠️ **安全边界（E3 v1，2026-12）**：
 > **E1（权限门）已按能力落地**：`plugin_data` / `ui_page` / `ui_c6` / `host_ui` / `prompt` / `skill` / `material` / `events`
 > 各自在调用点校验（未声明即拒绝；`network` 目前只是预留枚举、没有强制点）。
-> **E3（进程隔离）仍未实现**，所以「社区插件拿不到主库」目前**不成立**，现阶段只应安装可信插件。
+> **E3（进程隔离）v1 已落地**：`explicit` / `allow_unsigned`（不可信）插件在
+> **独立子进程**（`python -I`）里运行，注册元数据回传后由宿主真 `PluginAPI` 复核，
+> 5s 调用超时直接杀子进程。`verified` / `official` / 内置插件仍在宿主进程内。
+> 详见 [plugin-sandbox-isolation.md](./plugin-sandbox-isolation.md)。
+>
+> **仍然成立的限制**：子进程与宿主**同一 OS 用户、同一文件系统**——插件仍能读写
+> 用户文件、能起进程/联网（`network` 权限未强制）；不是 OS 级沙箱。开放社区插件
+> 前仍需 E1 运行时强制 + E4 数据使用声明，并继续只安装可信来源。
 
-**关于数据库**：当前所有插件（含社区）都在主进程加载，都能拿 `Depends(get_db)`。
-「社区插件拿不到主库」是 E3 隔离落地后的目标语义（📋），现在并不成立。
+**关于数据库**：`verified` / `official` / 内置插件在宿主进程内加载，可以用
+`Depends(get_db)`；`explicit` / `allow_unsigned` 插件在子进程里，**拿不到 Session/DB**
+（`import src.core.database` 会 ModuleNotFoundError），数据面只能用 `api.data` /
+`api.state`（RPC 回宿主执行）。详见 [plugin-sandbox-isolation.md](./plugin-sandbox-isolation.md)。
 
 ---
 
@@ -222,7 +231,8 @@ def on_document(payload):
 **隐私与账号边界**（重要）：
 
 - 声明 `events` 的插件能收到文件名、任务标题、作答预览。这些是**产品数据边界**，
-  不是沙箱；只应安装可信插件，且在 `data_usage` 里如实声明用途。
+  不是数据脱敏/权限边界（E3 只做进程隔离，子进程仍同用户、同文件系统）；只应安装
+  可信来源，且在 `data_usage` 里如实声明用途。
 - handler 在后台线程执行：`api.data` / `api.state` / `api.data_dir` 取的是**执行时**
   的当前账号。事件排队期间切号，A 的事件可能写进 B 的数据——写用户级数据请先取
   `payload` 里的业务 id 落到插件自己的设备级缓存，或只在单账号场景使用。

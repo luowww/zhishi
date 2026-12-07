@@ -28,7 +28,7 @@
 | # | 里程碑 | 内容 | 人天 | 验收 | 状态（2026-12-07） |
 |---|---|---|---|---|---|
 | **M0** | 音频 Range | 音频路由改 `FileResponse`；上传改流式落盘 | 1–2 | 长音频拖动能 seek；上传 200MB 不 OOM | ✅ 已交付（2026-12-08）：播放走 `FileResponse`（Range→206 + `Content-Range`、越界 416、无 Range 200，`Accept-Ranges: bytes`）；上传 1MB 分块边读边写临时文件、成功后 rename、失败清理半成品；`papers.get_audio_path()` 做归属/扩展名/路径穿越校验。测试 `backend/tests/test_plugin_english_audio.py`（17 passed, 1 skipped=Windows 无符号链接权限，含真实 main.py 挂载 + 中间件下的 206 端到端用例）。验收报告 B-1 行待同步 |
-| **M1** | player 组件（实体扩展） | `components/player/` + `EntityExtensions` 加 `player` 键 | 4–5 | 卷子页能播、逐句跳、AB 循环、空态不白屏 | ❌ 未交付：无 `components/player/`、C2 无 player 布局（B-2） |
+| **M1** | player 组件（实体扩展） | `components/player/` + `EntityExtensions` 加 `player` 键 | 4–5 | 卷子页能播、逐句跳、AB 循环、空态不白屏 | ✅ 已交付（2026-12-08）：`components/player/{types,Player,Timeline}`；`EntityExtensions` 加 `player` 键并接管卷子 `paper.audio`；C2 `{type:"player"}` 节点 + 校验。逐句时间现状（后端无时间戳 → 单段音频按卷面段落估算占位）见 [plugin-m1-player.md](./plugin-m1-player.md) |
 | **M2** | C2 页面宿主 | `api.page(layout="player")` + `/plugins/:id/:page` 路由 + 侧栏入口 | 3–4 | 插件声明页面 → 出现在导航 → 打开可播 | ✅ C2 页面宿主/侧栏已交付；`layout="player"` 未做（随 M1） |
 | **M3** | 录音 | Electron permission handler；Android `RECORD_AUDIO` + `onPermissionRequest`；WAV 16k 转码 | 3–4 | 跟读录音可回放；拒绝权限只禁用录音，不影响播放 | ❌ 未交付：无 Electron 权限 handler / Android RECORD_AUDIO / WAV 转码（B-3） |
 | **M4** | A1 本地数据 | `plugin_data` + `plugin_data_outbox` + `api.data`/`api.state` + 用户级 `data_dir` | 8–10 | 未登录抛错；换账号隔离；埋点数据能存 | ✅ 已交付：`api.data`/`api.state`/用户级 `data_dir` + 同步 outbox（28 用例） |
@@ -40,9 +40,14 @@
 **合计 49–63 人天**。M0–M3 可先上（不依赖 A1），M4/M5 是框架地基。
 
 > **状态口径（2026-12-08）**：以 `plugin-system-acceptance.md` 为准。
-> M0 已交付（音频 Range + 流式上传）；M1 / M3 未交付；M6 已 7/7（媒体签名 + 错误上报）；
+> M0 已交付（音频 Range + 流式上传）；**M1 已交付**（player 组件 + 卷子接线 + C2
+> `player` 节点；逐句时间目前是**估算占位**，真实字幕时间戳待后端，见
+> [plugin-m1-player.md](./plugin-m1-player.md)）；M3 未交付；M6 已 7/7（媒体签名 + 错误上报）；
 > M5 双实例端到端已验证（Web+Android）；M8 双设备 e2e 待验证。
-> 对外表述应为「**插件系统框架 v1 可交付；英语媒体产品线（M1/M3）与进程隔离（E3）未交付**」。
+> 对外表述应为「**插件系统框架 v1 可交付；英语媒体产品线录音（M3）未交付；
+> E3 进程隔离 v1 已交付（explicit/allow_unsigned 走子进程，见
+> [plugin-sandbox-isolation.md](./plugin-sandbox-isolation.md)，但仍是同用户/同文件系统
+> 的进程隔离，不是 OS 级沙箱）；M1 播放器已交付但逐句时间暂为估算**」。
 
 ## 3. 文件级落点
 
@@ -178,6 +183,8 @@ M7 ──►（依赖 M6 的 manifest.ui）
 
 本轮做了 M2 里「C2 页面宿主 + 宿主扩展槽 + 宿主组件（Tina 嵌入）」的最小可运行切片，
 **没有做 M1 player 布局**，也**没有开始 M6 / C6**。
+（M1 的 player 组件 + 卷子接线 + 最简 C2 `player` 节点已在之后单独补齐，见 §12；
+完整 C2.1 player 布局仍未做。）
 
 | 项 | 计划（M2/M6） | 本轮实际 |
 |---|---|---|
@@ -313,4 +320,17 @@ install 时若插件加载失败，`on_install` 会跳过（回执 skipped，暂
 | 插件 | 状态 | 说明 |
 |---|---|---|
 | `english_wordbook`（`backend/src/plugins/builtin/english_wordbook/`） | ✅ 已实现参考版（含审计修复） | 用 `api.data` + `api.state`（懒播种标记）+ `api.tool` + `api.route` + `api.page`（split/host）+ `api.prompt` + `api.skill` + `on_install/on_uninstall`（外部副本）+ `on_event` 把 P2/P3/P4 拼成可运行产品；示例词走**真实入口懒播种**（内置插件不触发 install，失败可断点续播），record_id 用 NFC+casefold 的 sha1 防不同单词合并（旧 key 记录在 review/add 时兼容迁移），统计全量扫描不截断。完整 SM-2 与更多字段仍是后续增强；页面动态数据已由 C2 list/stat 提供，跨端同步走 A1/M5。实现讲解与照抄指南见 [english-wordbook-plugin.md](./english-wordbook-plugin.md)。 |
+
+## 12. M1 实际落地（player 组件 + 卷子播放，2026-12）
+
+| 项 | 计划 | 本轮实际 |
+|---|---|---|
+| 组件位置 | `components/player/{types,timeline,wav,useRecorder,PlayerLayout}.tsx` | `components/player/{types.ts,Player.tsx,Timeline.tsx}`（播放/字幕/AB/倍速；wav/录音属 M3 未做） |
+| 实体扩展槽 | `EntityExtensions` 加 `player` 键 | ✅ `player` 键（兼容 `{src,label?,cues?}` 与 `{audio:{...}}` 两种写法），复用 ErrorBoundary；卷子 `PaperView` 的 `paper.audio` 从裸 `<audio controls>` 改为 `<Player>` |
+| C2 player 布局 | `api.page(layout="player")`（C2.1 完整契约） | 只做**最小组件节点** `{type:"player", src, title?, cues?}`（白名单 + 地址/cue/每页数量校验）；多音轨/字幕轨/录音/断点续播未做 |
+| 逐句时间 | 后端下发字幕轨 | ❌ 后端 `paper_payload` 仍只有 `{id,label,src,mime,size}`；前端支持 `audio[].cues`，没有时**单段音频按卷面段落估算占位**（UI 标注估算），多段音频不估算 |
+| AB 循环 | C2.1 内置 | ✅ 播放器内设 A/B 点，rAF + `timeupdate` 双处夹紧 |
+| 测试 | `player/*.test.tsx`、`test_english_listening.py` | `components/player/*.test.{ts,tsx}`、`EntityExtensions.test.tsx`、`PluginLayoutRenderer.test.tsx` + `backend/tests/test_plugin_c2_player.py`（29） |
+
+API / 接线 / 逐句时间现状 / 未完成项详见 [plugin-m1-player.md](./plugin-m1-player.md)。
 

@@ -3,9 +3,11 @@ import { Link } from "react-router-dom"
 import { Loader2 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
-import { request } from "@/lib/api"
+import { getApiBase, request } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { EnglishText } from "@/components/blocks/EnglishText"
+import { Player } from "@/components/player/Player"
+import { normalizeCues } from "@/components/player/types"
 
 import { PluginForm, type PluginFormDefinition, type PluginFormSubmitter } from "./PluginForm"
 import { safeLinkKind } from "./safeHref"
@@ -122,6 +124,16 @@ export type PluginPageNode =
       title?: string
       height?: number
     }
+  | {
+      /**
+       * M1 听力播放器：`src` 是站内绝对路径或 https 地址；`cues` 是可选字幕
+       * （秒，半开区间）。播放/倍速/逐句跳/AB 循环由 `components/player` 提供。
+       */
+      type: "player"
+      src: string
+      title?: string
+      cues?: { start: number; end: number; text?: string }[]
+    }
   | PluginFormDefinition
 
 /** 页面组件树：单个根节点，或一组根节点。 */
@@ -198,6 +210,15 @@ function safeC6Bundle(value: unknown): string | null {
   if (value.length > 256) return null
   if (segments.some((segment) => !C6_BUNDLE_SEGMENT.test(segment))) return null
   return value
+}
+
+/**
+ * 插件给的媒体地址是站内相对路径时拼上 API base（后端可能独立部署在另一台机器）；
+ * 已经是 http(s) 外链的保持原样。
+ */
+function absoluteMediaUrl(src: string): string {
+  if (/^https?:\/\//i.test(src)) return src
+  return `${getApiBase()}${src}`
 }
 
 /** 站内路径用 react-router 的 Link，http(s) 外链用 <a>；其它协议不渲染。 */
@@ -837,6 +858,21 @@ function renderNode(value: unknown, depth: number, ctx: RenderCtx): ReactNode {
       })
       if (rendered === null || rendered === undefined) return null
       return rendered
+    }
+
+    case "player": {
+      // 外部输入：地址再过一遍链接白名单（javascript:/data:/反斜杠不渲染），
+      // cue 列表按播放器的归一化规则清洗（非法项丢弃，不抛错）。
+      const src = str(node.src)
+      if (!src || safeLinkKind(src) === "unsafe") return null
+      const title = str(node.title)
+      return (
+        <Player
+          src={absoluteMediaUrl(src)}
+          label={title || undefined}
+          cues={normalizeCues(node.cues)}
+        />
+      )
     }
 
     default:

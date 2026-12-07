@@ -73,7 +73,7 @@
 | D4 | 插件生命周期 | ai | `api.on_startup/shutdown` | 需新增 |
 | E1 | 权限强制 | ops | manifest `permissions` | 只登记不校验 |
 | E2 | 签名与信任 | ops | manifest `signature` | 空钩子 |
-| E3 | 进程隔离 | ops | — | 无（社区必须） |
+| E3 | 进程隔离 | ops | — | ✅ v1（explicit/allow_unsigned 子进程；见 [plugin-sandbox-isolation.md](./plugin-sandbox-isolation.md)） |
 | E4 | 数据使用声明 + 用户同意 | ops | manifest `data_usage` / `api.consent` | 需新增 |
 | E5 | 插件路由鉴权 | ops | 默认要求登录 | 需新增 |
 | E6 | 插件运行日志 | ops | `GET /plugins/{id}/logs` | 需新增 |
@@ -288,11 +288,19 @@ api.material_handler("english_exam_paper", handle)   # handle(ctx) 同步/异步
 | 回填 | `POST /api/v1/system/plugins/material/reprocess`（登录鉴权）重新处理单篇资料（安装插件后回填/失败重跑） |
 | 事件 | `material.classified` / `material.processed`（F10 业务事件总线；processed 带 `error_kind`） |
 | 状态 | `GET /api/v1/system/plugins` 的 `status.kinds` 与 `status.material`（队列/worker/在途/超时/重试计数）；插件停用/卸载后类型立即不参与 |
-| 示例 | `backend/tests_plugins/material-demo` |
+| 示例 | 最小示例 `backend/tests_plugins/material-demo`（`demo_english_paper`）；真业务示例：内置 `english` 插件 `english_exam_paper`（英语卷子抽取 → `api.data` + `/papers/imported` 读取，见流水线文档 §11） |
+
+> `english_exam_paper` 这个 id 归内置 `english` 插件；演示插件 `material-demo` 已改用
+> `demo_english_paper`（kind_id 全局唯一，撞名时后加载的类型会被丢弃）。
 
 **未实现**：进程重启后幂等/重试状态（纯内存）、重新解析自动重新分类、人工纠正回灌、
-多端同步资料自动进流水线、社区插件子进程隔离；超时无法强杀线程（超时后 ctx 关闭，
+多端同步资料自动进流水线；超时无法强杀线程（超时后 ctx 关闭，
 但残留 handler 直接写 `api.data` 无法回滚）。
+
+> 进程隔离（E3 v1）已落地：`explicit` / `allow_unsigned`（不可信）插件在子进程里
+> 运行，`api.data` 走 RPC 回宿主；但资料处理钩子需要 `ctx`（含 `ctx.llm`），不可信
+> 插件本来就被信任门挡在资料流水线外。详见
+> [plugin-sandbox-isolation.md](./plugin-sandbox-isolation.md)。
 
 > 数据面：分类会把资料正文前 4000 字发往**宿主 LLM 网关**（登录 zhixu 时是远端
 > provider），不是「数据不出宿主」；详见
@@ -592,10 +600,18 @@ result = api.auth.external_login(
 旧版安装留下的 `official: true` 自动失效（见 `external.trust_of`）。外部开发者填 `official: true` 不生效。
 （代码现状是直接信任清单字段（`external.py:248/575`），**待改**。）
 
-### E3 进程隔离（P2，社区必须）
+### E3 进程隔离（P2，社区必须，✅ v1 2026-12）
 
-社区插件跑独立子进程：超时可直接 kill；受限 `__import__`（禁 `os`/`subprocess` 等）；
-崩溃不影响主进程。
+社区（不可信）插件跑独立子进程：单次调用 5s 超时可 **kill 子进程**、崩溃不影响
+主进程；子进程 **不 import 宿主业务模块、拿不到 DB/Session**，`api.data` /
+`api.state` / `api.data_dir` 走 JSON-RPC 回宿主执行；注册的 route/tool/page/skill/
+prompt/hook 等元数据回传后由宿主真 `PluginAPI` 复核权限与信任门。
+
+**信任分层**：内置 / `official` / `verified` 仍进程内；`explicit` / `allow_unsigned`
+走子进程。**边界**：子进程与宿主同一 OS 用户、同一文件系统，插件仍能读写用户文件；
+不是 OS 级沙箱（seccomp/AppContainer 未做），禁止宣传"完全隔离"。落地细节、
+RPC 协议、能力矩阵、残余风险见
+[plugin-sandbox-isolation.md](./plugin-sandbox-isolation.md)。
 
 ### E4 数据使用声明与用户同意（P1）
 
@@ -856,9 +872,10 @@ GET /api/v1/plugins/extensions?entity=question&ids=q1,q2,q3
 |---|---|
 | 1（现在） | 测量 + 告警（超预算记 `plugin_slow`，后续事件对该插件降级） |
 | 2 | 异步 `future.result(timeout)`，超时标插件"亚健康"，后续事件降级丢弃 |
-| 3 | 子进程隔离，可硬中断 |
+| 3 | 子进程隔离，可硬中断（✅ E3 v1 已落地，见 [plugin-sandbox-isolation.md](./plugin-sandbox-isolation.md)） |
 
-> 现在不能硬中断：Python 线程杀不掉，同步 handler 在主线程跑。
+> 进程内插件仍不能硬中断（Python 线程杀不掉，同步 handler 在主线程跑）；
+> 不可信插件走子进程后才有 5s 硬超时（杀子进程 + failed + 可 reload 重启）。
 
 ### 8.6 给插件作者
 

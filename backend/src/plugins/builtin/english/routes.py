@@ -8,6 +8,8 @@
 | POST | ``/dict/batch`` | 批量查词（卷面预热，命中缓存的不再请求） |
 | GET | ``/papers`` | 卷子列表 |
 | POST | ``/papers`` | 把一份已上传的知识库文档登记成卷子 |
+| GET | ``/papers/imported`` | 资料流水线抽取出的试卷列表（`api.data` ↑ `papers`） |
+| GET | ``/papers/imported/{document_id}`` | 单份资料的抽取结果（标题 + 题目） |
 | GET | ``/papers/{paper_id}`` | 卷子实体（含 ``extensions.english.paper``） |
 | DELETE | ``/papers/{paper_id}`` | 删除卷子（含听力音频） |
 | POST | ``/papers/{paper_id}/audio`` | 上传听力音频（multipart） |
@@ -15,6 +17,16 @@
 
 卷面文件本身走现成的 ``POST /api/v1/kb/upload``（PDF/图片 → 解析稿 + 分页），
 这里只做「文档 → 卷子」的关联，不重复造上传链路。
+
+``/papers/imported`` 系列是「资料类型流水线」的读取端：宿主分类命中
+``english_exam_paper`` 后，本插件的 handler 把结构化结果写进 ``api.data``，
+卷子页/前端从这里读（**只读**，不写题库）。注意路由注册顺序：
+``/papers/imported`` 必须在 ``/papers/{paper_id}`` **之前**注册，否则会被
+``paper_id`` 路径参数吃掉（见 ``english/__init__.py``）。
+
+**登录/权限**：真实 HTTP 路径下 ``/api/v1/*`` 由 ``main.py`` 的 ``_auth_guard``
+统一拦截，未登录返回 HTTP 401，到不了 handler。handler 里 ``{ok: false, ...}``
+的兜底只在**进程内直接调用**（测试/调试）时可见。
 """
 
 from __future__ import annotations
@@ -25,9 +37,10 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ....core.database import get_db
+from ....core.errors import AppError
 from ....models import Document
 from ...hooks import emit_entity
-from . import papers
+from . import exam_paper, papers
 from .dict import lookup, lookup_many, stats as dict_stats
 
 # 流式上传的分块大小：边读边写，大文件的内存峰值只有这一块（而不是整个文件）
@@ -83,6 +96,148 @@ def create_paper_route(body: PaperCreate, db: Session = Depends(get_db)) -> dict
         answer_key=body.answer_key,
     )
     return {"paper": papers.summary(paper), "paper_id": paper["paper_id"]}
+
+
+# ---- 资料流水线抽取结果（只读，来自 api.data 的 papers 命名空间） ----
+
+#: 列表单页上限（卷子量级小，但仍限死响应体大小）
+MAX_IMPORTED_LIMIT = 100
+#: 底层翻页批量（api.data.list 单次上限 500，这里取 200 保守）
+_IMPORTED_SCAN_BATCH = 200
+#: 全量扫描防御上限（异常数据不能把内存撑大；卷子量级远小于此）
+_IMPORTED_SCAN_MAX = 5000
+
+
+def _imported_error(exc: AppError) -> dict:
+    return {"ok": False, "error": exc.message, "code": exc.code}
+
+
+def _positive_int(value, *, default: int, maximum: int, label: str) -> int:
+    if value is None or value == "":
+        return default
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        raise AppError(
+            f"{label} 必须是正整数（当前 {value!r}）",
+            status_code=400,
+            code="ENGLISH_PAPER_LIMIT_INVALID",
+        ) from None
+    if number <= 0:
+        raise AppError(
+            f"{label} 必须是正整数（当前 {number}）",
+            status_code=400,
+            code="ENGLISH_PAPER_LIMIT_INVALID",
+        )
+    return min(number, maximum)
+
+
+def _non_negative_int(value, *, label: str) -> int:
+    if value is None or value == "":
+        return 0
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        raise AppError(
+            f"{label} 必须是非负整数（当前 {value!r}）",
+            status_code=400,
+            code="ENGLISH_PAPER_OFFSET_INVALID",
+        ) from None
+    if number < 0:
+        raise AppError(
+            f"{label} 必须是非负整数（当前 {number}）",
+            status_code=400,
+            code="ENGLISH_PAPER_OFFSET_INVALID",
+        )
+    return number
+
+
+def _all_imported(api) -> list[dict]:
+    """翻页取回当前用户的全部抽取结果（api.data 按 record_id 升序翻页）。"""
+    out: list[dict] = []
+    cursor = None
+    while len(out) < _IMPORTED_SCAN_MAX:
+        rows = api.data.list(
+            exam_paper.NAMESPACE, limit=_IMPORTED_SCAN_BATCH, cursor=cursor
+        )
+        if not rows:
+            break
+        for row in rows:
+            payload = row.get("payload") if isinstance(row, dict) else None
+            if isinstance(payload, dict):
+                out.append(payload)
+        next_cursor = str((rows[-1] or {}).get("record_id") or "")
+        if len(rows) < _IMPORTED_SCAN_BATCH or not next_cursor:
+            break
+        cursor = next_cursor
+    return out
+
+
+def build_imported_routes(api):
+    """构造 ``(path, handler, methods)``，由 ``register()`` 逐个 ``api.route``。
+
+    闭包持有插件句柄（用于读 ``api.data``）；``api.data`` 是用户级数据，
+    天然按登录账号隔离。
+    """
+
+    def list_imported(limit: int = 20, offset: int = 0) -> dict:
+        """列出资料流水线抽取出的英语试卷（按抽取时间倒序，offset 分页）。
+
+        返回 ``{ok, papers: [...摘要...], total, limit, offset, next_offset}``。
+        ``papers`` 摘要不含题目正文（列表不泄露/不撑爆响应体）；要看题目用
+        ``GET /papers/imported/{document_id}``。
+        """
+        try:
+            safe_limit = _positive_int(
+                limit,
+                default=20,
+                maximum=MAX_IMPORTED_LIMIT,
+                label="limit",
+            )
+            start = _non_negative_int(offset, label="offset")
+            records = _all_imported(api)
+        except AppError as exc:
+            return _imported_error(exc)
+        records.sort(
+            key=lambda item: (
+                str(item.get("extracted_at") or ""),
+                str(item.get("document_id") or ""),
+            ),
+            reverse=True,
+        )
+        total = len(records)
+        page = records[start : start + safe_limit]
+        next_offset = start + len(page)
+        return {
+            "ok": True,
+            "papers": [exam_paper.summary(item) for item in page],
+            "total": total,
+            "limit": safe_limit,
+            "offset": start,
+            "next_offset": next_offset if next_offset < total else None,
+        }
+
+    def get_imported(document_id: str) -> dict:
+        """单份资料的抽取结果：``{ok, paper: {title, questions, page_count, ...}}``。
+
+        没有抽取结果（未命中分类 / 还在排队 / 抽取降级）→ 404。
+        """
+        doc_id = str(document_id or "").strip()
+        if not doc_id:
+            raise HTTPException(404, "缺少 document_id")
+        try:
+            record_id = exam_paper.record_id_for(doc_id)
+            payload = api.data.get(exam_paper.NAMESPACE, record_id)
+        except AppError as exc:
+            return _imported_error(exc)
+        if not isinstance(payload, dict):
+            raise HTTPException(404, "这份资料还没有英语试卷抽取结果")
+        return {"ok": True, "paper": payload}
+
+    return [
+        ("/papers/imported", list_imported, ("GET",)),
+        ("/papers/imported/{document_id}", get_imported, ("GET",)),
+    ]
 
 
 def get_paper_route(paper_id: str, db: Session = Depends(get_db)) -> dict:

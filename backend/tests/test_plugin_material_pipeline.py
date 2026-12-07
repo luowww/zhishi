@@ -44,7 +44,9 @@ from src.services import material_pipeline
 
 _DEMO_SRC = pathlib.Path(__file__).resolve().parent.parent / "tests_plugins" / "material-demo"
 _DEMO_ID = "material-demo"
-_KIND = "english_exam_paper"
+#: 演示插件自己的类型 id。刻意与内置官方 ``english`` 插件的 ``english_exam_paper``
+#: 区分：资料类型全局唯一，撞名时后加载的类型会被丢弃（见 test_plugin_english_material）。
+_KIND = "demo_english_paper"
 
 #: 本文件会临时写进 storage/plugins 的插件 id（teardown 清理）
 _TEMP_PLUGINS = (_DEMO_ID, "mat-dup-a", "mat-dup-b")
@@ -599,8 +601,18 @@ def test_disabled_plugin_kind_no_longer_participates(db, demo, monkeypatch):
         entry["kind_id"] == _KIND for entry in plugin_registry.material_kind_entries()
     )
     plugin_registry.detach_plugin(_DEMO_ID)
-    assert plugin_registry.material_kind_entries() == []
+    assert not any(
+        entry["kind_id"] == _KIND for entry in plugin_registry.material_kind_entries()
+    )
     assert plugin_registry.material_handler_for(_KIND) is None
+
+    # 内置 english 插件也声明了 english_exam_paper（真业务）。领域表不为空的
+    # 话流水线仍会调分类 LLM；这里把它也临时停用，验证「类型全部消失 → 不调 LLM」。
+    from src.plugins.builtin.english import exam_paper as english_exam_paper
+
+    plugin_registry.detach_plugin("english")
+    assert plugin_registry.material_kind_entries() == []
+    assert plugin_registry.material_handler_for(english_exam_paper.KIND_ID) is None
 
     _write_doc(db)
     _save_text("doc_test", "英语试卷")

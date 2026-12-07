@@ -19,7 +19,9 @@ const UIContext = createContext<UIState | null>(null)
 export function UIProvider({ children }: { children: ReactNode }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     const w = typeof window !== "undefined" ? window.innerWidth : 1280
-    // 平板横屏（1024–1279）默认收起为图标栏，给内容让宽度
+    // Tina 工作台（/tina）是默认入口，首帧就该是图标栏，避免展开→收起的闪动；
+    // 其它页面保持原有规则：平板横屏（1024–1279）默认收起，给内容让宽度
+    if (typeof window !== "undefined" && window.location.pathname.startsWith("/tina")) return true
     return w >= 1024 && w < 1280
   })
   const [rightPanelOpen, setRightPanelOpen] = useState(false)

@@ -9,6 +9,9 @@ import { cn } from "@/lib/utils"
 
 const titleMap: Record<string, string> = {
   "/": "首页",
+  // / 现在默认重定向到 /tina（对话优先工作台）；Dashboard 保留在 /home
+  "/home": "首页",
+  "/tina": "Tina",
   "/chat": "Tina",
   "/notes": "笔记",
   "/knowledge/upload": "上传资料",
@@ -16,6 +19,7 @@ const titleMap: Record<string, string> = {
   "/quiz/practice": "刷题",
   "/quiz/ongoing": "刷题",
   "/study": "学习",
+  "/study/graph": "知识图谱",
   "/study/practice": "刷题记录",
   "/graph": "知识图谱",
   "/tasks": "任务",

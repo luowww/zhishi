@@ -6,6 +6,13 @@
 > 审计方式：只读代码 + 只读/可重复测试 + 运行实例 HTTP 探测；**未改代码、未执行 git 操作、未调用真实 LLM**。本文件是本次审计唯一写入文件。
 > 结论口径：`PASS`=有测试/代码/运行证据且与条款一致；`PARTIAL`=主链路可用但条款未完全满足或有证据强度缺口；`FAIL`=与条款相反且未被文档登记；`NOT IMPLEMENTED`=条款要求的实现不存在（文档已登记未做的也记此项，并在备注注明）；`未验证`=本环境无法验证。
 
+>
+> **2026-12-08 追加**：E3 进程隔离 **v1 已落地**（`explicit` / `allow_unsigned` 插件走
+> 子进程 + 5s 硬超时 + 宿主 API 复核），详见文末 §8 与
+> [plugin-sandbox-isolation.md](./plugin-sandbox-isolation.md)。本报告 §0/§1/§2/§4 中
+> 「E3 未实现 / P5 隔离未交付」的结论是 2026-12-07 审计当时的历史状态，**已过期**；
+> 剩余缺口是 OS 级沙箱（seccomp/AppContainer/FS+网络白名单）与资源配额。
+
 ---
 
 ## 0. 结论摘要
@@ -44,11 +51,11 @@
 **按《plugin-implementation-plan.md》全里程碑口径：不能称 v1 交付。** 硬缺口：
 
 1. ~~**M0 音频 Range / 流式上传未实现**~~ → ✅ 2026-12-08 已补（FileResponse + Range、1MB 分块流式上传）；
-2. **M1 player 组件未实现**（无 `components/player/`、C2 组件白名单无 `player`、`EntityExtensions` 无 `player` 分支），"打开可播/逐句跳/AB 循环"无法验收；
+2. ~~**M1 player 组件未实现**~~ → ✅ 2026-12-08 已补（播放/逐句跳/AB 循环/空态；逐句时间需后端 ASR 才有真实 cue，当前文本估算占位）；
 3. **M3 录音未实现**（Electron 无权限 handler、Android 清单无 `RECORD_AUDIO`、无 WAV 转码）；
 4. ~~**M6 的 7 条里 2 条未做**~~ → ✅ 2026-12-08 已补（媒体签名 URL + Range、iframe 错误上报），M6 = 7/7；
 5. **F8/F9/F10 的原文验收条款与实现契约偏离**：F8 是"页面维度内存槽位"而非"实体维度异步扩展"；F9 原文 `learning_path/output_format` 未接线（实际只有 `chat` 的 `system/context/rubric`）；F10 原文 `on_startup/on_shutdown` 与 `question.generated` 未实现；
-6. **P5 运行时沙箱（E3 进程隔离）未实现**，文档 `plugin-developer-guide.md:141-145` 已明确"E1/E3 还没实现"。
+6. ~~**P5 运行时沙箱（E3 进程隔离）未实现**~~ → ✅ v1 2026-12-08（explicit/allow_unsigned 子进程 + RPC；OS 级 FS/网络沙箱仍为后续）；
 
 建议对外表述为：**"插件系统框架 v1 可交付；英语媒体产品线（M0–M3）与进程隔离（E3）未交付"**，不要笼统写"插件系统 v1 已交付"。
 
@@ -231,10 +238,10 @@
 | # | 项 | 结论 | 证据 | 影响 |
 |---|---|---|---|---|
 | B-1 | M0 音频 Range/流式上传 | ✅ 已补（2026-12-08） | `FileResponse`：206/Content-Range/416；上传 1MB 分块 + staging 原子收编；`test_plugin_english_audio.py` 18 例 | 已可 seek；大文件上传内存有界 |
-| B-2 | M1 player 组件 | NOT IMPLEMENTED | 无 `frontend/src/components/player/`；`pages.py:33-34`、`EntityExtensions.tsx` 无 player；`plugin-implementation-plan.md:175` 自认未做 | 卷子页不能播放/逐句跳/AB 循环；M2 的"打开可播"不成立 |
+| B-2 | M1 player 组件 | ✅ 已补（2026-12-08） | `components/player/{types,Player,Timeline}` + `EntityExtensions` player 分支 + C2 `player` 节点；卷子页可播/逐句跳/AB 循环/空态 |
 | B-3 | M3 录音 | NOT IMPLEMENTED | Electron `main.js` 无 permission handler；Android 清单只有 INTERNET；无 WAV 转码/MediaRecorder | 跟读/口语评测产品线无法开始 |
 | B-4 | M6 媒体验签 + iframe 错误上报 | ✅ 已补（2026-12-08） | media token + `GET /c6/media`（Range）；SDK `mediaUrl`/`reportError` + `POST /c6/error`；67 例 | C6 可签名播放媒体；错误可上报到插件日志 |
-| B-5 | P5 运行时进程隔离（E3） | NOT IMPLEMENTED | `plugin-developer-guide.md:141-145`、`plugin-extension-design.md:595-600` | 社区插件与主进程同权限，可 `import` 主程序/拿 DB；**当前只应装可信插件** |
+| B-5 | P5 运行时进程隔离（E3） | ✅ v1（2026-12-08） | explicit/allow_unsigned 插件走子进程 + JSON-RPC；崩溃/超时隔离、不可 import 宿主模块；同用户/同 FS、无资源/网络配额仍为残余风险（`docs/plugin-sandbox-isolation.md`） | 可信插件进程内不变；不可信插件不再直接拿宿主 DB/Session |
 
 ### 2.2 验收条款偏离（实现是另一套已文档化的设计，需改验收口径）
 
@@ -494,4 +501,39 @@ zhixu 按平台限制同时在线设备数（Web=1 / Android=2 / 安装版=1）�
 | M6 iframe 错误上报 | ✅ | SDK `reportError` + 自动 onerror → `POST /c6/error` 204；限长/净化/限流/写日志+audit |
 | 测试 | ✅ | `test_plugin_c6_sdk.py` 67 passed；`test_plugin_c6.py` 128 passed；后端全量 **1307 passed / 3 skipped**；市场 62 passed |
 
-**剩余未交付**：M1 player 组件、M3 录音、P5/E3 进程隔离；F8/F9/F10 口径偏离与 M8 双设备 e2e 仍遗留。
+**剩余未交付**：M1 player 组件、M3 录音；F8/F9/F10 口径偏离与 M8 双设备 e2e 仍遗留。
+
+
+---
+
+## 8. E3 进程隔离 v1 补测（2026-12-08）
+
+原报告 B-5 / P5「E3 运行时沙箱未实现」已补 **v1**（信任分层 + 子进程 + 硬超时）：
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| 信任分层 | ✅ | `explicit` / `allow_unsigned` → 子进程；内置 / `official` / `verified` 仍进程内（`plugins/sandbox/client.py::SANDBOX_TRUST_BASES`、`registry._load_external` 分支） |
+| 子进程加载与 RPC | ✅ | `python -I sandbox/runner.py` + JSON-lines；route/tool/hook/event/lifecycle/延迟注册/反向数据调用（`docs/plugin-sandbox-isolation.md` §4） |
+| 元数据复核不绕过信任门 | ✅ | 子进程只上报声明，宿主用真 `PluginAPI` 重放：explicit 的提示词/技能/host 页面/C6/资料类型照旧被丢弃 + warning |
+| 不 import 宿主 / 拿不到 DB | ✅ | 子进程 `import src.core.database` / `src.core.config` / `src.plugins.registry` → ModuleNotFoundError；`api.data`/`api.state`/`api.data_dir` 走 RPC 回宿主 |
+| 崩溃隔离 | ✅ | `os._exit(7)` 后宿主存活、其它插件正常、该插件 `state=failed`；`status.external[].isolation` 可见 pid/失败原因 |
+| 5s 超时隔离 | ✅ | `GET /hang`（sleep 30）→ ~5s 后 503；子进程被杀、标 failed；后续调用 fail-fast |
+| 卸载 / 停用 / 重启 | ✅ | `detach_plugin` / `reload` 停子进程（Windows `taskkill /T` 杀进程树）；`reload` 可把崩溃插件重新拉起 |
+| 生命周期 / 业务事件 | ✅ | 沙箱内 `on_install` / `on_event` 正常（经 RPC 派发，写 data_dir + 插件日志） |
+| 测试 | ✅ | 新增 `test_plugin_sandbox.py` 17 例 + `tests_plugins/sandbox-demo/`；`pytest tests -k plugin` 1110 passed / 3 skipped（含原有信任门用例，`test_plugin_p4_fixes.py` 全绿）；完整后端全量 `pytest tests` = 1375 passed / 3 skipped |
+
+**仍不成立 / 剩余缺口（不要宣传"完全隔离"）**：子进程与宿主**同一 OS 用户、同一
+文件系统**，可读写用户文件、可起进程/联网；无 seccomp/AppContainer、无资源配额、
+无 FS/网络白名单；PyInstaller 打包 exe 与 Android 无解释器 → 不可信插件 fail-closed
+不加载。完整清单见 [plugin-sandbox-isolation.md](./plugin-sandbox-isolation.md) §2 / §9。
+
+---
+
+## 9. 英语卷子资料流水线 + Tina 工作台（2026-12-08）
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| 英语卷子接入资料流水线 | ✅ | `builtin/english/exam_paper.py` 注册 `english_exam_paper` + handler：LLM 抽取 → `api.data`（幂等/降级/64KB 裁剪）；`GET /papers/imported[/{doc}]`；22 用例（mock LLM，无费用）；demo 类型改 `demo_english_paper` 避免撞名 |
+| M1 player | ✅ | 卷子音频 `Player`：播放/进度/倍速/逐句跳/AB 循环/空态；C2 `player` 节点；前端 118 相关用例 + 后端 92 用例 |
+| Tina 工作台 | ✅ 本机浏览器实测 | `/tina` 新入口；问候 + 2×2 快捷卡；图片/资料上传；对话保留；学习/刷题/资料/知识图谱四画布；放大整页；详见 `docs/tina-workspace.md` |
+| 浏览器实测 | ✅（桌面 + 390×844） | 四画布打开、刷题 6 步向导建真实会话、伴读读文/存 tip 同步、图谱缩放/节点问 Tina、资料上传成功；截图见 `logs/` |

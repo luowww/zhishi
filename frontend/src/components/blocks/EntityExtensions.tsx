@@ -3,6 +3,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ErrorInfo,
@@ -15,7 +16,6 @@ import {
   ChevronRight,
   ExternalLink,
   FileText,
-  Headphones,
   Loader2,
   Pause,
   PlayCircle,
@@ -38,6 +38,8 @@ import { canSpeak, speakText, stopSpeaking } from "@/lib/speech"
 import { lookupDict, rememberDict, type EnglishDictEntry } from "@/lib/englishDict"
 import { EnglishText } from "@/components/blocks/EnglishText"
 import { MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
+import { Player } from "@/components/player/Player"
+import { normalizePlayerExtension, textSegments } from "@/components/player/types"
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart"
 import { getApiBase, quizApi } from "@/lib/api"
 import type {
@@ -61,7 +63,7 @@ import type {
  *
  * 后端插件（如「英语」）往实体的 `extensions` 里塞数据，前端只按固定键渲染：
  * audio → 发音按钮、words → 词条 chip、dict → 词典卡、paper → 卷子、
- * card → 图文卡、chart → 折线/柱状/散点图、links → 外链胶囊。
+ * player → 听力播放器、card → 图文卡、chart → 折线/柱状/散点图、links → 外链胶囊。
  *
  * **插件永远不碰前端代码**，加新领域（物理的受力图、化学的结构式）时只要复用
  * 已有键，或者在这里加一个新键 + 一个渲染器。
@@ -486,6 +488,13 @@ export const PaperView = memo(function PaperView({ paper }: { paper: EntityPaper
   const audio = asArray<EntityPaperAudio>(paper.audio)
   const stats = paper.stats && typeof paper.stats === "object" ? paper.stats : {}
   const page = pages[Math.min(pageIndex, Math.max(pages.length - 1, 0))]
+  // 卷子 payload 目前没有逐句时间：把卷面正文按行当成占位 cue 的文本段，
+  // 播放器按音频总时长/文本长度估算时间（UI 会标注「估算」）。
+  // 只有一段听力时才这样占位——多段音频对不上卷面段落，宁可不给假时间。
+  const cueSegments = useMemo(
+    () => textSegments(pages.map((item) => (item as { text?: unknown }).text), 60),
+    [pages],
+  )
 
   return (
     <div className="w-full space-y-2.5 rounded-xl border border-line-soft bg-paper-2/40 p-3">
@@ -499,13 +508,15 @@ export const PaperView = memo(function PaperView({ paper }: { paper: EntityPaper
       </div>
 
       {audio.length ? (
-        <div className="space-y-1.5">
-          {audio.map((item) => (
-            <div key={item.id} className="flex items-center gap-2">
-              <Headphones className="w-3.5 h-3.5 shrink-0 text-ink-tertiary" strokeWidth={2} />
-              <span className="w-24 shrink-0 truncate text-caption text-ink-soft">{item.label || "听力"}</span>
-              <audio controls preload="none" src={absoluteUrl(item.src)} className="h-8 min-w-0 flex-1" />
-            </div>
+        <div className="space-y-2">
+          {audio.map((item, index) => (
+            <Player
+              key={item.id || index}
+              src={absoluteUrl(item.src)}
+              label={item.label || "听力"}
+              cues={(item as { cues?: unknown }).cues}
+              fallbackSegments={audio.length === 1 ? cueSegments : undefined}
+            />
           ))}
         </div>
       ) : null}
@@ -903,7 +914,19 @@ export const EntityExtensionsView = memo(function EntityExtensionsView({
     const paper = data.paper && typeof data.paper === "object" ? data.paper : undefined
     const card = data.card && typeof data.card === "object" ? data.card : undefined
     const chart = data.chart && typeof data.chart === "object" ? data.chart : undefined
-    if (!audios.length && !words.length && !dict && !paper && !card && !chart && !links.length) {
+    // M1 player：`{src, label?, cues?}` 或 `{audio:{src,label?}, cues?}`；
+    // 清洗后没有可用信息返回 null（整块跳过），有 label/无 src 时由 Player 画空态。
+    const player = normalizePlayerExtension(data.player)
+    if (
+      !audios.length &&
+      !words.length &&
+      !dict &&
+      !paper &&
+      !card &&
+      !chart &&
+      !player &&
+      !links.length
+    ) {
       return null
     }
     return (
@@ -919,6 +942,9 @@ export const EntityExtensionsView = memo(function EntityExtensionsView({
               ))}
               {dict ? <DictCard dict={dict} /> : null}
             </div>
+          ) : null}
+          {player ? (
+            <Player src={absoluteUrl(player.src)} label={player.label} cues={player.cues} />
           ) : null}
           {card ? <CardView card={card} /> : null}
           {chart ? <ChartView chart={chart} /> : null}

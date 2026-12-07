@@ -6,6 +6,7 @@
 - 组件类型白名单：heading / text / card / list / button / link / grid / divider
   + ``stat``（动态统计卡）+ ``host``（嵌宿主组件，如 Tina 对话）+ ``split``（左右两栏）
   + ``c6``（插件自带前端包，sandbox iframe；见 ``plugins/c6.py``）
+  + ``player``（M1 最小听力播放器：src + 可选字幕 cue，见下方说明）
 - 每个组件的属性也走白名单；长度、深度、节点数、序列化体积都有上限
 - ``list`` / ``stat`` 支持**动态数据绑定**（C2 v2）：用 ``source`` 声明要拉取
   本插件自己的一个只读接口，前端按 ``items_path`` / ``value_path`` 取字段渲染。
@@ -30,8 +31,10 @@
 ``PLUGIN_PAGE_INVALID``），不会把半成品推给前端。前端仍然按「外部输入」渲染，
 遇到不认识的组件类型整块跳过（registry 只下发校验过的页面，这是第二道防线）。
 
-这里刻意不做播放器（C2.1 ``player`` 布局）、表格：它们需要专门的交互组件，
-等后续版本再在 ``COMPONENT_TYPES`` 里加，前端同步加渲染分支。
+这里刻意不做完整 C2.1 ``player`` 布局（多音轨/字幕轨/录音/断点续播）：M1 只加了
+一个**最小播放组件节点** ``{type:"player", src, title?, cues?}``，前端 ``Player``
+负责播放/倍速/逐句跳/AB 循环；多音轨等更复杂的语义留给后续版本在
+``COMPONENT_TYPES`` 里加类型、前端同步加渲染分支。
 """
 
 from __future__ import annotations
@@ -60,6 +63,8 @@ COMPONENT_TYPES: frozenset[str] = frozenset(
         "c6",
         # C2 表单（v1）：一个 form 节点声明字段 + POST 提交动作
         "form",
+        # M1 最小听力播放器：src（音频地址）+ 可选字幕 cue
+        "player",
     }
 )
 
@@ -93,6 +98,15 @@ MAX_C6_NODES_PER_PAGE = 1
 #: 单页最多几个表单（C2 form）。一个表单就是一组写操作，太多会让人不知道提交哪个；
 #: 需要更多请拆页面。
 MAX_FORMS_PER_PAGE = 2
+#: 每页最多几个 player 组件（M1 听力播放器）。一段听力一个播放器；
+#: 有多个音频段时建议在插件侧合成一个播放列表或拆成多个页面。
+MAX_PLAYER_NODES_PER_PAGE = 2
+#: player 展示名上限 / 字幕 cue 条数上限 / 单条 cue 文本上限。
+MAX_PLAYER_TITLE = 100
+MAX_PLAYER_CUES = 200
+MAX_PLAYER_CUE_TEXT = 300
+#: 单条 cue 的时间上限（秒）= 24 小时：防止脏数字把前端进度条撑爆。
+MAX_PLAYER_SECONDS = 24 * 60 * 60
 #: 单个表单最多几个字段（提交体只有 ≤10 个键，宿主中间件也按同一上限校验请求体）。
 MAX_FORM_FIELDS = 10
 #: 表单标题 / 字段 label / placeholder / 提交按钮文案 / 成功文案上限。
@@ -242,6 +256,9 @@ _ALLOWED_DYNAMIC_LIST_KEYS = frozenset({"type", "source", "empty", "item"})
 #: item 映射只允许这三个人类可读的槽位，值是被渲染记录的字段名。
 _ALLOWED_ITEM_KEYS = frozenset({"title", "subtitle", "badge", "dict"})
 
+#: player 字幕 cue 的允许字段：start / end（秒，必填）+ text（可选）。
+_ALLOWED_PLAYER_CUE_KEYS = frozenset({"start", "end", "text"})
+
 #: 表单节点 / 提交动作 / 字段类型各自的属性白名单。
 _ALLOWED_FORM_KEYS = frozenset({"type", "title", "fields", "submit"})
 _ALLOWED_FORM_SUBMIT_KEYS = frozenset(
@@ -278,6 +295,8 @@ _ALLOWED_KEYS: dict[str, frozenset[str]] = {
     "c6": frozenset({"type", "bundle", "title", "height"}),
     # C2 表单：title + fields（字段描述数组）+ submit（POST 到本插件接口）
     "form": _ALLOWED_FORM_KEYS,
+    # M1 听力播放器：音频地址 + 可选字幕 cue 列表
+    "player": frozenset({"type", "src", "title", "cues"}),
 }
 
 
@@ -951,6 +970,91 @@ def validate_form_request_body(raw: Any) -> dict[str, Any]:
     return cleaned
 
 
+# ---- 听力播放器（M1 player 节点）----
+
+
+def _validate_player_cues(value: Any, path: str) -> list[dict]:
+    """校验 player 的字幕 cue 列表：``[{start, end, text?}]``，秒、按 start 升序。
+
+    约束刻意简单：前端播放器只需要「点一句跳到 start」，所以要求：
+    - 每条是对象，属性只允许 start / end / text；
+    - start / end 是有限数字，且 ``0 <= start < end <= 24h``；
+    - 列表按 start 升序（允许相邻/重叠，前端仍能按 start 找到当前句）；
+    - text 可选、单行、≤300 字符（控制符/双向控制符照拒，复用页面文本规则）。
+
+    非法声明在注册期直接失败：播放器拿不到可信时间轴时，宁可不给 cue（前端显示
+    「没有逐句时间」），也不要渲染一个跳错位置的时间轴。
+    """
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        _fail(path, "cues 必须是数组 [{start, end, text?}]")
+    if len(value) > MAX_PLAYER_CUES:
+        _fail(path, f"最多 {MAX_PLAYER_CUES} 条 cue（当前 {len(value)}）")
+
+    cleaned: list[dict] = []
+    last_start = -1.0
+    for i, item in enumerate(value):
+        item_path = f"{path}[{i}]"
+        if not isinstance(item, dict):
+            _fail(item_path, "cue 必须是对象 {start, end, text?}")
+        unknown = set(item) - _ALLOWED_PLAYER_CUE_KEYS
+        if unknown:
+            _fail(
+                item_path,
+                f"cue 不支持属性 {sorted(unknown, key=str)}"
+                f"（允许：{sorted(_ALLOWED_PLAYER_CUE_KEYS)}）",
+            )
+        for key in ("start", "end"):
+            raw = item.get(key)
+            if (
+                not isinstance(raw, (int, float))
+                or isinstance(raw, bool)
+                or not math.isfinite(float(raw))
+            ):
+                _fail(f"{item_path}.{key}", "必须是有限的数字（秒）")
+        start = float(item["start"])
+        end = float(item["end"])
+        if start < 0 or end <= start:
+            _fail(item_path, "必须满足 0 <= start < end")
+        if end > MAX_PLAYER_SECONDS:
+            _fail(item_path, f"时间不能超过 {MAX_PLAYER_SECONDS} 秒（24 小时）")
+        if start < last_start:
+            _fail(item_path + ".start", "cues 必须按 start 升序排列")
+        last_start = start
+
+        cue: dict[str, Any] = {"start": start, "end": end}
+        if "text" in item:
+            text = _clean_text(
+                item.get("text"),
+                item_path + ".text",
+                MAX_PLAYER_CUE_TEXT,
+                required=False,
+            )
+            if text:
+                cue["text"] = text
+        cleaned.append(cue)
+    return cleaned
+
+
+def _validate_player(value: dict, path: str) -> dict:
+    """校验 ``{type:"player", src, title?, cues?}``（M1 最小播放器节点）。"""
+    cleaned: dict[str, Any] = {
+        "type": "player",
+        # 与 link 同一套地址规则：站内绝对路径或 https 外链（拒绝 javascript:/data:/反斜杠）
+        "src": validate_href(value.get("src"), path + ".src"),
+    }
+    title = _clean_text(
+        value.get("title"), path + ".title", MAX_PLAYER_TITLE, required=False
+    )
+    if title:
+        cleaned["title"] = title
+    cues = _validate_player_cues(value.get("cues"), path + ".cues")
+    if cues:
+        cleaned["cues"] = cues
+    return cleaned
+
+
 def _validate_children(
     plugin_id: str,
     value: Any,
@@ -1113,6 +1217,10 @@ def _validate_node(
         # 表单字段是 form 的 ``fields`` 描述数组（不是通用组件子节点），
         # 所以字段数/字段属性白名单都在 _validate_form 里单独校验。
         cleaned = _validate_form(node, path)
+
+    elif node_type == "player":
+        # M1 听力播放器：音频地址 + 可选字幕 cue（规则见 _validate_player）。
+        cleaned = _validate_player(node, path)
 
     elif node_type == "split":
         for side in ("left", "right"):
@@ -1346,6 +1454,11 @@ def count_forms(layout: Any) -> int:
     return sum(1 for node in _walk_layout_nodes(layout) if node.get("type") == "form")
 
 
+def count_player_nodes(layout: Any) -> int:
+    """组件树里的 player 节点数量（注册阶段限制 ``MAX_PLAYER_NODES_PER_PAGE``）。"""
+    return sum(1 for node in _walk_layout_nodes(layout) if node.get("type") == "player")
+
+
 def form_submit_entries(layout: Any) -> list[dict]:
     """组件树里所有表单提交动作（``{route, method: "POST"}``）。
 
@@ -1453,6 +1566,14 @@ def build_page(
             "layout",
             f"每页最多 {MAX_FORMS_PER_PAGE} 个表单（当前 {form_count}）；"
             "需要更多表单请拆成多个页面",
+        )
+
+    player_count = count_player_nodes(cleaned_layout)
+    if player_count > MAX_PLAYER_NODES_PER_PAGE:
+        _fail(
+            "layout",
+            f"每页最多 {MAX_PLAYER_NODES_PER_PAGE} 个 player 组件（当前 {player_count}）；"
+            "多个音频段请拆成多个页面",
         )
 
     clean_icon: str | None = None

@@ -1,0 +1,296 @@
+/**
+ * Tina 工作台的右侧多功能画布容器。
+ *
+ * 职责边界（见 canvas/types.ts）：
+ * - 壳层只负责「模式切换 / 宽度拖拽 / 放大 / 收起 / 演示资料提示」
+ * - 每个 mode 的具体内容由 canvas/ 下独立组件实现，统一收 CanvasCommonProps
+ * - 壳层把 onAskTina 透传下去，画布里的「帮我讲/查/出题」会追加到左侧对话
+ *
+ * 动画只用 CSS：容器宽度 transition，模式内容 animate-page-in 重挂载。
+ */
+
+import { useEffect, useRef, useState } from "react"
+import type { CSSProperties, MouseEvent as ReactMouseEvent, RefObject } from "react"
+import { Maximize2, Minimize2, PanelRightOpen, X } from "lucide-react"
+
+import { cn } from "@/lib/utils"
+import { CANVAS_MODE_META, MODE_ORDER } from "./canvasModes"
+import { DocsCanvas } from "./canvas/DocsCanvas"
+import { GraphCanvas } from "./canvas/GraphCanvas"
+import { LearnCanvas } from "./canvas/LearnCanvas"
+import { QuizCanvas } from "./canvas/QuizCanvas"
+import { MorePanel } from "./MorePanel"
+import type { AskTina, CanvasCommonProps, CanvasMode, DocLite, DocsCanvasHandle } from "./canvas/types"
+
+export type TinaCanvasPanelProps = {
+  /** null = 收起成图标栏 */
+  mode: CanvasMode | null
+  /** 放大为整个 Tina 页面 */
+  full: boolean
+  /** 展开时的宽度（px），由壳层持久化 */
+  width: number
+  docs: DocLite[]
+  docsAreDemo: boolean
+  docsLoading: boolean
+  /** 伴读指令通过它执行 jumpTo / highlight */
+  docsRef: RefObject<DocsCanvasHandle | null>
+  busy?: boolean
+  onModeChange: (mode: CanvasMode | null) => void
+  onFullChange: (full: boolean) => void
+  onWidthChange: (width: number) => void
+  onAskTina: AskTina
+  onToast: CanvasCommonProps["onToast"]
+}
+
+/** 画布内容骨架屏：只在资料首刷时出现，避免画布置于「空数据」状态闪一下 */
+function CanvasSkeleton() {
+  return (
+    <div className="space-y-2.5 animate-page-in" aria-label="画布加载中" role="status">
+      <div className="h-4 w-24 animate-pulse rounded bg-surface-soft" />
+      <div className="grid grid-cols-2 gap-2.5">
+        {Array.from({ length: 4 }).map((_, i) => (
+          <div key={i} className="h-20 animate-pulse rounded-xl bg-surface-soft" style={{ animationDelay: `${i * 80}ms` }} />
+        ))}
+      </div>
+      <div className="h-24 animate-pulse rounded-xl bg-surface-soft" />
+    </div>
+  )
+}
+
+export function TinaCanvasPanel({
+  mode,
+  full,
+  width,
+  docs,
+  docsAreDemo,
+  docsLoading,
+  docsRef,
+  busy = false,
+  onModeChange,
+  onFullChange,
+  onWidthChange,
+  onAskTina,
+  onToast,
+}: TinaCanvasPanelProps) {
+  // 拖拽期间挂 window 监听；组件卸载时兜底移除，避免切页后残留
+  const dragCleanupRef = useRef<(() => void) | null>(null)
+  const [dragging, setDragging] = useState(false)
+
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.()
+    }
+  }, [])
+
+  // 放大时按 Esc 还原
+  useEffect(() => {
+    if (!full) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onFullChange(false)
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [full, onFullChange])
+
+  const startDrag = (e: ReactMouseEvent) => {
+    e.preventDefault()
+    const startX = e.clientX
+    const startWidth = width
+    setDragging(true)
+
+    const move = (ev: MouseEvent) => {
+      // 往左拖变宽，往右拖变窄
+      onWidthChange(startWidth + (startX - ev.clientX))
+    }
+    const cleanup = () => {
+      window.removeEventListener("mousemove", move)
+      window.removeEventListener("mouseup", cleanup)
+      document.body.style.cursor = ""
+      document.body.style.userSelect = ""
+      dragCleanupRef.current = null
+      setDragging(false)
+    }
+
+    document.body.style.cursor = "col-resize"
+    document.body.style.userSelect = "none"
+    window.addEventListener("mousemove", move)
+    window.addEventListener("mouseup", cleanup)
+    dragCleanupRef.current = cleanup
+  }
+
+  // ── 收起：图标栏（桌面）；手机上完全收起（画布从卡片/侧栏再打开） ──
+  if (!mode) {
+    return (
+      <aside className="hidden w-12 shrink-0 flex-col items-center gap-1 border-l border-line-soft bg-paper/60 py-3 lg:flex">
+        <button
+          type="button"
+          onClick={() => onModeChange("learn")}
+          title="展开画布"
+          aria-label="展开画布"
+          className="flex h-9 w-9 items-center justify-center rounded-lg text-ink-tertiary transition-colors hover:bg-sea-subtle hover:text-sea"
+        >
+          <PanelRightOpen className="h-[18px] w-[18px]" />
+        </button>
+        <div className="my-1 h-px w-6 bg-line-soft" />
+        {MODE_ORDER.map((item) => {
+          const meta = CANVAS_MODE_META[item]
+          const Icon = meta.icon
+          return (
+            <button
+              key={item}
+              type="button"
+              onClick={() => onModeChange(item)}
+              title={`打开${meta.title}`}
+              aria-label={`打开${meta.title}画布`}
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-ink-soft transition-colors hover:bg-paper-2 hover:text-ink"
+            >
+              <Icon className="h-[18px] w-[18px]" strokeWidth={1.8} />
+            </button>
+          )
+        })}
+        <span className="mt-auto text-[10px] font-medium tracking-wider text-ink-disabled [writing-mode:vertical-rl]">
+          画布
+        </span>
+      </aside>
+    )
+  }
+
+  const meta = CANVAS_MODE_META[mode]
+  const ModeIcon = meta.icon
+
+  const common: CanvasCommonProps = {
+    docs,
+    docsAreDemo,
+    onAskTina,
+    full,
+    onMaximize: onFullChange,
+    onToast,
+    onOpenMode: onModeChange,
+  }
+
+  const renderCanvas = () => {
+    if (mode === "learn") return <LearnCanvas {...common} />
+    if (mode === "quiz") return <QuizCanvas {...common} />
+    if (mode === "docs") return <DocsCanvas ref={docsRef} {...common} />
+    if (mode === "graph") return <GraphCanvas {...common} />
+    return <MorePanel />
+  }
+
+  return (
+    <aside
+      className={cn(
+        "relative z-30 flex h-full min-h-0 w-full shrink-0 flex-col border-l border-line-soft bg-paper/85 backdrop-blur-sm",
+        "transition-[width] duration-200 lg:w-[var(--canvas-w)]",
+        // 手机上画布铺满一屏（从卡片进来就是全屏工作区）
+        "max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:border-l-0",
+        full && "lg:absolute lg:inset-0 lg:z-40 lg:w-full",
+      )}
+      style={{ "--canvas-w": `${width}px` } as CSSProperties}
+      aria-label="Tina 画布"
+    >
+      {/* 左边缘拖拽条（放大/手机时不出现） */}
+      {!full && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖动调整画布宽度"
+          title="拖动调整宽度"
+          onMouseDown={startDrag}
+          className={cn(
+            "absolute bottom-0 left-0 top-0 z-20 hidden w-1.5 -translate-x-1/2 cursor-col-resize items-center justify-center lg:flex",
+            "group",
+          )}
+        >
+          <span
+            className={cn(
+              "h-10 w-1 rounded-full transition-colors",
+              dragging ? "bg-sea" : "bg-line-soft group-hover:bg-sea/50",
+            )}
+          />
+        </div>
+      )}
+
+      {/* 画布头：标题 + 放大/收起；下面一行切换模式 */}
+      <div className="flex shrink-0 flex-col gap-2 border-b border-line-soft bg-paper/80 px-3 py-2.5">
+        <div className="flex items-center gap-2">
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-sea-subtle text-sea">
+            <ModeIcon className="h-4 w-4" strokeWidth={2} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-card-title font-semibold text-ink-primary">{meta.title}</div>
+            <div className="truncate text-caption text-ink-tertiary">{meta.desc}</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onFullChange(!full)}
+            title={full ? "还原画布" : "放大到整页"}
+            aria-label={full ? "还原画布" : "放大到整页"}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-tertiary transition-colors hover:bg-surface-soft hover:text-ink-primary"
+          >
+            {full ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => onModeChange(null)}
+            title="收起画布"
+            aria-label="收起画布"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-tertiary transition-colors hover:bg-surface-soft hover:text-ink-primary"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1 overflow-x-auto scroll-thin pb-0.5" role="tablist" aria-label="画布模式">
+          {MODE_ORDER.map((item) => {
+            const itemMeta = CANVAS_MODE_META[item]
+            const Icon = itemMeta.icon
+            const active = item === mode
+            return (
+              <button
+                key={item}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => onModeChange(item)}
+                title={itemMeta.title}
+                className={cn(
+                  "inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] transition-colors",
+                  active
+                    ? "border-sea/40 bg-sea-subtle text-sea"
+                    : "border-line-soft bg-surface text-ink-soft hover:border-sea/30 hover:text-ink",
+                )}
+              >
+                <Icon className="h-3.5 w-3.5" strokeWidth={2} />
+                {itemMeta.title}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+
+      {/* 画布主体：只挂载当前 mode，切换重放淡入 */}
+      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
+        <div className="mx-auto w-full max-w-[1000px]">
+          {docsAreDemo && (
+            <div className="mb-2.5 rounded-lg border border-line-soft bg-paper-2/70 px-3 py-1.5 text-[11px] text-ink-tertiary">
+              画布里先用演示资料；上传自己的资料后会自动换成你的书。
+            </div>
+          )}
+          {docsLoading && docs.length === 0 && mode !== "more" ? (
+            <CanvasSkeleton />
+          ) : (
+            <div key={mode} className="animate-page-in">
+              {renderCanvas()}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {busy && (
+        <div className="pointer-events-none absolute bottom-3 right-3 rounded-full bg-ink/80 px-2.5 py-1 text-[11px] text-paper shadow-sm">
+          Tina 正在回话…
+        </div>
+      )}
+    </aside>
+  )
+}

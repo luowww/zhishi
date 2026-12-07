@@ -232,6 +232,7 @@ class PluginRegistry:
             api = PluginAPI(plugin_id, permissions=list(ALL_PERMISSIONS), official=True)
             ok, error = self._loader.load(plugin_id, lambda: register(api))
             if not ok:
+                api.close()
                 logger.warning("内置插件 %s 注册失败：%s", plugin_id, error)
                 self._builtin_errors.append({"plugin_id": plugin_id, "error": error or ""})
                 log_buffer.append(plugin_id, "error", f"内置插件注册失败：{error}")
@@ -386,6 +387,7 @@ class PluginRegistry:
 
             ok, error = self._loader.load(plugin_id, lambda: register(api))
             if not ok:
+                api.close()
                 self._external_errors.append(
                     {"plugin_id": plugin_id, "error": f"register(api) 失败：{error}", "path": str(pkg.path)}
                 )

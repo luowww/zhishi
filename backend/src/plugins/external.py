@@ -191,6 +191,22 @@ def _entry_relative(entry: str) -> Path:
     return rel
 
 
+def _is_safe_relative_path(value: str) -> bool:
+    """只接受插件目录内的相对路径。
+
+    拒绝：绝对路径、Windows 盘符、反斜杠、URL、含 ``..`` 的路径。
+    """
+    text = str(value or "").strip().replace("\\", "/")
+    if not text or text.startswith("/") or text.startswith("//"):
+        return False
+    if "://" in text or ":" in text.split("/")[0]:
+        return False
+    if "\\" in value:
+        return False
+    parts = [p for p in text.split("/") if p]
+    return bool(parts) and ".." not in parts and "." not in parts
+
+
 def _normalize_platforms(raw: Any) -> tuple[Optional[list[str]], Optional[str]]:
     """``platforms``：插件支持哪些端；缺省 = 全平台。"""
     if raw is None:
@@ -262,8 +278,8 @@ def _normalize_ui(raw: Any) -> tuple[dict, Optional[str]]:
     if not isinstance(raw, dict):
         return {}, "ui 必须是对象（{bundle, pages}）"
     bundle = str(raw.get("bundle") or "").strip()
-    if bundle and (".." in bundle or bundle.startswith("/")):
-        return {}, "ui.bundle 必须是插件目录内的相对路径"
+    if bundle and not _is_safe_relative_path(bundle):
+        return {}, "ui.bundle 必须是插件目录内的相对路径（不能是绝对路径 / URL / 含 ..）"
     return {"bundle": bundle or None}, None
 
 
@@ -487,7 +503,9 @@ def read_manifest(path: Path) -> tuple[Optional[dict], Optional[str]]:
     if not manifest_path.is_file():
         return None, f"缺少 {MANIFEST_NAME}"
     try:
-        raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+        # utf-8-sig：Windows 上用 PowerShell Set-Content -Encoding UTF8 会写 BOM，
+        # 带 BOM 的 JSON 用 utf-8 解会直接报错，对开发者太不友好
+        raw = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as exc:
         return None, f"{MANIFEST_NAME} 不是合法 JSON：{exc}"
     except OSError as exc:
@@ -750,12 +768,15 @@ def _forget_install(plugin_id: str) -> None:
 def trust_of(pkg: ExternalPlugin) -> tuple[bool, str]:
     """判断这个插件能不能加载，返回 ``(是否可信, 依据)``。
 
-    依据取值：``official`` / ``verified``（安装时 sha256 校验通过）/
+    依据取值：``verified``（安装时 sha256 校验通过）/
     ``explicit``（用户通过安装接口显式装的）/ ``allow_unsigned``（配置放行）/ ``untrusted``。
+
+    **不信任包内自声明的 official**：手工丢一个写 ``"official": true`` 的目录即可免签名加载，
+    那是安全漏洞。official 只由内置插件（随主程序编译）或安装台账决定。
     """
-    if pkg.official:
-        return True, "official"
     record = _read_ledger().get(pkg.plugin_id) or {}
+    if str(record.get("official") or "") == "true":
+        return True, "official"
     trust = str(record.get("trust") or "")
     if trust in ("verified", "explicit"):
         return True, trust
@@ -829,17 +850,27 @@ def _extract_zip(zip_path: Path, dest: Path) -> bool:
                 # 运行期数据不该进安装包；旧版本的 data/ 由安装流程自己保留
                 skipped_data = True
                 continue
-            total += info.file_size
-            if total > _MAX_ZIP_BYTES:
-                raise AppError("压缩包解压后超过 20MB，拒绝安装")
             target = dest.joinpath(*parts)
             try:
                 target.resolve().relative_to(dest.resolve())
             except ValueError:
                 raise AppError(f"压缩包里有非法路径：{info.filename}") from None
             target.parent.mkdir(parents=True, exist_ok=True)
+            # 按**实际写入字节**计数：zip 头里声明的 file_size 可以伪造（zip 炸弹）
             with zf.open(info) as src, open(target, "wb") as out:
-                shutil.copyfileobj(src, out)
+                while True:
+                    chunk = src.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > _MAX_ZIP_BYTES:
+                        out.close()
+                        try:
+                            target.unlink()
+                        except OSError:
+                            pass
+                        raise AppError("压缩包解压后超过 20MB，拒绝安装")
+                    out.write(chunk)
     return skipped_data
 
 

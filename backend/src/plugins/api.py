@@ -62,6 +62,19 @@ class PluginAPI:
         # 权限：内置插件由 registry 注入 ALL_PERMISSIONS；外部插件只拿到自己声明的
         self._permissions: set[str] = set(permissions or [])
         self.official = official
+        # 加载失败/超时后关闭：插件线程可能还在跑，之后注册的东西必须丢弃
+        self._closed = False
+
+    def close(self) -> None:
+        """关闭句柄：之后的 route/tool/on/prompt_section 全部 no-op。
+
+        加载超时后 registry 会调用它——Python 线程杀不掉，只能让残留的注册失效。
+        """
+        self._closed = True
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
 
     # ---- 权限 ----
 
@@ -137,6 +150,8 @@ class PluginAPI:
 
     def route(self, path: str, handler: Callable, methods: tuple[str, ...] = ("GET",)) -> None:
         """注册一个接口，最终路径是 ``/api/v1/plugins/<plugin_id><path>``。"""
+        if self._closed:
+            return
         if not path.startswith("/"):
             path = "/" + path
         self.routes.append((path, handler, tuple(methods)))
@@ -147,6 +162,8 @@ class PluginAPI:
         """注册工具。可以当装饰器用：``@api.tool``。"""
 
         def _add(func: Callable):
+            if self._closed:
+                return func
             self.tools.register_tool(tool=func)
             self._tool_count += 1
             return func
@@ -161,6 +178,8 @@ class PluginAPI:
         """注册钩子。可以当装饰器用：``@api.on("question.presented")``。"""
 
         def _add(func: Callable):
+            if self._closed:
+                return func
             hooks.register(event, self.plugin_id, func, priority=priority)
             return func
 
@@ -172,6 +191,8 @@ class PluginAPI:
 
     def prompt_section(self, text: str) -> None:
         """往系统提示词末尾追加一段领域说明。"""
+        if self._closed:
+            return
         text = (text or "").strip()
         if text:
             self.prompt_parts.append(text)

@@ -93,3 +93,23 @@ def test_ui_bundle_path_traversal_rejected():
 
 def test_zip_limit_is_20mb():
     assert external._MAX_ZIP_BYTES == 20 * 1024 * 1024
+
+def test_manifest_with_utf8_bom_is_accepted(tmp_path):
+    """Windows 上 PowerShell 写出的 JSON 带 BOM，不能因此拒绝插件。"""
+    import json as _json
+
+    payload = {
+        "id": "bom-demo",
+        "name": "BOM",
+        "version": "1.0.0",
+        "api_version": "1",
+        "entry": "main.py",
+    }
+    # 用 chr(0xFEFF) 拼出 BOM，避免源码里出现不可见字符
+    (tmp_path / "plugin.json").write_text(
+        chr(0xFEFF) + _json.dumps(payload), encoding="utf-8"
+    )
+
+    manifest, err = external.read_manifest(tmp_path)
+    assert err is None
+    assert manifest["id"] == "bom-demo"

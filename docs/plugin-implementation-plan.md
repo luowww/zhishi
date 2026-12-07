@@ -298,3 +298,9 @@ install 不阻塞事件循环）。
 `api.auth.external_login` 仍未实现；升级只跑新版 `install`（旧版收尾钩子不跑，文档已写）；
 install 时若插件加载失败，`on_install` 会跳过（回执 skipped，暂不补发）。
 
+## 11. 官方 reference 插件：英语生词本（2026-12）
+
+| 插件 | 状态 | 说明 |
+|---|---|---|
+| `english_wordbook`（`backend/src/plugins/builtin/english_wordbook/`） | ✅ 已实现参考版（含审计修复） | 用 `api.data` + `api.state`（懒播种标记）+ `api.tool` + `api.route` + `api.page`（split/host）+ `api.prompt` + `api.skill` + `on_install/on_uninstall`（外部副本）+ `on_event` 把 P2/P3/P4 拼成可运行产品；示例词走**真实入口懒播种**（内置插件不触发 install，失败可断点续播），record_id 用 NFC+casefold 的 sha1 防不同单词合并（旧 key 记录在 review/add 时兼容迁移），统计全量扫描不截断。完整 SM-2、页面动态数据、跨端同步（A1/M5）仍是后续增强。实现讲解与照抄指南见 [english-wordbook-plugin.md](./english-wordbook-plugin.md)。 |
+

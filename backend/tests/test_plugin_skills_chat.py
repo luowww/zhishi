@@ -107,10 +107,9 @@ def test_demo_plugin_registers_fragments_and_skills(skill_plugin):
 def test_skills_endpoint_shape_excludes_instruction(skill_plugin):
     resp = _client().get("/api/v1/plugins-ui/skills")
     assert resp.status_code == 200
-    skills = resp.json()["skills"]
+    skills = [s for s in resp.json()["skills"] if s["plugin_id"] == "skill-demo"]
     assert [s["name"] for s in skills] == ["词汇精讲", "语法纠错"]
     assert set(skills[0]) == {"plugin_id", "plugin_name", "name", "description", "icon"}
-    assert skills[0]["plugin_id"] == "skill-demo"
     assert skills[0]["plugin_name"] == "提示词与技能演示"
     assert "instruction" not in skills[0]
     # 按插件过滤
@@ -276,7 +275,8 @@ def test_compose_chat_system_prompt_is_pure_and_ordered(skill_plugin):
     )
     assert prompt.startswith("你是 Tina。\n\n## 插件注入：")
     # 片段（system → context）+ 技能块都在（单行 JSON），不是裸拼
-    assert prompt.count("## 插件注入：") == 3
+    expected_blocks = len(plugin_registry.prompt_fragment_entries("chat")) + 1
+    assert prompt.count("## 插件注入：") == expected_blocks
     assert "先给音标" in prompt
     assert "词汇精讲" in prompt
     # 纯函数：不读取/修改任何 Agent
@@ -291,20 +291,24 @@ def test_compose_persona_crisis_and_onboarding_skip_external_content(skill_plugi
     )
     assert "先给音标" in normal and "词汇精讲" in normal
     for persona in ("crisis", "onboarding"):
+        baseline = plugin_registry.compose_chat_system_prompt("BASE", persona=persona)
         prompt = plugin_registry.compose_chat_system_prompt(
             "BASE", persona=persona, skills=resolved
         )
-        # 外部 verified 插件的片段/技能都不注入；没内置片段时 = 原样 BASE
+        # 外部 verified 插件的片段/技能都不注入；内置 append 片段允许存在
         assert "先给音标" not in prompt
         assert "词汇精讲" not in prompt
-        assert prompt == "BASE"
+        assert prompt == baseline
 
 
 def test_compose_no_fragments_is_noop(skill_plugin):
+    """explicit（不可信）插件不贡献任何片段/技能；内置插件的片段与它无关。"""
     skill_plugin("explicit")
-    assert (
-        plugin_registry.compose_chat_system_prompt("BASE", persona="normal") == "BASE"
-    )
+    prompt = plugin_registry.compose_chat_system_prompt("BASE", persona="normal")
+    assert "先给音标" not in prompt
+    assert "词汇精讲" not in prompt
+    # 纯函数：重复调用结果稳定
+    assert plugin_registry.compose_chat_system_prompt("BASE", persona="normal") == prompt
 
 
 def test_tina_agent_keyword_actions_keep_injection_blocks_intact(skill_plugin):
@@ -336,11 +340,12 @@ def test_tina_agent_keyword_actions_keep_injection_blocks_intact(skill_plugin):
     )
     prompt = agent.get_system_prompt()
     lines = prompt.split("\n")
-    # 片段 2（system/context）+ 技能 1 = 3 个「插件注入」块；P3 plugin_context 是另一标题
+    # chat 片段（system/context 等）+ 技能 1 = 注入块；P3 plugin_context 是另一标题
     header_indexes = [
         index for index, line in enumerate(lines) if line.startswith("## 插件注入：")
     ]
-    assert len(header_indexes) == 3
+    expected_blocks = len(plugin_registry.prompt_fragment_entries("chat")) + 1
+    assert len(header_indexes) == expected_blocks
     assert "## 插件页面上下文" in prompt
     # 每个注入块：标题独立成行、上一行是空行、第三行是**单行** JSON
     for index in header_indexes:

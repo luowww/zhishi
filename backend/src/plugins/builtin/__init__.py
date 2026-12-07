@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 _PKG_DIR = Path(__file__).parent
 
 # 内置插件清单。新增插件时在这里登记，并按需在 config.yml.example 里加开关示例。
-BUILTIN_PLUGINS: tuple[str, ...] = ("english",)
+BUILTIN_PLUGINS: tuple[str, ...] = ("english", "english_wordbook")
 
 
 def _read_manifest(plugin_id: str) -> dict:

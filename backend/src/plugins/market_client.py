@@ -100,7 +100,10 @@ def download_package(plugin_id: str, version: str | None = None) -> dict[str, An
     content = resp.content
     expected = payload.get("sha256") or resp.headers.get("x-plugin-sha256")
     actual = hashlib.sha256(content).hexdigest()
-    if expected and expected != actual:
+    if not expected:
+        # 没有期望哈希就不能自算自证（那样 trust="verified" 是空的）
+        raise MarketError("市场没有返回插件包 sha256，拒绝安装")
+    if expected != actual:
         raise MarketError("下载的插件包 sha256 校验失败，已丢弃")
     return {
         "content": content,

@@ -133,3 +133,10 @@ def test_data_dir_user_scoped(tmp_path, monkeypatch):
     api = PluginAPI("demo", permissions=["storage:write"])
     assert "users" in str(api.data_dir)
     assert api.data_dir.is_dir()
+
+def test_non_dict_payload_rejected(db):
+    """zhixu 的 SyncRow.payload 是对象；数组/字符串会让整批 422，必须本地就拦。"""
+    with pytest.raises(AppError) as exc:
+        data_store.set_record(db, "demo", "words", "bad", [1, 2, 3])
+    assert exc.value.code == "PLUGIN_DATA_INVALID"
+    assert data_store.get_record(db, "demo", "words", "bad") is None

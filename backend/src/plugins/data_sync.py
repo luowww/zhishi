@@ -40,6 +40,10 @@ PLUGIN_WILDCARD = "plugin:*"
 BATCH_LIMIT = 200
 PULL_LIMIT = 500
 DEBOUNCE_SECONDS = 3.0
+# pull 游标往回退 60s：server_ts 游标边界上同时刻的行可能被跳过，
+# 重拉一小段靠 LWW 幂等应用（业务同步同样这么做）。
+PULL_SLACK_SECONDS = 60
+MAX_PUSH_BATCHES = 10
 
 
 def table_name(plugin_id: str, namespace: str) -> str:
@@ -101,66 +105,100 @@ def _get(path: str, token: str, params: dict) -> dict:
 # ---------------------------------------------------------------- push
 
 
-def push(db: Session, *, limit: int = BATCH_LIMIT) -> dict[str, Any]:
-    """把 outbox 里的插件数据推到 zhixu；成功的删除，失败的退避。"""
+def push(db: Session, *, limit: int = BATCH_LIMIT, max_batches: int = MAX_PUSH_BATCHES) -> dict[str, Any]:
+    """把 outbox 里的插件数据推到 zhixu；成功的删除，失败的退避。
+
+    - 一次调用最多推 ``max_batches`` 批（防止 500 条只推 200 条）
+    - 只删「推的时候是什么、回来还是什么」的行：push 在途时又被改写的新版本必须留下
+    """
     token = _access_token(db)
     if not token:
         return {"ok": False, "reason": "not_logged_in"}
 
-    now = _now()
-    rows = (
-        db.query(PluginDataOutbox)
-        .filter(
-            or_(
-                PluginDataOutbox.next_retry_at.is_(None),
-                PluginDataOutbox.next_retry_at <= now.replace(tzinfo=None),
+    pushed = 0
+    conflicts = 0
+    batches = 0
+    last_server_time = None
+
+    while batches < max_batches:
+        batches += 1
+        now = _now()
+        rows = (
+            db.query(PluginDataOutbox)
+            .filter(
+                or_(
+                    PluginDataOutbox.next_retry_at.is_(None),
+                    PluginDataOutbox.next_retry_at <= now.replace(tzinfo=None),
+                )
             )
+            .order_by(PluginDataOutbox.created_at.asc())
+            .limit(limit)
+            .all()
         )
-        .order_by(PluginDataOutbox.created_at.asc())
-        .limit(limit)
-        .all()
-    )
-    if not rows:
-        return {"ok": True, "pushed": 0, "conflicts": 0}
+        if not rows:
+            break
 
-    tables: dict[str, list[dict]] = {}
-    for row in rows:
-        name = table_name(row.plugin_id, row.namespace)
-        tables.setdefault(name, []).append(
-            {
-                "id": row.record_id,
-                "updated_at": _iso(row.created_at),
-                "payload": json.loads(row.payload) if row.payload else {},
-                "deleted": row.op == "delete",
+        tables: dict[str, list[dict]] = {}
+        snapshot: dict[str, tuple] = {}
+        for row in rows:
+            name = table_name(row.plugin_id, row.namespace)
+            tables.setdefault(name, []).append(
+                {
+                    "id": row.record_id,
+                    "updated_at": _iso(row.created_at),
+                    "payload": json.loads(row.payload) if row.payload else {},
+                    "deleted": row.op == "delete",
+                }
+            )
+            snapshot[row.id] = (row.created_at, row.payload, row.op)
+
+        try:
+            resp = _post(PUSH_PATH, token, {"device_id": device_id(), "tables": tables})
+        except Exception as exc:  # noqa: BLE001 - 离线优先，失败退避
+            logger.info("插件数据 push 失败：%s", exc)
+            _retry_later(db, rows)
+            return {
+                "ok": False,
+                "reason": str(exc),
+                "pushed": pushed,
+                "conflicts": conflicts,
             }
-        )
 
-    try:
-        resp = _post(PUSH_PATH, token, {"device_id": device_id(), "tables": tables})
-    except Exception as exc:  # noqa: BLE001 - 离线优先，失败退避
-        logger.info("插件数据 push 失败：%s", exc)
-        _retry_later(db, rows)
-        return {"ok": False, "reason": str(exc), "pushed": 0, "conflicts": 0}
+        last_server_time = resp.get("server_time")
+        written = resp.get("written") or {}
+        written_keys = {(name, rid) for name, ids in written.items() for rid in ids}
+        skipped = resp.get("skipped_ids") or {}
+        skipped_keys = {(name, rid) for name, ids in skipped.items() for rid in ids}
+        pushed += len(written_keys)
+        conflicts += len(skipped_keys)
 
-    written = resp.get("written") or {}
-    written_ids = {
-        (name, rid) for name, ids in written.items() for rid in ids
-    }
-    skipped = resp.get("skipped_ids") or {}
-    skipped_ids = {(name, rid) for name, ids in skipped.items() for rid in ids}
+        # 在途期间被改写过的行不能删（否则新的本地修改永远同步不出去）
+        current = {
+            row.id: row
+            for row in db.query(PluginDataOutbox)
+            .filter(PluginDataOutbox.id.in_(list(snapshot)))
+            .all()
+        }
+        for outbox_id, snap in snapshot.items():
+            row = current.get(outbox_id)
+            if row is None:
+                continue
+            if (row.created_at, row.payload, row.op) != snap:
+                continue
+            key = (table_name(row.plugin_id, row.namespace), row.record_id)
+            if key in written_keys or key in skipped_keys:
+                db.delete(row)
+        db.commit()
 
-    for row in rows:
-        key = (table_name(row.plugin_id, row.namespace), row.record_id)
-        if key in written_ids or key in skipped_ids:
-            # 写入成功，或服务器版本更新（LWW 以服务器为准，pull 会覆盖本地）
-            db.delete(row)
+        if len(rows) < limit:
+            break
 
-    db.commit()
     return {
         "ok": True,
-        "pushed": len(written_ids),
-        "conflicts": len(skipped_ids),
-        "server_time": resp.get("server_time"),
+        "pushed": pushed,
+        "conflicts": conflicts,
+        "batches": batches,
+        "server_time": last_server_time,
     }
 
 
@@ -184,7 +222,14 @@ def pull(db: Session, *, max_rounds: int = 10) -> dict[str, Any]:
         return {"ok": False, "reason": "not_logged_in"}
 
     state = _state(db)
-    since = _iso(state.last_pull_at)
+    since_ts = state.last_pull_at
+    if since_ts is not None:
+        if since_ts.tzinfo is None:
+            since_ts = since_ts.replace(tzinfo=timezone.utc)
+        # 往回退 60s 补边界；未来游标钳制到 now，避免时钟问题永久漏行
+        since_ts = min(since_ts - timedelta(seconds=PULL_SLACK_SECONDS), _now())
+    since = _iso(since_ts)
+
     applied = 0
     deleted = 0
     rounds = 0
@@ -198,26 +243,33 @@ def pull(db: Session, *, max_rounds: int = 10) -> dict[str, Any]:
             resp = _get(PULL_PATH, token, params)
         except Exception as exc:  # noqa: BLE001
             logger.info("插件数据 pull 失败：%s", exc)
-            return {"ok": False, "reason": str(exc), "applied": applied}
+            return {
+                "ok": False,
+                "reason": str(exc),
+                "applied": applied,
+                "deleted": deleted,
+            }
 
         for name, items in (resp.get("tables") or {}).items():
             if not str(name).startswith("plugin:"):
                 continue
-            parts = str(name).split(":")
+            # namespace 允许带冒号（如 ext:question），只 split 前两段
+            parts = str(name).split(":", 2)
             if len(parts) != 3:
                 continue
             plugin_id, namespace = parts[1], parts[2]
             for item in items:
-                changed, was_delete = _apply_remote(
-                    db, plugin_id, namespace, item
-                )
-                applied += 1 if changed and not was_delete else 0
-                deleted += 1 if changed and was_delete else 0
+                changed, was_delete = _apply_remote(db, plugin_id, namespace, item)
+                if changed and was_delete:
+                    deleted += 1
+                elif changed:
+                    applied += 1
 
         server_time = resp.get("server_time")
         if server_time:
             since = server_time
-            state.last_pull_at = _parse_dt(server_time)
+            parsed = _parse_dt(server_time)
+            state.last_pull_at = parsed
         db.commit()
 
         if not resp.get("has_more"):

@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -204,26 +205,12 @@ async def zhixu_login(
         raise AppError("zhixu 未返回 access_token，请检查服务器地址是否正确", status_code=502)
 
     # LLM 网关凭据：首次登录 zhixu 给 api_key 明文，之后只给 api_key_prefix（api_key=null）。
-    # save_account 对空值保留本地旧值，所以这里无脑传即可。
+    # save_account 会先切换至目标账号库，并对空值保留目标账号旧值。
     payload = data or {}
     gateway_key = str(payload.get("api_key") or "").strip()
     gateway_base = str(payload.get("llm_base_url") or "").strip()
 
-    # 本地也没有 key（新设备 / 旧版本升级上来的）→ 主动建一把。
-    # zhixu 的 api_key 是账号级的，明文只在创建时返回一次；第二台设备登录
-    # 只会拿到 api_key_prefix，拿不到明文。不主动建的话这台设备永远用不了网关。
-    if not gateway_key:
-        existing = zhixu_accounts.get_account(db)
-        if existing is None or not existing.api_key:
-            try:
-                created = await client.create_api_key(token, name="zhishi 客户端")
-                gateway_key = str((created or {}).get("api_key") or "").strip()
-                if gateway_key:
-                    logger.info("已为本设备新建 LLM 网关 key")
-            except Exception:  # noqa: BLE001 - 建 key 失败不影响登录
-                logger.warning("新建 LLM 网关 key 失败", exc_info=True)
-
-    zhixu_accounts.save_account(
+    saved_account = zhixu_accounts.save_account(
         db,
         email=username,
         access_token=token,
@@ -231,6 +218,25 @@ async def zhixu_login(
         api_key=gateway_key,
         llm_base_url=gateway_base,
     )
+
+    # 切库之后再检查目标账号库是否已有网关 key，避免切库前误读旧账号/匿名库的 api_key。
+    if not gateway_key and not (saved_account.api_key or "").strip():
+        try:
+            created = await client.create_api_key(token, name="zhishi 客户端")
+            new_key = str((created or {}).get("api_key") or "").strip()
+            if new_key:
+                gateway_key = new_key
+                saved_account = zhixu_accounts.save_account(
+                    db,
+                    email=username,
+                    access_token=token,
+                    base_url=client.base_url,
+                    api_key=gateway_key,
+                    llm_base_url=gateway_base,
+                )
+                logger.info("已为本设备新建 LLM 网关 key")
+        except Exception:  # noqa: BLE001 - 建 key 失败不影响登录
+            logger.warning("新建 LLM 网关 key 失败", exc_info=True)
     # 重新登录成功：清掉「被踢下线」标记
     try:
         from ..services.zhixu_auth import clear_revoked
@@ -256,6 +262,19 @@ async def zhixu_login(
     except Exception:  # noqa: BLE001 - 同步失败不影响登录
         logger.warning("登录后 bootstrap 失败", exc_info=True)
 
+    # 插件数据也要在登录后拉一次（独立队列，见 plugins/data_sync.py）
+    try:
+        from ..plugins import data_sync
+
+        plugin_result = await asyncio.to_thread(data_sync.sync_now)
+        logger.info(
+            "登录后插件数据同步：拉取 %s 条，推送 %s 条",
+            (plugin_result.get("pull") or {}).get("applied"),
+            (plugin_result.get("push") or {}).get("pushed"),
+        )
+    except Exception:  # noqa: BLE001 - 同步失败不影响登录
+        logger.warning("登录后插件数据同步失败", exc_info=True)
+
     # 切库之后（登录会把库切到 data/users/<hash>/）再跑一次分区合并：
     # 启动时跑的是匿名库，账号库里如果还残留老分区（随机 UUID / 生活区），
     # 不在这里收口的话，一登录又会看到「学习区/生活区/学习区/生活区」。
@@ -273,7 +292,7 @@ async def zhixu_login(
         "email": username,
         "base_url": client.base_url,
         # 网关是否就绪（前端可以据此提示「已使用云端模型/OCR」）
-        "gateway": bool(gateway_key or gateway_base),
+        "gateway": bool(saved_account.api_key or gateway_key or saved_account.llm_base_url or gateway_base),
     }
 
 

@@ -135,3 +135,79 @@ def test_pull_keeps_local_newer(db, monkeypatch):
     assert result["applied"] == 0
     row = db.query(PluginData).filter_by(plugin_id="demo", record_id="hello").one()
     assert "local" in row.payload
+
+# ---------- P0 回归：namespace 冒号 / drain / 在途改写 / 合并时间戳 ----------
+
+
+def test_pull_handles_namespace_with_colon(db, monkeypatch):
+    """namespace 允许冒号（ext:question），pull 不能按 3 段硬切丢掉。"""
+    monkeypatch.setattr(data_sync, "_access_token", lambda _db: "token")
+    now = _now().isoformat().replace("+00:00", "Z")
+    monkeypatch.setattr(
+        data_sync,
+        "_get",
+        lambda *a, **k: {
+            "server_time": now,
+            "has_more": False,
+            "tables": {
+                "plugin:demo:ext:question": [
+                    {"id": "q1", "updated_at": now, "payload": {"a": 1}, "deleted": False}
+                ]
+            },
+        },
+    )
+
+    result = data_sync.pull(db)
+    assert result["applied"] == 1
+    row = db.query(PluginData).filter_by(plugin_id="demo", namespace="ext:question").one()
+    assert row.record_id == "q1"
+
+
+def test_push_drains_more_than_one_batch(db, monkeypatch):
+    for i in range(250):
+        data_store.set_record(db, "demo", "words", f"w{i}", {"i": i})
+
+    def fake_post(path, token, body):
+        written = {name: [row["id"] for row in rows] for name, rows in body["tables"].items()}
+        return {"accepted": sum(len(v) for v in written.values()), "written": written, "skipped_ids": {}}
+
+    monkeypatch.setattr(data_sync, "_access_token", lambda _db: "token")
+    monkeypatch.setattr(data_sync, "_post", fake_post)
+
+    result = data_sync.push(db)
+    assert result["ok"] is True
+    assert result["pushed"] == 250
+    assert db.query(PluginDataOutbox).count() == 0
+
+
+def test_inflight_rewrite_not_deleted(db, monkeypatch):
+    """push 在途时同一个 key 又被写：新版本必须留在 outbox，不能被旧回执删掉。"""
+    data_store.set_record(db, "demo", "words", "k", {"v": 1})
+
+    def fake_post(path, token, body):
+        # 模拟「请求在途时插件又写了一次」
+        row = db.query(PluginDataOutbox).filter_by(record_id="k").one()
+        row.payload = '{"v":2}'
+        row.created_at = row.created_at
+        db.commit()
+        return {"accepted": 1, "written": {"plugin:demo:words": ["k"]}, "skipped_ids": {}}
+
+    monkeypatch.setattr(data_sync, "_access_token", lambda _db: "token")
+    monkeypatch.setattr(data_sync, "_post", fake_post)
+
+    data_sync.push(db)
+    row = db.query(PluginDataOutbox).filter_by(record_id="k").one()
+    assert row.payload == '{"v":2}'
+
+
+def test_outbox_merge_refreshes_timestamp(db):
+    """合并写入必须刷新 created_at，否则 LWW 时间戳停在第一次写入。"""
+    import time
+
+    data_store.set_record(db, "demo", "words", "k", {"v": 1})
+    first = db.query(PluginDataOutbox).filter_by(record_id="k").one().created_at
+    time.sleep(0.01)
+    data_store.set_record(db, "demo", "words", "k", {"v": 2})
+    second = db.query(PluginDataOutbox).filter_by(record_id="k").one().created_at
+    assert second > first
+    assert '"v":2' in db.query(PluginDataOutbox).filter_by(record_id="k").one().payload

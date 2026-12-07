@@ -270,6 +270,14 @@ async def _poll_sync() -> None:
     finally:
         db.close()
 
+    # 插件数据：启动时拉一次（失败不影响启动）
+    try:
+        from .plugins import data_sync
+
+        await asyncio.to_thread(data_sync.sync_now)
+    except Exception:
+        logger.warning("启动插件数据同步失败", exc_info=True)
+
     # 一次性全量重推（契约 §3.6.2）：把「历史上没推成功 / 服务端静默丢了」的
     # 孤儿行补上。只跑一次（sync_state 留哨兵），重活放线程里别卡事件循环。
     try:
@@ -293,6 +301,14 @@ async def _poll_sync() -> None:
             logger.warning("定时同步失败", exc_info=True)
         finally:
             db.close()
+
+        # 插件数据：独立队列轮询（也负责 next_retry_at 到期的重试）
+        try:
+            from .plugins import data_sync
+
+            await asyncio.to_thread(data_sync.sync_now)
+        except Exception:
+            logger.warning("定时插件数据同步失败", exc_info=True)
 
 
 async def _start_task_poll() -> None:

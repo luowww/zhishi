@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -19,6 +20,8 @@ from sqlalchemy.orm import Session
 
 from ..core.errors import AppError
 from ..models.plugin import PluginData, PluginDataOutbox
+
+_WRITE_LOCK = threading.RLock()
 
 _KEY_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
 MAX_PAYLOAD_BYTES = 64 * 1024
@@ -40,6 +43,10 @@ def _check_key(value: str, field: str) -> str:
 
 
 def _encode(payload: Any) -> str:
+    if not isinstance(payload, dict):
+        raise AppError(
+            "payload 必须是 JSON 对象（dict）", code="PLUGIN_DATA_INVALID"
+        )
     try:
         text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     except (TypeError, ValueError) as exc:
@@ -66,6 +73,21 @@ def _plugin_size(db: Session, plugin_id: str, exclude: tuple[str, str] | None = 
 
 
 def set_record(
+    db: Session,
+    plugin_id: str,
+    namespace: str,
+    record_id: str,
+    payload: Any,
+    *,
+    schema_version: Optional[str] = None,
+) -> dict[str, Any]:
+    with _WRITE_LOCK:
+        return _set_record_locked(
+            db, plugin_id, namespace, record_id, payload, schema_version=schema_version
+        )
+
+
+def _set_record_locked(
     db: Session,
     plugin_id: str,
     namespace: str,
@@ -166,6 +188,11 @@ def list_records(
 
 
 def delete_record(db: Session, plugin_id: str, namespace: str, record_id: str) -> bool:
+    with _WRITE_LOCK:
+        return _delete_record_locked(db, plugin_id, namespace, record_id)
+
+
+def _delete_record_locked(db: Session, plugin_id: str, namespace: str, record_id: str) -> bool:
     namespace = _check_key(namespace, "namespace")
     record_id = _check_key(record_id, "record_id")
     row = (
@@ -185,12 +212,32 @@ def delete_record(db: Session, plugin_id: str, namespace: str, record_id: str) -
 
 
 def clear_plugin(db: Session, plugin_id: str) -> int:
-    rows = db.query(PluginData).filter(PluginData.plugin_id == plugin_id).all()
-    for row in rows:
-        row.deleted = 1
-    db.query(PluginDataOutbox).filter(PluginDataOutbox.plugin_id == plugin_id).delete()
-    db.commit()
-    return len(rows)
+    """删除插件全部数据：写墓碑 + 入删除队列（让其它设备也删掉）。"""
+    with _WRITE_LOCK:
+        rows = (
+            db.query(PluginData)
+            .filter(PluginData.plugin_id == plugin_id, PluginData.deleted == 0)
+            .all()
+        )
+        now = _now()
+        for row in rows:
+            row.deleted = 1
+            row.rev = int(row.rev or 0) + 1
+            row.updated_at = now
+            _enqueue(
+                db,
+                plugin_id,
+                row.namespace,
+                row.record_id,
+                "delete",
+                None,
+                row.schema_version,
+                row.rev,
+            )
+        db.commit()
+        if rows:
+            _schedule_push()
+        return len(rows)
 
 
 def _schedule_push() -> None:
@@ -235,6 +282,9 @@ def _enqueue(
     row.payload = payload
     row.schema_version = schema_version or ""
     row.base_rev = base_rev
+    # 合并必须刷新时间：push 拿 created_at 当 LWW 的 updated_at，
+    # 不刷新会让「第一次写入时间」冒充最新编辑时间 → 服务器判旧、丢弃更新。
+    row.created_at = _now()
     row.attempts = 0
     row.next_retry_at = None
     row.last_error = None

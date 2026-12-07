@@ -1602,6 +1602,19 @@ export const systemApi = {
   reloadPlugins() {
     return request<PluginsStatus>("POST", "/api/v1/system/plugins/reload")
   },
+  /**
+   * 资料类型流水线：重新处理一份已解析资料。
+   *
+   * 用于「先传资料、后装插件」的回填，或分类/处理失败后手动重跑；
+   * 后台 worker 执行，返回 {document_id, queued, reason}。
+   */
+  reprocessMaterial(documentId: string) {
+    return request<{ document_id: string; queued: boolean; reason?: string }>(
+      "POST",
+      "/api/v1/system/plugins/material/reprocess",
+      { document_id: documentId },
+    )
+  },
   /** 安装/升级外部插件：上传 zip 包（后端校验清单、原子替换、装完自动 reload） */
   installPlugin(file: File) {
     const form = new FormData()
@@ -2365,6 +2378,26 @@ export type PluginItem = {
   host_ui?: boolean
   /** 是否可用 C6 自定义界面（sandbox iframe；内置 / verified 外部插件才为 true） */
   c6?: boolean
+  /** 是否预装官方插件（只能停用，不能卸载） */
+  preinstalled?: boolean
+  /** 插件注册的资料类型（资料类型流水线；status 里给摘要） */
+  material_kinds?: Array<{ kind_id: string; title: string; has_handler: boolean }>
+}
+
+/** 资料类型流水线里某个插件注册的「资料类型」（领域表） */
+export type MaterialKindItem = {
+  kind_id: string
+  title: string
+  description?: string
+  examples?: string[]
+  priority?: number
+  plugin_id: string
+  plugin_name?: string
+  builtin?: boolean
+  official?: boolean
+  trust?: string
+  enabled?: boolean
+  has_handler?: boolean
 }
 
 /** C2 页面摘要（status 里只给摘要，组件树走 pluginUiApi.getPage） */
@@ -2534,6 +2567,8 @@ export type PluginsStatus = {
   ui_slots?: Array<{ name: string; title: string; description: string; max_items: number }>
   /** F10：启停接口回执附带的生命周期钩子报告 */
   lifecycle?: PluginLifecycleResult
+  /** 资料类型流水线：当前启用插件注册的全部资料类型（领域表） */
+  kinds?: MaterialKindItem[]
 }
 
 export type OnboardingUiItem = {

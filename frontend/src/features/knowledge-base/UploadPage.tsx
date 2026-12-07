@@ -20,7 +20,7 @@ import { EmptyState } from "@/components/ui/empty-state"
 import { TimelineStep } from "@/components/blocks/TimelineStep"
 import { cn } from "@/lib/utils"
 import { SegmentedTabs } from "@/components/ui/segmented-tabs"
-import { kbApi } from "@/lib/api"
+import { kbApi, systemApi, type MaterialKindItem } from "@/lib/api"
 import { notifyCompletedTasks } from "@/lib/taskNotify"
 import { toast } from "sonner"
 import type { DocumentGroupItem, KbCollection } from "@/types"
@@ -100,6 +100,14 @@ const uploadMethods = [
 ]
 
 export function UploadPage() {
+  const [materialKinds, setMaterialKinds] = useState<MaterialKindItem[]>([])
+
+  useEffect(() => {
+    systemApi
+      .getPlugins()
+      .then((status) => setMaterialKinds(status.kinds ?? []))
+      .catch(() => setMaterialKinds([]))
+  }, [])
   const [searchParams] = useSearchParams()
   const [active, setActive] = useState("doc")
   const [dragging, setDragging] = useState(false)
@@ -534,6 +542,18 @@ export function UploadPage() {
   return (
     <AppShell maxWidth={1180}>
       <PageHeader title="上传到知识库" subtitle="把文档、图片或拍照资料交给 Tina 整理" />
+
+      {materialKinds.length > 0 && (
+        <div className="mb-6 rounded-lg border border-line-soft bg-surface px-4 py-3 text-small text-ink-soft">
+          <span className="font-medium text-ink-primary">插件资料类型</span>
+          <span className="ml-2">
+            上传解析完成后会自动识别：{materialKinds.map((k) => k.title).join("、")}
+          </span>
+          <span className="ml-2 text-caption text-ink-tertiary">
+            （识别与处理在后台进行，不阻塞上传）
+          </span>
+        </div>
+      )}
 
       {collections.length > 0 && (
         <div className="mb-6 space-y-4">

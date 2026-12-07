@@ -489,6 +489,29 @@ export function PluginsPage() {
           </section>
         ) : null}
 
+        {plugin.material_kinds && plugin.material_kinds.length > 0 ? (
+          <section className="mt-5">
+            <h3 className="text-caption font-medium uppercase tracking-wider text-ink-disabled">
+              资料类型
+            </h3>
+            <p className="mt-1 text-caption text-ink-tertiary">
+              资料解析完成后由宿主 agent 判断类型；命中后交给插件处理（题库默认不写）。
+            </p>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {plugin.material_kinds.map((kind) => (
+                <span
+                  key={kind.kind_id}
+                  className="inline-flex items-center gap-1 rounded-full border border-line-soft bg-paper px-2 py-0.5 text-caption text-ink-soft"
+                  title={kind.has_handler ? "已注册处理函数" : "只声明类型，没有处理函数"}
+                >
+                  {kind.title || kind.kind_id}
+                  {kind.has_handler ? null : <span className="text-ink-disabled">（仅声明）</span>}
+                </span>
+              ))}
+            </div>
+          </section>
+        ) : null}
+
         <section className="mt-5 border-t border-line-light pt-4">
           <h3 className="text-caption font-medium uppercase tracking-wider text-ink-disabled">
             运行时

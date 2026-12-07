@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react"
-import { ArrowLeft, Download, Loader2, AlertTriangle } from "lucide-react"
+import { ArrowLeft, Download, Loader2, AlertTriangle, RefreshCw } from "lucide-react"
 import { useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { AppShell } from "@/components/layout/AppShell"
 import { PageHeader } from "@/components/blocks/PageHeader"
+import { systemApi, type MaterialKindItem } from "@/lib/api"
 import { Button } from "@/components/ui/button"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { DocumentContentViewer } from "@/components/blocks/DocumentContentViewer"
@@ -13,6 +14,32 @@ import type { DocumentContentMeta } from "@/types"
 
 export function DocumentViewPage() {
   const { docId = "" } = useParams<{ docId: string }>()
+  const [materialKinds, setMaterialKinds] = useState<MaterialKindItem[]>([])
+  const [reprocessing, setReprocessing] = useState(false)
+
+  useEffect(() => {
+    systemApi
+      .getPlugins()
+      .then((status) => setMaterialKinds(status.kinds ?? []))
+      .catch(() => setMaterialKinds([]))
+  }, [])
+
+  async function handleReprocess() {
+    if (!docId || reprocessing) return
+    setReprocessing(true)
+    try {
+      const res = await systemApi.reprocessMaterial(docId)
+      if (res.queued) {
+        toast.success("已提交后台识别（识别完成前不影响资料）")
+      } else {
+        toast.info(res.reason === "inflight" ? "这份资料正在处理/排队中" : "已跳过")
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "提交识别失败")
+    } finally {
+      setReprocessing(false)
+    }
+  }
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
 
@@ -66,6 +93,22 @@ export function DocumentViewPage() {
   return (
     <AppShell maxWidth={previewMode === "pdf" ? null : 960}>
       <PageHeader title={fileName} subtitle="文档全文预览">
+        {materialKinds.length > 0 ? (
+          <Button
+            variant="secondary"
+            size="md"
+            onClick={() => void handleReprocess()}
+            disabled={reprocessing}
+            title="把这份资料重新交给插件的资料类型流水线（安装插件后可回填历史资料）"
+          >
+            {reprocessing ? (
+              <Loader2 className="h-4 w-4 animate-spin mr-2" />
+            ) : (
+              <RefreshCw className="h-4 w-4 mr-2" />
+            )}
+            重新识别资料类型
+          </Button>
+        ) : null}
         <Button variant="secondary" size="md" onClick={handleExport} disabled={exporting}>
           {exporting ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Download className="h-4 w-4 mr-2" />}
           导出书本+题库

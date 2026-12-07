@@ -68,6 +68,7 @@ class PluginAPI:
         *,
         permissions: Optional[list[str]] = None,
         official: bool = False,
+        host_trusted: bool = False,
     ) -> None:
         self.plugin_id = plugin_id
         self.routes: list[tuple[str, Callable, tuple[str, ...]]] = []
@@ -77,6 +78,11 @@ class PluginAPI:
         # C2 声明式页面（已校验、可直接序列化）与宿主扩展槽数据
         self.pages: list[dict] = []
         self.extension_slots: dict[str, list[dict]] = {}
+        # 宿主组件（host）的信任级别：True = 内置 or 外部 verified/official。
+        # 由 registry 构造时注入；默认 False（安全默认值），不可由插件自己声明。
+        self.host_trusted = host_trusted
+        # 注册阶段被安全策略丢弃的页面原因（registry 收集进全局错误列表）
+        self.host_ui_warnings: list[str] = []
         # 用户在设置页填的配置（manifest 的 settings 声明 + storage/plugins/<id>/config.json）
         self._config: dict = {}
         # 权限：内置插件由 registry 注入 ALL_PERMISSIONS；外部插件只拿到自己声明的
@@ -290,9 +296,18 @@ class PluginAPI:
 
         page = pages_module.build_page(self.plugin_id, name, layout, title=title, icon=icon)
         if pages_module.layout_uses_host(page["layout"]):
-            # 权限是注册阶段的第一道门；第二道门在 registry：外部插件还要
-            # trust=verified/official 才保留 host 页面，否则降级（见 host_ui.py）。
+            # 第一道门：权限（manifest 漏声明 host_ui → 403，插件加载失败，文档已显著说明）
             self.require(HOST_UI_PERMISSION)
+            # 第二道门：信任级别（内置 / verified / official）。不满足时**丢弃该页面**，
+            # 不拖垮整个插件；这里在注册阶段判定，register() 返回后再延迟注册同样会被拦下。
+            if not self.host_trusted:
+                warning = (
+                    f"页面 {name} 使用宿主组件，但插件信任级别不足"
+                    "（需要内置或 verified/official 外部插件），已忽略该页面"
+                )
+                self.host_ui_warnings.append(warning)
+                logger.warning("插件 %s %s", self.plugin_id, warning)
+                return
         if not any(item["name"] == name for item in self.pages):
             if len(self.pages) >= pages_module.MAX_PAGES_PER_PLUGIN:
                 from ..core.errors import AppError

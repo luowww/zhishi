@@ -16,7 +16,7 @@
 PLUGIN = {
     "id": "page-demo",
     "name": "页面与扩展演示",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "C2 页面 + 扩展槽示例",
 }
 

@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button"
 import { request } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
+import { safeLinkKind } from "./safeHref"
+
 /**
  * C2 声明式页面的通用渲染器。
  *
@@ -90,7 +92,7 @@ function childrenOf(node: Record<string, unknown>): unknown[] {
   return Array.isArray(node.children) ? node.children : []
 }
 
-/** 站内路径用 react-router 的 Link，https 外链用 <a>；其它协议不渲染。 */
+/** 站内路径用 react-router 的 Link，http(s) 外链用 <a>；其它协议不渲染。 */
 function SafeLink({
   href,
   children,
@@ -100,14 +102,15 @@ function SafeLink({
   children: ReactNode
   className?: string
 }) {
-  if (href.startsWith("/") && !href.startsWith("//")) {
+  const kind = safeLinkKind(href)
+  if (kind === "internal") {
     return (
       <Link to={href} className={className}>
         {children}
       </Link>
     )
   }
-  if (href.startsWith("https://")) {
+  if (kind === "external") {
     return (
       <a href={href} target="_blank" rel="noreferrer" className={className}>
         {children}

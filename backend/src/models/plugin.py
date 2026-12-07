@@ -100,3 +100,20 @@ class PluginDataSyncState(Base):
     key: Mapped[str] = mapped_column(String(64), primary_key=True, default="plugin_data")
     last_pull_seq: Mapped[int | None] = mapped_column(BigInteger)
     last_pull_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class PluginPendingPurge(Base):
+    """「云端删除待重试」队列：卸载插件时云端删除没成功（离线/未登录/429）。
+
+    行落在**账号库**里：该账号下次登录 sync_now 时用本账号 token 调
+    ``DELETE /me/plugins/{id}/data``，成功后删掉这一行。
+    注意：插件重新安装时必须清掉对应行（否则会误删新数据），见 api/system.py
+    安装流程里的 clear_plugin_purge。
+    """
+
+    __tablename__ = "plugin_pending_purge"
+
+    plugin_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)

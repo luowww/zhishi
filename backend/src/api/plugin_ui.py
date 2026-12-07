@@ -24,11 +24,19 @@ router = APIRouter(prefix="/api/v1/plugins-ui", tags=["plugin-ui"])
 
 @router.get("/pages")
 def list_pages(plugin_id: str | None = None) -> dict:
-    """所有启用插件的页面摘要（不含组件树），插件页入口用。"""
+    """所有启用插件的页面**摘要**（不含组件树，P3-11）。
+
+    完整组件树走 ``GET /pages/{plugin_id}/{page_name}`` —— 列表页按插件数 × 页面数
+    返回 128KB/页的 layout 没有意义，而且会放大响应体。
+    """
     pages = plugin_registry.page_entries()
     if plugin_id:
         pages = [item for item in pages if item["plugin_id"] == plugin_id]
-    return {"pages": pages}
+    return {
+        "pages": [
+            {key: value for key, value in entry.items() if key != "layout"} for entry in pages
+        ]
+    }
 
 
 @router.get("/pages/{plugin_id}/{page_name}")

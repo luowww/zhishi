@@ -23,7 +23,7 @@ import re
 from typing import Any
 
 from ..core.errors import AppError
-from .pages import validate_href
+from .pages import reject_unsafe_text, validate_href
 
 #: 宿主真实提供的挂载点。加槽位时这里 + 前端挂载组件 + 文档三处一起改。
 HOST_SLOTS: dict[str, dict] = {
@@ -59,7 +59,14 @@ def slot_names() -> list[str]:
     return sorted(HOST_SLOTS)
 
 
-def _clean_text(value: Any, path: str, max_len: int, *, required: bool = False) -> str:
+def _clean_text(
+    value: Any,
+    path: str,
+    max_len: int,
+    *,
+    required: bool = False,
+    allow_newline: bool = False,
+) -> str:
     if value is None and not required:
         return ""
     if not isinstance(value, str):
@@ -69,6 +76,7 @@ def _clean_text(value: Any, path: str, max_len: int, *, required: bool = False) 
         _fail(path, "不能为空")
     if len(text) > max_len:
         _fail(path, f"超过 {max_len} 字符上限（当前 {len(text)}）")
+    reject_unsafe_text(text, path, allow_newline=allow_newline, fail=_fail)
     return text
 
 
@@ -90,7 +98,7 @@ def _validate_item(item: Any, path: str) -> dict:
     if title:
         cleaned["title"] = title
 
-    text = _clean_text(item.get("text"), path + ".text", MAX_TEXT)
+    text = _clean_text(item.get("text"), path + ".text", MAX_TEXT, allow_newline=True)
     if text:
         cleaned["text"] = text
 
@@ -135,7 +143,17 @@ def build_slot(plugin_id: str, slot: Any, items: Any) -> list[dict]:
         _fail("items", f"槽位 {slot} 最多 {limit} 条（当前 {len(items)}）")
 
     cleaned = [_validate_item(item, f"items[{i}]") for i, item in enumerate(items)]
+    # id 是前端渲染 key：同一槽位内必须唯一，否则 React key 冲突/渲染异常
+    seen_ids: set[str] = set()
+    for i, item in enumerate(cleaned):
+        item_id = item.get("id")
+        if item_id is None:
+            continue
+        if item_id in seen_ids:
+            _fail(f"items[{i}].id", f"条目 id 重复：{item_id!r}")
+        seen_ids.add(item_id)
     text = json.dumps({"plugin_id": plugin_id, "slot": slot, "items": cleaned}, ensure_ascii=False)
-    if len(text.encode("utf-8")) > MAX_SLOT_BYTES:
+    # 文本已过滤代理项；errors="replace" 兜底，避免计量时 500
+    if len(text.encode("utf-8", errors="replace")) > MAX_SLOT_BYTES:
         _fail("items", f"序列化后超过 {MAX_SLOT_BYTES} 字节上限")
     return cleaned

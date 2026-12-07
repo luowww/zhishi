@@ -21,7 +21,8 @@ class PluginContextIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     plugin_id: str
-    page: Optional[str] = None
+    # 必填：chat 侧要校验「该插件的这个页面真实存在且含 host 组件」，不能只点名插件（P1-2）
+    page: str
     # 扁平标量：键名规则与长度在服务端校验
     context: dict[str, str | int | float | bool] = {}
 

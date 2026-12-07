@@ -49,7 +49,9 @@ describe("TinaChatPanel", () => {
     const props = captured.props!
     expect(props.showHistory).toBe(false)
     expect(props.maxContentWidth).toBe(640)
-    expect(props.initialPrompt).toBe("帮我看看 apple")
+    // P1-3：initialMessage 只预填输入框（draftPrompt），绝不当作 initialPrompt 自动发送
+    expect(props.draftPrompt).toBe("帮我看看 apple")
+    expect(props.initialPrompt).toBeUndefined()
     expect(props.composerPlaceholder).toBe("问 Tina 关于这个词")
     expect(props.pluginContext).toEqual(BASE_CONTEXT)
   })

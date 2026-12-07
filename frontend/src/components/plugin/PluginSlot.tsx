@@ -6,6 +6,8 @@ import { Badge } from "@/components/ui/badge"
 import { pluginUiApi, type PluginSlotGroup } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
+import { safeLinkKind } from "./safeHref"
+
 /**
  * 宿主扩展槽：主程序在自己页面的固定位置挂这个组件，插件用
  * ``api.extensions(slot, items)`` 往里塞数据。
@@ -65,27 +67,39 @@ export function PluginSlot({ slot, className }: { slot: string; className?: stri
                 ) : null}
                 {item.links && item.links.length > 0 ? (
                   <div className="flex flex-wrap gap-2 pt-0.5">
-                    {item.links.map((link, j) =>
-                      link.href.startsWith("/") && !link.href.startsWith("//") ? (
-                        <Link
-                          key={j}
-                          to={link.href}
-                          className="text-caption font-medium text-sea hover:underline"
-                        >
+                    {item.links.map((link, j) => {
+                      const kind = safeLinkKind(link.href)
+                      if (kind === "internal") {
+                        return (
+                          <Link
+                            key={j}
+                            to={link.href}
+                            className="text-caption font-medium text-sea hover:underline"
+                          >
+                            {link.label}
+                          </Link>
+                        )
+                      }
+                      if (kind === "external") {
+                        return (
+                          <a
+                            key={j}
+                            href={link.href}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-caption font-medium text-sea hover:underline"
+                          >
+                            {link.label}
+                          </a>
+                        )
+                      }
+                      // 非法协议（javascript:/data:/反斜杠…）：降级纯文本，不给可点击
+                      return (
+                        <span key={j} className="text-caption text-ink-soft">
                           {link.label}
-                        </Link>
-                      ) : (
-                        <a
-                          key={j}
-                          href={link.href}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-caption font-medium text-sea hover:underline"
-                        >
-                          {link.label}
-                        </a>
-                      ),
-                    )}
+                        </span>
+                      )
+                    })}
                   </div>
                 ) : null}
               </div>

@@ -18,6 +18,7 @@ import { PromptsPage } from "@/features/settings/PromptsPage"
 import { PluginsPage } from "@/features/settings/PluginsPage"
 import { PluginMarketPage } from "@/features/settings/PluginMarketPage"
 import { PluginPage } from "@/components/plugin/PluginPage"
+import { PluginPage } from "@/components/plugin/PluginPage"
 import { ServerSetupPage } from "@/features/setup/ServerSetupPage"
 import { LoginPage } from "@/features/auth/LoginPage"
 import { RegisterPage } from "@/features/auth/RegisterPage"
@@ -120,6 +121,9 @@ export function AppRoutes() {
       {/* 插件是独立一级页面；老路径 /settings/plugins 兜底重定向（别让书签 404） */}
       <Route path="/plugins" element={<RequireServer><PluginsPage /></RequireServer>} />
         <Route path="/plugins/market" element={<RequireServer><PluginMarketPage /></RequireServer>} />
+        {/* C2 插件页面（P3）：/plugins/:pluginId/page 取第一个页面 */}
+        <Route path="/plugins/:pluginId/page" element={<RequireServer><PluginPage /></RequireServer>} />
+        <Route path="/plugins/:pluginId/page/:pageName" element={<RequireServer><PluginPage /></RequireServer>} />
         {/* C2 插件页面（P3）：/plugins/:pluginId/page 取第一个页面 */}
         <Route path="/plugins/:pluginId/page" element={<RequireServer><PluginPage /></RequireServer>} />
         <Route path="/plugins/:pluginId/page/:pageName" element={<RequireServer><PluginPage /></RequireServer>} />

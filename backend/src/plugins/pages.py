@@ -67,6 +67,8 @@ MAX_DEPTH = 6
 MAX_CHILDREN = 50
 #: 一个页面序列化后最多多少字节。
 MAX_PAGE_BYTES = 128 * 1024
+#: 每页最多几个 host 节点（一页多个 host 只有单个 chatRef，且会建多个聊天会话）。
+MAX_HOST_NODES_PER_PAGE = 1
 
 MAX_HEADING_TEXT = 300
 MAX_BODY_TEXT = 4000
@@ -102,6 +104,31 @@ _ROUTE_REST_RE = re.compile(r"^[A-Za-z0-9/_.-]*$")
 _ALLOWED_METHODS = frozenset({"GET", "POST"})
 #: host/scalar 上下文的键名：小写字母开头，允许数字/下划线，最长 32。
 CONTEXT_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+#: 这些键名会被前端当对象属性展开，跨语言时容易踩原型链/特殊语义，直接拒收。
+FORBIDDEN_CONTEXT_KEYS = frozenset({"constructor", "prototype", "__proto__"})
+
+#: 双向控制符 / 零宽字符 / 行分隔符：会造成视觉欺骗（RLO 反转文案）或 prompt 换行注入。
+_FORBIDDEN_FORMAT_CHARS = frozenset(
+    {
+        0x200B,  # ZERO WIDTH SPACE
+        0x200C,  # ZERO WIDTH NON-JOINER
+        0x200D,  # ZERO WIDTH JOINER
+        0x200E,  # LEFT-TO-RIGHT MARK
+        0x200F,  # RIGHT-TO-LEFT MARK
+        0x2028,  # LINE SEPARATOR
+        0x2029,  # PARAGRAPH SEPARATOR
+        0x202A,  # LRE
+        0x202B,  # RLE
+        0x202C,  # PDF
+        0x202D,  # LRO
+        0x202E,  # RLO
+        0x2066,  # LRI
+        0x2067,  # RLI
+        0x2068,  # FSI
+        0x2069,  # PDI
+        0xFEFF,  # BOM / ZERO WIDTH NO-BREAK SPACE
+    }
+)
 
 _ALLOWED_ROUTE_ACTION_KEYS = frozenset({"type", "path", "method"})
 _ALLOWED_HOST_ACTION_KEYS = frozenset({"type", "component", "method", "args"})
@@ -133,7 +160,39 @@ def _fail(path: str, message: str) -> None:
     )
 
 
-def _clean_text(value: Any, path: str, max_len: int, *, required: bool = True) -> str:
+def _reject_forbidden_chars(
+    text: str, path: str, *, allow_newline: bool, fail=None
+) -> None:
+    """拒绝控制字符、双向控制符、孤立代理项。
+
+    - ``allow_newline=False``（标题/按钮文案/上下文等）：``\\n`` ``\\r`` ``\\t`` 一律拒绝
+      （换行是 prompt 注入的排版手段，元数据必须单行）
+    - ``allow_newline=True``（正文段落）：保留 ``\\n``/``\\t``，其它 C0/C1 控制符照拒
+    - 任何位置都拒绝 U+2028/U+2029、bidi 控制符、零宽字符、孤立代理项
+    - ``fail``：错误抛出回调（默认页面校验的 ``_fail``；``plugin_context`` 传自己的，
+      保证错误码是 ``PLUGIN_CONTEXT_INVALID``）
+    """
+    _raise = fail or _fail
+    for ch in text:
+        code = ord(ch)
+        if 0xD800 <= code <= 0xDFFF:
+            _raise(path, "包含非法 Unicode 代理项")
+        if code == 0x7F or 0x80 <= code <= 0x9F:
+            _raise(path, "包含非法控制字符")
+        if code in _FORBIDDEN_FORMAT_CHARS:
+            _raise(path, "包含双向/不可见格式控制字符")
+        if code < 0x20 and not (allow_newline and ch in "\n\t"):
+            _raise(path, "不能包含换行或控制字符")
+
+
+def _clean_text(
+    value: Any,
+    path: str,
+    max_len: int,
+    *,
+    required: bool = True,
+    allow_newline: bool = False,
+) -> str:
     if value is None:
         if required:
             _fail(path, "不能为空")
@@ -145,19 +204,41 @@ def _clean_text(value: Any, path: str, max_len: int, *, required: bool = True) -
         _fail(path, "不能为空")
     if len(text) > max_len:
         _fail(path, f"超过 {max_len} 字符上限（当前 {len(text)}）")
+    _reject_forbidden_chars(text, path, allow_newline=allow_newline)
     return text
+
+
+def reject_unsafe_text(
+    text: str,
+    path: str,
+    *,
+    allow_newline: bool = False,
+    fail=None,
+) -> None:
+    """公开的文本安全校验：控制字符 / bidi / 孤立代理项（extensions.py 复用）。
+
+    ``fail`` 传别模块的错误抛出函数，保证错误码是那个模块自己的。
+    """
+    _reject_forbidden_chars(text, path, allow_newline=allow_newline, fail=fail)
 
 
 def validate_href(value: Any, path: str) -> str:
     """链接地址：站内绝对路径（``/...``）或 ``https://`` 外链。
 
-    不允许 ``javascript:`` / ``data:`` / 协议相对 ``//host`` / 普通相对路径——
-    插件是外部输入，链接必须能一眼看出会跳到哪。
+    不允许 ``javascript:`` / ``data:`` / ``http:`` / 协议相对 ``//host`` /
+    普通相对路径 / 反斜杠 / 空白——插件是外部输入，链接必须能一眼看出会跳到哪。
+
+    **反斜杠**：WHATWG URL 把 ``/\\evil.com`` 解析成 ``https://evil.com/``（跨域），
+    所以即便看起来以 ``/`` 开头也必须拒绝（P2-3）。
     """
     href = _clean_text(value, path, MAX_HREF)
-    if any(ord(ch) < 0x20 for ch in href):
-        _fail(path, "不能包含控制字符")
-    if href.startswith("/") and not href.startswith("//"):
+    if "\\" in href:
+        _fail(path, "不能包含反斜杠")
+    if any(ch.isspace() for ch in href):
+        _fail(path, "不能包含空白字符")
+    if href.startswith("//"):
+        _fail(path, "不允许协议相对地址（//host）")
+    if href.startswith("/"):
         return href
     if href.startswith("https://"):
         return href
@@ -192,6 +273,8 @@ def validate_flat_context(
     for key, raw in value.items():
         if not isinstance(key, str) or not CONTEXT_KEY_RE.match(key):
             _raise(path, f"键名不合法：{key!r}（小写字母开头，只含小写字母/数字/下划线，最长 32）")
+        if key in FORBIDDEN_CONTEXT_KEYS:
+            _raise(path, f"键名 {key!r} 保留，不允许作为上下文键")
         if isinstance(raw, bool):
             cleaned[key] = raw
         elif isinstance(raw, (int, float)):
@@ -202,8 +285,10 @@ def validate_flat_context(
             text = raw.strip()
             if len(text) > max_str:
                 _raise(f"{path}.{key}", f"超过 {max_str} 字符上限（当前 {len(text)}）")
-            if any(ord(ch) < 0x20 and ch not in "\n\t" for ch in text):
-                _raise(f"{path}.{key}", "不能包含控制字符")
+            # 上下文字符串必须是单行：换行/双向控制符都能用来伪造 system prompt 小节
+            _reject_forbidden_chars(
+                text, f"{path}.{key}", allow_newline=False, fail=_raise
+            )
             cleaned[key] = text
         else:
             _raise(f"{path}.{key}", "只支持字符串/数字/布尔")
@@ -367,11 +452,15 @@ def _validate_node(
         cleaned["level"] = level
 
     elif node_type == "text":
-        cleaned["text"] = _clean_text(node.get("text"), path + ".text", MAX_BODY_TEXT)
+        cleaned["text"] = _clean_text(
+            node.get("text"), path + ".text", MAX_BODY_TEXT, allow_newline=True
+        )
 
     elif node_type == "card":
         title = _clean_text(node.get("title"), path + ".title", MAX_CARD_TITLE, required=False)
-        text = _clean_text(node.get("text"), path + ".text", MAX_CARD_TEXT, required=False)
+        text = _clean_text(
+            node.get("text"), path + ".text", MAX_CARD_TEXT, required=False, allow_newline=True
+        )
         children = (
             _validate_children(plugin_id, node.get("children"), path + ".children", depth, counter)
             if node.get("children") is not None
@@ -482,6 +571,25 @@ def layout_uses_host(layout: Any) -> bool:
     return _node_uses_host(layout)
 
 
+def count_host_nodes(layout: Any) -> int:
+    """组件树里的 host 节点数量（不含 button 的 host 动作）。
+
+    前端一个页面只维护一个 host 句柄（一个 Tina 面板），一页多个 host 会互相串台、
+    还会创建多个聊天会话；注册阶段直接限制 ``MAX_HOST_NODES_PER_PAGE``。
+    """
+    if isinstance(layout, list):
+        return sum(count_host_nodes(node) for node in layout)
+    if not isinstance(layout, dict):
+        return 0
+    total = 1 if layout.get("type") == "host" else 0
+    for side in ("left", "right"):
+        total += count_host_nodes(layout.get(side))
+    children = layout.get("children")
+    if isinstance(children, list):
+        total += sum(count_host_nodes(child) for child in children)
+    return total
+
+
 def build_page(
     plugin_id: str,
     name: Any,
@@ -513,6 +621,14 @@ def build_page(
     if page_title is None:
         page_title = name
     page_title = _clean_text(page_title, "title", MAX_PAGE_TITLE)
+
+    host_count = count_host_nodes(cleaned_layout)
+    if host_count > MAX_HOST_NODES_PER_PAGE:
+        _fail(
+            "layout",
+            f"每页最多 {MAX_HOST_NODES_PER_PAGE} 个 host 组件（当前 {host_count}）；"
+            "需要多个对话请拆成多个页面",
+        )
 
     clean_icon: str | None = None
     if icon is not None:

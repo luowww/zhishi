@@ -768,17 +768,24 @@ def _forget_install(plugin_id: str) -> None:
 def trust_of(pkg: ExternalPlugin) -> tuple[bool, str]:
     """判断这个插件能不能加载，返回 ``(是否可信, 依据)``。
 
-    依据取值：``verified``（安装时 sha256 校验通过）/
+    依据取值：``official``（安装台账标记官方）/
+    ``verified``（安装时 sha256 校验通过）/
     ``explicit``（用户通过安装接口显式装的）/ ``allow_unsigned``（配置放行）/ ``untrusted``。
 
     **不信任包内自声明的 official**：手工丢一个写 ``"official": true`` 的目录即可免签名加载，
     那是安全漏洞。official 只由内置插件（随主程序编译）或安装台账决定。
+
+    台账里的 ``official`` 可能是 bool ``True``（安装接口写的是 bool）也可能是历史数据里的
+    字符串 ``"true"``；``trust`` 也可能是安装时写下的 ``"official"``——三种形态都要认，
+    否则 official 兼容分支永远不可达（P2-4）。
     """
     record = _read_ledger().get(pkg.plugin_id) or {}
-    if str(record.get("official") or "") == "true":
+    official_flag = record.get("official")
+    official_str = isinstance(official_flag, str) and official_flag.strip().lower() == "true"
+    if official_flag is True or official_str:
         return True, "official"
-    trust = str(record.get("trust") or "")
-    if trust in ("verified", "explicit"):
+    trust = str(record.get("trust") or "").strip().lower()
+    if trust in ("verified", "explicit", "official"):
         return True, trust
     if config.plugins_allow_unsigned:
         return True, "allow_unsigned"

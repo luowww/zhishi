@@ -249,6 +249,11 @@ export interface TinaPanelProps {
   initialPrompt?: string
   /** initialPrompt 已发出（外部可借机清掉 URL） */
   onInitialPromptSent?: () => void
+  /**
+   * 预填到输入框的文本（**只填不发**）。
+   * 插件页 host 的 initialMessage 走这里：不能当用户消息自动发送/落库（P1-3）。
+   */
+  draftPrompt?: string
   /** 当前场景上下文：内部调 quiz-context 告知后端 */
   sceneContext?: TinaSceneContext | null
   /**
@@ -302,6 +307,7 @@ export function TinaPanel({
   initialSessionId,
   initialPrompt,
   onInitialPromptSent,
+  draftPrompt,
   sceneContext,
   pluginContext,
   decorateUserMessage,
@@ -1326,6 +1332,7 @@ export function TinaPanel({
           placeholder={
             composerPlaceholder || (tinaPresence ? "和 Tina 本体说点什么…" : "有什么想问 Tina 的…")
           }
+          draftText={draftPrompt}
           maxWidth={maxContentWidth}
         />
       </div>

@@ -298,9 +298,9 @@ api.page(id="wordbook", title="单词本", icon="book", group="main",
 > |---|---|---|
 > | 组件集 | heading / text / card / list / button / link / grid / divider | player（C2.1）、table、form、chart、图片 |
 > | 宿主组件 | `host {component:"tina.chat"}`（把 Tina 对话嵌进插件页）+ `split` 左右分栏 | 宿主组件白名单扩容（题库/资料/播放器组件）、Tina→插件反向事件 |
-> | 传上下文 | host 动作 `{type:"host",...,method:"send",args:{text,context}}` → 聊天接口 `plugin_context`（≤8KB、扁平标量、verified 信任校验，只注入本轮 system prompt、不写库） | 鉴权 token / 跨页面共享会话 / 反向事件 |
-> | 校验 | 类型/属性白名单、长度、深度、节点数、体积、链接协议、按钮只能调本插件接口或宿主白名单组件 | 内容审核（外链白名单、敏感词） |
-> | 权限 | `ui_page` / `ui_slot` / `host_ui`（加入 `ALL_PERMISSIONS`；`host_ui` 还要内置或 verified/official 信任，否则页面降级） | 官方/社区分级 |
+> | 传上下文 | host 动作 `{type:"host",...,method:"send",args:{text,context}}` → 聊天接口 `plugin_context`（≤8KB、扁平标量、**单行值防注入**；plugin+page 双重校验（page 必须存在且递归含 host）；verified 信任；注入格式=先声明数据非指令再放单行 JSON；只注入本轮 system prompt、不写库）。host `initialMessage` 只预填输入框、不自动发送 | 鉴权 token / 跨页面共享会话 / 反向事件 |
+> | 校验 | 类型/属性白名单、长度、深度、节点数、体积、链接协议（含反斜杠）、每页最多 1 个 host、按钮只能调本插件接口或宿主白名单组件 | 内容审核（外链白名单、敏感词） |
+> | 权限 | `ui_page` / `ui_slot` / `host_ui`（加入 `ALL_PERMISSIONS`；`host_ui` 在注册阶段就校验内置或 verified/official 信任，不满足则丢弃 host 页面并记错误；读路径再滤一次） | 官方/社区分级 |
 > | 端点 | `GET /api/v1/plugins-ui/pages`、`GET .../pages/{plugin_id}/{page_name}`；`POST /api/v1/chat` 新增 `plugin_context` | 侧边栏/导航入口（`group`）、按 layout 的列/数据源 |
 > | 前端 | `/plugins/:pluginId/page/:pageName` + 通用渲染器 + 可复用 `TinaChatPanel` | 动态导航项 |
 > | 示例 | `backend/tests_plugins/page-demo`（含 split 页） | — |

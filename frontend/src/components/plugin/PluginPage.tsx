@@ -46,14 +46,19 @@ export function PluginPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
   const chatRef = useRef<TinaChatPanelHandle>(null)
+  // 快速切换插件/页面时只接受「最后一次」请求的响应（P3-5）
+  const loadSeq = useRef(0)
 
   const load = useCallback(async () => {
     if (!pluginId) return
+    const seq = ++loadSeq.current
+    const current = () => loadSeq.current === seq
     setLoading(true)
     setError("")
     setPage(null)
     try {
       const status = await systemApi.getPlugins()
+      if (!current()) return
       const found =
         [...(status.builtin || []), ...(status.external || [])].find(
           (item) => item.plugin_id === pluginId,
@@ -71,11 +76,12 @@ export function PluginPage() {
       }
       const target = pageName || pages[0].name
       const entry = await pluginUiApi.getPage(pluginId, target)
+      if (!current()) return
       setPage(entry)
     } catch (err) {
-      setError(err instanceof Error ? err.message : "加载插件页面失败")
+      if (current()) setError(err instanceof Error ? err.message : "加载插件页面失败")
     } finally {
-      setLoading(false)
+      if (current()) setLoading(false)
     }
   }, [pluginId, pageName])
 
@@ -98,6 +104,8 @@ export function PluginPage() {
       const context = scalarContext(props.context)
       return (
         <TinaChatPanel
+          // 换插件/换页面必须换一个面板实例：否则 Tina 会话会跨插件串台（P3-4）
+          key={`${pluginId}:${page?.name ?? ""}`}
           ref={chatRef}
           compact={props.compact !== false}
           title={typeof props.title === "string" ? props.title : undefined}
@@ -113,7 +121,7 @@ export function PluginPage() {
         />
       )
     },
-    [chatPluginContext],
+    [chatPluginContext, pluginId, page?.name],
   )
 
   // 页面按钮的 host 动作：目前只有 tina.chat 的 send

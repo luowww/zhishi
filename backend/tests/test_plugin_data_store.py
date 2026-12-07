@@ -398,3 +398,107 @@ def test_migrate_device_plugin_data_dirs_skips_when_logged_out(tmp_path, monkeyp
     assert result["moved"] == 0
     assert result["target"] is None
 
+
+def test_migrate_device_plugin_data_dirs_move_error_does_not_bubble(
+    tmp_path, monkeypatch
+):
+    """P1-4：文件被占用时 shutil.move 抛错不能从 api.data_dir 冒泡成 500。"""
+    from src.core.config import config
+
+    monkeypatch.setattr("src.core.database.current_user_key", lambda: "user-a")
+    monkeypatch.setattr(
+        type(config), "user_storage_dir", lambda self, key: tmp_path / "users" / key
+    )
+    monkeypatch.setattr(
+        type(config), "device_storage_dir", property(lambda self: tmp_path / "device")
+    )
+    source = tmp_path / "device" / "plugins" / "demo" / "data"
+    source.mkdir(parents=True)
+    (source / "locked.db").write_bytes(b"x")
+    (source / "ok.txt").write_text("ok", encoding="utf-8")
+
+    real_move = data_store.shutil.move
+
+    def flaky_move(src, dst):
+        if str(src).endswith("locked.db"):
+            raise PermissionError("file is in use")
+        return real_move(src, dst)
+
+    monkeypatch.setattr(data_store.shutil, "move", flaky_move)
+    result = data_store.migrate_device_plugin_data_dirs("demo")  # 不能抛异常
+    assert result["moved"] == 1
+    assert result["errors"] == ["locked.db"]
+    assert (source / "locked.db").is_file()  # 失败的文件留在原地等下次
+    target = tmp_path / "users" / "user-a" / "plugins" / "demo" / "data"
+    assert (target / "ok.txt").is_file()
+
+
+def test_migrate_device_plugin_data_dirs_concurrent_is_idempotent(tmp_path, monkeypatch):
+    """P1-4：并发访问同时触发的迁移不能互相踩（TOCTOU）。"""
+    import threading
+
+    from src.core.config import config
+
+    monkeypatch.setattr("src.core.database.current_user_key", lambda: "user-a")
+    monkeypatch.setattr(
+        type(config), "user_storage_dir", lambda self, key: tmp_path / "users" / key
+    )
+    monkeypatch.setattr(
+        type(config), "device_storage_dir", property(lambda self: tmp_path / "device")
+    )
+    source = tmp_path / "device" / "plugins" / "demo" / "data"
+    source.mkdir(parents=True)
+    for i in range(20):
+        (source / f"f{i}.txt").write_text(str(i), encoding="utf-8")
+
+    results = []
+    errors = []
+
+    def run():
+        try:
+            results.append(data_store.migrate_device_plugin_data_dirs("demo"))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []
+    target = tmp_path / "users" / "user-a" / "plugins" / "demo" / "data"
+    assert len(list(target.iterdir())) == 20
+    assert sum(r.get("moved", 0) for r in results) == 20
+
+
+def test_backfill_ignores_legacy_tombstones(db):
+    """P2-7：升级前的老墓碑（payload 未清）不回填 size_bytes。"""
+    from src.models.plugin import PluginData
+
+    db.add(
+        PluginData(
+            plugin_id="demo",
+            namespace="words",
+            record_id="old_deleted",
+            payload='{"keep":"not-backfilled"}',
+            size_bytes=0,
+            schema_version="",
+            rev=1,
+            updated_at=_now_iso(),
+            deleted=1,
+        )
+    )
+    db.commit()
+    data_store.set_record(db, "demo", "words", "alive", {"v": 1})
+    row = db.query(PluginData).filter_by(record_id="old_deleted").one()
+    assert row.size_bytes == 0  # 墓碑不被回填（配额也不统计它）
+    assert data_store._plugin_size(db, "demo") > 0
+
+
+def test_plugin_id_matches_install_whitelist(db):
+    """P2-11：安装白名单允许 `_x`/`-x`，数据层不能拒绝这类合法插件。"""
+    data_store.set_record(db, "_demo", "words", "a", {"v": 1})
+    assert data_store.get_record(db, "_demo", "words", "a")["payload"] == {"v": 1}
+    data_store.set_record(db, "-demo", "words", "b", {"v": 2})
+    assert data_store.delete_record(db, "-demo", "words", "b") is True
+

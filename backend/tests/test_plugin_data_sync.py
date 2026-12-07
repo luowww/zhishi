@@ -423,3 +423,208 @@ def test_sync_now_continues_until_has_more_false(db, monkeypatch):
     assert result["pull"]["has_more"] is False
     assert db.query(PluginData).count() == 2
 
+
+# ---------- P0-1(B)：delete 被 skipped 必须保留并重试；upsert 被 skipped 才删 ----------
+
+
+def _push_once(db, monkeypatch, skipped_ids, captured=None):
+    def fake_post(path, token, body):
+        if captured is not None:
+            captured.append(body)
+        return {"accepted": 0, "written": {}, "skipped_ids": skipped_ids}
+
+    monkeypatch.setattr(data_sync, "_access_token", lambda _db: "token")
+    monkeypatch.setattr(data_sync, "_post", fake_post)
+    return data_sync.push(db)
+
+
+def test_delete_skipped_is_kept_and_timestamp_refreshed(db, monkeypatch):
+    data_store.set_record(db, "demo", "words", "gone", {"v": 1})
+    db.query(PluginDataOutbox).filter_by(record_id="gone").delete()
+    db.commit()
+    data_store.delete_record(db, "demo", "words", "gone")  # outbox: delete
+    before = db.query(PluginDataOutbox).filter_by(record_id="gone").one().created_at
+
+    import time
+
+    time.sleep(0.01)
+    result = _push_once(
+        db, monkeypatch, {"plugin:demo:words": ["gone"]}
+    )
+    assert result["conflicts"] == 1
+    assert result["skipped_deletes"] == 1
+    row = db.query(PluginDataOutbox).filter_by(record_id="gone").one()
+    assert row.op == "delete"
+    assert row.created_at > before  # 刷新 client_ts，下一轮强制删除
+    assert "delete skipped" in (row.last_error or "")
+
+
+def test_delete_skipped_retries_with_newer_timestamp_until_written(db, monkeypatch):
+    data_store.set_record(db, "demo", "words", "gone2", {"v": 1})
+    db.query(PluginDataOutbox).filter_by(record_id="gone2").delete()
+    db.commit()
+    data_store.delete_record(db, "demo", "words", "gone2")
+
+    # 第一轮：服务端判 skipped → 保留 + 刷新时间戳
+    _push_once(db, monkeypatch, {"plugin:demo:words": ["gone2"]})
+    assert db.query(PluginDataOutbox).filter_by(record_id="gone2").count() == 1
+
+    # 第二轮：服务端接受 → outbox 清掉
+    captured = []
+
+    def fake_post(path, token, body):
+        captured.append(body)
+        return {"accepted": 1, "written": {"plugin:demo:words": ["gone2"]}, "skipped_ids": {}}
+
+    monkeypatch.setattr(data_sync, "_post", fake_post)
+    result = data_sync.push(db)
+    assert result["pushed"] == 1
+    assert db.query(PluginDataOutbox).filter_by(record_id="gone2").count() == 0
+    assert captured[0]["tables"]["plugin:demo:words"][0]["deleted"] is True
+
+
+def test_upsert_skipped_is_deleted_from_outbox(db, monkeypatch):
+    data_store.set_record(db, "demo", "words", "up", {"v": 1})
+    result = _push_once(db, monkeypatch, {"plugin:demo:words": ["up"]})
+    assert result["conflicts"] == 1
+    assert result["skipped_deletes"] == 0
+    assert db.query(PluginDataOutbox).filter_by(record_id="up").count() == 0
+
+
+# ---------------------------- P1-5：pull 导入走 50MB 配额 ----------------------------
+
+
+def test_pull_skips_rows_over_plugin_quota(db, monkeypatch):
+    monkeypatch.setattr(data_store, "MAX_PLUGIN_BYTES", 200)
+    monkeypatch.setattr(data_sync, "_access_token", lambda _db: "token")
+    now = _now().isoformat().replace("+00:00", "Z")
+    monkeypatch.setattr(
+        data_sync,
+        "_get",
+        lambda *a, **k: {
+            "next_seq": 3,
+            "has_more": False,
+            "server_time": now,
+            "tables": {
+                "plugin:demo:words": [
+                    {
+                        "id": f"r{i}",
+                        "updated_at": now,
+                        "payload": {"t": "x" * 80},
+                        "deleted": False,
+                    }
+                    for i in range(3)
+                ]
+            },
+        },
+    )
+
+    result = data_sync.pull(db)
+    assert result["applied"] >= 1
+    assert result["skipped_quota"] >= 1
+    assert data_store._plugin_size(db, "demo") <= 200
+    # 配额没有被写坏：之后还能正常写
+    data_store.set_record(db, "demo", "words", "new", {"x": 1})
+
+
+def test_pull_quota_counts_replacement_size_correctly(db, monkeypatch):
+    data_store.set_record(db, "demo", "words", "r0", {"t": "x" * 10})
+    used = data_store._plugin_size(db, "demo")
+    monkeypatch.setattr(data_store, "MAX_PLUGIN_BYTES", used + 20)
+    monkeypatch.setattr(data_sync, "_access_token", lambda _db: "token")
+    now = _now().isoformat().replace("+00:00", "Z")
+    monkeypatch.setattr(
+        data_sync,
+        "_get",
+        lambda *a, **k: {
+            "next_seq": 1,
+            "has_more": False,
+            "tables": {
+                "plugin:demo:words": [
+                    {"id": "r0", "updated_at": now, "payload": {"t": "y" * 10}}
+                ]
+            },
+        },
+    )
+    result = data_sync.pull(db)
+    assert result["applied"] == 1  # 覆盖写：先减旧体积，不误判超限
+
+
+# ---------------------------- P1-2：Timer 续推真正生效 ----------------------------
+
+
+def test_run_scheduled_push_reschedules_when_progress(monkeypatch):
+    calls = {"push": 0, "schedule": []}
+
+    class _DummySession:
+        def close(self):
+            pass
+
+    monkeypatch.setattr(data_sync, "SessionLocal", lambda: _DummySession())
+
+    def fake_push(_db):
+        calls["push"] += 1
+        return {"ok": True, "pushed": 10, "pending": 5}
+
+    monkeypatch.setattr(data_sync, "push", fake_push)
+    monkeypatch.setattr(data_sync, "schedule_push", lambda delay=0: calls["schedule"].append(delay))
+    # 模拟 Timer 回调里 _timer 就是自己：is_alive()==True 会让旧逻辑 return
+    data_sync._timer = None
+    data_sync._run_scheduled_push()
+    assert calls["push"] == 1
+    assert calls["schedule"], "pending>0 且有进展时必须再排一轮"
+    assert data_sync._timer is None  # 入口先清掉自己，避免 is_alive 恒真
+
+
+def test_run_scheduled_push_does_not_reschedule_without_progress(monkeypatch):
+    calls = {"schedule": []}
+
+    class _DummySession:
+        def close(self):
+            pass
+
+    monkeypatch.setattr(data_sync, "SessionLocal", lambda: _DummySession())
+    monkeypatch.setattr(
+        data_sync, "push", lambda _db: {"ok": True, "pushed": 0, "pending": 5}
+    )
+    monkeypatch.setattr(data_sync, "schedule_push", lambda delay=0: calls["schedule"].append(delay))
+    data_sync._run_scheduled_push()
+    assert calls["schedule"] == []
+
+
+# ---------------------------- outbox 重试上限 / 死信 ----------------------------
+
+
+def test_outbox_attempts_cap_stops_retry_and_new_write_resets(db, monkeypatch):
+    data_store.set_record(db, "demo", "words", "bad", {"v": 1})
+    row = db.query(PluginDataOutbox).filter_by(record_id="bad").one()
+    row.attempts = data_sync.MAX_OUTBOX_ATTEMPTS - 1
+    db.commit()
+
+    def boom(*_a, **_kw):
+        raise RuntimeError("server down")
+
+    monkeypatch.setattr(data_sync, "_access_token", lambda _db: "token")
+    monkeypatch.setattr(data_sync, "_post", boom)
+    result = data_sync.push(db)
+    assert result["ok"] is False
+    row = db.query(PluginDataOutbox).filter_by(record_id="bad").one()
+    assert row.attempts == data_sync.MAX_OUTBOX_ATTEMPTS
+    assert "已停止自动重试" in (row.last_error or "")
+
+    # 达上限后不再被 push 选中（不毒住队列）
+    calls = {"post": 0}
+
+    def fake_post(*_a, **_kw):
+        calls["post"] += 1
+        return {"accepted": 0, "written": {}, "skipped_ids": {}}
+
+    monkeypatch.setattr(data_sync, "_post", fake_post)
+    data_sync.push(db)
+    assert calls["post"] == 0
+
+    # 新的写入会重置 attempts，重新入队
+    data_store.set_record(db, "demo", "words", "bad", {"v": 2})
+    row = db.query(PluginDataOutbox).filter_by(record_id="bad").one()
+    assert row.attempts == 0
+

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import json
+import os
 import re
 import shutil
 import threading
@@ -37,8 +38,9 @@ logger = logging.getLogger(__name__)
 _WRITE_LOCK = threading.RLock()
 
 _KEY_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
-# 插件 id：与 manifest / 目录名一致（小写字母、数字、_ -），用于拼 data_dir
-_PLUGIN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+# 插件 id：与安装白名单 external._ID_RE 一致（允许首字符 _ / -，避免合法插件
+# 能装却写不了数据：P2-11）
+_PLUGIN_ID_RE = re.compile(r"^[a-z0-9_-]{1,64}$")
 MAX_PAYLOAD_BYTES = 64 * 1024
 MAX_PLUGIN_BYTES = 50 * 1024 * 1024
 
@@ -48,6 +50,9 @@ TOMBSTONE_TTL_DAYS = 30
 _PURGE_INTERVAL_SECONDS = 3600
 _purge_lock = threading.Lock()
 _last_purge_monotonic = 0.0
+
+# data_dir 迁移加锁：两个线程/两次访问同时迁移时不能互相踩（P1-4）
+_MIGRATION_LOCK = threading.Lock()
 
 
 def _now() -> datetime:
@@ -114,6 +119,8 @@ def _backfill_size_bytes(db: Session, plugin_id: str, *, batch: int = 2000) -> i
                 PluginData.plugin_id == plugin_id,
                 PluginData.size_bytes == 0,
                 PluginData.payload != "",
+                # 升级前的老墓碑 payload 可能还没归零：不回填墓碑（P2-7）
+                PluginData.deleted == 0,
             )
             .update(
                 {
@@ -135,6 +142,7 @@ def _backfill_size_bytes(db: Session, plugin_id: str, *, batch: int = 2000) -> i
                 PluginData.plugin_id == plugin_id,
                 PluginData.size_bytes == 0,
                 PluginData.payload != "",
+                PluginData.deleted == 0,
             )
             .limit(batch)
             .all()
@@ -324,6 +332,7 @@ def _delete_record_locked(db: Session, plugin_id: str, namespace: str, record_id
 
 def clear_plugin(db: Session, plugin_id: str) -> int:
     """删除插件全部数据：写墓碑 + 入删除队列（让其它设备/云端也删掉）。"""
+    plugin_id = _check_plugin_id(plugin_id)
     with _WRITE_LOCK:
         rows = (
             db.query(PluginData)
@@ -435,43 +444,241 @@ def migrate_device_plugin_data_dirs(plugin_id: str) -> dict[str, Any]:
     - 只在已登录时迁移（未登录的 data_dir 本来就是设备级，没有"用户级"目标）；
     - 目标目录优先：目标已有同名文件时保留目标、跳过该文件（不覆盖新旧任一版本）；
     - 幂等：设备级目录不存在/为空时返回 moved=0；
+    - **单个文件搬移失败只记日志继续**（P1-4：插件持有文件句柄/权限问题时
+      ``shutil.move`` 会抛错，绝不能从 ``api.data_dir`` 属性冒泡成插件 API 500）；
+    - 进程内加锁：并发访问/多线程同时迁移不会互相踩（TOCTOU）；
+    - 多账号：设备级目录无归属，谁先登录访问就迁给谁（先到先得），其它账号得到
+      各自独立的用户级目录；文档需注明**插件不得缓存 ``api.data_dir`` 的 Path**。
     - 迁移完删掉空的设备级 data 目录（插件代码目录不动）。
 
-    返回 ``{"moved": n, "skipped": [names], "source": str|None, "target": str|None}``。
-    调用点：``PluginAPI.data_dir`` 首次访问时调一次（api.py 由 P3 负责人接线）。
+    返回 ``{"moved": n, "skipped": [names], "errors": [names],
+    "source": str|None, "target": str|None}``。
+    调用点：``PluginAPI.data_dir`` 访问时调用（api.py，P3 负责人接线）。
     """
     plugin_id = _check_plugin_id(plugin_id)
     from ..core.config import config
     from ..core.database import current_user_key
 
     key = current_user_key()
+    empty = {"moved": 0, "skipped": [], "errors": [], "source": None, "target": None}
     if not key:
-        return {"moved": 0, "skipped": [], "source": None, "target": None}
+        return empty
 
     source = Path(config.device_storage_dir) / "plugins" / plugin_id / "data"
     target = Path(config.user_storage_dir(key)) / "plugins" / plugin_id / "data"
     if not source.is_dir():
-        return {"moved": 0, "skipped": [], "source": str(source), "target": str(target)}
+        return {"moved": 0, "skipped": [], "errors": [], "source": str(source), "target": str(target)}
 
-    target.mkdir(parents=True, exist_ok=True)
     moved = 0
     skipped: list[str] = []
-    for child in sorted(source.iterdir(), key=lambda p: p.name):
-        dest = target / child.name
-        if dest.exists():
-            skipped.append(child.name)
-            continue
-        shutil.move(str(child), str(dest))
-        moved += 1
-    try:
-        source.rmdir()  # 只有搬空了才删得掉；还有跳过的文件就留着
-    except OSError:
-        pass
-    if moved or skipped:
+    errors: list[str] = []
+    with _MIGRATION_LOCK:
+        # 加锁后重查，避免两个线程同时看到 source 存在
+        if not source.is_dir():
+            return {"moved": 0, "skipped": [], "errors": [], "source": str(source), "target": str(target)}
+        try:
+            target.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            logger.warning("插件 %s 用户级 data 目录创建失败", plugin_id, exc_info=True)
+            return {
+                "moved": 0,
+                "skipped": [],
+                "errors": [str(target)],
+                "source": str(source),
+                "target": str(target),
+            }
+        try:
+            children = sorted(source.iterdir(), key=lambda p: p.name)
+        except OSError:
+            children = []
+        for child in children:
+            dest = target / child.name
+            if dest.exists():
+                skipped.append(child.name)
+                continue
+            try:
+                shutil.move(str(child), str(dest))
+                moved += 1
+            except OSError:
+                # 文件被占用/跨盘失败：保留源文件，下次访问再试，不冒泡
+                errors.append(child.name)
+                logger.warning(
+                    "插件 %s 迁移文件 %s 失败（保留原文件稍后重试）",
+                    plugin_id,
+                    child.name,
+                    exc_info=True,
+                )
+        try:
+            source.rmdir()  # 只有搬空了才删得掉；有 skipped/errors 就留着
+        except OSError:
+            pass
+    if moved or skipped or errors:
         logger.info(
-            "插件 %s 设备级数据目录迁移：moved=%s skipped=%s", plugin_id, moved, skipped
+            "插件 %s 设备级数据目录迁移：moved=%s skipped=%s errors=%s",
+            plugin_id,
+            moved,
+            skipped,
+            errors,
         )
-    return {"moved": moved, "skipped": skipped, "source": str(source), "target": str(target)}
+    return {
+        "moved": moved,
+        "skipped": skipped,
+        "errors": errors,
+        "source": str(source),
+        "target": str(target),
+    }
+
+
+# ---------------------------------------------------------------- 云端删除待重试队列
+
+
+def _ensure_pending_purge_table(db: Session) -> None:
+    """旧库/账号库可能还没这张表（init_db 建过；跨账号直连引擎时兜底建）。"""
+    from ..models.plugin import PluginPendingPurge
+
+    try:
+        PluginPendingPurge.__table__.create(bind=db.get_bind(), checkfirst=True)
+    except Exception:  # noqa: BLE001 - 建表失败时后面的写入会报错，交由调用方处理
+        pass
+
+
+def enqueue_plugin_purge(db: Session, plugin_id: str) -> None:
+    """登记「该插件云端数据待删除」，下次登录 sync_now 时用本账号 token 重试。"""
+    from ..models.plugin import PluginPendingPurge
+
+    plugin_id = _check_plugin_id(plugin_id)
+    _ensure_pending_purge_table(db)
+    row = db.get(PluginPendingPurge, plugin_id)
+    if row is None:
+        db.add(PluginPendingPurge(plugin_id=plugin_id))
+    db.commit()
+
+
+def clear_plugin_purge(db: Session, plugin_id: str) -> None:
+    """插件重新安装时清掉待删队列（否则下次登录会误删新数据）。"""
+    from ..models.plugin import PluginPendingPurge
+
+    _ensure_pending_purge_table(db)
+    db.query(PluginPendingPurge).filter(
+        PluginPendingPurge.plugin_id == plugin_id
+    ).delete(synchronize_session=False)
+    db.commit()
+
+
+def list_pending_plugin_purges(db: Session) -> list[str]:
+    from ..models.plugin import PluginPendingPurge
+
+    _ensure_pending_purge_table(db)
+    rows = db.query(PluginPendingPurge.plugin_id).order_by(
+        PluginPendingPurge.created_at.asc()
+    ).all()
+    return [row[0] for row in rows]
+
+
+def record_plugin_purge_failure(db: Session, plugin_id: str, error: str) -> None:
+    from ..models.plugin import PluginPendingPurge
+
+    row = db.get(PluginPendingPurge, plugin_id)
+    if row is None:
+        return
+    row.attempts = int(row.attempts or 0) + 1
+    row.last_error = str(error)[:500]
+    db.commit()
+
+
+def finish_plugin_purge(db: Session, plugin_id: str) -> None:
+    from ..models.plugin import PluginPendingPurge
+
+    row = db.get(PluginPendingPurge, plugin_id)
+    if row is not None:
+        db.delete(row)
+        db.commit()
+
+
+# -------------------------------------------------- 设备级「已卸载待删云端」标记
+#
+# 卸载是设备级操作，但云端删除要按账号 token 调；未登录/离线时无法立刻删。
+# 设备级标记文件 `<device_storage>/plugins/.pending_purge.json` 记录被卸载的插件，
+# 每个账号下次登录 sync_now 时补一次 DELETE（成功后把该账号记入 done，不再重复）；
+# 重新安装插件时清掉标记。文件放在 plugins/ 下、插件目录之外，卸载删目录不会丢。
+
+_PENDING_LOCK = threading.Lock()
+
+
+def _device_pending_purge_path() -> Path:
+    from ..core.config import config
+
+    return Path(config.device_storage_dir) / "plugins" / ".pending_purge.json"
+
+
+def _read_device_pending_purges() -> dict[str, dict]:
+    path = _device_pending_purge_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_device_pending_purges(data: dict[str, dict]) -> None:
+    path = _device_pending_purge_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        logger.warning("写设备级待删云端标记失败", exc_info=True)
+
+
+def mark_device_plugin_uninstalled(plugin_id: str) -> None:
+    plugin_id = _check_plugin_id(plugin_id)
+    with _PENDING_LOCK:
+        data = _read_device_pending_purges()
+        entry = data.get(plugin_id)
+        if entry is None:
+            data[plugin_id] = {"created_at": _now().isoformat(), "done": []}
+        _write_device_pending_purges(data)
+
+
+def list_device_plugin_uninstalled() -> list[dict]:
+    with _PENDING_LOCK:
+        data = _read_device_pending_purges()
+    out = []
+    for plugin_id, entry in data.items():
+        if not isinstance(entry, dict):
+            entry = {}
+        out.append(
+            {
+                "plugin_id": plugin_id,
+                "done": list(entry.get("done") or []),
+                "created_at": entry.get("created_at"),
+            }
+        )
+    return out
+
+
+def mark_device_purge_done(plugin_id: str, account_key: str) -> None:
+    with _PENDING_LOCK:
+        data = _read_device_pending_purges()
+        entry = data.get(plugin_id)
+        if not isinstance(entry, dict):
+            entry = {"created_at": _now().isoformat(), "done": []}
+        done = list(entry.get("done") or [])
+        if account_key not in done:
+            done.append(account_key)
+        entry["done"] = done
+        data[plugin_id] = entry
+        _write_device_pending_purges(data)
+
+
+def clear_device_plugin_uninstalled(plugin_id: str) -> None:
+    """插件重新安装时清掉设备级待删标记（否则会误删新数据）。"""
+    with _PENDING_LOCK:
+        data = _read_device_pending_purges()
+        if plugin_id in data:
+            data.pop(plugin_id, None)
+            _write_device_pending_purges(data)
 
 
 def _schedule_push() -> None:

@@ -62,8 +62,10 @@ def test_demo_plugin_loads_and_exposes_page_and_slot(demo_plugin):
         {"name": "split", "title": "Tina 分栏", "icon": "layout"},
     ]
     assert item["extensions"] == [_SLOT]
-    # verified 信任 → host 组件可用
+    # verified 信任 → host 组件可用，但必须点名含 host 的页面
     assert item["host_ui"] is True
+    assert plugin_registry.host_ui_allowed("page-demo", "split") is True
+    assert plugin_registry.host_ui_allowed("page-demo", "demo") is False
     # 页面按钮要调的接口确实注册了
     assert "/stats" in item["routes"]
     # 宿主支持的槽位白名单
@@ -129,6 +131,8 @@ def test_readonly_endpoints_shape(demo_plugin):
     assert response.status_code == 200
     payload = response.json()
     assert any(page["plugin_id"] == "page-demo" for page in payload["pages"])
+    # P3-11：列表只回摘要，不放大 128KB 的 layout
+    assert all("layout" not in page for page in payload["pages"])
 
     response = client.get("/api/v1/plugins-ui/pages/page-demo/demo")
     assert response.status_code == 200

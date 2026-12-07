@@ -192,6 +192,16 @@ describe("TinaPanel", () => {
     )
   })
 
+  it("draftPrompt：只预填输入框，不自动发送（P1-3）", async () => {
+    renderPanel({ draftPrompt: "帮我看看 apple" })
+    await waitFor(() => expect(screen.getByText("历史消息甲")).toBeInTheDocument())
+
+    const box = screen.getByPlaceholderText("有什么想问 Tina 的…") as HTMLTextAreaElement
+    await waitFor(() => expect(box.value).toBe("帮我看看 apple"))
+    // 关键：没有触发任何一轮 LLM 请求（不会写成用户消息/落库/建会话标题）
+    expect(chatApi.sendStream).not.toHaveBeenCalled()
+  })
+
   it("initialSessionId：首屏优先打开指定会话（URL ?session=）", async () => {
     vi.mocked(chatApi.getSessions).mockResolvedValue({
       sessions: [{ id: "s1", title: "会话一" }, { id: "s2", title: "会话二" }],

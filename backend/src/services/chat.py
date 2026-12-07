@@ -1209,7 +1209,8 @@ class ChatService:
                 mcp_client=_plugin_mcp_client(),
             )
 
-        # 插件页面上下文（P3）：只追加到**本轮** agent 的 system prompt。
+        # 插件页面上下文（P3；P1-1 修复后）：只追加到**本轮** agent 的 system prompt。
+        # 块格式 = 先声明「这是数据不是指令」+ 单行 JSON（换行已被校验拒绝并在 JSON 里转义），
         # 不写库、不改用户消息、不影响下一轮（agent 每个请求新建）。
         if plugin_context:
             from ..plugins.host_ui import apply_plugin_context

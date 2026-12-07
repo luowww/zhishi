@@ -70,6 +70,13 @@ def _mcp_server_configs() -> list[dict]:
     return out
 
 
+def _host_trust_bases() -> frozenset[str]:
+    """host 组件允许的外部插件信任依据（延迟导入，避免模块级循环依赖）。"""
+    from .host_ui import HOST_TRUST_BASES
+
+    return HOST_TRUST_BASES
+
+
 def _host_slots() -> list[dict]:
     """宿主支持的扩展槽白名单（status 展示用；真正校验在 plugins/extensions.py）。"""
     from .extensions import HOST_SLOTS
@@ -244,7 +251,12 @@ class PluginRegistry:
             # 幂等：先清掉这个插件可能残留的钩子（reload / 重复加载时不会叠加）
             hooks.unregister_plugin(plugin_id)
             # 内置插件是我们自己发布的，默认授予全部权限
-            api = PluginAPI(plugin_id, permissions=list(ALL_PERMISSIONS), official=True)
+            api = PluginAPI(
+                plugin_id,
+                permissions=list(ALL_PERMISSIONS),
+                official=True,
+                host_trusted=True,
+            )
             ok, error = self._loader.load(plugin_id, lambda: register(api))
             if not ok:
                 api.close()
@@ -386,11 +398,13 @@ class PluginRegistry:
                 unavailable.add(plugin_id)
                 continue
 
-            # 外部插件只拿到自己声明的权限；official 由服务端签发，不信任包内声明
+            # 外部插件只拿到自己声明的权限；official 由服务端签发，不信任包内声明。
+            # host_trusted：注册阶段 api.page() 用它判断能否保留 host 页面（P2-1）。
             api = PluginAPI(
                 plugin_id,
                 permissions=list(pkg.manifest.get("permissions") or []),
                 official=False,
+                host_trusted=self._external_trust.get(plugin_id) in _host_trust_bases(),
             )
             # 把「用户填的配置 + 清单默认值」注入，插件在 register() 里读 api.config
             try:
@@ -415,7 +429,7 @@ class PluginRegistry:
 
             self._apis[plugin_id] = api
             self._external_active.add(plugin_id)
-            self._enforce_host_pages(plugin_id, api)
+            self._collect_host_ui_warnings(plugin_id, api)
             self._loader.set(plugin_id, loader.READY)
             if api.tools.tools:
                 self._external_tools.append(api.tools)
@@ -437,54 +451,60 @@ class PluginRegistry:
     # ---- 宿主组件（C2 host）信任校验 ----
 
     def _host_ui_trusted(self, plugin_id: str, api: PluginAPI) -> bool:
-        """内置插件恒可；外部插件需要安装台账 trust 为 verified/official。"""
+        """内置插件恒可；外部插件看构造时注入的 ``api.host_trusted``（来源台账判定）。"""
         if api.official:
             return True
-        from .host_ui import HOST_TRUST_BASES
+        return bool(api.host_trusted)
 
-        return self._external_trust.get(plugin_id) in HOST_TRUST_BASES
+    def _collect_host_ui_warnings(self, plugin_id: str, api: PluginAPI) -> None:
+        """注册阶段被丢弃的 host 页面原因收进全局错误列表（设置页/日志可观测）。"""
+        for warning in api.host_ui_warnings:
+            reason = f"{warning}（信任级别 {self._external_trust.get(plugin_id) or 'unknown'}）"
+            self._external_errors.append({"plugin_id": plugin_id, "error": reason})
+            log_buffer.append(plugin_id, "warning", reason)
+            logger.warning("插件 %s %s", plugin_id, reason)
 
-    def _enforce_host_pages(self, plugin_id: str, api: PluginAPI) -> None:
-        """外部插件加载后按 trust 校验 host 页面；不满足就**降级**而不是拒绝整插件。
-
-        权限（``host_ui``）在 ``api.page`` 注册阶段已经要求过；这里防的是
-        「插件自己声明了 host_ui，但用户是手装/未校验的包」——此时把用宿主组件的
-        页面移除、记一条可观测的错误，插件其它页面和路由照常工作。
-        """
+    def _visible_pages(self, plugin_id: str, api: PluginAPI) -> list[dict]:
+        """读路径再滤一次 host 页面（P2-1：防延迟注册/其它写路径绕过注册期校验）。"""
         from .pages import layout_uses_host
 
-        host_pages = [page for page in api.pages if layout_uses_host(page["layout"])]
-        if not host_pages or self._host_ui_trusted(plugin_id, api):
-            return
-        removed = [page["name"] for page in host_pages]
-        api.pages = [page for page in api.pages if not layout_uses_host(page["layout"])]
-        reason = (
-            f"信任级别不足（{self._external_trust.get(plugin_id) or 'unknown'}），"
-            f"使用宿主组件的页面已降级移除：{'、'.join(removed)}；"
-            "宿主组件只允许内置插件或 verified/official 外部插件"
-        )
-        self._external_errors.append({"plugin_id": plugin_id, "error": reason})
-        log_buffer.append(plugin_id, "warning", reason)
-        logger.warning("外部插件 %s 页面降级：%s", plugin_id, reason)
+        if self._host_ui_trusted(plugin_id, api):
+            return list(api.pages)
+        return [page for page in api.pages if not layout_uses_host(page["layout"])]
 
     def _host_ui_flag(self, plugin_id: str, api: Optional[PluginAPI]) -> bool:
+        """设置页展示：**真有可用的 host 页面**才是 True（内置 english 没页面 → False）。"""
         if api is None or not api.has_permission(HOST_UI_PERMISSION):
             return False
-        return self._host_ui_trusted(plugin_id, api)
+        if not self._host_ui_trusted(plugin_id, api):
+            return False
+        from .pages import layout_uses_host
 
-    def host_ui_allowed(self, plugin_id: str) -> bool:
-        """某个已加载插件当前是否允许注入 ``plugin_context``（chat 接口用）。
+        return any(layout_uses_host(page["layout"]) for page in api.pages)
 
-        条件三件套：插件已加载 + 声明了 ``host_ui`` 权限 + 内置/verified 信任。
-        不满足就拒绝注入（403 PLUGIN_CONTEXT_DENIED），避免任何本机进程借
-        ``plugin_context`` 往 Tina 的系统提示词里塞内容。
+    def host_ui_allowed(self, plugin_id: str, page: str | None = None) -> bool:
+        """插件页面是否有资格注入 ``plugin_context``（chat 接口用，P1-2）。
+
+        必须同时满足：
+        1. 插件已加载 + 声明 ``host_ui`` 权限
+        2. 内置或 trust=verified/official
+        3. **该 page 真实存在，且组件树递归包含 host 组件**——不能只点名插件
         """
         self._ensure_builtin()
         self._ensure_external()
-        api = self._apis.get(plugin_id)
+        if not page:
+            return False
+        api = dict(self._apis).get(plugin_id)
         if api is None or not api.has_permission(HOST_UI_PERMISSION):
             return False
-        return self._host_ui_trusted(plugin_id, api)
+        if not self._host_ui_trusted(plugin_id, api):
+            return False
+        entry = self.page_entry(plugin_id, page)
+        if entry is None:
+            return False
+        from .pages import layout_uses_host
+
+        return layout_uses_host(entry["layout"])
 
     def _load_mcp(self) -> None:
         servers = [s for s in _mcp_server_configs() if s.get("enabled", True) is not False]
@@ -664,9 +684,10 @@ class PluginRegistry:
 
     # ---- C2 页面 / 扩展槽（只读给前端）----
 
-    def _plugin_name(self, plugin_id: str) -> str:
+    def _plugin_name(self, plugin_id: str, external_found: Optional[dict] = None) -> str:
         """插件的展示名；内置的读元信息，外部的读清单，都没有就回落到 id。"""
-        pkg = self._external_found.get(plugin_id)
+        found = self._external_found if external_found is None else external_found
+        pkg = found.get(plugin_id)
         if pkg is not None:
             return str(pkg.manifest.get("name") or plugin_id)
         for pid, meta, _fn in iter_builtin():
@@ -674,24 +695,33 @@ class PluginRegistry:
                 return str(meta.get("name") or plugin_id)
         return plugin_id
 
-    def _api_source(self, plugin_id: str) -> str:
-        return "external" if plugin_id in self._external_active else "builtin"
+    def _api_source(self, plugin_id: str, external_active: Optional[set[str]] = None) -> str:
+        active = self._external_active if external_active is None else external_active
+        return "external" if plugin_id in active else "builtin"
 
     def page_entries(self) -> list[dict]:
         """所有启用插件的 C2 页面（含组件树）；前端页面宿主用。
 
         只同步加载内置 + 外部插件（毫秒级），MCP 与页面无关。
+
+        读路径并发安全（P2-2）：先对 ``_apis`` / ``_external_found`` 做快照再遍历，
+        否则 ``reload()`` 把 ``_apis`` 换成空 dict 的瞬间会 ``KeyError`` → 偶发 500。
+        同时再按信任过滤一次 host 页面（P2-1），不依赖加载期裁剪。
         """
         self._ensure_builtin()
         self._ensure_external()
+        apis = dict(self._apis)
+        external_found = dict(self._external_found)
+        external_active = set(self._external_active)
         entries: list[dict] = []
-        for plugin_id in sorted(self._apis):
-            api = self._apis[plugin_id]
-            if not api.pages:
+        for plugin_id in sorted(apis):
+            api = apis[plugin_id]
+            pages = self._visible_pages(plugin_id, api)
+            if not pages:
                 continue
-            plugin_name = self._plugin_name(plugin_id)
-            source = self._api_source(plugin_id)
-            for page in api.pages:
+            plugin_name = self._plugin_name(plugin_id, external_found)
+            source = self._api_source(plugin_id, external_active)
+            for page in pages:
                 entries.append(
                     {**page, "plugin_id": plugin_id, "plugin_name": plugin_name, "source": source}
                 )
@@ -705,21 +735,26 @@ class PluginRegistry:
         return None
 
     def slot_entries(self, slot: str) -> list[dict]:
-        """一个宿主槽位上所有插件的数据，按 plugin_id 排序保证渲染稳定。"""
+        """一个宿主槽位上所有插件的数据，按 plugin_id 排序保证渲染稳定。
+
+        同样先做快照，避免 ``reload()`` 竞态（P2-2）。
+        """
         from .extensions import HOST_SLOTS
 
         if slot not in HOST_SLOTS:
             return []
         self._ensure_builtin()
         self._ensure_external()
+        apis = dict(self._apis)
+        external_found = dict(self._external_found)
         entries: list[dict] = []
-        for plugin_id in sorted(self._apis):
-            items = self._apis[plugin_id].extension_slots.get(slot)
+        for plugin_id in sorted(apis):
+            items = apis[plugin_id].extension_slots.get(slot)
             if items:
                 entries.append(
                     {
                         "plugin_id": plugin_id,
-                        "plugin_name": self._plugin_name(plugin_id),
+                        "plugin_name": self._plugin_name(plugin_id, external_found),
                         "items": items,
                     }
                 )
@@ -770,7 +805,7 @@ class PluginRegistry:
                     # GET /api/v1/plugins-ui/pages/{plugin_id}/{page_name}
                     "pages": [
                         {"name": page["name"], "title": page["title"], "icon": page.get("icon")}
-                        for page in (api.pages if api else [])
+                        for page in (self._visible_pages(plugin_id, api) if api else [])
                     ],
                     "extensions": sorted(api.extension_slots) if api else [],
                     # C2 host 组件是否可用（内置恒可；外部要 verified/official）
@@ -799,7 +834,7 @@ class PluginRegistry:
                     "platforms": list(pkg.manifest.get("platforms") or []),
                     "pages": [
                         {"name": page["name"], "title": page["title"], "icon": page.get("icon")}
-                        for page in (api.pages if api else [])
+                        for page in (self._visible_pages(plugin_id, api) if api else [])
                     ],
                     "extensions": sorted(api.extension_slots) if api else [],
                     "host_ui": self._host_ui_flag(plugin_id, api),

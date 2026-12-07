@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { ArrowUp } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -20,6 +20,11 @@ export interface TinaComposerProps {
   disabled?: boolean
   /** 输入框占位文案 */
   placeholder?: string
+  /**
+   * 预填到输入框的文本（只填不发）。插件页 host 的 ``initialMessage`` 用它——
+   * 绝不能直接当用户消息自动发送/落库（P1-3）。
+   */
+  draftText?: string
   /** 内容最大宽度 px（默认 860） */
   maxWidth?: number
   className?: string
@@ -33,13 +38,22 @@ export function TinaComposer({
   onSend,
   disabled = false,
   placeholder = "有什么想问 Tina 的…",
+  draftText,
   maxWidth = 860,
   className,
 }: TinaComposerProps) {
-  const [input, setInput] = useState("")
+  const [input, setInput] = useState(draftText ?? "")
   const [slashIndex, setSlashIndex] = useState(0)
   const attachments = useImageAttachments()
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const lastDraftRef = useRef<string | undefined>(draftText)
+
+  // 外部预填（插件页 initialMessage）：只在值变化时填一次，不覆盖用户已输入的内容
+  useEffect(() => {
+    if (draftText === undefined || draftText === lastDraftRef.current) return
+    lastDraftRef.current = draftText
+    setInput(draftText)
+  }, [draftText])
 
   // 多行输入自动长高（上限 200px）
   useLayoutEffect(() => {

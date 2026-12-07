@@ -33,7 +33,7 @@ export interface TinaChatPanelProps {
   compact?: boolean
   /** 面板级插件上下文：每次发送都带（含用户手打的消息） */
   pluginContext?: PluginChatContext | null
-  /** 打开即自动发一条（只发一次） */
+  /** 预填到输入框的文本（**只填不发**；host props.initialMessage 映射到这里，P1-3） */
   initialMessage?: string
   /** 面板标题（host props.title，可选；只是嵌入时的小标题条） */
   title?: string
@@ -85,7 +85,7 @@ export function TinaChatPanel({
         showHistory={!compact}
         maxContentWidth={compact ? 640 : 860}
         pluginContext={pluginContext}
-        initialPrompt={initialMessage}
+        draftPrompt={initialMessage}
         composerPlaceholder={placeholder}
         className="min-h-0"
       />

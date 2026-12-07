@@ -122,9 +122,11 @@ def _normalize_plugin_context(body: ai_schemas.ChatSend) -> dict | None:
     from ..plugins.registry import plugin_registry
 
     context = normalize_plugin_context(body.plugin_context.model_dump())
-    if not plugin_registry.host_ui_allowed(context["plugin_id"]):
+    # P1-2：不能只点名 plugin_id——必须 **plugin + page 都存在，且该页面递归包含 host 组件**。
+    # 否则内置 english 这类“有权限但没页面”的插件会变成任意客户端注入 system prompt 的通道。
+    if not plugin_registry.host_ui_allowed(context["plugin_id"], context["page"]):
         raise AppError(
-            "插件未启用、没有宿主组件权限或信任级别不足，不能注入对话上下文",
+            "插件页面不存在、未声明宿主组件、或信任级别不足，不能注入对话上下文",
             status_code=403,
             code="PLUGIN_CONTEXT_DENIED",
         )

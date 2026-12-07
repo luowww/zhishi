@@ -100,6 +100,19 @@ describe("PluginLayoutRenderer", () => {
     expect(container.firstChild).toBeNull()
   })
 
+  it("危险链接不渲染成可点击（反斜杠 / javascript:，P2-3）", () => {
+    renderLayout([
+      { type: "link", label: "钓鱼", href: "/\\evil.com" },
+      { type: "link", label: "脚本", href: "javascript:alert(1)" },
+      { type: "link", label: "数据", href: "data:text/html,x" },
+      { type: "link", label: "正常", href: "/quiz" },
+    ])
+    expect(screen.queryByRole("link", { name: "钓鱼" })).toBeNull()
+    expect(screen.queryByRole("link", { name: "脚本" })).toBeNull()
+    expect(screen.queryByRole("link", { name: "数据" })).toBeNull()
+    expect(screen.getByRole("link", { name: "正常" })).toHaveAttribute("href", "/quiz")
+  })
+
   it("host 组件交给 renderHost 渲染，host 按钮动作回调", async () => {
     const user = userEvent.setup()
     const onHostAction = vi.fn()

@@ -1606,10 +1606,10 @@ export const systemApi = {
 
 /** C2 插件页面 / 宿主扩展槽的只读接口（后端 src/api/plugin_ui.py） */
 export const pluginUiApi = {
-  /** 所有启用插件的页面摘要；传 pluginId 只看一个插件 */
+  /** 所有启用插件的页面摘要；传 pluginId 只看一个插件（不含 layout） */
   listPages(pluginId?: string) {
     const suffix = pluginId ? `?plugin_id=${encodeURIComponent(pluginId)}` : ""
-    return request<{ pages: PluginPageEntry[] }>("GET", `/api/v1/plugins-ui/pages${suffix}`)
+    return request<{ pages: PluginPageListItem[] }>("GET", `/api/v1/plugins-ui/pages${suffix}`)
   },
   /** 单个页面（含组件树）；插件停用/页面不存在时后端 404 */
   getPage(pluginId: string, pageName: string) {
@@ -1747,6 +1747,13 @@ export type PluginPageEntry = PluginPageSummary & {
   plugin_name: string
   source?: string
   layout: unknown
+}
+
+/** 页面列表接口只回摘要（不含 layout，见 P3-11） */
+export type PluginPageListItem = PluginPageSummary & {
+  plugin_id: string
+  plugin_name: string
+  source?: string
 }
 
 /** 宿主扩展槽里的一条数据（插件提交，字段白名单见后端 extensions.py） */

@@ -43,10 +43,10 @@
 
 **按《plugin-implementation-plan.md》全里程碑口径：不能称 v1 交付。** 硬缺口：
 
-1. **M0 音频 Range / 流式上传未实现**（仍是整段 `Response` + `await file.read()`），长音频 seek 会整段下载、大文件上传会占内存；
+1. ~~**M0 音频 Range / 流式上传未实现**~~ → ✅ 2026-12-08 已补（FileResponse + Range、1MB 分块流式上传）；
 2. **M1 player 组件未实现**（无 `components/player/`、C2 组件白名单无 `player`、`EntityExtensions` 无 `player` 分支），"打开可播/逐句跳/AB 循环"无法验收；
 3. **M3 录音未实现**（Electron 无权限 handler、Android 清单无 `RECORD_AUDIO`、无 WAV 转码）；
-4. **M6 的 7 条里 2 条未做**：媒体/文件签名 URL（含 Range）与 iframe 错误上报；
+4. ~~**M6 的 7 条里 2 条未做**~~ → ✅ 2026-12-08 已补（媒体签名 URL + Range、iframe 错误上报），M6 = 7/7；
 5. **F8/F9/F10 的原文验收条款与实现契约偏离**：F8 是"页面维度内存槽位"而非"实体维度异步扩展"；F9 原文 `learning_path/output_format` 未接线（实际只有 `chat` 的 `system/context/rubric`）；F10 原文 `on_startup/on_shutdown` 与 `question.generated` 未实现；
 6. **P5 运行时沙箱（E3 进程隔离）未实现**，文档 `plugin-developer-guide.md:141-145` 已明确"E1/E3 还没实现"。
 
@@ -230,10 +230,10 @@
 
 | # | 项 | 结论 | 证据 | 影响 |
 |---|---|---|---|---|
-| B-1 | M0 音频 Range/流式上传 | NOT IMPLEMENTED | `backend/src/plugins/builtin/english/routes.py:121-130`（整段 `Response`）、`:103-118`（`await file.read()`） | 长音频 seek 整段下载、大音频上传内存峰值 = 文件大小；与计划"零前端风险、立刻修复"的卖点相反 |
+| B-1 | M0 音频 Range/流式上传 | ✅ 已补（2026-12-08） | `FileResponse`：206/Content-Range/416；上传 1MB 分块 + staging 原子收编；`test_plugin_english_audio.py` 18 例 | 已可 seek；大文件上传内存有界 |
 | B-2 | M1 player 组件 | NOT IMPLEMENTED | 无 `frontend/src/components/player/`；`pages.py:33-34`、`EntityExtensions.tsx` 无 player；`plugin-implementation-plan.md:175` 自认未做 | 卷子页不能播放/逐句跳/AB 循环；M2 的"打开可播"不成立 |
 | B-3 | M3 录音 | NOT IMPLEMENTED | Electron `main.js` 无 permission handler；Android 清单只有 INTERNET；无 WAV 转码/MediaRecorder | 跟读/口语评测产品线无法开始 |
-| B-4 | M6 媒体验签 + iframe 错误上报 | NOT IMPLEMENTED | `plugin-c6-sdk.md` §10 | C6 不能承载音频/视频签名播放；错误无宿主上报通道 |
+| B-4 | M6 媒体验签 + iframe 错误上报 | ✅ 已补（2026-12-08） | media token + `GET /c6/media`（Range）；SDK `mediaUrl`/`reportError` + `POST /c6/error`；67 例 | C6 可签名播放媒体；错误可上报到插件日志 |
 | B-5 | P5 运行时进程隔离（E3） | NOT IMPLEMENTED | `plugin-developer-guide.md:141-145`、`plugin-extension-design.md:595-600` | 社区插件与主进程同权限，可 `import` 主程序/拿 DB；**当前只应装可信插件** |
 
 ### 2.2 验收条款偏离（实现是另一套已文档化的设计，需改验收口径）
@@ -478,3 +478,20 @@ zhixu 按平台限制同时在线设备数（Web=1 / Android=2 / 安装版=1）�
 
 至此 M5 的验收条款「两实例 A 写 B 读 / 断网恢复 drain / tombstone 不复活」全部有真实环境证据；
 仍未覆盖的是「断网期间进程重启后 outbox 持久化」与「服务端多副本一致性」。
+
+
+---
+
+## 7. M0 / M6 补测（2026-12-08）
+
+原报告 B-1（M0 音频 Range/流式上传）与 B-4（M6 媒体签名 + iframe 错误上报）已补：
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| M0 音频 Range | ✅ | `FileResponse` 206/Content-Range/416；`test_plugin_english_audio.py` 18 例 |
+| M0 流式上传 | ✅ | 1MB 分块 + staging 原子收编 + 失败清理；假 UploadFile 证明无整块 read |
+| M6 签名媒体 URL | ✅ | media token（plugin/bundle/300s、与 static/rpc 互斥）；Range 206/416；MIME/穿越/跨插件/伪造均拒绝 |
+| M6 iframe 错误上报 | ✅ | SDK `reportError` + 自动 onerror → `POST /c6/error` 204；限长/净化/限流/写日志+audit |
+| 测试 | ✅ | `test_plugin_c6_sdk.py` 67 passed；`test_plugin_c6.py` 128 passed；后端全量 **1307 passed / 3 skipped**；市场 62 passed |
+
+**剩余未交付**：M1 player 组件、M3 录音、P5/E3 进程隔离；F8/F9/F10 口径偏离与 M8 双设备 e2e 仍遗留。

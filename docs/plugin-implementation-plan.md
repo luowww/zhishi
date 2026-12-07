@@ -33,16 +33,16 @@
 | **M3** | 录音 | Electron permission handler；Android `RECORD_AUDIO` + `onPermissionRequest`；WAV 16k 转码 | 3–4 | 跟读录音可回放；拒绝权限只禁用录音，不影响播放 | ❌ 未交付：无 Electron 权限 handler / Android RECORD_AUDIO / WAV 转码（B-3） |
 | **M4** | A1 本地数据 | `plugin_data` + `plugin_data_outbox` + `api.data`/`api.state` + 用户级 `data_dir` | 8–10 | 未登录抛错；换账号隔离；埋点数据能存 | ✅ 已交付：`api.data`/`api.state`/用户级 `data_dir` + 同步 outbox（28 用例） |
 | **M5** | A1 跨端同步 | 独立队列 + zhixu 三接口 + 游标/墓碑/LWW | 10–12 | 两实例 A 写 B 读；断网恢复 drain；tombstone 不复活 | ✅ 双实例端到端已验证（Web+Android）：A 写 B 读 / 删除不复活 / 断网恢复 drain；注意 zhixu 平台设备限额 Web=1、Android=2（同平台第二台会踢掉第一台） |
-| **M6** | C6 SDK + iframe | `/plugin-ui` 静态托管、token 端点、签名媒体 URL、SDK | 8–10 | SDK v2 主链路（见 `plugin-c6-sdk.md`）| ⚠️ 5/7：静态托管/token/SDK 主链路已交付；媒体签名 URL + iframe 错误上报未实现（B-4） |
+| **M6** | C6 SDK + iframe | `/plugin-ui` 静态托管、token 端点、签名媒体 URL、SDK | 8–10 | SDK v2 主链路（见 `plugin-c6-sdk.md`）| ✅ 7/7：静态托管/token/SDK 主链路 + 签名媒体 URL（Range）+ iframe 错误上报均已交付（2026-12-08） |
 | **M7** | 加载队列 | 拓扑排序、状态机、5s 超时、失败隔离、可观测 | 6–8 | `/system/plugins` 看到状态；依赖缺失 blocked 不阻塞启动 | ✅ 已交付：拓扑/状态机/超时/失败隔离/status 可观测 |
 | **M8** | 生词本 | `english-wordbook` + SM-2 + 页面 | 6–8 | 平板收藏 → 电脑同题带释义；间隔按 ease 变化 | ✅ 参考版已交付；简化间隔重复（非完整 SM-2），双设备 e2e 待验证（V-2） |
 
 **合计 49–63 人天**。M0–M3 可先上（不依赖 A1），M4/M5 是框架地基。
 
-> **状态口径（2026-12-08）**：以 `plugin-system-acceptance.md` 为准（M0 交付后该报告的
-> B-1 行尚未同步）。
-> M0 已交付；M1 / M3 未交付；M6 为 5/7；M5、M8 的「双实例/双设备」端到端尚未验证。
-> 对外表述应为「**插件系统框架 v1 可交付；英语媒体产品线（M1–M3）与进程隔离（E3）未交付**」。
+> **状态口径（2026-12-08）**：以 `plugin-system-acceptance.md` 为准。
+> M0 已交付（音频 Range + 流式上传）；M1 / M3 未交付；M6 已 7/7（媒体签名 + 错误上报）；
+> M5 双实例端到端已验证（Web+Android）；M8 双设备 e2e 待验证。
+> 对外表述应为「**插件系统框架 v1 可交付；英语媒体产品线（M1/M3）与进程隔离（E3）未交付**」。
 
 ## 3. 文件级落点
 

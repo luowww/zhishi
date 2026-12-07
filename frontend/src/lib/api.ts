@@ -413,13 +413,9 @@ function _drainSseLines(
 
 function _consumeSseText(
   text: string,
-  onChunk: ((data: Record<string, unknown>) => void) | undefined,
   emit: (json: Record<string, unknown>) => void
 ): void {
-  _drainSseLines(text, (json) => {
-    emit(json)
-    onChunk?.(json)
-  })
+  _drainSseLines(text, emit)
 }
 
 /** 首块等待上限：超过就认为这个环境不支持流式读取 */
@@ -464,7 +460,9 @@ export function postSse(
   const url = `${getApiBase()}${path}`
   let fullContent = ""
   const emit = (json: Record<string, unknown>) => {
-    if (typeof json.content === "string") fullContent += json.content
+    if (typeof json.content === "string" && !json.reasoning_content) {
+      fullContent += json.content
+    }
     onChunk?.(json)
   }
 
@@ -483,7 +481,7 @@ export function postSse(
         }
         throw toApiError(text || `请求失败（HTTP ${res.status}）`, res.status, errorContextForPath(path))
       }
-      _consumeSseText(text, onChunk, emit)
+      _consumeSseText(text, emit)
       return fullContent
     })
   }
@@ -590,7 +588,7 @@ export async function readSseStream(
   const reader = res.body?.getReader?.()
   if (!reader) {
     // 环境压根不支持流式：整段读回来解析
-    _consumeSseText(await res.text(), onChunk, emit)
+    _consumeSseText(await res.text(), emit)
     return fullContent
   }
 

@@ -104,7 +104,7 @@ function wrapBareLatex(text: string): string {
   const placeholders: string[] = []
   const stash = (m: string) => {
     placeholders.push(m)
-    return `\u0000${placeholders.length - 1}\u0000`
+    return `\uE000${placeholders.length - 1}\uE001`
   }
   const s = text.replace(/\$\$[\s\S]*?\$\$/g, stash).replace(/\$[^$\n]+\$/g, stash)
 
@@ -130,7 +130,7 @@ function wrapBareLatex(text: string): string {
     i++
   }
 
-  return out.replace(/\u0000(\d+)\u0000/g, (_, n) => placeholders[Number(n)])
+  return out.replace(/\uE000(\d+)\uE001/g, (_, n) => placeholders[Number(n)])
 }
 
 /**

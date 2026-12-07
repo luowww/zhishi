@@ -70,8 +70,11 @@ export function TinaFireworks({ pointer, playing, poke }: TinaFireworksProps) {
   const playingRef = useRef(playing)
   const pointerRef = useRef(pointer)
   const startLoopRef = useRef<() => void>(() => {})
-  playingRef.current = playing
-  pointerRef.current = pointer
+
+  useEffect(() => {
+    playingRef.current = playing
+    pointerRef.current = pointer
+  }, [playing, pointer])
 
   useEffect(() => {
     const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches

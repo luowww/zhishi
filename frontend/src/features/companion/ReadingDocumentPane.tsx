@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react"
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { Loader2 } from "lucide-react"
 import mammoth from "mammoth"
 import { MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
@@ -47,40 +47,34 @@ function WindowedMarkdownPage({
   onHeight: (page: number, h: number) => void
 }) {
   const sectionRef = useRef<HTMLElement>(null)
-  const [text, setText] = useState<string | null>(null)
-  const [loading, setLoading] = useState(false)
+  const pageKey = `${docId}:${pageNumber}`
+  const [loaded, setLoaded] = useState<{ key: string; text: string } | null>(null)
+  const text = live && loaded?.key === pageKey ? loaded.text : null
+  const loading = live && text === null
 
   useEffect(() => {
-    if (!live) {
-      setText(null)
-      setLoading(false)
-      return
-    }
+    if (!live) return
     let cancelled = false
-    setLoading(true)
     kbApi
       .getDocumentPage(docId, pageNumber)
       .then((detail) => {
-        if (!cancelled) setText(detail.content || "")
+        if (!cancelled) setLoaded({ key: pageKey, text: detail.content || "" })
       })
       .catch(() => {
-        if (!cancelled) setText("（本页加载失败）")
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
+        if (!cancelled) setLoaded({ key: pageKey, text: "（本页加载失败）" })
       })
     return () => {
       cancelled = true
     }
-  }, [live, docId, pageNumber])
+  }, [live, docId, pageNumber, pageKey])
 
   useEffect(() => {
-    if (!live || loading || text == null) return
+    if (!live || text == null) return
     const el = sectionRef.current
     if (!el) return
     const h = el.offsetHeight
     if (h > 80) onHeight(pageNumber, h)
-  }, [live, loading, text, pageNumber, onHeight])
+  }, [live, text, pageNumber, onHeight])
 
   return (
     <section
@@ -130,15 +124,15 @@ export function ReadingDocumentPane({
   const [fileError, setFileError] = useState<string | null>(null)
   const [fileLoading, setFileLoading] = useState(false)
   const [fallbackText, setFallbackText] = useState<string | null>(null)
-  const heightsRef = useRef<Map<number, number>>(new Map())
-  const [, bump] = useState(0)
+  const [heights, setHeights] = useState<Record<number, number>>({})
 
-  const rememberHeight = (page: number, h: number) => {
-    const prev = heightsRef.current.get(page)
-    if (prev != null && Math.abs(prev - h) < 24) return
-    heightsRef.current.set(page, h)
-    bump((n) => n + 1)
-  }
+  const rememberHeight = useCallback((page: number, h: number) => {
+    setHeights((prev) => {
+      const existing = prev[page]
+      if (existing != null && Math.abs(existing - h) < 24) return prev
+      return { ...prev, [page]: h }
+    })
+  }, [])
 
   useEffect(() => {
     if (viewMode !== "pdf" && viewMode !== "docx") {
@@ -285,7 +279,7 @@ export function ReadingDocumentPane({
     <div className={cn("max-w-[820px] mx-auto", className)}>
       {pageList.map((p, i) => {
         const live = Math.abs(p.page_number - focus) <= MOUNT_RADIUS
-        const heightHint = heightsRef.current.get(p.page_number) ?? PLACEHOLDER_MIN_PX
+        const heightHint = heights[p.page_number] ?? PLACEHOLDER_MIN_PX
         return (
           <WindowedMarkdownPage
             key={p.page_number}

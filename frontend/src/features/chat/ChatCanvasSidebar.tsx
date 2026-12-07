@@ -425,49 +425,49 @@ export function ChatCanvasSidebar({
     return () => window.removeEventListener("resize", onResize)
   }, [])
 
-  const onDragMove = useCallback((e: MouseEvent) => {
-    const drag = dragRef.current
-    if (!drag) return
-    // 面板在右：往左拖变宽；面板在左：往右拖变宽
-    const delta = side === "left" ? e.clientX - drag.startX : drag.startX - e.clientX
-    const next = clampWidth(drag.startW + delta)
-    setWidth(next)
-  }, [side])
-
-  const onDragEnd = useCallback(() => {
-    dragRef.current = null
-    document.body.style.cursor = ""
-    document.body.style.userSelect = ""
-    window.removeEventListener("mousemove", onDragMove)
-    window.removeEventListener("mouseup", onDragEnd)
-    setWidth((w) => {
-      const next = clampWidth(w)
-      try {
-        localStorage.setItem(WIDTH_KEY, String(next))
-      } catch {
-        /* ignore */
-      }
-      return next
-    })
-  }, [onDragMove])
+  const [dragging, setDragging] = useState(false)
 
   const onDragStart = (e: React.MouseEvent) => {
     e.preventDefault()
     dragRef.current = { startX: e.clientX, startW: width }
     document.body.style.cursor = "col-resize"
     document.body.style.userSelect = "none"
-    window.addEventListener("mousemove", onDragMove)
-    window.addEventListener("mouseup", onDragEnd)
+    setDragging(true)
   }
 
   useEffect(() => {
+    if (!dragging) return
+    const onDragMove = (e: MouseEvent) => {
+      const drag = dragRef.current
+      if (!drag) return
+      // 面板在右：往左拖变宽；面板在左：往右拖变宽
+      const delta = side === "left" ? e.clientX - drag.startX : drag.startX - e.clientX
+      setWidth(clampWidth(drag.startW + delta))
+    }
+    const onDragEnd = () => {
+      dragRef.current = null
+      document.body.style.cursor = ""
+      document.body.style.userSelect = ""
+      setDragging(false)
+      setWidth((w) => {
+        const next = clampWidth(w)
+        try {
+          localStorage.setItem(WIDTH_KEY, String(next))
+        } catch {
+          /* ignore */
+        }
+        return next
+      })
+    }
+    window.addEventListener("mousemove", onDragMove)
+    window.addEventListener("mouseup", onDragEnd)
     return () => {
       window.removeEventListener("mousemove", onDragMove)
       window.removeEventListener("mouseup", onDragEnd)
       document.body.style.cursor = ""
       document.body.style.userSelect = ""
     }
-  }, [onDragMove, onDragEnd])
+  }, [dragging, side])
 
   const viewing = !!item
   const title = viewing ? canvasItemTitle(item) : "画布列表"

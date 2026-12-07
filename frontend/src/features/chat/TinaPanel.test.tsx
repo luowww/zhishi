@@ -65,6 +65,15 @@ beforeEach(() => {
   vi.mocked(pluginUiApi.listSkills).mockResolvedValue({ skills: [] } as never)
 })
 
+/**
+ * 欢迎语里的英文单词会被拆成 span[data-word]，默认 getByText 只拼直接文本子节点，
+ * 这里按段落的整体 textContent 匹配。
+ */
+function paragraphMatching(re: RegExp) {
+  return (_content: string, element: Element | null) =>
+    Boolean(element && element.tagName === "P" && re.test(element.textContent || ""))
+}
+
 describe("TinaPanel", () => {
   it("首屏恢复会话：历史消息与会话列表都在", async () => {
     openHistorySidebar()
@@ -240,7 +249,7 @@ describe("TinaPanel", () => {
     // sessionId=null 是受控的「新对话」：面板里只有欢迎语
     const panelRef: { current: TinaPanelHandle | null } = { current: null }
     renderPanel({ sessionId: null, ref: panelRef })
-    await waitFor(() => expect(screen.getByText(/我是 Tina/)).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText(paragraphMatching(/我是 Tina/))).toBeInTheDocument())
 
     panelRef.current?.hideHistoryFromNow()
 
@@ -249,7 +258,7 @@ describe("TinaPanel", () => {
     fireEvent.keyDown(box, { key: "Enter" })
     await waitFor(() => expect(screen.getByText("你好呀")).toBeInTheDocument())
     // 收起之后：欢迎语还在（不然右栏整屏空白）+ 新的一轮照常显示
-    expect(screen.getByText(/我是 Tina/)).toBeInTheDocument()
+    expect(screen.getByText(paragraphMatching(/我是 Tina/))).toBeInTheDocument()
     expect(screen.getByText("这一题没思路")).toBeInTheDocument()
   })
 
@@ -269,7 +278,7 @@ describe("TinaPanel", () => {
         </TinaCrisisProvider>
       </MemoryRouter>,
     )
-    await waitFor(() => expect(screen.getByText(/我是 Tina/)).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText(paragraphMatching(/我是 Tina/))).toBeInTheDocument())
 
     panelRef.current?.hideHistoryFromNow()
 

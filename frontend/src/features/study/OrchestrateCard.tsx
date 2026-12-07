@@ -55,15 +55,15 @@ export function OrchestrateCard({
   // 不给反馈的话用户会以为卡死（之前就有人以为挂了）。
   const [elapsed, setElapsed] = useState(0)
   useEffect(() => {
-    if (!generating) {
-      setElapsed(0)
-      return
-    }
+    if (!generating) return
     const startedAt = Date.now()
     const timer = window.setInterval(() => {
       setElapsed(Math.floor((Date.now() - startedAt) / 1000))
     }, 1000)
-    return () => window.clearInterval(timer)
+    return () => {
+      window.clearInterval(timer)
+      setElapsed(0)
+    }
   }, [generating])
   const cardWidth = Math.max(MIN_CARD_WIDTH, Math.round(width || 0) || FALLBACK_CARD_WIDTH)
 

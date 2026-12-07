@@ -36,32 +36,37 @@ export function StudyHistoryPage() {
   const navigate = useNavigate()
   const { planId } = useParams<{ planId: string }>()
   const [data, setData] = useState<StudyPlanHistory | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [loadedKey, setLoadedKey] = useState("")
   const [error, setError] = useState<string | null>(null)
 
   usePageSync(["quiz_answers", "chapter_study_plan_progress"])
   const [syncTick, setSyncTick] = useState(0)
   useEffect(() => onPageSynced(() => setSyncTick((n) => n + 1)), [])
+  const currentKey = planId ? `${planId}:${syncTick}` : ""
+  const loading = Boolean(planId) && loadedKey !== currentKey
 
   useEffect(() => {
     if (!planId) return
     let cancelled = false
-    setLoading(true)
     studyPlanApi
       .history(planId)
       .then((res) => {
-        if (!cancelled) setData(res)
+        if (!cancelled) {
+          setData(res)
+          setError(null)
+          setLoadedKey(currentKey)
+        }
       })
       .catch((err: unknown) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : "加载学习记录失败")
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "加载学习记录失败")
+          setLoadedKey(currentKey)
+        }
       })
     return () => {
       cancelled = true
     }
-  }, [planId, syncTick])
+  }, [planId, currentKey])
 
   return (
     <AppShell>

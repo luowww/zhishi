@@ -68,7 +68,7 @@ export function TinaFacePanel({
   const mouseY = useRef(0)
   const eyeX = useRef(0)
   const eyeY = useRef(0)
-  const lastMove = useRef(Date.now())
+  const lastMove = useRef(0)
   const idleX = useRef(0)
   const idleY = useRef(0)
   const talkIdx = useRef(0)
@@ -100,6 +100,7 @@ export function TinaFacePanel({
   }
 
   useEffect(() => {
+    lastMove.current = Date.now()
     moodRef.current = mood
   }, [mood])
 

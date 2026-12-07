@@ -42,6 +42,8 @@ import json
 import logging
 import random
 import re
+import threading
+from collections import OrderedDict
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Optional
@@ -69,6 +71,12 @@ from ..utils import absolutize_image_refs, document_image_base, parse_tags
 from .quiz import quiz_service
 
 logger = logging.getLogger(__name__)
+
+# F10 question.presented 去重：同一 (plan_id, question_id) 只发一次，避免
+# remembered/reset_level/answer 重复调用同一题时刷屏（N-5）。
+_plan_presented_lock = threading.Lock()
+_plan_presented_seen: "OrderedDict[tuple[str, str], None]" = OrderedDict()
+_PLAN_PRESENTED_MAX = 4096
 
 # 关卡数**不设硬上限**：切几关由 Agent 按这一章的知识点密度自己定。
 # 以前这里写死 6，超过就截断 —— 等于人为规定「一章最多 6 个知识点」，
@@ -2018,7 +2026,48 @@ class StudyPlanService:
         from .question import question_service
 
         question_service.attach_materials(db, [item])
+        # 注意：question.presented **不在这里发**（F10-3）。_question_payload 被
+        # plan_out 序列化复用（计划列表/轮询会调用），序列化 ≠ 用户看到题。
+        # 真正的展示点在 remembered / reset_level / answer（见 _emit_plan_question_presented）。
         return item
+
+    def _emit_plan_question_presented(
+        self, plan: ChapterStudyPlan, out: Optional[dict], *, trigger: str = "plan_level"
+    ) -> None:
+        """关卡发题时投递 ``question.presented``（F10-3；只通知、异步）。
+
+        按 ``(plan_id, question_id)`` 去重：重复点「我记住了」/刷新/重试同一题
+        不会反复发（N-5）。
+        """
+        next_question = (out or {}).get("next_question") or {}
+        question_id = str(next_question.get("question_id") or "")
+        if not question_id:
+            return
+        key = (str(plan.id), question_id)
+        with _plan_presented_lock:
+            if key in _plan_presented_seen:
+                return
+            _plan_presented_seen[key] = None
+            while len(_plan_presented_seen) > _PLAN_PRESENTED_MAX:
+                _plan_presented_seen.popitem(last=False)
+        try:
+            from ..plugins import events
+
+            events.emit_async(
+                "question.presented",
+                {
+                    "question_id": question_id,
+                    "question_type": str(next_question.get("question_type") or ""),
+                    "document_id": plan.document_id,
+                    "session_id": None,
+                    "source": "study_plan",
+                    "trigger": trigger,
+                },
+            )
+        except Exception:  # noqa: BLE001 - 事件投递绝不能影响关卡接口
+            logger.warning(
+                "投递 question.presented 失败 question=%s", question_id, exc_info=True
+            )
 
     def _cloud_progress(self, db: Session, plan_id: str):
         """云端进度（B 方案：以云端为准）；拿不到就用本地行。"""
@@ -2368,7 +2417,10 @@ class StudyPlanService:
             state["cleared"] = []
             state["attempts"] = {}
             self._save(db, progress, state)
-        return self.plan_out(db, plan)
+        out = self.plan_out(db, plan)
+        # F10：队列刚生成 → 用户看到第一道题 = 真展示
+        self._emit_plan_question_presented(plan, out, trigger="plan_level")
+        return out
 
     def reset_level(self, db: Session, plan_id: str) -> dict:
         """重来本关：队列恢复成关卡原始顺序，换一场会话记新一轮作答。"""
@@ -2382,7 +2434,10 @@ class StudyPlanService:
         state["attempts"] = {}
         state["session_id"] = None
         self._save(db, progress, state)
-        return self.plan_out(db, plan)
+        out = self.plan_out(db, plan)
+        # F10：重来本关后重新发第一题 = 真展示
+        self._emit_plan_question_presented(plan, out, trigger="plan_level")
+        return out
 
     def _session_for_attempt(
         self,
@@ -2541,6 +2596,8 @@ class StudyPlanService:
         out["level_cleared"] = level_cleared
         out["plan_completed"] = state["status"] == "completed"
         out["next_question_id"] = (out.get("progress") or {}).get("next_question_id")
+        # F10：答完返回下一题 = 真展示（在 plan_out 之后单独发，序列化本身不发）
+        self._emit_plan_question_presented(plan, out, trigger="plan_level")
         return out
 
     # ---- 卡住记录（「我卡住了」/「我不会」）----

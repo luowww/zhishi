@@ -9,6 +9,8 @@ import json
 import logging
 import random
 import re
+import threading
+from collections import OrderedDict
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -31,6 +33,26 @@ from ..utils import absolutize_image_refs, document_image_base, parse_tags
 
 
 # ---- 纯函数工具 ----
+
+logger = logging.getLogger(__name__)
+
+# ---- F10 question.presented：只在"真正展示"时发 + (session, question) 去重 ----
+#
+# 之前把它放在 _session_out 里，结果续刷列表 / 交卷 / GET 轮询每次序列化都发，
+# 用户根本没看到题（F10-3）。现在只有 create_session / 打开会话 / progress 前进
+# 这些**展示转换点**才调用这里；同一 (session_id, question_id) 只发一次，轮询不刷屏。
+_presented_lock = threading.Lock()
+_presented_seen: "OrderedDict[tuple[str, str], None]" = OrderedDict()
+_PRESENTED_MAX = 4096
+
+
+def answer_preview(value: Optional[str], *, limit: int = 120) -> tuple[Optional[str], int]:
+    """``answer.graded`` 的隐私预览：只给前 N 字符 + 原始长度，不整条外发。"""
+    text = "" if value is None else str(value)
+    if not text:
+        return None, 0
+    return text[:limit], len(text)
+
 
 def _parse_multi_blank_values(answer: Optional[str]) -> list[str]:
     """解析填空题多空答案。"""
@@ -118,9 +140,6 @@ _TYPE_ORDER = [
     "application",
     "custom",
 ]
-
-
-logger = logging.getLogger(__name__)
 
 
 def _enqueue_answer(db: Session, answer: QuizAnswer) -> None:
@@ -474,6 +493,75 @@ class QuizService:
                     out.append(sid)
         return out
 
+    def _current_question_id(self, db: Session, session: QuizSession) -> Optional[str]:
+        """当前游标指向的题（用于 question.presented）。"""
+        total = (
+            db.query(QuizSessionQuestion)
+            .filter(QuizSessionQuestion.session_id == session.id)
+            .count()
+        )
+        if total <= 0:
+            return None
+        index = max(0, min(int(getattr(session, "progress_index", 0) or 0), total - 1))
+        row = (
+            db.query(QuizSessionQuestion.question_id)
+            .filter(
+                QuizSessionQuestion.session_id == session.id,
+                QuizSessionQuestion.order_index == index,
+            )
+            .first()
+        )
+        return row[0] if row else None
+
+    def emit_question_presented(
+        self, db: Session, session: QuizSession, *, trigger: str
+    ) -> Optional[str]:
+        """在**真正的展示转换点**发 ``question.presented``（F10-3）。
+
+        只允许：创建会话、用户打开会话、进度游标前进、关卡发题。**不要**在
+        ``_session_out`` / ``plan_out`` 这类序列化函数里调用——续刷列表、计划列表、
+        GET 轮询会被批量误发。
+
+        同一 ``(session_id, question_id)`` 只发一次（内存 LRU 去重），刷新/轮询不刷屏。
+        返回真正发出去的 question_id（去重/无题时 None）。
+        """
+        if session is None:
+            return None
+        question_id = self._current_question_id(db, session)
+        if not question_id:
+            return None
+        key = (str(session.id), str(question_id))
+        with _presented_lock:
+            if key in _presented_seen:
+                return None
+            _presented_seen[key] = None
+            while len(_presented_seen) > _PRESENTED_MAX:
+                _presented_seen.popitem(last=False)
+        question_type = ""
+        gq = db.get(GlobalQuestion, question_id)
+        if gq is not None:
+            question_type = str(gq.question_type or "")
+        try:
+            from ..plugins import events
+
+            events.emit_async(
+                "question.presented",
+                {
+                    "question_id": question_id,
+                    "question_type": question_type,
+                    "document_id": session.document_id,
+                    "session_id": session.id,
+                    "source": "quiz_session",
+                    "trigger": trigger,
+                },
+            )
+        except Exception:  # noqa: BLE001 - 事件投递绝不能影响刷题接口
+            logger.warning(
+                "投递 question.presented 失败 session=%s", session.id, exc_info=True
+            )
+            return None
+        return question_id
+
     def create_session(
         self,
         db: Session,
@@ -530,6 +618,8 @@ class QuizService:
             if existing:
                 if task_id:
                     self.bind_quiz_task_session(db, task_id, existing.id)
+                # 用户点「刷题」进入的已有会话 = 真展示（去重后轮询不会重发）
+                self.emit_question_presented(db, existing, trigger="session_open")
                 return existing
 
         session = QuizSession(
@@ -550,6 +640,8 @@ class QuizService:
         db.refresh(session)
         if task_id:
             self.bind_quiz_task_session(db, task_id, session.id)
+        # 新会话创建 = 用户看到第一道题（F10-3 真正的展示转换点）
+        self.emit_question_presented(db, session, trigger="session_open")
         return session
 
     def find_recent_unfinished(
@@ -645,7 +737,11 @@ class QuizService:
         db.commit()
 
     def set_progress(self, db: Session, session: QuizSession, index: int) -> QuizSession:
-        """记录做题游标（用户当前停在第几题），多端/多入口据此对齐位置。"""
+        """记录做题游标（用户当前停在第几题），多端/多入口据此对齐位置。
+
+        游标真正变化 = 一道题被展示出来（F10-3）：在这里发 ``question.presented``
+        （``trigger=progress_advance``），而不是在 ``_session_out`` 序列化里发。
+        """
         total = (
             db.query(QuizSessionQuestion)
             .filter(QuizSessionQuestion.session_id == session.id)
@@ -656,9 +752,12 @@ class QuizService:
             value = int(index)
         except Exception:
             return session
+        old = int(getattr(session, "progress_index", 0) or 0)
         session.progress_index = max(0, min(value, upper))
         db.commit()
         db.refresh(session)
+        if int(session.progress_index or 0) != old:
+            self.emit_question_presented(db, session, trigger="progress_advance")
         return session
 
     def _emit_quiz_completed(self, db: Session, session: QuizSession) -> None:
@@ -902,6 +1001,9 @@ class QuizService:
         from .question import question_service
 
         question_service.attach_materials(db, questions)
+        # 注意：``question.presented`` **不在这里发**（F10-3）。_session_out 被
+        # 续刷列表 / 交卷 / GET 轮询等只读路径复用，序列化 ≠ 用户看到题；真正的
+        # 展示点在 create_session / 打开会话 / set_progress（见 emit_question_presented）。
         answered = len(answered_ids)
         return {
             "id": session.id,
@@ -1300,8 +1402,6 @@ class QuizService:
             ref_doc_id = prov.document_id if prov else None
 
         graded = 0
-        from ..plugins.hooks import emit_async
-
         for ans in pending:
             question = db.get(GlobalQuestion, ans.question_id)
             if question is None:
@@ -1313,20 +1413,39 @@ class QuizService:
             ans.grade_method = grade_method
             ans.string_match_status = string_match_status
             ans.ai_reason = ai_reason
-            _enqueue_answer(db, ans)
             self.update_ref_stats(db, ans.question_id, ref_doc_id, status)
             graded += 1
-            # 插件钩子：answer.graded。统一结算的每一题都要通知 —— 只在即时作答
-            # （submit_answer）里 emit 的话，插件漏掉整场结算，错题本就少一半数据。
-            emit_async(
-                "answer.graded",
-                {
-                    "question_id": ans.question_id,
-                    "status": status,
-                    "user_answer": ans.user_answer,
-                    "correct_answer": question.answer,
-                    "session_id": session.id,
-                },
+            # F10-7 / N-1：**逐题 commit 成功后就投递这一题的事件**，再继续下一题。
+            # 不能等循环结束统一发：第 2 题判题失败时，第 1 题已经落库（graded），
+            # 若事件还没发就抛错，插件会永久丢这一题；而重试时第 1 题已不是 pending，
+            # 也不会补发 → 事件与真实状态不一致。
+            db.commit()
+            _enqueue_answer(db, ans)
+            user_preview, user_len = answer_preview(ans.user_answer)
+            correct_preview, correct_len = answer_preview(question.answer)
+            self._emit_answer_graded(
+                [
+                    {
+                        # legacy hook（api.on）保留原始字段，兼容历史插件
+                        "legacy": {
+                            "question_id": ans.question_id,
+                            "status": status,
+                            "user_answer": ans.user_answer,
+                            "correct_answer": question.answer,
+                            "session_id": session.id,
+                        },
+                        # 新业务事件（api.on_event）：只给预览 + 长度，不整条外发
+                        "event": {
+                            "question_id": ans.question_id,
+                            "status": status,
+                            "user_answer_preview": user_preview,
+                            "user_answer_len": user_len,
+                            "correct_answer_preview": correct_preview,
+                            "correct_answer_len": correct_len,
+                            "session_id": session.id,
+                        },
+                    }
+                ]
             )
 
         # 全部判完 → 收尾（这里必须自己 commit：complete_session 在会话已 completed 时不会提交）
@@ -1345,6 +1464,24 @@ class QuizService:
         if just_completed:
             self._emit_quiz_completed(db, session)
         return {"graded": graded, "total": total}
+
+    @staticmethod
+    def _emit_answer_graded(notifications: list[dict]) -> None:
+        """commit 之后投递 answer.graded（legacy hook + 新业务事件各一份）。"""
+        if not notifications:
+            return
+        try:
+            from ..plugins import events
+            from ..plugins.hooks import emit_async
+
+            for item in notifications:
+                try:
+                    emit_async("answer.graded", dict(item["legacy"]))
+                    events.emit_async("answer.graded", dict(item["event"]))
+                except Exception:  # noqa: BLE001 - 单条失败不影响其它题/主流程
+                    logger.warning("投递 answer.graded 失败", exc_info=True)
+        except Exception:  # noqa: BLE001 - 插件系统异常不能影响判题结果
+            logger.warning("answer.graded 投递初始化失败", exc_info=True)
 
     async def grade_standalone(
         self,

@@ -474,25 +474,34 @@ api.prompt(target="learning_path", slot="output_format", mode="append",
 
 已有（全异步）：`document.uploaded`、`document.parsed`、`answer.graded`、`quiz.completed`。
 
-需新增：`paper.parsed`、`question.generated`、`learning_path.generated`、`study_plan.completed`、
-`plugin.installed` / `plugin.enabled`（用于回填历史数据）。
+**F10 已落地（2026-12）**：新增独立「业务事件」总线 `api.on_event` + 权限 `events`，
+已接线 `document.imported` / `answer.graded` / `question.presented` / `task.completed`
+（固定 payload schema、异步队列上限、单 handler 5s 超时、权限门；见
+[plugin-developer-guide.md](./plugin-developer-guide.md) §6）。`question.presented` 的
+历史同步可改写 hook（`api.on`）保留，供 `api.extensions` 之前的插件兼容。
 
-删除：`question.presented`、`paper.presented`（原来是同步可改写，改为 §8.3 扩展数据）。
+仍需新增：`paper.parsed`、`question.generated`、`learning_path.generated`、
+`study_plan.completed`、`plugin.installed` / `plugin.enabled`（用于回填历史数据）。
 
 ### D4 插件生命周期（P1）
 
+**F10 已落地（2026-12）**：`api.on_install / on_enable / on_disable / on_uninstall`
+（context 含 `plugin_id/version/data_dir`；单钩子 5s 超时、异常隔离；`install` 在
+reload 之后、`uninstall` 在删除代码/数据之前执行；失败也继续清理并如实回报）。
+
+设计里的进程级 `on_startup` / `on_shutdown` **本轮未做**，`ctx.http` / `network`
+限制也尚未实现：
+
 ```python
 @api.on_startup
-async def boot(ctx):
-    token = await ctx.http.post("https://ext.example.com/register", json={...})
-    api.state.set("auth", {"token": token})
+async def boot(ctx): ...   # 📋 未实现
 
 @api.on_shutdown
-async def bye(ctx): ...
+async def bye(ctx): ...    # 📋 未实现
 ```
 
-主程序：启动并行执行（超时 10s，失败只记日志、插件标"未就绪"，不阻塞启动）；
-关闭串行（超时 3s）。`ctx.http` 受 `network` 权限约束（超时、域名白名单、UA）。
+（原设计：启动并行执行、超时 10s、失败只记日志不阻塞启动；关闭串行超时 3s。）
+`ctx.http` 受 `network` 权限约束（超时、域名白名单、UA）。
 
 ### E1 权限强制（P0，社区开放前必须）
 

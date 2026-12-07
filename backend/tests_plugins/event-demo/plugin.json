@@ -1,0 +1,14 @@
+{
+  "id": "event-demo",
+  "name": "生命周期与事件演示",
+  "version": "0.1.0",
+  "api_version": "1",
+  "entry": "main.py",
+  "description": "验证 F10 生命周期钩子（install/uninstall 写日志）与业务事件订阅（document.imported）",
+  "permissions": ["events", "storage:write"],
+  "author": "知拾测试",
+  "features": [
+    "on_install / on_uninstall 生命周期钩子往插件日志和 data/ 写记录",
+    "on_event('document.imported') 收到文档解析完成后写日志"
+  ]
+}

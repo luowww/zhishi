@@ -3,8 +3,10 @@
 > 面向插件开发者。设计背景见 [plugin-extension-design.md](./plugin-extension-design.md)。
 >
 > **状态标记**：✅ 已实现（可直接用） / 📋 规划中（接口尚未实现，先不要依赖）。
-> 当前 `backend/src/plugins/api.py` 只有 `route` / `tool` / `on` / `prompt_section` / `config` / `data_dir` 六项，
-> 其余标 📋 的能力是设计目标。
+> 当前 `backend/src/plugins/api.py` 以代码为准；本指南重点标注本次已落地的
+> `api.on_event`（业务事件，F10）、`api.on_install / on_enable / on_disable /
+> on_uninstall`（生命周期，F10），以及 `api.page` / `api.extensions` / `api.prompt` /
+> `api.skill` 等 P3/P4 能力。
 
 ## 1. 最小插件
 
@@ -157,52 +159,100 @@ def lookup_word(word: str) -> str:
 
 ---
 
-## 6. 事件（✅ 现有四个 / 📋 其余）
+## 6. 事件（✅ 业务事件 F10 / ✅ 历史 hook）
 
-两种投递方式，**都不在 HTTP 请求线程里**：
+插件有两种监听入口，**不要混用**：
 
-| 事件 | 投递 | 能改写数据 | 时机 | 状态 |
+| 注册方式 | 语义 | 投递 | 能改写数据 | 权限 |
 |---|---|---|---|---|
-| `document.uploaded` | 线程池 | ❌ | 上传落盘后 | ✅ |
-| `document.parsed` | 线程池 | ❌ | 解析完成 | ✅ |
-| `answer.graded` | 线程池 | ❌ | 单题判分后 | ✅ |
-| `quiz.completed` | 线程池 | ❌ | 整场结束 | ✅ |
-| `question.presented` / `paper.presented` | 请求线程内联 | ✅ | 下发前 | ✅（**将废弃**，改用 `api.extensions`） |
-| `question.generated` | 后台任务内联 | ✅ | 题目入库前 | 📋 |
-| `paper.parsed` | 后台任务内联 | ✅ | 卷子入库前 | 📋 |
-| `learning_path.generated` | 线程池 | ❌ | 目录生成完 | 📋 |
-| `study_plan.completed` | 线程池 | ❌ | 学完一章 | 📋 |
-| `plugin.installed` / `plugin.enabled` | 线程池 | ❌ | 装好/启用 | 📋 |
-| `plugin.startup` / `plugin.shutdown` | 生命周期 | ❌ | 启动 / 退出 | 📋 |
+| `@api.on(event)` | 历史 hook（可改写/传统通知） | 同步内联 或 线程池（见下表） | 同步那路可返回 dict 改写 | 无 |
+| `@api.on_event(event)` | **业务事件**（F10，推荐） | 线程池异步，不阻塞主流程 | ❌ 只通知 | `events` |
 
-**真实 payload（以代码为准，已核对）**
-
-| 事件 | payload |
-|---|---|
-| `document.uploaded` | `{document_id, file_name, file_type, size, collection_id}` |
-| `document.parsed` | `{document_id, page_count, text_len, is_scanned}` |
-| `answer.graded` | `{question_id, status, user_answer, correct_answer, session_id}` |
-| `quiz.completed` | `{session_id, total, correct, wrong, unknown}` |
-
-> 上面没有 `tags` / `spent_seconds`。需要这些字段请在本地自行计算，或等 📋 事件补齐。
+### 6.1 业务事件（✅ F10）
 
 ```python
-@api.on("question.generated")
-def enrich(question):
-    question["extensions"] = {"audio": {"text": "...", "lang": "en"}}
-    return question        # 返回 dict 表示改写；返回 None 表示不改
-
-@api.on("answer.graded")
-def report(payload):
-    payload["question_id"], payload["status"], payload["session_id"]   # 实际字段：无 spent_seconds
+# plugin.json: "permissions": ["events"]
+@api.on_event("document.imported")
+def on_document(payload):
+    api.log.info("解析完成：%s", payload["document_id"])
 ```
 
-**预算**：入库前改写 10s（超时用原始数据）；纯通知 30–60s；启动 10s；关闭 3s。
-事件可能重复投递，写外部系统要自己做幂等。
+| 事件 | 时机 | 已接线的触发点 |
+|---|---|---|
+| `document.imported` | 文档解析/导入**完成**（commit `indexing_status=completed` 之后） | `services/kb.py::_emit_document_imported`：后台 PDF 解析、同步上传（md/txt/csv/json/html/docx/图片/md.zip）、解析工坊、重新解析 |
+| `answer.graded` | 一道题判分完成（即时作答与统一结算都会发；每题 commit 成功后立即发，结算中途失败不丢已判题的事件） | `api/quiz.py`（2 处）、`services/quiz.py::grade_all` |
+| `question.presented` | 一道题被**真正展示**给用户（列表/轮询/交卷不发） | 刷题：`create_session` / 打开会话 / `set_progress` 前进（`trigger=session_open/progress_advance`）；关卡：`remembered` / `reset_level` / `answer`（`trigger=plan_level`） |
+| `task.completed` | 每日任务/计划项被标记完成（commit 之后） | `services/task.py::evaluate / restore_task / complete_learn_task_by_tina` |
+
+**payload 信封**（所有事件都有，由总线生成，插件改不了；**每个 handler 收到独立副本**）：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `event` | string | 事件名 |
+| `schema_version` | int | 当前恒为 `1`。**F10 尚未发布**：首个发布前允许在 version=1 内调整字段（如 `answer.graded` 改 preview）；发布后字段增删必须 +1 |
+| `event_id` | string | 32 位 hex；同一条事件唯一 |
+| `occurred_at` | string | ISO8601 UTC（如 `2026-12-07T06:00:00.123+00:00`） |
+
+**事件字段**（未声明的字段会被忽略；可选字段缺失补默认值）：
+
+| 事件 | 字段 |
+|---|---|
+| `document.imported` | `document_id`（必填）、`file_name`、`file_type`、`page_count`、`text_len`、`is_scanned`、`reparsed`（重解析为 true） |
+| `answer.graded` | `question_id`（必填）、`status`（必填）、`user_answer_preview`、`user_answer_len`、`correct_answer_preview`、`correct_answer_len`、`session_id`。**只给前 120 字符预览 + 长度，不给全文** |
+| `question.presented` | `question_id`（必填）、`question_type`、`document_id`、`session_id`、`source`（`quiz_session`/`study_plan`）、`trigger`（`session_open`/`progress_advance`/`plan_level`） |
+| `task.completed` | `task_id`（必填）、`title`、`kind`、`goal_id`、`completed_at` |
+
+**硬限制**（`plugins/events.py` / `plugins/hooks.py`）：
+
+- payload ≤ **8KB**（UTF-8），字段按各自上限截断（长中文答案只截预览，**不会整条丢事件**）；
+- 校验失败 / 未知事件只丢弃 + 记 warning + 计数，**不抛异常**；
+- 异步**每个事件一条独立线程**，**同时执行的事件批次 ≤ 8**；第 9 条起立即丢弃并计数
+  （`status().events.stats.dropped_backlog`）+ warning。另有 256 的防御性总量上限，
+  默认配置下不会先于 8 触发；
+- 单 handler **5s 超时**、异常隔离（只进插件日志）；连续 3 次超时 → 该插件熔断冷却 120s；
+- **只派发给已加载且声明 `events` 权限的插件**（未声明时 `api.on_event` 注册即 403）；
+- 单插件事件监听 ≤ **32 个**、生命周期钩子 ≤ **16 个**（超了注册报错）；
+- 停用/卸载后不再派发；**卸载钩子跑完立即 detach**（`api.close` + 摘监听），teardown
+  期间在途 handler 调 `api.data_dir/data/state` 会抛 `PLUGIN_DETACHED`，不会把清掉的
+  目录重建出来；
+- 事件可能重复投递（重试/重新结算），写外部系统请用 `event_id` 或业务 id 自行幂等。
+
+**隐私与账号边界**（重要）：
+
+- 声明 `events` 的插件能收到文件名、任务标题、作答预览。这些是**产品数据边界**，
+  不是沙箱；只应安装可信插件，且在 `data_usage` 里如实声明用途。
+- handler 在后台线程执行：`api.data` / `api.state` / `api.data_dir` 取的是**执行时**
+  的当前账号。事件排队期间切号，A 的事件可能写进 B 的数据——写用户级数据请先取
+  `payload` 里的业务 id 落到插件自己的设备级缓存，或只在单账号场景使用。
+
+### 6.2 历史 hook（`api.on`，仍可用）
+
+`api.on` 与 `api.on_event` 是**两条总线**：`api.on("xxx")` 不会收到业务事件。
+
+| 事件 | 投递 | 能改写数据 | 时机 |
+|---|---|---|---|
+| `document.uploaded` | 线程池 | ❌ | 上传落盘后 |
+| `document.parsed` | 线程池 | ❌ | 解析完成 |
+| `answer.graded` | 线程池 | ❌ | 单题判分后 |
+| `quiz.completed` | 线程池 | ❌ | 整场结束 |
+| `question.presented` / `paper.presented` | 请求线程内联 | ✅ | 下发前（返回 dict 改写；**新插件请改用 `api.extensions`**） |
+
+```python
+@api.on("answer.graded")
+def report(payload):
+    payload["question_id"], payload["status"], payload["session_id"]
+```
+
+**预算**：异步事件线程里单个 handler 最多跑 **5s**（超时只记日志、继续下一个监听者）；
+同步 hook 在请求线程内，插件自己别做慢操作。
+
+> 📋 计划中但**本轮没做**：`question.generated` / `paper.parsed` / `learning_path.generated`
+> 等「入库前可改写」事件；**「Tina/宿主 → 插件」的反向事件（页面级事件总线）留给后续**
+> （见设计文档 C6 / 实现计划 §9 未实现项）。
 
 ---
 
-## 7. 权限（📋 未强制）
+## 7. 权限（部分已强制：✅ data_dir / 页面 / 提示词 / 技能 / events）
 
 在 `plugin.json` 声明，未声明就调用会被拒绝：
 
@@ -210,6 +260,7 @@ def report(payload):
 |---|---|
 | `plugin_data` | `api.data` / `api.state`（旧插件也可用它访问 `api.data_dir`） |
 | `storage:write` | `api.data_dir`（新插件请声明这个） |
+| `events` | ✅ `api.on_event(...)` 订阅业务事件（F10；未声明注册即 403） |
 | `microphone` | `api.media.record`（录音） |
 | `kb:read` | 读资料、分段 |
 | `kb:write` | `api.kb.import`（仅官方） |
@@ -217,8 +268,13 @@ def report(payload):
 | `upload_source` | 注册上传入口（官方） |
 | `parser` | 接管解析（官方） |
 | `ui_bundle` | 前端插件包（仅审核通过） |
+| `ui_page` / `ui_slot` / `host_ui` | `api.page` / `api.extensions` / 宿主组件（C2） |
+| `prompt` / `skill` | `api.prompt` / `api.skill`（F9/F11，还有内置/verified/official 信任门） |
 
 社区插件默认没有 `network` / `parser` / `upload_source` / `ui_bundle`。
+
+生命周期钩子（`on_install` 等）不额外要权限；钩子 context 里的 `data_dir` 是路径，
+用 `api.data_dir` 写文件仍需 `storage:write`。
 
 ---
 
@@ -334,23 +390,71 @@ doc_id = api.kb.import(source=zip_bytes, kind="parsed_bundle",
 
 ---
 
-## 14. 生命周期与外部账号（📋）
+## 14. 生命周期（✅ install/enable/disable/uninstall；📋 startup/shutdown）
 
 ```python
-@api.on_startup
-async def boot(ctx):
-    token = await ctx.http.post("https://ext.example.com/register", json={...})
-    api.state.set("auth", {"token": token["token"]})   # 📋 api.state / on_startup 尚未实现
+@api.on_install
+def on_install(ctx):
+    # 安装成功且插件加载完成之后；升级也是 install（用 ctx 区分）
+    api.log.info("装好了 v%s，first_install=%s", ctx["version"], ctx["first_install"])
 
-@api.on_shutdown
-async def bye(ctx): ...
+@api.on_enable
+def on_enable(ctx): ...
 
-# 需要用户在外部服务登录（OAuth）时
-result = api.auth.external_login(url="https://ext.example.com/oauth", redirect_scheme="zhishi-plugin")
-# result: {"status": "ok", "code": "...", "state": "..."}
+@api.on_disable
+def on_disable(ctx):
+    # reload 之前执行：插件代码还在，适合把内存状态落盘
+    (api.data_dir / "pending.json").write_text("{}", encoding="utf-8")
+
+@api.on_uninstall
+def on_uninstall(ctx):
+    # **删除代码/数据之前**执行：data_dir 还在，适合写收尾标记/清外部资源
+    api.log.info("卸载前 data_dir=%s", ctx["data_dir"])
 ```
 
-启动钩子超时 10s，失败只记日志、不阻塞启动。
+**context（dict；宿主给每个钩子传独立副本，一个钩子改它不影响其它钩子）**
+
+| 字段 | 说明 |
+|---|---|
+| `plugin_id` / `event` | 插件 id / 当前生命周期事件 |
+| `name` / `version` / `official` / `trust` | 展示名、版本、是否内置、信任依据 |
+| `plugin_dir` | 插件代码目录 |
+| `data_dir` / `data_dir_exists` | 插件数据目录（卸载钩子执行时还在） |
+| `state_file` / `state_exists` | 当前账号的 `api.state` 文件路径（未登录为 `None`；卸载前可备份） |
+| `first_install` / `upgraded` / `source` | 仅 `install`：是否首次安装、是否升级、安装来源 |
+| `enabled` | `enable`/`disable` 时为 `True`/`False` |
+
+**执行时机（主程序保证，顺序是硬要求）**
+
+| 事件 | 时机 |
+|---|---|
+| `install` | 安装成功 **且 reload 之后**（插件已加载，钩子才注册得上）；升级也会触发 |
+| `enable` | reload 加载成功 **之后** |
+| `disable` | **reload 之前**（插件代码还在） |
+| `uninstall` | **删除代码/数据之前**（`data_dir` 还在）；钩子跑完**立即 detach**：插件从内存摘除、`api.close()`，之后再清数据/删代码 |
+
+**执行规则**：单插件最多 16 个生命周期钩子；priority 小的先跑（同优先级按注册顺序）；
+单钩子 **5s 超时**、整轮总预算 **10s**（超预算的剩余钩子标记 `skipped`）；异常隔离
+（只进插件日志 + registry errors，不影响插件其它钩子、不影响启停/卸载主流程）。
+
+**回执如实**：停用/卸载时钩子失败也会继续清理，但接口回执里的 `lifecycle` 会如实返回
+（`ok=false` + 逐条 `results` + `errors`），不会谎报成功；**插件未加载时**
+`lifecycle.skipped=true`、`ok=false`，message 会写「钩子未执行」——停用后再卸载属于
+这种（钩子随代码生命周期，停用后代码不在内存里，`on_uninstall` 无法执行）。
+钩子执行报告在 `PATCH /api/v1/system/plugins/{id}`、
+`POST /api/v1/system/plugins/install`、`POST /api/v1/system/plugins/market/install`、
+`DELETE /api/v1/system/plugins/{id}` 的响应 `lifecycle` 字段里。
+
+**线程说明**：超时/卸载钩子线程宿主杀不掉；`uninstall` 钩子返回后宿主会 `api.close()`
+并等最多 1s 让在途 handler 结束，然后才清数据。**不要在 uninstall 钩子里做异步收尾**
+（超时后线程可能晚于清理继续跑，`api.*` 已拒绝写入，但直接写文件路径仍可能残留）。
+
+> 📋 设计文档里的 `on_startup` / `on_shutdown`（进程启动/退出）**本轮没做**；
+> 外部 OAuth 登录（`api.auth.external_login`）也仍未实现。生命周期目前只覆盖
+> 安装/启用/停用/卸载四个动作。
+> 📋 升级（`upgraded=true`）只跑新版本的 `install`，**旧版本的 `uninstall`/`disable`
+> 不会执行**（代码目录被原子替换）；版本迁移逻辑请写在新版 `install` 钩子里，
+> `data/` 与 `config.json` 原样保留。
 
 ---
 

@@ -1567,6 +1567,10 @@ export const systemApi = {
       version?: string
       state?: string
       state_reason?: string
+      plugin?: PluginItem | null
+      lifecycle?: PluginLifecycleResult
+      errors?: Array<{ plugin_id?: string; server_id?: string; error: string }>
+      plugins_dir?: string
     }>("POST", "/api/v1/system/plugins/market/install", {
       plugin_id: pluginId,
       version,
@@ -1587,8 +1591,13 @@ export const systemApi = {
   getPlugins() {
     return request<PluginsStatus>("GET", "/api/v1/system/plugins")
   },
+  /** 启用/停用插件；回执里的 lifecycle 是 F10 生命周期钩子执行报告 */
   setPluginEnabled(pluginId: string, enabled: boolean) {
-    return request<PluginsStatus>("PUT", `/api/v1/system/plugins/${pluginId}`, { enabled })
+    return request<PluginsStatus>(
+      "PUT",
+      `/api/v1/system/plugins/${encodeURIComponent(pluginId)}`,
+      { enabled },
+    )
   },
   reloadPlugins() {
     return request<PluginsStatus>("POST", "/api/v1/system/plugins/reload")
@@ -1604,9 +1613,9 @@ export const systemApi = {
       true,
     )
   },
-  /** 卸载外部插件：删代码，保留插件自己的 data/ 目录 */
+  /** 卸载外部插件：删代码 + 连带清数据；回执带 lifecycle / data_cleanup 真实状态 */
   uninstallPlugin(pluginId: string) {
-    return request<{ ok: boolean; plugin_id: string; message?: string }>(
+    return request<PluginUninstallResult>(
       "DELETE",
       `/api/v1/system/plugins/${encodeURIComponent(pluginId)}`,
     )
@@ -1837,7 +1846,29 @@ export type PluginLogLine = {
   extra?: Record<string, unknown>
 }
 
-/** 安装结果：成功与否、装到哪、是否升级、失败原因 */
+/** F10 生命周期钩子执行报告（安装/启停/卸载回执里带；ok=false 时前端要如实提示） */
+export type PluginLifecycleResult = {
+  plugin_id?: string
+  event?: "install" | "enable" | "disable" | "uninstall" | string
+  ran?: number
+  failed?: number
+  timed_out?: number
+  /** true = 插件未加载，钩子没有执行（不是成功） */
+  skipped?: boolean
+  skipped_hooks?: number
+  budget_exhausted?: boolean
+  ok?: boolean
+  results?: Array<{
+    handler: string
+    priority?: number
+    status: "ok" | "error" | "timeout" | "skipped" | string
+    duration_ms?: number
+  }>
+  errors?: string[]
+  error?: string
+}
+
+/** 安装结果：成功与否、装到哪、是否升级、失败原因、生命周期钩子报告 */
 export type PluginInstallResult = {
   ok: boolean
   install: {
@@ -1852,8 +1883,33 @@ export type PluginInstallResult = {
     sha256?: string
   }
   plugin: PluginItem | null
+  /** F10：install 生命周期钩子执行报告（跳过/失败都要展示） */
+  lifecycle?: PluginLifecycleResult
   errors: Array<{ plugin_id?: string; server_id?: string; error: string }>
   plugins_dir: string
+}
+
+/** 卸载结果：代码/数据清理的**真实**状态 + 生命周期钩子报告（F10-13） */
+export type PluginUninstallResult = {
+  ok: boolean
+  uninstall: {
+    plugin_id: string
+    removed_code: boolean
+    data_kept: boolean
+    message: string
+    error?: string
+  }
+  data_cleanup: {
+    cloud: "deleted" | "pending" | string
+    cloud_reason?: string | null
+    message: string
+    errors?: string[]
+  }
+  lifecycle?: PluginLifecycleResult
+  detached?: { plugin_id: string; detached: boolean }
+  swept?: string[]
+  errors: Array<{ plugin_id?: string; server_id?: string; error: string }>
+  plugins_dir?: string
 }
 
 /** 插件状态：内置插件、外部插件、MCP server 的连接情况 */
@@ -1874,6 +1930,8 @@ export type PluginsStatus = {
   allow_unsigned?: boolean
   /** 宿主支持的扩展槽白名单（P3） */
   ui_slots?: Array<{ name: string; title: string; description: string; max_items: number }>
+  /** F10：启停接口回执附带的生命周期钩子报告 */
+  lifecycle?: PluginLifecycleResult
 }
 
 export type OnboardingUiItem = {

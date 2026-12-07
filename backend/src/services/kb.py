@@ -188,36 +188,76 @@ def _resolve_pdf_parse(
     return False, "", "", inspection
 
 
-def _emit_document_parsed(doc: Document, *, text_len: int | None = None) -> None:
-    """解析完成 → 投递 ``document.parsed``（异步，不占解析线程）。
-
-    payload 里都是**普通值**，不放 ORM 对象：钩子在线程池里跑，跨线程用
-    Session 上的对象会踩到「属性过期要重新查库」的坑。
-
-    ``page_count`` 优先用调用方已经算好的（``doc.pdf_page_count`` 在几条路径上
-    是提交后才补的），兜底再数一次分页文件。
-    """
+def _document_import_counts(doc: Document, text_len: int | None = None) -> tuple[int, int]:
+    """解析完成时的页数/文本长度（取不到按 0，绝不抛）。"""
     try:
         page_count = doc.pdf_page_count
         if page_count is None:
             page_count = len(storage.list_pages(doc.id))
+    except Exception:  # noqa: BLE001 - 统计失败不能影响解析结果
+        page_count = 0
+    try:
         if text_len is None:
             text_len = len(storage.read_parsed(doc.id) or "")
+    except Exception:  # noqa: BLE001
+        text_len = 0
+    return int(page_count or 0), int(text_len or 0)
+
+
+def _emit_document_parsed(doc: Document, *, text_len: int | None = None) -> None:
+    """解析完成 → 投递 ``document.parsed``（legacy hook，历史 ``api.on`` 插件用）。
+
+    payload 里都是**普通值**，不放 ORM 对象：钩子在线程池里跑，跨线程用
+    Session 上的对象会踩到「属性过期要重新查库」的坑。
+    """
+    try:
+        page_count, text_len = _document_import_counts(doc, text_len)
         from ..plugins.hooks import emit_async
 
         emit_async(
             "document.parsed",
             {
                 "document_id": doc.id,
-                "page_count": int(page_count or 0),
-                "text_len": int(text_len),
+                "page_count": page_count,
+                "text_len": text_len,
                 "is_scanned": bool(doc.is_scanned_pdf),
             },
         )
     except Exception:
-        # 钩子本身不能影响解析结果（emit_async 已吞异常，这里兜的是取盘 IO）
         logger.warning(
             "投递 document.parsed 失败 doc=%s", getattr(doc, "id", "?"), exc_info=True
+        )
+
+
+def _emit_document_imported(
+    doc: Document, *, text_len: int | None = None, reparsed: bool = False
+) -> None:
+    """解析/导入**完成** → 投递业务事件 ``document.imported``（F10）。
+
+    这是**统一**的完成点（调用方必须已 commit ``indexing_status="completed"``）：
+    后台 PDF 解析、同步上传（md/txt/csv/json/html/docx/图片/md.zip）、解析工坊
+    ``ingest_md_text``、重新解析都走这里；不要再在解析中途（分段/commit 之前）发。
+    ``reparsed=True`` 区分「首次导入」和「重新解析」。
+    """
+    try:
+        page_count, text_len = _document_import_counts(doc, text_len)
+        from ..plugins import events
+
+        events.emit_async(
+            "document.imported",
+            {
+                "document_id": doc.id,
+                "file_name": str(getattr(doc, "display_name", "") or ""),
+                "file_type": str(getattr(doc, "file_type", "") or ""),
+                "page_count": page_count,
+                "text_len": text_len,
+                "is_scanned": bool(getattr(doc, "is_scanned_pdf", False)),
+                "reparsed": bool(reparsed),
+            },
+        )
+    except Exception:  # noqa: BLE001 - 事件投递不能影响解析结果
+        logger.warning(
+            "投递 document.imported 失败 doc=%s", getattr(doc, "id", "?"), exc_info=True
         )
 
 
@@ -470,7 +510,14 @@ def read_ocr_progress(doc_id: str) -> tuple[int, int] | None:
         return None
 
 
-def _background_parse(doc_id: str, filename: str, content: bytes, collection_id: Optional[str], force_scanned: bool) -> None:
+def _background_parse(
+    doc_id: str,
+    filename: str,
+    content: bytes,
+    collection_id: Optional[str],
+    force_scanned: bool,
+    reparsed: bool = False,
+) -> None:
     """后台线程执行文档解析（MinerU 可能耗时数分钟）。
 
     MinerU 轮询期间不占用 DB 连接，避免拖垮连接池。
@@ -615,8 +662,10 @@ def _background_parse(doc_id: str, filename: str, content: bytes, collection_id:
         except Exception:  # noqa: BLE001 - 上传失败不能影响本地解析结果
             logger.warning("解析结果上传失败 doc=%s", doc_id, exc_info=True)
         parsed_text = storage.read_parsed(doc_id) or ""
-        # 插件钩子：document.parsed（已 commit，插件另开连接能看到 completed）
+        # 插件事件：document.parsed（legacy）+ document.imported（F10 业务事件）。
+        # 此时 indexing_status 已 commit 为 completed，插件能看到完整分段（F10-9）。
         _emit_document_parsed(doc, text_len=len(parsed_text))
+        _emit_document_imported(doc, text_len=len(parsed_text), reparsed=reparsed)
         if parsed_text.strip():
             try:
                 chroma_store.index_document(doc_id, parsed_text)
@@ -1050,8 +1099,6 @@ class KnowledgeBaseService:
             md_final = md_final.replace(f"images/images/{new_name}", f"images/{new_name}")
         db.commit()
         storage.save_parsed(doc.id, md_final)
-        # 插件钩子：document.parsed（同步解析路径：小 PDF / md.zip 在请求内就完成）
-        _emit_document_parsed(doc, text_len=len(md_final))
 
         # 分段 + 向量化
         try:
@@ -1067,6 +1114,10 @@ class KnowledgeBaseService:
 
         doc.indexing_status = "completed"
         db.commit()
+        # 解析工坊：**commit completed 之后**才发事件（F10-9：否则插件抢先看到
+        # processing / 还没分段的文档）
+        _emit_document_parsed(doc, text_len=len(md_final))
+        _emit_document_imported(doc, text_len=len(md_final))
         # 解析工坊 / md.zip 与普通上传共用同一条多端同步出口。
         _enqueue_document(db, doc)
         _enqueue_segments(db, doc.id)
@@ -1176,6 +1227,11 @@ class KnowledgeBaseService:
 
         doc.updated_at = datetime.now(timezone.utc)
         db.commit()
+        # 同步上传完成（md / txt / csv / json / html / docx / 图片 / md.zip / 小 PDF）：
+        # 统一在 commit completed 之后发事件（F10-9，之前这些类型完全不发）。
+        parsed_text = storage.read_parsed(doc.id) or ""
+        _emit_document_parsed(doc, text_len=len(parsed_text))
+        _emit_document_imported(doc, text_len=len(parsed_text))
         # 多端同步：资料元数据 + 全部分段。
         # 后台解析（PDF）在 `_background_parse` 里入队；**同步解析这条路（md / txt /
         # docx 等）以前漏了文档这一条** —— 结果云端只有分段、没有 documents 行，
@@ -1229,6 +1285,7 @@ class KnowledgeBaseService:
             content,
             doc.collection_id,
             force_scanned,
+            True,  # reparsed：同一 document_id 再发 document.imported 时区分首导/重解析
         )
         return doc
 
@@ -1305,8 +1362,8 @@ class KnowledgeBaseService:
                 result["pages"] = [{"page": i + 1, "markdown": t} for i, t in enumerate(pages)]
             else:
                 storage.save_parsed(doc.id, text)
-                # 插件钩子：document.parsed（文本型 PDF 没有分页文件，用整篇长度）
-                _emit_document_parsed(doc, text_len=len(text))
+                # 事件统一由调用方在 commit completed 之后发（见 ingest_upload /
+                # _background_parse），这里不再提前发，避免重复/早发（F10-9）。
             return result
 
         # 4) docx / 文本类
@@ -1681,6 +1738,8 @@ class KnowledgeBaseService:
                 cloud = delete_document_cloud(db, doc_id, _access_token(db))
                 if not cloud.get("ok"):
                     raise NotFoundError("文档不存在")
+                storage.delete_document(doc_id)
+                storage.delete_thumbnail(doc_id)
                 return
             except NotFoundError:
                 raise

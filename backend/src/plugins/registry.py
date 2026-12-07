@@ -47,7 +47,16 @@ from typing import Any, Optional
 from tina.agent.core.tools import Tools
 
 from ..core.config import config
-from . import external, hooks, loader, log_buffer, plugin_skills, prompt_fragments, skills
+from . import (
+    events,
+    external,
+    hooks,
+    loader,
+    log_buffer,
+    plugin_skills,
+    prompt_fragments,
+    skills,
+)
 from .api import ALL_PERMISSIONS, HOST_UI_PERMISSION, PluginAPI
 from .builtin import iter_builtin
 
@@ -1159,6 +1168,15 @@ class PluginRegistry:
                 ],
             },
             "hooks": hooks.describe(),
+            # F10：业务事件支持列表 / 当前监听 / 投递统计；生命周期钩子数量
+            "events": {
+                "supported": list(events.EVENT_NAMES),
+                "listeners": hooks.describe_events(),
+                "stats": {**events.stats(), **hooks.stats()},
+                "unhealthy": hooks.unhealthy_plugins(),
+                "schema_version": events.SCHEMA_VERSION,
+            },
+            "lifecycle_hooks": hooks.describe_lifecycle(),
             # skill：只有摘要，正文用 GET /api/v1/system/skills/<skill_id> 看
             "skills": skills.skill_registry.status(),
             "skills_dir": str(skills.user_skills_root()),
@@ -1176,10 +1194,163 @@ class PluginRegistry:
             "ui_slots": _host_slots(),
         }
 
+    # ---- 生命周期钩子 / 业务事件（P4-F10）----
+
+    def event_eligible(self, plugin_id: str) -> bool:
+        """业务事件派发门：插件**已加载** + 未关闭 + 声明了 ``events`` 权限。
+
+        业务事件总线在**排队时**和**执行时**各判一次（事件排队后插件可能被停用/
+        卸载），所以这里每次都读当前 ``_apis`` 快照，不做缓存。卸载流程在
+        ``run_lifecycle`` 返回后**立即 detach**（close + 摘监听），所以 teardown
+        窗口内事件不会再派发给正在卸载的插件。
+        """
+        api = dict(self._apis).get(str(plugin_id or ""))
+        if api is None or api.closed:
+            return False
+        return api.has_permission(events.EVENTS_PERMISSION)
+
+    def detach_plugin(self, plugin_id: str) -> dict:
+        """把插件从运行态摘掉（停用/卸载的**第一步**），不碰磁盘。
+
+        顺序很重要（F10-1）：``api.close()`` 让所有数据访问立刻拒绝，先摘监听表，
+        再从 ``_apis`` 摘除。这样从「卸载钩子跑完」到「reload」之间的窗口里：
+
+        - 事件派发门 ``event_eligible == False``（不再投递）；
+        - 在途/残留 handler 调 ``api.data_dir`` / ``api.data`` / ``api.state`` 抛
+          ``PLUGIN_DETACHED``，不会把清掉的 data/ 重新建出来；
+        - 工具列表同步摘掉，安装/卸载期间不会被 Agent 调用。
+        """
+        plugin_id = str(plugin_id or "").strip()
+        with self._lock:
+            api = self._apis.pop(plugin_id, None)
+            self._external_active.discard(plugin_id)
+            self._external_tools = [
+                t for t in self._external_tools if getattr(t, "name", None) != plugin_id
+            ]
+            self._builtin_tools = [
+                t for t in self._builtin_tools if getattr(t, "name", None) != plugin_id
+            ]
+        hooks.unregister_plugin(plugin_id)
+        if api is not None:
+            api.close()
+        return {"plugin_id": plugin_id, "detached": api is not None}
+
+    def _lifecycle_context(self, plugin_id: str, event: str, api: PluginAPI) -> dict:
+        """给生命周期钩子的只读 context（路径都是字符串，跨线程安全）。
+
+        卸载钩子执行时 ``data_dir`` 还在（代码/数据删除在钩子之后）；``state``
+        的位置也给出提示（``api.state`` 需要登录，路径随账号变化，所以给
+        ``state_file``/``state_exists``，未登录时为 None）。
+        """
+        data_dir = external.plugin_data_dir(plugin_id, create=False)
+        version = ""
+        pkg = self._external_found.get(plugin_id)
+        if pkg is not None:
+            version = pkg.version
+        else:
+            for pid, meta, _fn in iter_builtin():
+                if pid == plugin_id:
+                    version = str(meta.get("version") or "")
+                    break
+        # api.state 是「用户级 state.json」（未登录不可用），路径随当前账号变化
+        state_file = None
+        try:
+            from ..core.database import current_user_key
+
+            key = current_user_key()
+            if key:
+                state_file = (
+                    Path(config.user_storage_dir(key)) / "plugins" / plugin_id / "state.json"
+                )
+        except Exception:  # noqa: BLE001 - 取不到只是少了路径提示，不影响钩子
+            state_file = None
+        return {
+            "plugin_id": plugin_id,
+            "event": event,
+            "name": self._plugin_name(plugin_id),
+            "version": version,
+            "official": bool(api.official),
+            "trust": "builtin" if api.official else (self._external_trust.get(plugin_id) or api.trust_basis or ""),
+            "plugin_dir": str(external.plugin_dir(plugin_id)),
+            "data_dir": str(data_dir),
+            "data_dir_exists": data_dir.is_dir(),
+            "state_file": str(state_file) if state_file is not None else None,
+            "state_exists": bool(state_file is not None and state_file.is_file()),
+        }
+
+    def run_lifecycle(self, plugin_id: str, event: str, context: Optional[dict] = None) -> dict:
+        """执行某插件的生命周期钩子，返回可序列化的执行报告（如实反映失败）。
+
+        调用时机由调用方保证（见 ``api/system.py``）：
+
+        - ``install``：安装成功 + reload 之后；
+        - ``enable``：reload 加载成功之后；
+        - ``disable``：reload **之前**（插件代码还在）；
+        - ``uninstall``：删除代码/数据**之前**（``data_dir`` 还在）。
+
+        插件未加载（停用/未装/加载失败）时没有钩子可跑：返回
+        ``{ok: False, ran: 0, skipped: True, error: ...}``——**不把"跳过"伪装成
+        成功**，调用方必须在回执里明说"插件未加载，钩子未执行"。
+        钩子失败/超时会写插件日志（hooks 内）并追加到 registry errors，
+        ``ok`` 置 False、``results`` 保留逐条状态、``errors`` 给逐条摘要——调用方
+        据此在接口回执里如实说明，但仍然继续清理。
+        """
+        plugin_id = str(plugin_id or "").strip()
+        event = str(event or "").strip().lower()
+        report: dict = {
+            "plugin_id": plugin_id,
+            "event": event,
+            "ran": 0,
+            "failed": 0,
+            "timed_out": 0,
+            "skipped": False,
+            "skipped_hooks": 0,
+            "budget_exhausted": False,
+            "ok": True,
+            "results": [],
+            "errors": [],
+        }
+        if event not in hooks.LIFECYCLE_EVENTS:
+            report.update(ok=False, error=f"未知生命周期事件：{event}")
+            return report
+        api = dict(self._apis).get(plugin_id)
+        if api is None:
+            report.update(
+                ok=False,
+                skipped=True,
+                error="插件未加载（停用/安装失败/被信任门拦截），生命周期钩子未执行",
+            )
+            return report
+        ctx = self._lifecycle_context(plugin_id, event, api)
+        # 调用方补充的上下文优先（比如 install 的 first_install/upgraded/source、
+        # enable/disable 的 enabled）
+        ctx.update(dict(context or {}))
+        result = hooks.run_lifecycle(plugin_id, event, ctx)
+        report.update(result)
+        if report.get("failed") or report.get("timed_out") or report.get("budget_exhausted"):
+            basis = (
+                "builtin"
+                if api.official
+                else (self._external_trust.get(plugin_id) or api.trust_basis or "unknown")
+            )
+            details = "；".join(
+                item["handler"]
+                for item in report.get("results", [])
+                if item.get("status") != "ok"
+            )
+            message = f"生命周期钩子 {event} 执行失败：{details}（信任级别 {basis}）"
+            target = self._builtin_errors if api.official else self._external_errors
+            target.append({"plugin_id": plugin_id, "error": message})
+            # 逐条失败已在 hooks 里写进插件日志，这里只补一条汇总到进程日志
+            logger.warning("插件 %s %s", plugin_id, message)
+        return report
+
     def reload(self) -> None:
         """改完配置 / 装完插件后重建（会断开 MCP 会话、清掉钩子、重挂路由）。
 
         管理员主动操作，所以这里**同步**加载（含 MCP），让调用方拿到最新状态。
+        reload 会清掉该插件所有 hook / 业务事件监听 / 生命周期钩子再重新注册，
+        所以事件监听不会重复、停用后也不会再收到事件。
         """
         with self._lock:
             if self._client is not None:
@@ -1187,8 +1358,16 @@ class PluginRegistry:
                     self._client.close()
                 except Exception:  # pragma: no cover
                     pass
-            for plugin_id in self._apis:
-                hooks.unregister_plugin(plugin_id)
+            # 旧 api 一律 close：插件自起的残留线程 / 超时钩子线程在 reload 后
+            # 不能再通过 api.data_dir 写盘（F10-16）。
+            for _plugin_id, api in list(self._apis.items()):
+                try:
+                    api.close()
+                except Exception:  # pragma: no cover
+                    pass
+            # 整体清表（hook / 业务事件 / 生命周期 + 熔断状态），随后重新加载的插件
+            # 重新注册；这样停用/卸载后不会残留任何监听。
+            hooks.clear()
             # 外部插件的模块要清掉，否则 reload 拿到的还是旧代码
             external.unload_all_plugin_modules()
             self._apis = {}

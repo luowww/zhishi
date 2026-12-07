@@ -5,6 +5,8 @@
 - ``api.route(path, handler)``   → 挂到 ``/api/v1/plugins/<plugin_id>/<path>``
 - ``api.tool(fn)``               → 给 Tina 的工具（工具名 ``<plugin_id>_<fn_name>``）
 - ``api.on(event, fn)``          → 钩子（见 ``plugins/hooks.py``）
+- ``api.on_event(event, fn)``    → 业务事件订阅（F10；见 ``plugins/events.py``）
+- ``api.on_install / on_enable / on_disable / on_uninstall(fn)`` → 生命周期钩子（F10）
 - ``api.prompt_section(text)``   → 往系统提示词末尾追加领域说明
 - ``api.prompt(target, slot, mode, text)`` → 提示词槽位（F9，见 ``plugins/prompt_fragments.py``）
 - ``api.skill(name, description, ...)``    → 可被用户选择的技能（F11，见 ``plugins/plugin_skills.py``）
@@ -28,7 +30,7 @@ from typing import Callable, Optional
 
 from tina.agent.core.tools import Tools
 
-from . import hooks
+from . import events, hooks
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +61,8 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
         HOST_UI_PERMISSION,  # C2 host 组件（Tina 对话）；还要求内置/verified 信任
         PROMPT_PERMISSION,  # api.prompt：提示词槽位（F9）；还要求内置/verified 信任
         SKILL_PERMISSION,   # api.skill：技能（F11）；还要求内置/verified 信任
+        # F10 业务事件：api.on_event 订阅事件（document.imported 等）。
+        events.EVENTS_PERMISSION,
     }
 )
 
@@ -112,15 +116,31 @@ class PluginAPI:
         self._closed = False
 
     def close(self) -> None:
-        """关闭句柄：之后的 route/tool/on/prompt_section 全部 no-op。
+        """关闭句柄：之后的 route/tool/on/on_event/lifecycle 全部 no-op，
+        并且 ``data_dir`` / ``data`` / ``state`` 一律拒绝。
 
-        加载超时后 registry 会调用它——Python 线程杀不掉，只能让残留的注册失效。
+        加载超时、reload、卸载都会调用它。关闭后仍可能被两个来源访问：
+        插件自己的残留线程、以及卸载前已排队的事件 handler——所以**数据相关
+        属性必须在关闭后拒绝**，不能靠「注册已经 no-op」兜底（F10-1：卸载清理
+        之后残留 handler 会通过 ``api.data_dir`` 把 data/ 重新建出来）。
         """
         self._closed = True
 
     @property
     def closed(self) -> bool:
         return self._closed
+
+    def _require_active(self, what: str = "使用插件能力") -> None:
+        """已关闭（停用/卸载/加载失败）后拒绝数据访问，防止清理后写回。"""
+        if not self._closed:
+            return
+        from ..core.errors import AppError
+
+        raise AppError(
+            f"插件 {self.plugin_id} 已停用或卸载，不能再{what}",
+            status_code=410,
+            code="PLUGIN_DETACHED",
+        )
 
     # ---- 权限 ----
 
@@ -218,6 +238,7 @@ class PluginAPI:
 
         需要 ``storage:write`` 或 ``plugin_data`` 权限（内置插件自动拥有）。
         """
+        self._require_active("访问 data_dir")
         self.require_any("storage:write", "plugin_data")
         from ..core.config import config
         from ..core.database import current_user_key
@@ -251,12 +272,14 @@ class PluginAPI:
     @property
     def data(self) -> "_PluginDataAPI":
         """``api.data.set/get/list/delete``：用户级、跨端同步的插件业务数据。"""
+        self._require_active("访问 api.data")
         self.require("plugin_data")
         return _PluginDataAPI(self)
 
     @property
     def state(self) -> "_PluginStateAPI":
         """``api.state.set/get/delete``：设备级、不上云的凭据/状态。"""
+        self._require_active("访问 api.state")
         self.require("plugin_data")
         return _PluginStateAPI(self)
 
@@ -290,16 +313,142 @@ class PluginAPI:
 
     def on(self, event: str, fn: Optional[Callable] = None, priority: int = 100):
         """注册钩子。可以当装饰器用：``@api.on("question.presented")``。"""
+        return self._register_hook(event, fn, priority, register=hooks.register)
 
+    def _register_hook(self, event: str, fn, priority: int, *, register):
         def _add(func: Callable):
             if self._closed:
                 return func
-            hooks.register(event, self.plugin_id, func, priority=priority)
+            register(event, self.plugin_id, func, priority=priority)
             return func
 
         if fn is None:
             return _add
         return _add(fn)
+
+    # ---- 业务事件（F10）----
+
+    def on_event(self, event: str, fn: Optional[Callable] = None, priority: int = 100):
+        """订阅一条业务事件（异步、只通知）。可以当装饰器用::
+
+            @api.on_event("document.imported")
+            def on_document(payload):
+                api.log.info("解析完成：%s", payload["document_id"])
+
+        需要 ``events`` 权限（manifest.permissions 里声明；内置插件自动拥有），
+        未声明时注册即抛 403（插件加载失败，错误进插件日志/errors），与原
+        ``api.page`` 的权限语义一致。
+
+        - 事件名必须是 :data:`plugins.events.EVENT_SCHEMAS` 里的（当前：
+          ``document.imported`` / ``answer.graded`` / ``question.presented`` /
+          ``task.completed``），未知事件抛 ``PLUGIN_EVENT_INVALID``；
+        - payload 是总线生成的稳定结构（信封 + 事件字段），handler **不能改写**；
+        - 投递异步、不阻塞业务主流程；handler 抛异常/超 5s 只进日志，不影响插件
+          其它能力，也不影响其它监听者；
+        - 插件停用/卸载后不再派发（reload 会清掉监听）。
+        """
+        event = str(event or "").strip()
+        self.require(events.EVENTS_PERMISSION)
+        if event not in events.EVENT_SCHEMAS:
+            from ..core.errors import AppError
+
+            raise AppError(
+                f"未知业务事件：{event}（支持：{', '.join(events.EVENT_NAMES)}）",
+                status_code=400,
+                code="PLUGIN_EVENT_INVALID",
+            )
+
+        def _add(func: Callable):
+            if self._closed:
+                return func
+            if not hooks.register_event(event, self.plugin_id, func, priority=priority):
+                from ..core.errors import AppError
+
+                raise AppError(
+                    f"插件 {self.plugin_id} 的业务事件监听数已达上限"
+                    f"（{hooks.MAX_EVENT_LISTENERS_PER_PLUGIN} 个）",
+                    status_code=400,
+                    code="PLUGIN_EVENT_LIMIT",
+                )
+            return func
+
+        if fn is None:
+            return _add
+        return _add(fn)
+
+    # ---- 生命周期钩子（F10）----
+
+    def lifecycle(self, event: str, fn: Optional[Callable] = None, priority: int = 100):
+        """注册生命周期钩子。可以当装饰器用：``@api.lifecycle("install")``。
+
+        事件：``install`` / ``enable`` / ``disable`` / ``uninstall``。分别等价于
+        ``api.on_install`` / ``on_enable`` / ``on_disable`` / ``on_uninstall``。
+
+        handler 收到**只读 context**（不要改它）::
+
+            {"plugin_id", "event", "data_dir", "data_dir_exists", "plugin_dir",
+             "name", "version", "official", "trust",
+             # install 额外：first_install / upgraded / source
+             # enable/disable 额外：enabled
+            }
+
+        执行时机（主程序保证）：
+
+        - ``install``：安装**成功且 reload 之后**（插件代码已加载，钩子才注册得上）；
+          ``first_install`` 区分新装/升级；
+        - ``enable``：reload 加载成功**之后**；
+        - ``disable``：**reload 之前**（插件代码还在）；
+        - ``uninstall``：**删除代码/数据之前**（``data_dir`` 还在，可写收尾文件）；
+          钩子失败也继续清理，失败原因写进插件日志 + registry errors，并在卸载
+          接口回执里如实返回。
+
+        执行规则：priority 小的先跑、同优先级按注册顺序；单钩子 ≤5s 超时、总预算
+        10s；**每个钩子拿到独立的 context 副本**（改它不影响其它钩子）；异常隔离
+        （不影响插件其它钩子、不影响启停/卸载主流程）。
+        """
+        event = str(event or "").strip().lower()
+        if event not in hooks.LIFECYCLE_EVENTS:
+            from ..core.errors import AppError
+
+            raise AppError(
+                f"未知生命周期事件：{event}（支持：{', '.join(sorted(hooks.LIFECYCLE_EVENTS))}）",
+                status_code=400,
+                code="PLUGIN_LIFECYCLE_INVALID",
+            )
+
+        def _add(func: Callable):
+            if self._closed:
+                return func
+            if not hooks.register_lifecycle(self.plugin_id, event, func, priority=priority):
+                from ..core.errors import AppError
+
+                raise AppError(
+                    f"插件 {self.plugin_id} 的生命周期钩子数已达上限"
+                    f"（{hooks.MAX_LIFECYCLE_HOOKS_PER_PLUGIN} 个）",
+                    status_code=400,
+                    code="PLUGIN_LIFECYCLE_LIMIT",
+                )
+            return func
+
+        if fn is None:
+            return _add
+        return _add(fn)
+
+    def on_install(self, fn: Optional[Callable] = None, priority: int = 100):
+        """安装成功（reload 之后）触发：可初始化数据、回填历史。"""
+        return self.lifecycle("install", fn, priority)
+
+    def on_enable(self, fn: Optional[Callable] = None, priority: int = 100):
+        """插件被启用、reload 加载成功后触发。"""
+        return self.lifecycle("enable", fn, priority)
+
+    def on_disable(self, fn: Optional[Callable] = None, priority: int = 100):
+        """插件被停用、**卸载代码之前**触发：可落盘临时状态。"""
+        return self.lifecycle("disable", fn, priority)
+
+    def on_uninstall(self, fn: Optional[Callable] = None, priority: int = 100):
+        """删除代码/数据之前触发：可清理外部资源、写收尾标记。"""
+        return self.lifecycle("uninstall", fn, priority)
 
     # ---- 提示词 ----
 
@@ -577,6 +726,9 @@ class PluginAPI:
             "routes": [path for path, _h, _m in self.routes],
             "tools": self.tools.tools_names,
             "hooks": hooks.describe(),
+            # F10：该插件订阅的业务事件 / 注册的生命周期钩子（只给名字）
+            "event_listeners": hooks.event_names_for(self.plugin_id),
+            "lifecycle": hooks.lifecycle_events_for(self.plugin_id),
             "prompt": bool(self.prompt_parts),
             "prompt_fragments": [
                 {"target": item["target"], "slot": item["slot"], "mode": item["mode"]}
@@ -603,6 +755,7 @@ class _PluginDataAPI:
     def set(self, namespace: str, record_id: str, payload, *, schema_version: str | None = None) -> None:
         from . import data_store
 
+        self._api._require_active("读写 api.data")
         self._api._require_login()
         db = self._session()
         try:
@@ -620,6 +773,7 @@ class _PluginDataAPI:
     def get(self, namespace: str, record_id: str):
         from . import data_store
 
+        self._api._require_active("读写 api.data")
         self._api._require_login()
         db = self._session()
         try:
@@ -631,6 +785,7 @@ class _PluginDataAPI:
     def list(self, namespace: str, *, limit: int = 100, cursor: str | None = None) -> list[dict]:
         from . import data_store
 
+        self._api._require_active("读写 api.data")
         self._api._require_login()
         db = self._session()
         try:
@@ -643,6 +798,7 @@ class _PluginDataAPI:
     def delete(self, namespace: str, record_id: str) -> bool:
         from . import data_store
 
+        self._api._require_active("读写 api.data")
         self._api._require_login()
         db = self._session()
         try:
@@ -666,6 +822,7 @@ class _PluginStateAPI:
 
         from ..core.config import config
 
+        self._api._require_active("读写 api.state")
         key = self._api._require_login()
         root = config.user_storage_dir(key) / "plugins" / self._api.plugin_id
         root.mkdir(parents=True, exist_ok=True)

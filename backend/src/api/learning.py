@@ -159,6 +159,8 @@ def active_session(report_id: str, db: Session = Depends(get_db)):
 @router.get("/training/targeted/sessions/{session_id}")
 def resume_session(session_id: str, db: Session = Depends(get_db)):
     sess = quiz_service.get_session(db, session_id)
+    # F10：打开训练会话 = 真展示（去重，轮询不刷屏）
+    quiz_service.emit_question_presented(db, sess, trigger="session_open")
     training = db.query(TrainingPlan).filter(TrainingPlan.quiz_session_id == session_id).first()
     return _training_out(db, training, sess) if training else {"session": quiz_service._session_out(db, sess), "weak_tags": [], "question_ids": [], "report_id": None, "rationale": None, "agent_session_id": None}
 

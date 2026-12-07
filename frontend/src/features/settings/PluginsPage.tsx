@@ -35,6 +35,7 @@ import {
   type PluginLogLine,
   type PluginsStatus,
 } from "@/lib/api"
+import { lifecycleHint, uninstallToast } from "@/lib/pluginLifecycle"
 import { cn } from "@/lib/utils"
 
 /** MCP 服务在左栏的伪插件 id（它不是插件，但要在同一个界面里看） */
@@ -178,8 +179,11 @@ export function PluginsPage() {
   const toggle = async (pluginId: string, enabled: boolean) => {
     setBusy(pluginId)
     try {
-      setStatus(await systemApi.setPluginEnabled(pluginId, enabled))
-      toast.success(enabled ? "插件已启用" : "插件已停用")
+      const next = await systemApi.setPluginEnabled(pluginId, enabled)
+      setStatus(next)
+      const text = (enabled ? "插件已启用" : "插件已停用") + lifecycleHint(next.lifecycle)
+      if (lifecycleHint(next.lifecycle)) toast.warning(text)
+      else toast.success(text)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "切换失败")
     } finally {
@@ -203,8 +207,10 @@ export function PluginsPage() {
     setUninstallTarget(null)
     setBusy(plugin.plugin_id)
     try {
-      await systemApi.uninstallPlugin(plugin.plugin_id)
-      toast.success("已卸载")
+      const res = await systemApi.uninstallPlugin(plugin.plugin_id)
+      const outcome = uninstallToast(res)
+      if (outcome.kind === "warning") toast.warning(outcome.message)
+      else toast.success(outcome.message)
       setSelected(null)
       await load()
     } catch (err) {

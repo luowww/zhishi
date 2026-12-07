@@ -93,6 +93,8 @@ def complete_session(session_id: str, db: Session = Depends(get_db)):
 @router.get("/sessions/{session_id}", response_model=quiz_schemas.QuizSession)
 def get_session(session_id: str, db: Session = Depends(get_db)):
     session = quiz_service.get_session(db, session_id)
+    # F10：用户打开会话 = 真展示（同 (session, question) 去重，轮询不会刷屏）
+    quiz_service.emit_question_presented(db, session, trigger="session_open")
     return quiz_service._session_out(db, session)
 
 
@@ -146,15 +148,31 @@ async def submit_answer(
     # 插件写错题本/更新术语表再慢也不该让用户等这一下。
     # status == "pending" 表示「统一结算」模式还没判，等 grade-all 再通知。
     if result.get("status") != "pending":
+        from ..plugins import events
         from ..plugins.hooks import emit_async
+        from ..services.quiz import answer_preview
 
-        emit_async(
+        # legacy hook 保持原字段（兼容历史插件）；新业务事件只给预览 + 长度
+        payload = {
+            "question_id": result.get("question_id"),
+            "status": result.get("status"),
+            "user_answer": body.user_answer,
+            "correct_answer": result.get("correct_answer"),
+            "session_id": session.id,
+        }
+        emit_async("answer.graded", payload)
+        user_preview, user_len = answer_preview(body.user_answer)
+        correct_preview, correct_len = answer_preview(result.get("correct_answer"))
+        # F10 业务事件（schema 校验 + events 权限门；监听者用 api.on_event）
+        events.emit_async(
             "answer.graded",
             {
                 "question_id": result.get("question_id"),
                 "status": result.get("status"),
-                "user_answer": body.user_answer,
-                "correct_answer": result.get("correct_answer"),
+                "user_answer_preview": user_preview,
+                "user_answer_len": user_len,
+                "correct_answer_preview": correct_preview,
+                "correct_answer_len": correct_len,
                 "session_id": session.id,
             },
         )
@@ -187,16 +205,30 @@ async def grade_standalone(body: quiz_schemas.QuizAnswerSubmit, db: Session = De
     # 插件钩子：answer.graded。聊天里 show_question 卡片作答走这条路径，
     # 不 emit 的话插件（错题本/术语表）完全感知不到这种作答。
     if result.get("status") and result.get("status") != "pending":
+        from ..plugins import events
         from ..plugins.hooks import emit_async
+        from ..services.quiz import answer_preview
 
-        emit_async(
+        payload = {
+            "question_id": result.get("question_id") or body.question_id,
+            "status": result.get("status"),
+            "user_answer": body.user_answer,
+            "correct_answer": result.get("correct_answer"),
+            "session_id": None,  # 卡片作答没有刷题会话
+        }
+        emit_async("answer.graded", payload)
+        user_preview, user_len = answer_preview(body.user_answer)
+        correct_preview, correct_len = answer_preview(result.get("correct_answer"))
+        events.emit_async(
             "answer.graded",
             {
                 "question_id": result.get("question_id") or body.question_id,
                 "status": result.get("status"),
-                "user_answer": body.user_answer,
-                "correct_answer": result.get("correct_answer"),
-                "session_id": None,  # 卡片作答没有刷题会话
+                "user_answer_preview": user_preview,
+                "user_answer_len": user_len,
+                "correct_answer_preview": correct_preview,
+                "correct_answer_len": correct_len,
+                "session_id": None,
             },
         )
     return result

@@ -192,8 +192,8 @@ API 细节与组件表见 [plugin-c2-page-api.md](./plugin-c2-page-api.md)。
 
 ## 10. P4 实际落地（智能层垂直切片，2026-12）
 
-本轮做了 **F9 提示词槽位 + F11 技能系统** 的最小可运行切片，**没有接其它 target 的
-agent**（task / grading / question_gen 只登记），也**没有做 F10 生命周期 / 新事件**。
+本轮做了 **F9 提示词槽位 + F11 技能系统 + F10 生命周期/业务事件** 的最小可运行切片，
+**没有接其它 target 的 agent**（task / grading / question_gen 只登记）。
 
 | 项 | 计划（design D2） | 本轮实际 |
 |---|---|---|
@@ -244,4 +244,57 @@ API 细节、注入语义与未实现项见 [plugin-prompt-skill-api.md](./plugi
 纯 VS 仍算空）；② 历史台账 official 必须带服务端签发标记（无标记自动失效）；
 ③ 前端首拉技能列表失败时选择不隐形生效；④ 技能 name/description 存原样文本、
 只在注入时转义（chip 不再显示 `\#`/`&#91;`）；⑤ 全仓库 official 相关注释/文档与现状对齐。
+
+### 10.2 F10 生命周期 + 业务事件（2026-12）
+
+**API 形状**
+
+| 能力 | 入口 | 说明 |
+|---|---|---|
+| 生命周期 | `api.on_install / on_enable / on_disable / on_uninstall(fn, priority=100)`（或 `api.lifecycle(event, fn)`） | 装饰器；context 含 `plugin_id/version/data_dir/enabled/...`；单钩子 5s、总预算 10s、单插件 ≤16 个 |
+| 业务事件 | `api.on_event(event, fn, priority=100)` | 需要 `events` 权限；payload 为固定 schema 的通知；单插件 ≤32 个监听 |
+| 新增权限 | `events`（加入 `ALL_PERMISSIONS`，内置插件自动拥有） | 外部插件 manifest 里声明 |
+| 卸载/启停/安装回执 | `PATCH /system/plugins/{id}`、`POST /system/plugins/install`、`POST /system/plugins/market/install`、`DELETE /system/plugins/{id}` 的 `lifecycle` 字段 | `{ok, ran, failed, timed_out, skipped, skipped_hooks, results[], errors[]}`；跳过/失败都不谎报 |
+| 可观测 | `registry.status()["events"]` / `status()["lifecycle_hooks"]` | 支持事件列表、监听表、投递/丢弃/超时计数、unhealthy 熔断列表、生命周期钩子数量 |
+
+**4 个真实事件（已接线）**
+
+| 事件 | 发射点 | payload（信封外字段） |
+|---|---|---|
+| `document.imported` | `services/kb.py::_emit_document_imported`（后台 PDF / 同步 md·txt·csv·json·html·docx·图片·md.zip / 解析工坊 / 重解析统一在 completed commit 之后） | `document_id, file_name, file_type, page_count, text_len, is_scanned, reparsed` |
+| `answer.graded` | `api/quiz.py`（即时作答 ×2）、`services/quiz.py::grade_all`（**逐题 commit 成功后立即投递**，中途失败不丢已提交题的事件） | `question_id, status, user_answer_preview(≤120), user_answer_len, correct_answer_preview(≤120), correct_answer_len, session_id` |
+| `question.presented` | 刷题：`create_session` / 打开会话 / `set_progress` 前进（`(session, question)` 去重）；关卡：`remembered` / `reset_level` / `answer` | `question_id, question_type, document_id, session_id, source, trigger` |
+| `task.completed` | `services/task.py`（evaluate CAS / restore / Tina 验收，commit 之后） | `task_id, title, kind, goal_id, completed_at` |
+
+信封：`{event, schema_version: 1, event_id, occurred_at}`（F10 发布前允许 version=1
+内调整字段；发布后字段增删 +1）；payload ≤8KB、字段按上限截断；异步每事件独立线程，
+**在途批次 ≤8（超出立即丢弃 + 计数 + warning；256 为防御性总量上限，默认不会先触发）**；
+单 handler 5s
+超时 + 连续 3 次超时熔断；**每个 handler 拿独立 payload 副本**；只派发给已加载 +
+有 `events` 权限的插件；停用/卸载后不再派发。
+
+**执行顺序（硬要求）**：`install` = 安装成功 + reload 之后（市场/本地两个入口共用收尾）；
+`enable` = reload 之后；`disable` = reload 之前；`uninstall` = **删除代码/数据之前**，
+钩子返回后**立即 detach**（`api.close()` + 摘监听 + 摘 `_apis`），再清数据/删代码，
+最后兜底扫残留目录。优先级小的先跑、同优先级按注册顺序；失败进插件日志 + registry
+errors，卸载/停用继续清理并在回执里如实说明（`skipped=true` 表示插件未加载、钩子未执行）。
+
+**落点文件**：`plugins/events.py`（新）、`plugins/hooks.py`（生命周期 + 事件注册表
++ 超时/计数/熔断）、`plugins/api.py`、`plugins/registry.py`（`run_lifecycle` /
+`detach_plugin` / `event_eligible` / status）、`plugins/external.py`（`forget_install` /
+404 台账清理）、`api/system.py`（安装/启停/卸载时序）、
+`services/{kb,quiz,study_plan,task}.py`、前端 `lib/pluginLifecycle.ts` +
+`PluginsPage` / `PluginMarketPage`（回执 toast）。
+
+**测试**：`test_plugin_lifecycle.py`（顺序/超时/预算/异常隔离/卸载先于清理/启停时序/
+detach 与 closed 语义/skipped 回执）、`test_plugin_events.py`（4 事件 schema/校验/队列上限/
+权限门/停用/reload 不重复/payload 隔离/熔断/真实发射点/commit 后 emit/文档覆盖）、
+`test_plugin_event_demo.py`（示例插件 + 市场安装 + 卸载 teardown 探针 + 台账清理 +
+install 不阻塞事件循环）。
+
+**未实现项**：设计里的 `on_startup` / `on_shutdown`（进程启停）未做；
+`question.generated` / `paper.parsed` / `learning_path.generated` 等「入库前可改写」
+事件未做；**Tina/宿主 → 插件的反向事件（页面级事件总线）留给后续**；外部 OAuth 登录
+`api.auth.external_login` 仍未实现；升级只跑新版 `install`（旧版收尾钩子不跑，文档已写）；
+install 时若插件加载失败，`on_install` 会跳过（回执 skipped，暂不补发）。
 

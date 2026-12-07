@@ -330,6 +330,119 @@ def _write_plugin_toggle(plugin_id: str, enabled: bool) -> str:
     return source
 
 
+# ---- 安装收尾 / 卸载清理 helper（F10-1 / F10-2 / F10-4）----
+
+
+def _clear_plugin_purge_markers(plugin_id: str) -> None:
+    """重装 = 撤销「待删云端数据」标记，否则下次登录会把新装数据再删一遍。"""
+    try:
+        from ..core.database import SessionLocal
+        from ..plugins import data_store
+
+        session = SessionLocal()
+        try:
+            data_store.clear_plugin_purge(session, plugin_id)
+            data_store.clear_device_plugin_uninstalled(plugin_id)
+        finally:
+            session.close()
+    except Exception:  # noqa: BLE001 - 清理标记失败不影响安装
+        pass
+
+
+def _lifecycle_message(lifecycle: dict, action: str) -> str:
+    """把生命周期报告翻译成回执里的一句话（跳过/失败都要说出来，不谎报）。"""
+    if not isinstance(lifecycle, dict):
+        return ""
+    if lifecycle.get("skipped"):
+        reason = lifecycle.get("error") or "插件未加载"
+        return f"；{action}钩子未执行（{reason}）"
+    if (
+        lifecycle.get("failed")
+        or lifecycle.get("timed_out")
+        or lifecycle.get("budget_exhausted")
+    ):
+        return f"；{action}钩子执行失败（详见插件日志与 lifecycle.errors）"
+    return ""
+
+
+def _finish_plugin_install(result: dict, *, source: str) -> tuple[dict, dict, dict | None]:
+    """两条安装入口共用的收尾：清卸载标记 → reload → install 生命周期钩子。
+
+    **同步函数**：调用方负责放到线程池执行（``install_plugin`` 是 async 端点，
+    install 钩子每个 ≤5s，不能阻塞 FastAPI 事件循环，见 F10-12）。
+
+    返回 ``(status, lifecycle, installed)``；``status`` 已包含钩子执行后追加的
+    errors（F10-15：errors 不能是钩子执行前的快照）。
+    """
+    from ..plugins.registry import plugin_registry
+
+    plugin_id = str(result.get("plugin_id") or "")
+    _clear_plugin_purge_markers(plugin_id)
+    plugin_registry.reload()
+    status = plugin_registry.status()
+    installed = next(
+        (p for p in status["external"] if p["plugin_id"] == plugin_id), None
+    )
+    if installed is not None and not installed["enabled"]:
+        # 装好了但没跑起来：把原因直接回给设置页，别让用户自己去翻 errors
+        reason = next(
+            (
+                e["error"]
+                for e in status["errors"]
+                if e.get("plugin_id") == plugin_id
+            ),
+            "插件已安装但未启用",
+        )
+        result["message"] = f"{result.get('message') or '插件已安装'}，但加载失败：{reason}"
+    lifecycle = plugin_registry.run_lifecycle(
+        plugin_id,
+        "install",
+        {
+            "first_install": not bool(result.get("upgraded")),
+            "upgraded": bool(result.get("upgraded")),
+            "source": source or result.get("source") or "",
+        },
+    )
+    result["message"] = (result.get("message") or "") + _lifecycle_message(lifecycle, "安装")
+    # 钩子执行可能往 registry errors 里追加，回执要用最新快照
+    status = plugin_registry.status()
+    installed = next(
+        (p for p in status["external"] if p["plugin_id"] == plugin_id), None
+    )
+    return status, lifecycle, installed
+
+
+def _sweep_plugin_leftovers(plugin_id: str) -> list[str]:
+    """清理期间若有残留线程重建了 ``plugins/<id>``，最后再扫掉（F10-1）。
+
+    正常路径下 ``api.close()`` 已让 ``api.data_dir`` 拒绝写入；这里兜的是插件
+    绕过 api 直接按路径写盘、或清理前已在途的 hook 线程。
+    """
+    import shutil
+    from pathlib import Path
+
+    from ..core.config import config
+
+    roots: list[Path] = [Path(config.device_storage_dir)]
+    try:
+        for user_dir in Path(config.users_root).iterdir():
+            if user_dir.is_dir():
+                roots.append(user_dir / "storage")
+    except OSError:
+        pass
+    removed: list[str] = []
+    for root in roots:
+        target = root / "plugins" / plugin_id
+        if not target.is_dir():
+            continue
+        try:
+            shutil.rmtree(target)
+            removed.append(str(target))
+        except OSError:
+            continue
+    return removed
+
+
 @router.post("/plugins/data/sync")
 def sync_plugin_data() -> dict:
     """手动触发插件数据同步（push + pull）。"""
@@ -355,12 +468,16 @@ def list_market_plugins(q: str | None = None) -> dict:
 
 @router.post("/plugins/market/install")
 def install_from_market(body: dict) -> dict:
-    """从市场下载并安装插件（下载后校验 sha256，再走本地安装流程）。"""
+    """从市场下载并安装插件（下载后校验 sha256，再走本地安装流程）。
+
+    F10：与 ``POST /plugins/install`` 共用 ``_finish_plugin_install``——清卸载标记 →
+    reload → 跑 ``install`` 生命周期钩子 → 回执带 ``lifecycle``。市场是主安装路径，
+    不能只在本地 zip 入口接钩子（F10-2）。
+    """
     import tempfile
     from pathlib import Path
 
     from ..plugins import external, market_client
-    from ..plugins.registry import plugin_registry
 
     plugin_id = str(body.get("plugin_id") or "").strip()
     if not plugin_id:
@@ -380,17 +497,17 @@ def install_from_market(body: dict) -> dict:
 
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
-    plugin_registry.reload()
-    status = plugin_registry.status()
-    installed = next(
-        (p for p in status["external"] if p["plugin_id"] == result["plugin_id"]), None
-    )
+    status, lifecycle, installed = _finish_plugin_install(result, source="market")
     return {
         "ok": True,
         "install": result,
         "version": package["version"],
         "state": (installed or {}).get("state"),
         "state_reason": (installed or {}).get("state_reason"),
+        "plugin": installed,
+        "lifecycle": lifecycle,
+        "errors": status["errors"],
+        "plugins_dir": status["plugins_dir"],
     }
 
 
@@ -426,13 +543,10 @@ def clear_plugin_logs(plugin_id: str) -> dict:
 def set_plugin_enabled(plugin_id: str, body: PluginToggle) -> dict:
     """启用/停用一个插件（写回 config.yml 并重载，不用重启后端）。
 
-    兼容旧前端：新代码用 ``PATCH``，语义完全一样（内置/外部都能开停）。
+    兼容旧前端：新代码用 ``PATCH``，语义完全一样（内置/外部都能开停，且都会触发
+    F10 的 ``enable`` / ``disable`` 生命周期钩子）。
     """
-    from ..plugins.registry import plugin_registry
-
-    _write_plugin_toggle(plugin_id, body.enabled)
-    plugin_registry.reload()
-    return plugin_registry.status()
+    return patch_plugin_enabled(plugin_id, body)
 
 
 @router.get("/plugins/{plugin_id}/config")
@@ -634,12 +748,33 @@ def patch_plugin_enabled(plugin_id: str, body: PluginToggle) -> dict:
 
     停用外部插件会把它从内存里摘掉（钩子清掉、模块卸载、路由摘掉），
     **但不动它的目录和 data/**；启用再 reload 一次就回来。
+
+    F10 生命周期钩子（顺序是硬要求）：
+
+    - 停用：先跑 ``disable`` 钩子（此时插件代码还在），再 reload；
+    - 启用：先 reload 加载成功，再跑 ``enable`` 钩子（钩子这时才注册得上）。
+
+    钩子失败不影响启停本身，回执里的 ``lifecycle`` 如实给出执行结果。
     """
     from ..plugins.registry import plugin_registry
 
+    lifecycle = None
+    if not body.enabled:
+        # reload 之前：插件代码/模块还在，disable 钩子才有意义
+        lifecycle = plugin_registry.run_lifecycle(
+            plugin_id, "disable", {"enabled": False}
+        )
     _write_plugin_toggle(plugin_id, body.enabled)
     plugin_registry.reload()
-    return plugin_registry.status()
+    if body.enabled:
+        # reload 之后：插件已加载，register() 里注册的 enable 钩子才在表里
+        lifecycle = plugin_registry.run_lifecycle(
+            plugin_id, "enable", {"enabled": True}
+        )
+    status = plugin_registry.status()
+    if lifecycle is not None:
+        status["lifecycle"] = lifecycle
+    return status
 
 
 @router.post("/plugins/install")
@@ -655,13 +790,13 @@ async def install_plugin(request: Request) -> dict:
     ``storage/plugins/<id>/``（旧版本备份成 ``<id>.bak``，``data/`` 保留）→ reload。
     任何一步失败都回滚，不会把已装好的版本搞坏。
     """
+    import asyncio
     import shutil
     import tempfile
     from pathlib import Path
 
     from ..core.paths import backend_dir
     from ..plugins import external
-    from ..plugins.registry import plugin_registry
 
     ctype = (request.headers.get("content-type") or "").lower()
     expected: Optional[str] = None
@@ -684,8 +819,12 @@ async def install_plugin(request: Request) -> dict:
                 target = (backend_dir() / target).resolve()
             if not target.exists():
                 raise AppError(f"目录不存在：{target}")
-            result = external.install_from_directory(
-                target, source="local", expected_sha256=expected
+            # 文件 IO / 原子替换放线程池：async 端点里同步做会阻塞事件循环
+            result = await asyncio.to_thread(
+                external.install_from_directory,
+                target,
+                source="local",
+                expected_sha256=expected,
             )
         elif "multipart/form-data" in ctype:
             form = await request.form()
@@ -700,7 +839,12 @@ async def install_plugin(request: Request) -> dict:
             zip_path = tmp_dir / "package.zip"
             with open(zip_path, "wb") as f:
                 shutil.copyfileobj(upload.file, f)
-            result = external.install_from_zip(zip_path, source="local", expected_sha256=expected)
+            result = await asyncio.to_thread(
+                external.install_from_zip,
+                zip_path,
+                source="local",
+                expected_sha256=expected,
+            )
         else:
             raise AppError(
                 "安装需要 multipart/form-data（上传 zip 包）或 application/json（指定本机目录路径）"
@@ -709,40 +853,16 @@ async def install_plugin(request: Request) -> dict:
         if tmp_dir is not None:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
-    # 重新安装 = 撤销「待删云端数据」标记，否则下次登录会把新数据误删。
-    try:
-        from ..core.database import SessionLocal
-        from ..plugins import data_store
-
-        session = SessionLocal()
-        try:
-            data_store.clear_plugin_purge(session, result["plugin_id"])
-            data_store.clear_device_plugin_uninstalled(result["plugin_id"])
-        finally:
-            session.close()
-    except Exception:  # noqa: BLE001 - 清理标记失败不影响安装
-        pass
-
-    plugin_registry.reload()
-    status = plugin_registry.status()
-    installed = next(
-        (p for p in status["external"] if p["plugin_id"] == result["plugin_id"]), None
+    # F10：清卸载标记 → reload → install 生命周期钩子。二者都在线程池里做：
+    # reload 与每个 ≤5s 的 install 钩子不能阻塞 FastAPI 事件循环（F10-12）。
+    status, lifecycle, installed = await asyncio.to_thread(
+        _finish_plugin_install, result, source="local"
     )
-    if installed is not None and not installed["enabled"]:
-        # 装好了但没跑起来：把原因直接回给设置页，别让用户自己去翻 errors
-        reason = next(
-            (
-                e["error"]
-                for e in status["errors"]
-                if e.get("plugin_id") == result["plugin_id"]
-            ),
-            "插件已安装但未启用",
-        )
-        result["message"] = f"{result['message']}，但加载失败：{reason}"
     return {
         "ok": True,
         "install": result,
         "plugin": installed,
+        "lifecycle": lifecycle,
         "errors": status["errors"],
         "plugins_dir": status["plugins_dir"],
     }
@@ -978,12 +1098,19 @@ def _purge_plugin_local_data(plugin_id: str) -> dict:
 def delete_plugin(plugin_id: str) -> dict:
     """卸载一个外部插件：删代码**并连带删除本地/云端数据**（设计 §12.6）。
 
+    - F10 卸载钩子在**删除代码/数据之前**执行（此时 data_dir / state 还在），
+      钩子失败也继续清理，回执 ``lifecycle`` / ``message`` 如实说明失败/跳过；
+    - 钩子跑完**立即 detach**（``api.close()`` + 摘监听 + 从 registry 摘除）：
+      teardown 窗口内事件不再派发、在途 handler 不能再通过 ``api.data_dir`` 把
+      清掉的目录重建出来（F10-1）；清理后再兜底扫一遍残留目录；
     - 数据清理在删代码**之前**执行：插件目录已不存在（手工删过/安装残留）时
       也要把数据清掉，不能因为 uninstall 404 就跳过（P1-3）；
+    - **安装台账必清**：即使目录已不存在（uninstall 404），也 ``forget_install``，
+      否则手工丢回同名目录会被旧台账判成 verified 加载（F10-4）；
     - uninstall 404 视为「代码已不存在」，仍返回成功（幂等卸载）；
     - 回执 message 按真实 cloud 状态生成，云端没删掉时明确写「待重试」（P0-1）。
     """
-    from ..plugins import external
+    from ..plugins import external, hooks as hooks_module
     from ..plugins.builtin import BUILTIN_PLUGINS
     from ..plugins.registry import plugin_registry
 
@@ -991,52 +1118,86 @@ def delete_plugin(plugin_id: str) -> dict:
     if plugin_id in BUILTIN_PLUGINS:
         raise AppError(f"{plugin_id} 是内置插件，不能卸载；要停用请用 PATCH /plugins/{plugin_id}")
 
-    # 先清内存里的模块，再清数据，最后删目录（数据清理不依赖删代码成功）
-    external.unload_plugin_modules(plugin_id)
-    try:
-        data_cleanup = _purge_plugin_local_data(plugin_id)
-    except Exception as exc:  # noqa: BLE001 - 极端情况下也不让卸载整体 500
-        data_cleanup = {
-            "cloud": "pending",
-            "errors": [str(exc)],
-            "message": f"已卸载 {plugin_id}；数据清理异常，云端删除待重试（{exc}）",
-        }
-    try:
-        result = external.uninstall(plugin_id)
-    except AppError as exc:
-        if getattr(exc, "status_code", None) == 404:
-            # 代码目录已不存在：数据已经清过了，按幂等卸载返回成功
-            result = {
-                "plugin_id": plugin_id,
-                "removed_code": False,
-                "data_kept": False,
-                "message": "插件代码目录已不存在（数据已清理）",
-            }
-        else:
-            raise
+    # 1) 卸载钩子：删除代码/数据之前执行；report 里如实带 failed/timed_out
+    lifecycle = plugin_registry.run_lifecycle(plugin_id, "uninstall")
 
-    if isinstance(result, dict):
-        result["data_kept"] = False
-        result["message"] = data_cleanup.get("message") or f"已卸载 {plugin_id}"
+    # 2) 立即 detach：事件派发门关闭、监听摘掉、api.close()（数据访问拒绝）。
+    #    从这一步起插件在宿主眼里已经"不存在"，teardown 窗口不再可被利用。
+    detached = plugin_registry.detach_plugin(plugin_id)
+    # 已经投递的异步事件给 1s 收尾时间（超时钩子线程杀不掉，文档已写明）
+    hooks_module.wait_pending(1.0)
 
-    plugins = dict(config.plugins)
-    raw = plugins.get("external")
-    if isinstance(raw, dict) and plugin_id in raw:
-        bucket = dict(raw)
-        bucket.pop(plugin_id, None)
-        plugins["external"] = bucket
+    result: dict = {}
+    data_cleanup: dict = {}
+    swept: list[str] = []
+    try:
+        # 3) 清模块 + 数据（数据清理不依赖删代码成功）
+        external.unload_plugin_modules(plugin_id)
         try:
-            config.update_values({"plugins": plugins})
-        except OSError:
-            # 配置没清掉不影响卸载结果，下次 reload 也只会看到一个不存在的开关
-            pass
+            data_cleanup = _purge_plugin_local_data(plugin_id)
+        except Exception as exc:  # noqa: BLE001 - 极端情况下也不让卸载整体 500
+            data_cleanup = {
+                "cloud": "pending",
+                "errors": [str(exc)],
+                "message": f"已卸载 {plugin_id}；数据清理异常，云端删除待重试（{exc}）",
+            }
+        try:
+            result = external.uninstall(plugin_id)
+        except AppError as exc:
+            if getattr(exc, "status_code", None) == 404:
+                # 代码目录已不存在：数据已经清过了，按幂等卸载返回成功
+                result = {
+                    "plugin_id": plugin_id,
+                    "removed_code": False,
+                    "data_kept": False,
+                    "message": "插件代码目录已不存在（数据已清理）",
+                }
+            else:
+                # 非 404：如实报告，但不留半卸载状态（finally 里仍会 reload + 清台账）
+                result = {
+                    "plugin_id": plugin_id,
+                    "removed_code": False,
+                    "data_kept": False,
+                    "error": exc.message,
+                    "message": f"删除插件代码失败：{exc.message}",
+                }
+        # 4) teardown 兜底：清理后在途线程/插件自写路径可能重建了 plugins/<id>
+        hooks_module.wait_pending(0.5)
+        swept = _sweep_plugin_leftovers(plugin_id)
+    finally:
+        # 台账必须清（F10-4）：即便 uninstall 404/异常，也不能让旧 verified 记录复活
+        external.forget_install(plugin_id)
+        plugins = dict(config.plugins)
+        raw = plugins.get("external")
+        if isinstance(raw, dict) and plugin_id in raw:
+            bucket = dict(raw)
+            bucket.pop(plugin_id, None)
+            plugins["external"] = bucket
+            try:
+                config.update_values({"plugins": plugins})
+            except OSError:
+                # 配置没清掉不影响卸载结果，下次 reload 也只会看到一个不存在的开关
+                pass
+        plugin_registry.reload()
 
-    plugin_registry.reload()
+    if not isinstance(result, dict):
+        result = {"plugin_id": plugin_id, "removed_code": False}
+    result["data_kept"] = False
+    result["message"] = data_cleanup.get("message") or f"已卸载 {plugin_id}"
+    result["message"] += _lifecycle_message(lifecycle, "卸载")
+    if swept:
+        result["message"] += f"；已清理 teardown 期间残留目录 {len(swept)} 个"
+    if result.get("error"):
+        result["message"] += f"；{result['error']}"
+
     status = plugin_registry.status()
     return {
         "ok": True,
         "uninstall": result,
         "data_cleanup": data_cleanup,
+        "lifecycle": lifecycle,
+        "detached": detached,
+        "swept": swept,
         "errors": status["errors"],
         "plugins_dir": status["plugins_dir"],
     }

@@ -1171,6 +1171,19 @@ def install_from_remote(
 # ---------------------------------------------------------------- 卸载
 
 
+def forget_install(plugin_id: str) -> None:
+    """清掉某个插件的安装台账记录（幂等；F10-4）。
+
+    卸载接口即使遇到「代码目录已不存在（404）」也必须调用它：``_purge_plugin_local_data``
+    会先删掉整个 ``plugins/<id>``（含代码），随后 ``uninstall`` 永远 404，
+    旧台账里的 ``verified/explicit`` 会让手工丢回的同名目录绕过加载门禁。
+    """
+    plugin_id = str(plugin_id or "").strip()
+    if not _ID_RE.match(plugin_id):
+        return
+    _forget_install(plugin_id)
+
+
 def uninstall(plugin_id: str) -> dict:
     """卸载外部插件：删代码，**保留 ``data/``**。
 
@@ -1181,6 +1194,8 @@ def uninstall(plugin_id: str) -> dict:
         raise AppError(f"插件 id 不合法：{plugin_id}")
     target = plugin_dir(plugin_id)
     if not target.is_dir():
+        # 目录已经不在了：台账也可能残留，顺手清掉再报 404（幂等卸载路径）
+        _forget_install(plugin_id)
         raise AppError(f"没有安装这个外部插件：{plugin_id}", status_code=404)
 
     data_dir = target / DATA_DIR_NAME

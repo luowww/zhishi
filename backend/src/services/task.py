@@ -943,6 +943,8 @@ def complete_learn_task_by_tina(
         marked, mark_msg = set_chapters_learned(db, doc_id, chapter_ids, learned=True)
     _mark_completed(row, evidence)
     db.commit()
+    # 事件在 commit 之后（F10-7）：回滚时不发幽灵事件
+    _emit_task_completed(row)
     _enqueue_daily_task(db, row)
     if needs_refill(db):
         start_refill_async()
@@ -1390,9 +1392,70 @@ def _evidence_for(db: Session, task: DailyTask) -> Optional[dict[str, Any]]:
 
 
 def _mark_completed(task: DailyTask, evidence: dict[str, Any]) -> None:
+    """把任务行标记完成（**只改内存，不直接发事件/不 commit**）。
+
+    事件在调用方 commit **之后**才发（F10-7）：commit 失败时不能留下"任务已完成"
+    的幽灵事件；并发完成用 ``_complete_pending_task_cas``。
+    """
     task.status = "completed"
     task.completed_at = _now()
     task.evidence_json = json.dumps(evidence, ensure_ascii=False)
+
+
+def _emit_task_completed(task: DailyTask) -> None:
+    """commit 成功后投递 task.completed（异步、只通知）。"""
+    try:
+        from ..plugins import events
+
+        events.emit_async(
+            "task.completed",
+            {
+                "task_id": str(getattr(task, "id", "") or ""),
+                "title": str(getattr(task, "title", "") or ""),
+                "kind": str(getattr(task, "kind", "") or ""),
+                "goal_id": str(getattr(task, "goal_id", "") or "") or None,
+                "completed_at": (
+                    task.completed_at.isoformat() if task.completed_at else ""
+                ),
+            },
+        )
+    except Exception:  # noqa: BLE001 - 事件投递绝不能影响任务完成
+        logger.warning(
+            "投递 task.completed 失败 task=%s", getattr(task, "id", "?"), exc_info=True
+        )
+
+
+def _complete_pending_task_cas(
+    db: Session, task: DailyTask, evidence: dict[str, Any]
+) -> bool:
+    """``WHERE status='pending'`` 的 CAS 完成：并发 evaluate 只有一个能成功（F10-7）。
+
+    返回 True 表示这次调用真的把任务从 pending 改成 completed（调用方 commit 后
+    才发事件）；False 表示已被别的请求完成，本次不得再发 task.completed。
+    """
+    from sqlalchemy import update
+
+    now = _now()
+    result = db.execute(
+        update(DailyTask)
+        .where(
+            DailyTask.id == task.id,
+            DailyTask.user_id == USER_ID,
+            DailyTask.status == "pending",
+        )
+        .values(
+            status="completed",
+            completed_at=now,
+            evidence_json=json.dumps(evidence, ensure_ascii=False),
+        )
+    )
+    db.flush()
+    if not result.rowcount:
+        return False
+    task.status = "completed"
+    task.completed_at = now
+    task.evidence_json = json.dumps(evidence, ensure_ascii=False)
+    return True
 
 
 def _check_upload(db: Session, task: DailyTask) -> Optional[dict[str, Any]]:
@@ -1446,10 +1509,16 @@ def _check_quiz(db: Session, task: DailyTask) -> Optional[dict[str, Any]]:
 
 
 def evaluate(db: Session) -> list[dict[str, str]]:
-    """扫描未完成任务（含已恢复、宽限期内的过去任务），命中则标完成。"""
+    """扫描未完成任务（含已恢复、宽限期内的过去任务），命中则标完成。
+
+    F10-7：完成用 ``WHERE status='pending'`` 的 CAS（并发 evaluate 只会有一次
+    成功），且 ``task.completed`` 在 **commit 成功之后**才投递——commit 失败/回滚
+    不会留下幽灵事件。
+    """
     db.expire_all()
     expire_overdue_tasks(db)
     newly: list[dict[str, str]] = []
+    completed_rows: list[DailyTask] = []
     rows = (
         db.query(DailyTask)
         .filter(DailyTask.user_id == USER_ID, DailyTask.status == "pending")
@@ -1459,10 +1528,16 @@ def evaluate(db: Session) -> list[dict[str, str]]:
         evidence = _evidence_for(db, task)
         if not evidence:
             continue
-        _mark_completed(task, evidence)
+        if not _complete_pending_task_cas(db, task, evidence):
+            # 别的请求已经完成它（并发 evaluate）：不能重复发 task.completed
+            continue
         newly.append({"id": task.id, "title": task.title})
+        completed_rows.append(task)
     if newly:
         db.commit()
+        # 先 commit 再通知：这条排序是 F10-7 的核心
+        for task in completed_rows:
+            _emit_task_completed(task)
         for item in newly:
             task_row = db.get(DailyTask, item["id"])
             if task_row is not None:
@@ -1498,6 +1573,9 @@ def restore_task(db: Session, task_id: str) -> tuple[DailyTask, list[dict[str, s
         newly.append({"id": row.id, "title": row.title})
     db.commit()
     db.refresh(row)
+    if row.status == "completed" and newly:
+        # commit 之后才发（F10-7）
+        _emit_task_completed(row)
     _enqueue_daily_task(db, row)
     if needs_refill(db):
         start_refill_async()

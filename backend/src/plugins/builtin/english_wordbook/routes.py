@@ -5,8 +5,15 @@
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
-| GET | ``/words?limit=&cursor=`` | 分页列出全部生词，返回 ``{words, count, total, next_cursor}``；页面动态列表用 |
-| GET | ``/stats`` | 统计 ``{total, due_today, learned_today}`` |
+| GET | ``/words?limit=&cursor=&status=`` | 按状态过滤 + 游标分页列出词卡，返回 ``{words, count, total, next_cursor, status}``；页面动态列表用 |
+| GET | ``/stats`` | 每日学习闭环统计，至少含 ``{total, due_today, new_today, mastered_today, goal}`` |
+
+``status`` 取值：``all``（默认，全部）/ ``due``（学过且到期）/ ``new``（还没学过）/
+``mastered``（已掌握，毕业态）。``due`` 不包含已掌握的词——想重学请用
+``english_wordbook_reopen`` 工具把它放回复习队列（P1-3 的产品决策）。
+``limit`` 必须是正整数：``0`` / 负数 / 非数字返回可读错误（``WORDBOOK_LIMIT_INVALID``），
+不再静默变成 1 条（P3-7）。``total`` 是**当前过滤条件**下的总数（``status=all`` 时等于
+词本总数），页面用 ``total_path`` 显示「共 N 条，已显示前 M 条」。
 
 **未登录契约（重要）**：真实 HTTP 路径下，``/api/v1/*`` 由 ``main.py`` 的
 ``_auth_guard`` 中间件在路由之前拦截，未登录返回 **HTTP 401**
@@ -32,33 +39,43 @@ def _error(exc: AppError) -> dict:
 def build_routes(api) -> list[tuple[str, Callable, tuple[str, ...]]]:
     """构造 ``(path, handler, methods)``，由 ``register()`` 逐个 ``api.route``。"""
 
-    def list_words(limit: int = 20, cursor: str = "") -> dict:
-        """分页列出全部生词（按 record_id 升序；cursor 传上一页的 next_cursor）。
+    def list_words(limit: int = 20, cursor: str = "", status: str = "all") -> dict:
+        """按状态过滤分页列出词卡（按 record_id 升序；cursor 传上一页的 next_cursor）。
 
-        record_id 是单词的 hash，所以顺序不是字母序；需要按词排序请客户端自己排。
+        record_id 是单词的 hash，所以顺序不是字母序；需要按词排序请用
+        ``english_wordbook_list`` 工具或客户端自己排。
 
-        额外返回 ``total``：页面用 ``stat`` 显示总词数、``list`` 只取一页时，
+        额外返回 ``total``：页面用 ``stat`` 显示统计、``list`` 只取一页时，
         用户能对照「共 N 条 / 当前显示前 M 条」，不会误以为词丢了（P2-2）。
         代价是一次全量扫描；生词本量级（几百到几千）可接受，与 /stats 同源同口径。
         """
         store.ensure_seeded_safely(api)
         try:
-            words, next_cursor = store.page_words(api, limit=limit, cursor=cursor)
-            total = int(store.stats_data(api)["total"])
+            clean_status = store.normalize_status(status)
+            words, next_cursor = store.page_words(
+                api, limit=limit, cursor=cursor, status=clean_status
+            )
+            if clean_status == "all":
+                total = int(store.stats_data(api)["total"])
+            else:
+                total = store.count_words(api, status=clean_status)
         except AppError as exc:
             return _error(exc)
         return {
             "ok": True,
-            "words": words,
+            "status": clean_status,
+            "words": [
+                {**card, "status": store.card_status(card)} for card in words
+            ],
             "count": len(words),
             "total": total,
             "next_cursor": next_cursor,
         }
 
     def get_stats() -> dict:
-        """生词本统计：``{total, due_today, learned_today}``。
+        """每日学习闭环统计：``{total, due_today, new_today, mastered_today, goal, ...}``。
 
-        ``due_today`` 是历史命名的兼容字段，实际是「所有已到期待复习数」。
+        ``due_today`` 是历史命名的兼容字段，实际是「学过且到期待复习」的数量。
         """
         store.ensure_seeded_safely(api)
         try:

@@ -5,6 +5,7 @@
 - 插件只给**数据 + 组件树**，不给 HTML/JS，所以注入不了代码，样式和原生一致
 - 组件类型白名单：heading / text / card / list / button / link / grid / divider
   + ``stat``（动态统计卡）+ ``host``（嵌宿主组件，如 Tina 对话）+ ``split``（左右两栏）
+  + ``c6``（插件自带前端包，sandbox iframe；见 ``plugins/c6.py``）
 - 每个组件的属性也走白名单；长度、深度、节点数、序列化体积都有上限
 - ``list`` / ``stat`` 支持**动态数据绑定**（C2 v2）：用 ``source`` 声明要拉取
   本插件自己的一个只读接口，前端按 ``items_path`` / ``value_path`` 取字段渲染。
@@ -33,7 +34,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from typing import Any
+from typing import Any, Optional
 
 from ..core.errors import AppError
 
@@ -51,6 +52,7 @@ COMPONENT_TYPES: frozenset[str] = frozenset(
         "stat",
         "host",
         "split",
+        "c6",
     }
 )
 
@@ -78,6 +80,9 @@ MAX_HOST_NODES_PER_PAGE = 1
 #: 每页最多几个**动态数据组件**（带 source 的 list / stat）。
 #: 一个页面开太多请求会放大后端压力，也不好排障；需要更多内容请拆成多个页面。
 MAX_DYNAMIC_NODES_PER_PAGE = 3
+#: 每页最多几个 C6 组件（sandbox iframe）。一页多个 iframe 会建多个文档、
+#: 高度/握手互相干扰，v1 明确只允许 1 个。
+MAX_C6_NODES_PER_PAGE = 1
 
 MAX_HEADING_TEXT = 300
 MAX_BODY_TEXT = 4000
@@ -196,6 +201,8 @@ _ALLOWED_KEYS: dict[str, frozenset[str]] = {
     "stat": frozenset({"type", "source", "value_path", "label"}),
     "host": frozenset({"type", "component", "props"}),
     "split": frozenset({"type", "left", "right", "ratio"}),
+    # C6：bundle = 插件目录内 .html 相对路径；height 由页面声明（前端仍会夹取上限）
+    "c6": frozenset({"type", "bundle", "title", "height"}),
 }
 
 
@@ -794,6 +801,33 @@ def _validate_node(
             _fail(path + ".ratio", f"左栏占比只支持 {SPLIT_RATIO_MIN}~{SPLIT_RATIO_MAX}")
         cleaned["ratio"] = float(ratio)
 
+    elif node_type == "c6":
+        # bundle 路径规则（小写 ASCII 相对路径、拒绝 .. / 绝对路径 / 反斜杠 /
+        # URL / 大小写别名 / 符号链接…）全部集中在 plugins/c6.py，页面层只负责
+        # 把 AppError 转成页面声明的错误码（非法声明 → 插件加载失败，fail fast）。
+        from . import c6 as c6_module
+
+        try:
+            cleaned["bundle"] = c6_module.normalize_bundle_path(node.get("bundle"))
+        except AppError as exc:
+            _fail(path + ".bundle", exc.message)
+        title = _clean_text(
+            node.get("title"), path + ".title", c6_module.MAX_TITLE_CHARS, required=False
+        )
+        if title:
+            cleaned["title"] = title
+        height = node.get("height", c6_module.DEFAULT_HEIGHT)
+        if (
+            not isinstance(height, int)
+            or isinstance(height, bool)
+            or not c6_module.MIN_HEIGHT <= height <= c6_module.MAX_HEIGHT
+        ):
+            _fail(
+                path + ".height",
+                f"height 只支持 {c6_module.MIN_HEIGHT}~{c6_module.MAX_HEIGHT} 的整数",
+            )
+        cleaned["height"] = height
+
     # divider 只有 type，上面已经处理完
     return cleaned
 
@@ -848,6 +882,61 @@ def count_host_nodes(layout: Any, depth: int = 0) -> int:
     if isinstance(children, list):
         total += sum(count_host_nodes(child, depth + 1) for child in children)
     return total
+
+
+def _walk_layout_nodes(layout: Any, depth: int = 0):
+    """防御式遍历组件树，逐个产出**节点 dict**（读路径畸形页面的统一入口）。
+
+    深度上限 ``MAX_LAYOUT_WALK_DEPTH``：注册期校验过的页面最多 ``MAX_DEPTH`` 层，
+    这里兜住插件在 register() 返回后直接改写 ``api.pages`` 塞进来的超深/畸形树。
+    """
+    if depth > MAX_LAYOUT_WALK_DEPTH:
+        return
+    if isinstance(layout, list):
+        for item in layout:
+            yield from _walk_layout_nodes(item, depth + 1)
+        return
+    if not isinstance(layout, dict):
+        return
+    yield layout
+    for side in ("left", "right"):
+        yield from _walk_layout_nodes(layout.get(side), depth + 1)
+    yield from _walk_layout_nodes(layout.get("children"), depth + 1)
+
+
+def layout_uses_c6(layout: Any) -> bool:
+    """组件树里是否用了 C6 组件（sandbox iframe）。"""
+    return any(node.get("type") == "c6" for node in _walk_layout_nodes(layout))
+
+
+def count_c6_nodes(layout: Any) -> int:
+    """组件树里的 C6 组件数量（注册阶段限制每页最多 1 个）。"""
+    return sum(1 for node in _walk_layout_nodes(layout) if node.get("type") == "c6")
+
+
+def c6_bundle_entries(layout: Any) -> list[str]:
+    """组件树里的 C6 bundle 相对路径（供 registry 做文件存在性校验/降级）。"""
+    entries: list[str] = []
+    for node in _walk_layout_nodes(layout):
+        if node.get("type") != "c6":
+            continue
+        bundle = node.get("bundle")
+        if isinstance(bundle, str) and bundle:
+            entries.append(bundle)
+    return entries
+
+
+def first_c6_node(layout: Any) -> Optional[dict]:
+    """第一个 C6 节点（页面只允许 1 个，端点取 title/height 用）。"""
+    for node in _walk_layout_nodes(layout):
+        if node.get("type") == "c6":
+            return node
+    return None
+
+
+def first_c6_bundle(layout: Any) -> Optional[str]:
+    entries = c6_bundle_entries(layout)
+    return entries[0] if entries else None
 
 
 def _node_is_dynamic(node: Any) -> bool:
@@ -966,6 +1055,14 @@ def build_page(
             "layout",
             f"每页最多 {MAX_DYNAMIC_NODES_PER_PAGE} 个动态数据组件"
             f"（当前 {dynamic_count}）；需要更多请拆成多个页面",
+        )
+
+    c6_count = count_c6_nodes(cleaned_layout)
+    if c6_count > MAX_C6_NODES_PER_PAGE:
+        _fail(
+            "layout",
+            f"每页最多 {MAX_C6_NODES_PER_PAGE} 个 C6 组件（当前 {c6_count}）；"
+            "需要多个自定义界面请拆成多个页面",
         )
 
     clean_icon: str | None = None

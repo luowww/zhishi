@@ -57,7 +57,7 @@ from . import (
     prompt_fragments,
     skills,
 )
-from .api import ALL_PERMISSIONS, HOST_UI_PERMISSION, PluginAPI
+from .api import ALL_PERMISSIONS, HOST_UI_PERMISSION, UI_C6_PERMISSION, PluginAPI
 from .builtin import iter_builtin
 
 logger = logging.getLogger(__name__)
@@ -270,6 +270,7 @@ class PluginRegistry:
                 official=True,
                 host_trusted=True,
                 trust_basis="builtin",
+                c6_trusted=True,
             )
             ok, error = self._loader.load(plugin_id, lambda: register(api))
             if not ok:
@@ -283,6 +284,8 @@ class PluginRegistry:
             self._apis[plugin_id] = api
             # C2：页面动态数据源必须指向本插件已注册接口；找不到只降级该页面
             self._apply_page_source_guard(plugin_id, api, self._builtin_errors)
+            # C6：bundle 文件必须存在；缺失只降级该页面（不拖垮插件）
+            self._apply_c6_bundle_guard(plugin_id, api, self._builtin_errors)
             self._collect_ai_warnings(plugin_id, api)
             if api.tools.tools:
                 self._builtin_tools.append(api.tools)
@@ -417,12 +420,14 @@ class PluginRegistry:
 
             # 外部插件只拿到自己声明的权限；official 由服务端签发，不信任包内声明。
             # host_trusted：注册阶段 api.page() 用它判断能否保留 host 页面（P2-1）。
+            # c6_trusted：C6 自定义界面的信任门，与 host 同一套来源判定。
             api = PluginAPI(
                 plugin_id,
                 permissions=list(pkg.manifest.get("permissions") or []),
                 official=False,
                 host_trusted=self._external_trust.get(plugin_id) in _host_trust_bases(),
                 trust_basis=self._external_trust.get(plugin_id, ""),
+                c6_trusted=self._external_trust.get(plugin_id) in _host_trust_bases(),
             )
             # 把「用户填的配置 + 清单默认值」注入，插件在 register() 里读 api.config
             try:
@@ -448,8 +453,11 @@ class PluginRegistry:
             self._apis[plugin_id] = api
             self._external_active.add(plugin_id)
             self._collect_host_ui_warnings(plugin_id, api)
+            self._collect_c6_warnings(plugin_id, api)
             # C2：页面动态数据源必须指向本插件已注册接口；找不到只降级该页面
             self._apply_page_source_guard(plugin_id, api, self._external_errors)
+            # C6：bundle 文件必须存在；缺失只降级该页面（不拖垮插件）
+            self._apply_c6_bundle_guard(plugin_id, api, self._external_errors)
             self._collect_ai_warnings(plugin_id, api)
             self._loader.set(plugin_id, loader.READY)
             if api.tools.tools:
@@ -485,6 +493,148 @@ class PluginRegistry:
             log_buffer.append(plugin_id, "warning", reason)
             logger.warning("插件 %s %s", plugin_id, reason)
 
+    # ---- C6 自定义界面（sandbox iframe）信任校验 / bundle 存在性 ----
+
+    def _c6_trusted(self, plugin_id: str, api: PluginAPI) -> bool:
+        """C6 的信任门：内置恒可；外部只看构造时注入的 ``api.c6_trusted``。"""
+        if api.official:
+            return True
+        return bool(api.c6_trusted)
+
+    def _collect_c6_warnings(self, plugin_id: str, api: PluginAPI) -> None:
+        """注册阶段被 C6 信任门丢弃的页面原因收进全局错误列表（可观测）。"""
+        for warning in api.c6_warnings:
+            reason = f"{warning}（信任级别 {self._external_trust.get(plugin_id) or 'unknown'}）"
+            self._external_errors.append({"plugin_id": plugin_id, "error": reason})
+            log_buffer.append(plugin_id, "warning", reason)
+            logger.warning("插件 %s %s", plugin_id, reason)
+
+    def _apply_c6_bundle_guard(
+        self, plugin_id: str, api: PluginAPI, errors: list[dict]
+    ) -> list[str]:
+        """**插件加载完成后**校验 C6 页面的 bundle 文件确实存在。
+
+        与 C2 动态数据源守卫同样的策略：文件缺失 → **只降级该页面**（从
+        ``api.pages`` 移除 + warning），插件本体和其它页面照常可用。读路径
+        ``_visible_pages`` 还会再过滤一次，兜住加载完成后延迟注册/文件被删。
+
+        顺序：必须在 ``api.page()`` 的信任门之后（不可信插件页面已被丢弃，
+        这里只处理保留页面），并且不改变页面内容。
+        """
+        from . import c6 as c6_module
+        from .pages import c6_bundle_entries
+
+        if not api.pages:
+            return []
+        kept: list[dict] = []
+        warnings: list[str] = []
+        for page in api.pages:
+            if (
+                not isinstance(page, dict)
+                or not isinstance(page.get("name"), str)
+                or not isinstance(page.get("layout"), (dict, list))
+            ):
+                # 结构非法的页面交给别的守卫/读路径处理，这里只关心 C6 文件
+                kept.append(page)
+                continue
+            missing = [
+                bundle
+                for bundle in c6_bundle_entries(page["layout"])
+                if c6_module.resolve_static_file(plugin_id, bundle) is None
+            ]
+            if missing:
+                detail = "、".join(missing)
+                warning = (
+                    f"页面 {page['name']} 的 C6 bundle 不存在（{detail}），已忽略该页面"
+                )
+                warnings.append(warning)
+                errors.append({"plugin_id": plugin_id, "error": warning})
+                log_buffer.append(plugin_id, "warning", warning)
+                logger.warning("插件 %s %s", plugin_id, warning)
+                continue
+            kept.append(page)
+        if len(kept) != len(api.pages):
+            api.pages = kept
+        return warnings
+
+    def _warn_c6_degraded(
+        self, plugin_id: str, api: PluginAPI, page_name: str, detail: str
+    ) -> None:
+        """读路径 C6 页面降级的可观测记录（去重；只记一次）。"""
+        key = (plugin_id, page_name, f"c6:{detail}")
+        if key in self._page_source_warnings:
+            return
+        self._page_source_warnings.add(key)
+        warning = (
+            f"页面 {page_name} 的 C6 bundle 不可用（{detail}），已在读路径降级"
+        )
+        target = self._builtin_errors if api.official else self._external_errors
+        target.append({"plugin_id": plugin_id, "error": warning})
+        log_buffer.append(plugin_id, "warning", warning)
+        logger.warning("插件 %s %s", plugin_id, warning)
+
+    def _c6_flag(self, plugin_id: str, api: Optional[PluginAPI]) -> bool:
+        """设置页展示：该插件当前是否真有可用的 C6 页面。"""
+        if api is None or not api.has_permission(UI_C6_PERMISSION):
+            return False
+        if not self._c6_trusted(plugin_id, api):
+            return False
+        from . import c6 as c6_module
+        from .pages import c6_bundle_entries, layout_uses_c6
+
+        for page in api.pages:
+            if not isinstance(page, dict) or not isinstance(page.get("layout"), (dict, list)):
+                continue
+            if not layout_uses_c6(page["layout"]):
+                continue
+            bundles = c6_bundle_entries(page["layout"])
+            if bundles and all(
+                c6_module.resolve_static_file(plugin_id, bundle) is not None
+                for bundle in bundles
+            ):
+                return True
+        return False
+
+    def c6_page_entry(self, plugin_id: str, page_name: str) -> Optional[dict]:
+        """取一个可用 C6 页面的入口信息（c6.index 端点用）；不可用返回 None。
+
+        必须同时满足：插件已加载、声明 ``ui_c6``、内置/verified/official、
+        页面真实存在且声明了 C6、bundle 文件存在。
+        """
+        self._ensure_builtin()
+        self._ensure_external()
+        api = dict(self._apis).get(str(plugin_id or ""))
+        if api is None or not api.has_permission(UI_C6_PERMISSION):
+            return None
+        if not self._c6_trusted(plugin_id, api):
+            return None
+        entry = self.page_entry(plugin_id, page_name)
+        if entry is None:
+            return None
+        from . import c6 as c6_module
+        from .pages import first_c6_bundle, first_c6_node
+
+        node = first_c6_node(entry["layout"])
+        bundle = first_c6_bundle(entry["layout"])
+        if node is None or not bundle:
+            return None
+        if c6_module.resolve_static_file(plugin_id, bundle) is None:
+            return None
+        return {**entry, "bundle": bundle, "c6_node": node}
+
+    def c6_static_allowed(self, plugin_id: str) -> bool:
+        """静态资源请求的插件级门：插件仍加载、有 ``ui_c6`` 权限且可信。
+
+        token 只证明「曾由可信插件页面签发」，插件停用/卸载后 token 也不能
+        继续读文件（端点里先过这个门，再验 token）。
+        """
+        self._ensure_builtin()
+        self._ensure_external()
+        api = dict(self._apis).get(str(plugin_id or ""))
+        if api is None or not api.has_permission(UI_C6_PERMISSION):
+            return False
+        return self._c6_trusted(plugin_id, api)
+
     def _visible_pages(self, plugin_id: str, api: PluginAPI) -> list[dict]:
         """读路径再滤一次 host 页面（P2-1：防延迟注册/其它写路径绕过注册期校验）。
 
@@ -498,7 +648,14 @@ class PluginRegistry:
         ``status()``/``page_entries()`` 重复刷屏。畸形页面（非对象、缺 name/layout）
         也在读路径跳过并记警告，不能让插件直接改写 ``api.pages`` 把宿主接口打成 500。
         """
-        from .pages import layout_uses_host
+        from . import c6 as c6_module
+        from .pages import (
+            MAX_C6_NODES_PER_PAGE,
+            c6_bundle_entries,
+            count_c6_nodes,
+            layout_uses_c6,
+            layout_uses_host,
+        )
 
         registered = self._registered_route_pairs(api)
         visible: list[dict] = []
@@ -514,6 +671,32 @@ class PluginRegistry:
                 continue
             if not self._host_ui_trusted(plugin_id, api) and layout_uses_host(page["layout"]):
                 continue
+            # C6 页面：读路径再判一次信任（防延迟注册绕过注册期门）+ 文件存在性
+            # （兜住加载完成后 bundle 被删/被替换）+ 单页节点数上限（插件可在
+            # register() 返回后直接改写 api.pages 塞多个 c6，读路径必须再夹一次，
+            # 否则前端会为一页建 N 个 iframe/token = 宿主 DoS）；失败只降级该页。
+            if layout_uses_c6(page["layout"]):
+                if not self._c6_trusted(plugin_id, api):
+                    continue
+                c6_count = count_c6_nodes(page["layout"])
+                if c6_count > MAX_C6_NODES_PER_PAGE:
+                    self._warn_c6_degraded(
+                        plugin_id,
+                        api,
+                        page["name"],
+                        f"C6 节点数 {c6_count} 超过每页上限 {MAX_C6_NODES_PER_PAGE}",
+                    )
+                    continue
+                missing_bundles = [
+                    bundle
+                    for bundle in c6_bundle_entries(page["layout"])
+                    if c6_module.resolve_static_file(plugin_id, bundle) is None
+                ]
+                if missing_bundles:
+                    self._warn_c6_degraded(
+                        plugin_id, api, page["name"], "、".join(missing_bundles)
+                    )
+                    continue
             missing = self._page_missing_sources(page, registered)
             if missing:
                 detail = "、".join(
@@ -1231,6 +1414,8 @@ class PluginRegistry:
                     "extensions": sorted(api.extension_slots) if api else [],
                     # C2 host 组件是否可用（内置恒可；外部要 verified/official）
                     "host_ui": self._host_ui_flag(plugin_id, api),
+                    # C6 自定义界面是否可用（同上信任门；页面还得有存在的 bundle）
+                    "c6": self._c6_flag(plugin_id, api),
                     # P4 智能层摘要（F9/F11）：只给名字/位置，正文不下发前端
                     "prompt_fragments": [
                         {"target": item["target"], "slot": item["slot"], "mode": item["mode"]}
@@ -1268,6 +1453,8 @@ class PluginRegistry:
                     ],
                     "extensions": sorted(api.extension_slots) if api else [],
                     "host_ui": self._host_ui_flag(plugin_id, api),
+                    # C6 自定义界面可用性（与内置插件字段形状一致）
+                    "c6": self._c6_flag(plugin_id, api),
                     # P4 智能层摘要（F9/F11），形状与内置插件一致
                     "prompt_fragments": [
                         {"target": item["target"], "slot": item["slot"], "mode": item["mode"]}

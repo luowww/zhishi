@@ -39,6 +39,9 @@ logger = logging.getLogger(__name__)
 UI_PAGE_PERMISSION = "ui_page"
 UI_SLOT_PERMISSION = "ui_slot"
 HOST_UI_PERMISSION = "host_ui"
+#: C6：插件自带前端包（sandbox iframe）。除权限外还有信任门（内置/verified/official），
+#: 见 ``plugins/c6.py`` 与 ``PluginAPI.page`` 的 C6 分支。
+UI_C6_PERMISSION = "ui_c6"
 # P4 智能层：提示词槽位（F9）与技能（F11）。同样要在 manifest.permissions 里声明，
 # 且注册期还有信任门（内置 / verified / official；override 仅内置 / official）。
 PROMPT_PERMISSION = "prompt"
@@ -54,7 +57,8 @@ ALL_PERMISSIONS: frozenset[str] = frozenset(
         "network",          # ctx.http / 外部登录
         "parser",           # 接管解析（官方）
         "upload_source",    # 注册上传入口（官方）
-        "ui_bundle",        # C6 前端包（本轮未实现，先留枚举）
+        "ui_bundle",        # C6 前端包（历史占位，已被 ui_c6 取代；保留枚举兼容）
+        UI_C6_PERMISSION,   # C6 自定义界面 bundle（sandbox iframe）；还要求内置/verified 信任
         "microphone",       # api.media.record
         UI_PAGE_PERMISSION,  # api.page：C2 声明式页面
         UI_SLOT_PERMISSION,  # api.extensions：宿主扩展槽数据
@@ -85,6 +89,7 @@ class PluginAPI:
         official: bool = False,
         host_trusted: bool = False,
         trust_basis: str = "",
+        c6_trusted: bool = False,
     ) -> None:
         self.plugin_id = plugin_id
         self.routes: list[tuple[str, Callable, tuple[str, ...]]] = []
@@ -102,11 +107,16 @@ class PluginAPI:
         # 宿主组件（host）的信任级别：True = 内置 or 外部 verified/official。
         # 由 registry 构造时注入；默认 False（安全默认值），不可由插件自己声明。
         self.host_trusted = host_trusted
+        # C6 自定义界面（sandbox iframe）的信任级别：与 host 同一套来源判定
+        # （内置 / 外部 verified/official），同样由 registry 注入，插件不能自声明。
+        self.c6_trusted = c6_trusted
         # 信任依据（registry 注入）：内置 = "builtin"；外部 = official/verified/
         # explicit/allow_unsigned 等。提示词/技能的门用它判断 verified/official。
         self.trust_basis = trust_basis
         # 注册阶段被安全策略丢弃的页面原因（registry 收集进全局错误列表）
         self.host_ui_warnings: list[str] = []
+        # C6 页面在注册阶段被信任门丢弃的原因（registry 收集进全局错误列表）
+        self.c6_warnings: list[str] = []
         # 用户在设置页填的配置（manifest 的 settings 声明 + storage/plugins/<id>/config.json）
         self._config: dict = {}
         # 权限：内置插件由 registry 注入 ALL_PERMISSIONS；外部插件只拿到自己声明的
@@ -657,7 +667,11 @@ class PluginAPI:
             })
 
         需要 ``ui_page`` 权限；页面里用了宿主组件（``host`` / host 动作）时还需要
-        ``host_ui`` 权限。校验不过抛 ``AppError``（插件会加载失败，错误进日志）。
+        ``host_ui`` 权限；页面里用了 C6（``{"type": "c6", "bundle": "ui/index.html"}``）
+        时还需要 ``ui_c6`` 权限，并且只有内置 / verified / official 插件才会保留该页面
+        （不满足时丢弃该页面 + warning，不拖垮整个插件；bundle 文件是否存在由
+        registry 在 register() 完成后校验，缺失同样只降级该页面）。
+        校验不过抛 ``AppError``（插件会加载失败，错误进日志）。
         同名页面再次声明是覆盖（reload 幂等），不是追加。
         """
         if self._closed:
@@ -677,6 +691,20 @@ class PluginAPI:
                     "（需要内置或 verified/official 外部插件），已忽略该页面"
                 )
                 self.host_ui_warnings.append(warning)
+                logger.warning("插件 %s %s", self.plugin_id, warning)
+                return
+        if pages_module.layout_uses_c6(page["layout"]):
+            # C6 跑第三方 JS（sandbox iframe）：权限之外还要信任级别。
+            # 第一道门：manifest 漏声明 ui_c6 → 403，插件加载失败（文档显著说明）。
+            self.require(UI_C6_PERMISSION)
+            # 第二道门：内置 / 外部 verified/official。不满足时**丢弃该页面**并记
+            # warning（不拖垮整个插件；手装插件通常还有普通 C2 页面可用）。
+            if not self.c6_trusted:
+                warning = (
+                    f"页面 {name} 使用 C6 自定义界面，但插件信任级别不足"
+                    "（需要内置或 verified/official 外部插件），已忽略该页面"
+                )
+                self.c6_warnings.append(warning)
                 logger.warning("插件 %s %s", self.plugin_id, warning)
                 return
         if not any(item["name"] == name for item in self.pages):

@@ -17,9 +17,11 @@ import { cn } from "@/lib/utils"
 
 import {
   PluginLayoutRenderer,
+  type PluginC6Renderer,
   type PluginHostAction,
   type PluginLoadSource,
 } from "./PluginLayoutRenderer"
+import { C6Frame } from "./C6Frame"
 
 /** host props.context 是外部输入：只挑扁平标量，脏数据直接丢。 */
 function scalarContext(value: unknown): Record<string, string | number | boolean> {
@@ -142,6 +144,22 @@ export function PluginPage() {
     chatRef.current?.send(action.args.text, action.args.context)
   }, [])
 
+  // C6 自定义界面（sandbox iframe）：由宿主在这里接真实实现——换短期 token、
+  // 拼 iframe src、握手、高度同步；渲染器本身不碰网络/URL。
+  // key 保证换插件/换页面时重挂载：旧 iframe 的 message 监听和 token 都不复用。
+  const renderC6 = useCallback<PluginC6Renderer>(
+    (node) => (
+      <C6Frame
+        key={`${pluginId}:${page?.name ?? ""}:${node.bundle}`}
+        pluginId={pluginId}
+        pageName={page?.name ?? ""}
+        title={node.title}
+        height={node.height}
+      />
+    ),
+    [pluginId, page?.name],
+  )
+
   return (
     <AppShell maxWidth={1180}>
       <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -209,6 +227,7 @@ export function PluginPage() {
             renderHost={renderHost}
             onHostAction={handleHostAction}
             loadSource={loadSource}
+            renderC6={renderC6}
           />
         </article>
       ) : (

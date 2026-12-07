@@ -1968,6 +1968,22 @@ export const pluginUiApi = {
   ) {
     return loadPluginSource(pluginId, route, method, options)
   },
+  /**
+   * C6 自定义界面入口（P5）：为页面声明里的 ``{"type": "c6"}`` 换一个短期
+   * 资源 token 和 iframe URL。
+   *
+   * - 仍走正常会话鉴权（后端 ``main.py`` 只放行 C6 的 GET 静态资源）；
+   * - 返回的 ``url`` 把 token 放在**路径段**里：sandbox iframe 内的相对子资源
+   *   （``./app.js``）会继承路径前缀，query 不会；
+   * - token 只读、绑定插件 + bundle 目录 + 过期时间（≤300s），**不是用户 token**，
+   *   也不能拿来调宿主 API（v1 没有宿主 API）。
+   */
+  c6Index(pluginId: string, pageName: string) {
+    return request<PluginC6IndexEntry>(
+      "POST",
+      `/api/v1/plugins-ui/c6/${encodeURIComponent(pluginId)}/index?page=${encodeURIComponent(pageName)}`,
+    )
+  },
   /** 一个宿主槽位上所有插件的数据 */
   getSlot(slot: string) {
     return request<{ slot: string; items: PluginSlotGroup[] }>(
@@ -2095,6 +2111,8 @@ export type PluginItem = {
   extensions?: string[]
   /** 是否可用 C2 host 组件（内置 / verified 外部插件才为 true） */
   host_ui?: boolean
+  /** 是否可用 C6 自定义界面（sandbox iframe；内置 / verified 外部插件才为 true） */
+  c6?: boolean
 }
 
 /** C2 页面摘要（status 里只给摘要，组件树走 pluginUiApi.getPage） */
@@ -2117,6 +2135,23 @@ export type PluginPageListItem = PluginPageSummary & {
   plugin_id: string
   plugin_name: string
   source?: string
+}
+
+/**
+ * C6 自定义界面入口（P5）：``POST /api/v1/plugins-ui/c6/{plugin_id}/index``。
+ *
+ * ``url`` 是 iframe 的 src（token 在路径段里）；``token`` 只读、短期、绑定插件，
+ * 不是用户 token。``height`` 是页面声明的初始高度（前端仍会夹到上限）。
+ */
+export type PluginC6IndexEntry = {
+  plugin_id: string
+  page: string
+  bundle: string
+  title: string
+  height: number
+  url: string
+  token: string
+  expires_at: number
 }
 
 /** 宿主扩展槽里的一条数据（插件提交，字段白名单见后端 extensions.py） */

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C6 演示</title>
+<style>
+  /* 首屏关键样式内联（CSP 允许 inline style；外部 CSS 由 app.js 动态加载） */
+  :root { color-scheme: light dark; }
+  body { margin: 0; padding: 20px; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  h1 { margin: 0 0 8px; font-size: 20px; }
+  p { margin: 0 0 8px; line-height: 1.6; }
+  #c6-status { color: #6b7280; }
+  #c6-theme { font-weight: 600; }
+</style>
+</head>
+<body>
+<h1 id="c6-title">C6 演示</h1>
+<p id="c6-status">等待宿主握手…</p>
+<p>主题：<span id="c6-theme">未知</span></p>
+<p id="c6-hint">这个页面来自插件自带的 ui/index.html，跑在 <code>sandbox="allow-scripts"</code> 的 iframe 里。</p>
+
+<script>
+(function () {
+  "use strict"
+
+  // 文档 URL 是 /api/v1/plugins-ui/c6/<plugin_id>/<token>/ui/index.html：
+  // token 在路径段里，所以 bundle 内**相对地址**（style.css / app.js）会自然
+  // 继承同一个 token——动态创建的标签也一样（相对地址按文档 URL 解析）。
+  var ready = false
+
+  function post(message) {
+    try {
+      parent.postMessage(message, "*")
+    } catch (error) {
+      /* 宿主窗口不在时忽略 */
+    }
+  }
+
+  function applyTheme(mode) {
+    var text = mode === "dark" ? "深色（dark）" : "浅色（light）"
+    var node = document.getElementById("c6-theme")
+    if (node) node.textContent = text
+    document.documentElement.dataset.theme = mode
+  }
+
+  function loadBundleAssets() {
+    if (ready) return
+    ready = true
+    var style = document.createElement("link")
+    style.rel = "stylesheet"
+    style.href = "style.css"
+    document.head.appendChild(style)
+
+    var script = document.createElement("script")
+    script.src = "app.js"
+    script.onload = function () {
+      // 内容渲染完再上报高度；宿主会夹到 MAX_HEIGHT（2000）
+      post({ type: "c6.ready", height: document.documentElement.scrollHeight })
+    }
+    script.onerror = function () {
+      post({ type: "c6.toast", message: "bundle 子资源加载失败（token 可能已过期）" })
+    }
+    document.head.appendChild(script)
+  }
+
+  window.addEventListener("message", function (event) {
+    // sandbox iframe 的 origin 是 "null"，只能靠 source 判断是不是宿主
+    if (event.source !== parent) return
+    var data = event.data
+    if (!data || typeof data !== "object") return
+    if (data.type !== "c6.init") return
+
+    var theme = data.theme && typeof data.theme === "object" ? data.theme : {}
+    var mode = theme.mode === "dark" ? "dark" : "light"
+    applyTheme(mode)
+
+    var status = document.getElementById("c6-status")
+    if (status) status.textContent = "已和宿主握手（c6.init → c6.ready）"
+    loadBundleAssets()
+  })
+
+  // 未捕获异常：只上报一条可读 toast，不把堆栈/用户信息发出去
+  window.addEventListener("error", function () {
+    post({ type: "c6.toast", message: "插件界面脚本出错" })
+  })
+})()
+</script>
+</body>
+</html>

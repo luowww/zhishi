@@ -18,16 +18,26 @@ import pytest
 from fastapi.testclient import TestClient
 
 TEST_DB = os.environ.get("PLUGIN_SERVER_TEST_DATABASE_URL", "")
-# 模块级 create_app() 会在 import 时读默认配置，必须先把 URL 指到测试库
-os.environ.setdefault("PLUGIN_SERVER_DATABASE_URL", TEST_DB)
-
-from app.config import Settings  # noqa: E402
-from app.main import create_app  # noqa: E402
 if not TEST_DB:
     pytest.skip(
         "需要 PostgreSQL：设置 PLUGIN_SERVER_TEST_DATABASE_URL",
         allow_module_level=True,
     )
+# 显式覆盖（不是 setdefault）：避免环境里残留的生产连接串导致 import/建库连到生产库
+os.environ["PLUGIN_SERVER_DATABASE_URL"] = TEST_DB
+
+
+def _assert_test_database() -> None:
+    """测试会 DROP SCHEMA，必须确认连的不是生产库。"""
+    dbname = TEST_DB.rsplit("/", 1)[-1].split("?", 1)[0]
+    assert dbname.endswith("_test"), f"拒绝在非测试库上运行：{dbname!r}（库名必须以 _test 结尾）"
+
+
+_assert_test_database()
+
+from app.config import Settings  # noqa: E402
+from app.main import create_app  # noqa: E402
+
 
 ADMIN = {"Authorization": "Bearer test-admin"}
 DEV = {"Authorization": "Bearer test-dev"}
@@ -35,6 +45,7 @@ DEV = {"Authorization": "Bearer test-dev"}
 
 @pytest.fixture()
 def client(tmp_path):
+    _assert_test_database()
     # 每个用例重置 schema：表结构由 app 启动时重建
     with psycopg.connect(TEST_DB, autocommit=True) as conn:
         conn.execute("DROP SCHEMA public CASCADE")

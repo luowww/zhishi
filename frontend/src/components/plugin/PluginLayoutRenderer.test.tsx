@@ -388,4 +388,40 @@ describe("PluginLayoutRenderer 动态数据", () => {
     unmount()
     expect(captured?.aborted).toBe(true)
   })
+
+  it("c6 节点交给注入的 renderC6，渲染器自己不起 iframe / 不拼 URL", () => {
+    const renderC6 = vi.fn(() => <div data-testid="c6-slot">自定义界面</div>)
+    renderLayout(
+      { type: "c6", bundle: "ui/index.html", title: "演示", height: 480 },
+      { renderC6 },
+    )
+    expect(renderC6).toHaveBeenCalledWith({
+      bundle: "ui/index.html",
+      title: "演示",
+      height: 480,
+    })
+    expect(screen.getByTestId("c6-slot")).toBeInTheDocument()
+    expect(screen.queryByTitle("演示")).toBeNull()
+  })
+
+  it("c6 没有 renderC6 / bundle 非法时整块跳过，不白屏", () => {
+    const withBadBundle = [
+      { type: "c6", bundle: "../escape.html" },
+      { type: "c6", bundle: "/etc/index.html" },
+      { type: "c6", bundle: "https://evil.example/index.html" },
+      { type: "c6", bundle: "ui/index.html" },
+      { type: "text", text: "后面的内容照常渲染" },
+    ] as unknown as PluginLayout
+    const renderC6 = vi.fn(() => <div data-testid="c6-slot">x</div>)
+    const { container, unmount } = renderLayout(withBadBundle, { renderC6 })
+    // 只有合法 bundle 那一个节点被交给宿主
+    expect(renderC6).toHaveBeenCalledTimes(1)
+    expect(renderC6).toHaveBeenCalledWith({ bundle: "ui/index.html" })
+    expect(screen.getByText("后面的内容照常渲染")).toBeInTheDocument()
+    expect(container.querySelector("iframe")).toBeNull()
+    unmount()
+
+    renderLayout({ type: "c6", bundle: "ui/index.html" })
+    expect(screen.queryByTestId("c6-slot")).toBeNull()
+  })
 })

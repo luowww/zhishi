@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import sys
 import time
 from contextlib import asynccontextmanager
@@ -88,13 +89,58 @@ async def _app_error_handler(request: Request, exc: AppError):
         content["code"] = exc.code
     return JSONResponse(status_code=exc.status_code, content=content)
 
+#: 默认允许的浏览器来源：只放行**本机回环**（桌面端 / vite dev）与 Capacitor
+#: 本地壳。生产同源托管时浏览器根本不需要 CORS；跨 origin 部署用
+#: ``ZHISHI_CORS_ORIGINS`` 显式追加（逗号分隔），**绝不放行 ``null`` / ``*``**。
+#: 旧配置 ``allow_origin_regex=".*"`` 会把任意 Origin（含 ``null``）反射并允许
+#: 凭证，等于把整个会话/泄漏的 C6 token 交给同 site 恶意页面（C6 审查 P1-1）。
+_CORS_LOOPBACK_ORIGIN_RE = (
+    r"^(?:https?://(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?"
+    r"|(?:capacitor|ionic)://localhost)$"
+)
+#: 额外 origin 的精确语法：scheme + host + 可选端口；不接受通配/``null``。
+_CORS_EXTRA_ORIGIN_RE = re.compile(
+    r"^(?:https?|capacitor|ionic)://[A-Za-z0-9.\-\[\]]+(?::\d{1,5})?$"
+)
+
+
+def _extra_cors_origins() -> list[str]:
+    """``ZHISHI_CORS_ORIGINS``（逗号分隔）里的额外 origin；非法项直接忽略。"""
+    raw = os.environ.get("ZHISHI_CORS_ORIGINS", "")
+    origins: list[str] = []
+    for part in raw.split(","):
+        origin = part.strip().rstrip("/")
+        if not origin or not _CORS_EXTRA_ORIGIN_RE.match(origin):
+            continue
+        if origin not in origins:
+            origins.append(origin)
+    return origins
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origin_regex=".*",
+    allow_origins=_extra_cors_origins(),
+    allow_origin_regex=_CORS_LOOPBACK_ORIGIN_RE,
     allow_credentials=True,
-    allow_methods=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def _cors_credentials_only_with_origin(request: Request, call_next):
+    """Starlette 对**未匹配**的 Origin 也会带 ``Allow-Credentials: true``。
+
+    浏览器只在同时收到 ``Access-Control-Allow-Origin`` 时才放行，所以单独一个
+    credentials 头不可利用；但为了不留下「任意 Origin 允许凭证」的误读（C6 审查
+    P1-1 的检查项），这里在缺少 ACAO 时把它删掉。
+    """
+    response = await call_next(request)
+    if response.headers.get("access-control-allow-credentials") and not response.headers.get(
+        "access-control-allow-origin"
+    ):
+        del response.headers["access-control-allow-credentials"]
+    return response
 
 # 需要登录的白名单：这几个接口公开（首次初始化 / 登录 / 探活 / 清缓存）
 _PUBLIC_API = {
@@ -108,6 +154,13 @@ _PUBLIC_API = {
     "/api/v1/auth/zhixu/send-code",
     "/api/v1/pwa-reset",
 }
+
+
+#: C6 插件静态资源前缀：请求来自 sandbox iframe（无 allow-same-origin），
+#: 浏览器不保证带会话 Cookie；这些是**只读静态文件**，鉴权靠端点内校验的
+#: 短期 HMAC token（见 plugins/c6.py）。这里只放行 GET，签发 token 的
+#: POST /api/v1/plugins-ui/c6/{id}/index 以及其它 /api/v1 接口仍走会话鉴权。
+_C6_STATIC_PREFIX = "/api/v1/plugins-ui/c6/"
 
 
 @app.middleware("http")
@@ -127,6 +180,12 @@ async def _auth_guard(request: Request, call_next):
     request.state.user = user
 
     if path in _PUBLIC_API:
+        return await call_next(request)
+
+    # C6 静态资源：sandbox iframe 可能不带 Cookie，凭端点内校验的 HMAC token
+    # 鉴权（无/坏/过期 token 在端点内一律 403）。只放行 GET，避免把
+    # 签发 token 的 POST 或其它写接口带出会话鉴权。
+    if request.method == "GET" and path.startswith(_C6_STATIC_PREFIX):
         return await call_next(request)
 
     if user is None:
@@ -157,6 +216,24 @@ async def _sse_no_buffering(request: Request, call_next):
     if response.headers.get("content-type", "").startswith("text/event-stream"):
         response.headers["Cache-Control"] = "no-cache, no-transform"
         response.headers["X-Accel-Buffering"] = "no"
+    return response
+
+
+#: C6 失败响应（403/404/405/401…）的兜底安全头。成功响应由端点设置完整头；
+#: 失败响应走 FastAPI 默认处理器，需要在这里统一补 no-store / 防嗅探 / 禁被框。
+_C6_FAILURE_CSP = "default-src 'none'; frame-ancestors 'none'"
+
+
+@app.middleware("http")
+async def _c6_failure_headers(request: Request, call_next):
+    """给 ``/api/v1/plugins-ui/c6/`` 的所有失败响应补安全头（C6 审查 P3-4）。"""
+    response = await call_next(request)
+    if request.url.path.startswith(_C6_STATIC_PREFIX) and response.status_code >= 400:
+        response.headers.setdefault("Cache-Control", "no-store")
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Content-Security-Policy", _C6_FAILURE_CSP)
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
     return response
 
 
@@ -194,6 +271,8 @@ def health() -> dict:
 
 def _on_startup() -> None:
     """同步启动逻辑（由 :func:`_lifespan` 调用）。"""
+    # C6 token 不落日志：uvicorn 日志配置在 run() 时才生效，所以在这里装过滤器
+    _install_c6_log_redaction()
     config.ensure_dirs()
     # 多用户：先把匿名库建好（迁移要读它的表），再按 active_user.json 切回上次
     # 登录的账号库；升级上来的老单用户库（匿名库里还挂着 zhixu 账号）在第一次
@@ -408,6 +487,45 @@ def _setup_file_logging() -> None:
             app_logger.setLevel(logging.INFO)
     except OSError:
         pass
+
+
+#: C6 静态资源的 token 在 URL 路径段里（sandbox iframe 相对子资源要继承它）。
+#: 访问日志（uvicorn.access）会打完整 URL，所以这里统一脱敏：**任何日志里都
+#: 不出现 token**。token 本身短期（≤300s）、只读、绑定插件，脱敏是纵深防御。
+_C6_TOKEN_IN_LOG_RE = re.compile(
+    r"(/api/v1/plugins-ui/c6/[^/\s]+/)[^/\s\"']+(/[^\s\"']*)?"
+)
+
+
+def _redact_c6_token_url(value: str) -> str:
+    """把日志里的 C6 静态资源 token 换成 ``<redacted>``（纯函数，方便测试）。"""
+    if not isinstance(value, str) or "/api/v1/plugins-ui/c6/" not in value:
+        return value
+    return _C6_TOKEN_IN_LOG_RE.sub(r"\1<redacted>\2", value)
+
+
+class _C6TokenRedactFilter(logging.Filter):
+    """给 uvicorn access 日志挂的过滤器（访问日志可能带完整 URL）。"""
+
+    def filter(self, record: logging.LogRecord) -> bool:  # noqa: A003 - logging API
+        args = record.args
+        if isinstance(args, tuple):
+            redacted = tuple(_redact_c6_token_url(item) for item in args)
+            if redacted != args:
+                record.args = redacted
+        elif isinstance(args, dict):
+            record.args = {
+                key: _redact_c6_token_url(item) for key, item in args.items()
+            }
+        return True
+
+
+def _install_c6_log_redaction() -> None:
+    """安装日志脱敏过滤器（幂等；在启动时调用，此时 uvicorn 日志配置已生效）。"""
+    access_logger = logging.getLogger("uvicorn.access")
+    if any(isinstance(item, _C6TokenRedactFilter) for item in access_logger.filters):
+        return
+    access_logger.addFilter(_C6TokenRedactFilter())
 
 
 _setup_file_logging()

@@ -1,37 +1,49 @@
 """英语生词本：官方 reference 插件（数据 + 页面 + 技能 + 提示词 + 生命周期）。
 
 这个插件不是一个"演示壳"，而是把 P2（``api.data``）、P3（``api.page`` / host
-组件）、P4（``api.prompt`` / ``api.skill`` / 生命周期 / 业务事件）**拼成一个真实
-可用的小产品**，同时作为开发者照抄的范本。逐行讲解见
-``docs/english-wordbook-plugin.md``。
+组件 / C2 动态数据绑定）、P4（``api.prompt`` / ``api.skill`` / 生命周期 /
+业务事件）**拼成一个真实可用的小产品**，同时作为开发者照抄的范本。
+逐行讲解见 ``docs/english-wordbook-plugin.md``。
 
 用了哪些面（对照 ``plugins/api.py``）：
 
 - ``api.data``（namespace ``words``）：用户级、跨端同步的生词卡；``record_id``
   是 ``NFC(word.casefold())`` 的 sha1 前 16 位，不同单词不会静默合并；
-- ``api.tool``：``english_wordbook_add / due / review / stats``，Tina 直接调用；
-- ``api.route``：``GET /words``（分页）、``GET /stats``，调试 / 未来页面用；
-- ``api.page``：``wordbook`` 页，``split`` 左栏嵌 ``host: tina.chat``；右栏
-  ``stat``（总词数）+ ``list``（词表 word/meaning/phonetic，C2 动态数据绑定到
-  ``GET /stats``、``GET /words``）+ 两个 host 动作按钮（把消息和
-  ``plugin_context`` 交给 Tina）；
+- ``api.data``（namespace ``session``）：复习会话状态（本轮取过哪些词，避免重复）；
+- ``api.data``（namespace ``meta``，``seed``）：懒播种完成标记（随账号/词本同步）；
+- ``api.tool``：``english_wordbook_add / due / review / stats / session /
+  remove / list / goal / reopen`` 共 9 个，Tina 直接调用，构成「取词 → 考我 →
+  记录 → 推进」的每日学习闭环；``reopen`` 是「已掌握（毕业）」词的显式重学入口；
+- ``api.route``：``GET /words``（status 过滤 + 游标分页 + total）、``GET /stats``
+  （每日闭环统计），调试 / 页面动态数据用；
+- ``api.page``：两个页面——``wordbook``（左栏嵌 Tina，右栏统计 + 全量词表 +
+  考我/添加按钮 + 去「背单词」页）；``review``（左栏嵌 Tina，右栏今日新学/
+  已掌握 + 待复习动态词表 + 开始背单词/查看进度按钮，专注背单词）。
+  两页都用 C2 动态数据绑定（``stat`` / ``list``），每页动态组件 ≤ 3（框架硬上限）；
 - ``api.prompt``：一条 ``chat/system/append`` 规则，告诉模型何时用这些工具；
 - ``api.skill``：「单词讲解」「背单词」两个技能，``tools`` 引用本插件工具；
-- ``api.state``：懒播种标记（用户级、不上云）；
+- ``api.state``：每日目标 / 每日新词上限（用户级、**设备级、不上云**）；
 - ``api.on_install / on_uninstall``：**外部副本**的安装/卸载演示（内置插件由
   registry 直接加载，不会走安装生命周期；见下）；
 - ``api.on_event``：订阅 ``answer.graded``，只写插件日志，不做业务耦合。
 
 **注册顺序很重要**：``@api.tool`` 注册的工具必须先于 ``api.skill(tools=[...])``，
 否则注册期校验会报「引用的工具未在本插件注册」。另外 **``register()`` 里不要碰
-``api.data``**（启动预加载时未登录会抛 401），数据操作全部放到工具 / 路由 /
-生命周期钩子里，由它们各自做未登录降级。
+``api.data`` / ``api.state``**（启动预加载时未登录会抛 401），数据操作全部放到工具 /
+路由 / 生命周期钩子里，由它们各自做未登录降级。
 
 **为什么示例词是「懒播种」而不是安装时播种**：内置插件是 registry 在启动时
 直接 ``register(api)`` 加载的，不会调用 ``run_lifecycle("install")``，而且内置
 插件不可卸载——``on_install`` 在内置形态下永远不会执行。所以示例词放在真实入口
-（``due`` / ``stats`` 工具、``GET /words`` / ``GET /stats``）首次访问时补，
-用 ``api.state`` 里的标记保证幂等；``on_install`` 只对**搬成外部插件**的副本有意义。
+（``session`` / ``due`` / ``stats`` / ``list`` 工具、``GET /words`` / ``GET /stats``）
+首次访问时补；完成标记放 **``api.data``（meta/seed，随账号同步）** 保证幂等，
+``on_install`` 只对**搬成外部插件**的副本有意义。
+
+**为什么复习会话状态放 ``api.data``、每日目标放 ``api.state``**：会话状态需要
+「正在学哪几个词」跨端可继续，放 data；每日新词上限是**本设备**的节奏设置，
+放 state（不上云），并且每次会话都用「今天的 UTC 日 + 卡片当前状态」重算配额，
+不依赖某台设备的写入时序（避免跨端时序耦合）。「今日新学」与配额都以卡片上的
+``introduced_at`` / ``first_review_at`` 为单一事实来源（stats 与会话同账）。
 """
 
 from __future__ import annotations
@@ -43,8 +55,8 @@ PLUGIN = {
     "id": "english_wordbook",
     "name": "英语生词本",
     "description": (
-        "生词本 + 简单间隔重复：api.data 数据、Tina 工具、声明式页面、技能、"
-        "提示词、生命周期全覆盖的官方参考插件"
+        "生词本 + 每日学习闭环：api.data 数据、复习会话、Tina 工具、声明式页面、"
+        "技能、提示词、生命周期全覆盖的官方参考插件"
     ),
     "default_enabled": True,
 }
@@ -54,17 +66,18 @@ SEED_WORDS: tuple[dict, ...] = store.SAMPLE_WORDS
 
 #: 提示词片段：只写「什么时候用工具」的规则（≤200 字），不写具体词。
 PROMPT_RULE = (
-    "用户提到背单词、复习、生词本、单词本，或问「今天该复习什么」时："
-    "先用 english_wordbook_due 查待复习词，再逐词提问并按回答调用 "
-    "english_wordbook_review；用户要收藏新词时调用 english_wordbook_add。"
-    "不要编造生词本里没有的词。"
+    "用户提到背单词、复习、生词本，或问「今天该复习什么」时：先用 "
+    "english_wordbook_session 取下一个该学的词（待复习优先、其次新词），"
+    "回答后用 english_wordbook_review 记录评分；浏览/删除词用 "
+    "english_wordbook_list / english_wordbook_remove。"
+    "释义和例句只能来自工具返回的词卡，不要编造生词本里没有的词。"
 )
 
 
 def register(api) -> None:
     """把生词本的全部能力注册到宿主（只注册，不读写数据）。"""
 
-    # ---- 1. 路由：GET /words（分页）、GET /stats ----
+    # ---- 1. 路由：GET /words（status 过滤 + 分页）、GET /stats ----
     for path, handler, methods in routes.build_routes(api):
         api.route(path, handler, methods=methods)
 
@@ -72,10 +85,13 @@ def register(api) -> None:
     for tool_fn in tools.build_tools(api):
         api.tool(tool_fn)
 
-    # ---- 3. 声明式页面：左栏嵌 Tina，右栏统计 + 词表 + 两个 host 动作按钮 ----
+    # ---- 3. 声明式页面 ----
     # 右栏的 stat / list 是 **C2 动态数据组件**：声明 source 指向本插件自己的
     # GET /stats、GET /words，由前端同源拉取后渲染（插件不写任何前端代码）。
     # 未登录时接口 401 → 前端显示错误态/重试；页面声明本身不依赖登录态。
+    # **框架硬上限：每页最多 3 个动态组件、1 个 host 节点**，所以 wordbook 页放
+    # 「总词数 + 待复习」两个 stat 和一个全量词表，今日新学/已掌握与「待复习词表」
+    # 放在 review 页（3 个动态组件）。
     api.page(
         "wordbook",
         {
@@ -99,10 +115,14 @@ def register(api) -> None:
                     {
                         "type": "text",
                         "text": (
-                            "左边是 Tina。点下面的按钮，她会查你的待复习词、"
-                            "逐词考你，并按你的回答更新下次复习时间。\n"
+                            "左边是 Tina。点下面的按钮，她会用复习会话挑一个词考你，"
+                            "并按你的回答更新下次复习时间；同一轮考过的词不会重复出现。\n"
                             "生词保存需要登录：登录后写入插件数据并跨端同步；"
-                            "未登录时 Tina 会先提示你登录。"
+                            "未登录时 Tina 会先提示你登录。\n"
+                            "已掌握的词默认毕业、不再自动出现；想重学让 Tina 用 "
+                            "english_wordbook_reopen。\n"
+                            "想看「今日新学 / 已掌握 / 待复习词表」，去下面的「背单词」页。"
+                            "统计与每日额度按 UTC 日界（北京时间早上 8 点换日）。"
                         ),
                     },
                     {
@@ -110,6 +130,12 @@ def register(api) -> None:
                         "source": {"route": "/stats", "method": "GET"},
                         "value_path": "total",
                         "label": "总词数",
+                    },
+                    {
+                        "type": "stat",
+                        "source": {"route": "/stats", "method": "GET"},
+                        "value_path": "due_today",
+                        "label": "待复习",
                     },
                     {
                         "type": "list",
@@ -155,11 +181,119 @@ def register(api) -> None:
                             },
                         },
                     },
+                    {
+                        "type": "link",
+                        "label": "去「背单词」页（今日新学 / 已掌握）",
+                        "href": "/plugins/english_wordbook/page/review",
+                    },
                 ],
             },
         },
         title="生词本",
         icon="book",
+    )
+
+    api.page(
+        "review",
+        {
+            "type": "split",
+            "ratio": 0.46,
+            "left": {
+                "type": "host",
+                "component": "tina.chat",
+                "props": {
+                    "compact": True,
+                    "title": "Tina · 背单词",
+                    "placeholder": "开始背单词，让 Tina 一个词一个词考你…",
+                    "context": {"from": "review"},
+                },
+            },
+            "right": {
+                "type": "grid",
+                "columns": 1,
+                "children": [
+                    {"type": "heading", "text": "背单词", "level": 2},
+                    {
+                        "type": "text",
+                        "text": (
+                            "专注模式：Tina 用复习会话「待复习优先、其次新词」逐词考你，"
+                            "回答后自动安排下次复习时间；跨天或一轮取完会自动开始新一轮。\n"
+                            "每天默认最多介绍 5 个新词（可在对话里让 Tina 用 "
+                            "english_wordbook_goal 调整；每日设置是「本设备」的），"
+                            "已介绍未复习的新词也计入额度。\n"
+                            "已掌握的词默认毕业、不再自动出现；想重学让 Tina 用 "
+                            "english_wordbook_reopen 重新排入。\n"
+                            "统计与每日额度按 UTC 日界（北京时间早上 8 点换日）；"
+                            "未登录时这里会显示错误提示和重试，登录后就能看到你的进度。"
+                        ),
+                    },
+                    {
+                        "type": "stat",
+                        "source": {"route": "/stats", "method": "GET"},
+                        "value_path": "new_today",
+                        "label": "今日新学",
+                    },
+                    {
+                        "type": "stat",
+                        "source": {"route": "/stats", "method": "GET"},
+                        "value_path": "mastered_today",
+                        "label": "已掌握",
+                    },
+                    {
+                        "type": "list",
+                        "source": {
+                            "route": "/words",
+                            "method": "GET",
+                            "params": {"status": "due", "limit": "100"},
+                            "items_path": "words",
+                            "total_path": "total",
+                        },
+                        "empty": "今天没有待复习的词，让 Tina 介绍几个新词吧",
+                        "item": {
+                            "title": "word",
+                            "subtitle": "meaning",
+                            "badge": "phonetic",
+                        },
+                    },
+                    {
+                        "type": "button",
+                        "label": "开始背单词",
+                        "action": {
+                            "type": "host",
+                            "component": "tina.chat",
+                            "method": "send",
+                            "args": {
+                                "text": (
+                                    "开始背单词（新的一轮），用 "
+                                    "english_wordbook_session(reset=true) 一次只问我一个词"
+                                ),
+                                "context": {"from": "review"},
+                            },
+                        },
+                    },
+                    {
+                        "type": "button",
+                        "label": "查看今日进度",
+                        "action": {
+                            "type": "host",
+                            "component": "tina.chat",
+                            "method": "send",
+                            "args": {
+                                "text": "看看我今天的学习进度和待复习的词",
+                                "context": {"from": "review"},
+                            },
+                        },
+                    },
+                    {
+                        "type": "link",
+                        "label": "回生词本",
+                        "href": "/plugins/english_wordbook/page/wordbook",
+                    },
+                ],
+            },
+        },
+        title="背单词",
+        icon="repeat",
     )
 
     # ---- 4. 提示词片段：仅在 chat 的 system 追加规则 ----
@@ -182,17 +316,22 @@ def register(api) -> None:
     )
     api.skill(
         "背单词",
-        "从待复习词里逐词提问，按你的回答更新下次复习时间",
+        "用复习会话逐词提问，按你的回答更新下次复习时间",
         instruction=(
             "用户要背单词时：\n"
-            "1. 先调用 english_wordbook_due 取待复习词（一次别超过 10 个）；\n"
+            "1. 先调用 english_wordbook_session 取下一个该学的词（待复习优先、"
+            "其次新词；一次只取一个，记录过 review 后再取下一个）；\n"
             "2. 一次只问一个：给英文词，让用户说中文释义或造句；\n"
             "3. 用户回答后调用 english_wordbook_review 记录结果——\n"
             "   完全忘了用 again，勉强答对用 hard，轻松答对用 easy；\n"
-            "4. 全部背完调用 english_wordbook_stats 汇报进度，"
-            "并告诉用户明天/稍后还会考哪些词。"
+            "4. 用户想浏览词表用 english_wordbook_list，想看进度用 "
+            "english_wordbook_stats；\n"
+            "5. 会话取完时 english_wordbook_session 会说明；用户要再来一轮，"
+            "让它调用 english_wordbook_session(reset=true)；\n"
+            "6. 已掌握（毕业）的词不会再自动出现；用户想重学某个已掌握的词，"
+            "调用 english_wordbook_reopen。"
         ),
-        tools=["due", "review", "stats"],
+        tools=["session", "review", "list", "stats", "reopen"],
         icon="repeat",
     )
 

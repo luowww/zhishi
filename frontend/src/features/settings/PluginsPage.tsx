@@ -36,6 +36,7 @@ import {
   type PluginsStatus,
 } from "@/lib/api"
 import { lifecycleHint, uninstallToast } from "@/lib/pluginLifecycle"
+import { notifyPluginsChanged } from "@/features/settings/pluginEvents"
 import { cn } from "@/lib/utils"
 
 /** MCP 服务在左栏的伪插件 id（它不是插件，但要在同一个界面里看） */
@@ -169,6 +170,8 @@ export function PluginsPage() {
       setConfigValues(res.values || {})
       toast.success("设置已保存并生效")
       await load()
+      // 保存设置会触发后端 reload，插件可能重新注册页面 → 通知侧栏刷新
+      notifyPluginsChanged()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "保存设置失败")
     } finally {
@@ -181,6 +184,8 @@ export function PluginsPage() {
     try {
       const next = await systemApi.setPluginEnabled(pluginId, enabled)
       setStatus(next)
+      // 侧栏「插件页面」入口依赖插件状态：启停成功后立即通知刷新
+      notifyPluginsChanged()
       const text = (enabled ? "插件已启用" : "插件已停用") + lifecycleHint(next.lifecycle)
       if (lifecycleHint(next.lifecycle)) toast.warning(text)
       else toast.success(text)
@@ -196,6 +201,8 @@ export function PluginsPage() {
     try {
       setStatus(await systemApi.reloadPlugins())
       toast.success("已重新加载")
+      // 重载会重新注册插件页面 → 通知侧栏刷新入口
+      notifyPluginsChanged()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "重载失败")
     } finally {
@@ -213,6 +220,8 @@ export function PluginsPage() {
       else toast.success(outcome.message)
       setSelected(null)
       await load()
+      // 卸载成功：侧栏里该插件的页面入口应立即消失
+      notifyPluginsChanged()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "卸载失败")
     } finally {

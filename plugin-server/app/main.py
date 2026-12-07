@@ -24,12 +24,12 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 
-from .config import Settings, load_settings
+from .admin import LoginRateLimiter, create_admin_router, make_admin_auth
+from .config import Settings, load_settings, validate_security_settings
 from .db import Database
 from .security import (
     CurrentUser,
     hash_token,
-    make_admin,
     make_auth,
     sign_download,
     verify_download,
@@ -52,6 +52,8 @@ def _version_tuple(value: str) -> tuple:
 
 
 def _public_version(row: dict) -> dict:
+    # 注意：review_note 是内部审核备注，只允许管理员/上传者（/me/plugins）看到，
+    # 不能出现在匿名可访问的公开详情里。
     return {
         "version": row["version"],
         "sha256": row["sha256"],
@@ -60,27 +62,43 @@ def _public_version(row: dict) -> dict:
         "status": row["status"],
         "created_at": row["created_at"],
         "reviewed_at": row["reviewed_at"],
-        "review_note": row["review_note"],
     }
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or load_settings()
+    # 生产环境默认凭据/短密钥直接拒绝启动（开发环境仅 warning）
+    validate_security_settings(settings)
     db = Database(settings.database_url)
     store = BlobStore(settings.blob_dir)
 
-    # 首次启动种两个账号（开发用；生产请通过环境变量换 token）
+    # 每次启动都按环境变量 upsert 种子账号：轮换 token 后旧 token 立即失效
     db.upsert_seed_user("admin", hash_token(settings.admin_token), is_admin=True, now=_now())
     db.upsert_seed_user("developer", hash_token(settings.dev_token), is_admin=False, now=_now())
 
     current_user = make_auth(db)
-    admin_user = make_admin(db, current_user)
+    # 管理员依赖同时接受 Bearer token（用于 curl/自动化）和审核后台的会话 cookie。
+    admin_user = make_admin_auth(db, settings)
+    login_limiter = LoginRateLimiter()
 
     app = FastAPI(title="知拾插件市场", version="0.1.0")
 
     app.state.db = db
     app.state.store = store
     app.state.settings = settings
+    app.state.login_limiter = login_limiter
+
+    app.include_router(create_admin_router(db, settings, login_limiter))
+
+    @app.middleware("http")
+    async def _admin_no_store(request: Request, call_next):
+        """管理后台所有响应都禁止缓存（队列含上传者/sha256 等内部数据）。"""
+        response = await call_next(request)
+        path = request.url.path
+        if path == "/admin" or path.startswith("/api/v1/admin/"):
+            response.headers["Cache-Control"] = "no-store, private"
+            response.headers["Pragma"] = "no-cache"
+        return response
 
     @app.get("/health")
     def health() -> dict:
@@ -270,8 +288,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         _: CurrentUser = Depends(admin_user),
     ) -> dict:
         rows = db.query(
-            "SELECT v.*, p.name AS plugin_name, u.name AS uploader FROM plugin_versions v "
-            "JOIN plugins p ON p.id = v.plugin_id JOIN users u ON u.id = v.uploaded_by "
+            "SELECT v.*, p.name AS plugin_name, p.status AS plugin_status,"
+            " u.name AS uploader FROM plugin_versions v "
+            "JOIN plugins p ON p.id = v.plugin_id LEFT JOIN users u ON u.id = v.uploaded_by "
             "WHERE v.status = ? ORDER BY v.created_at ASC",
             (status,),
         )
@@ -280,6 +299,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "version_id": row["id"],
                 "plugin_id": row["plugin_id"],
                 "plugin_name": row["plugin_name"],
+                "plugin_status": row["plugin_status"],
                 "version": row["version"],
                 "sha256": row["sha256"],
                 "size": row["size"],
@@ -288,6 +308,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "uploader_id": row["uploaded_by"],
                 "status": row["status"],
                 "created_at": row["created_at"],
+                "reviewed_at": row["reviewed_at"],
+                "review_note": row["review_note"],
             }
             for row in rows
         ]
@@ -300,9 +322,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         admin: CurrentUser = Depends(admin_user),
     ) -> dict:
         action = str(body.get("action") or "").strip()
-        note = str(body.get("note") or "")[:2000]
+        note = str(body.get("note") or "").strip()[:2000]
         if action not in ("approve", "reject"):
             raise HTTPException(status_code=400, detail="action 只能是 approve / reject")
+        if action == "reject" and not note:
+            raise HTTPException(status_code=400, detail="驳回必须填写备注（note 不能为空）")
 
         row = db.one("SELECT * FROM plugin_versions WHERE id = ?", (version_id,))
         if row is None:
@@ -312,6 +336,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # 四眼原则：上传者不能审自己的包
         if row["uploaded_by"] == admin.id:
             raise HTTPException(status_code=403, detail="不能审核自己上传的版本")
+        # 已下架插件不能靠「新版本过审」静默复活，必须先显式 restore
+        plugin = db.one("SELECT * FROM plugins WHERE id = ?", (row["plugin_id"],))
+        if plugin is not None and plugin["status"] == "revoked":
+            raise HTTPException(
+                status_code=409,
+                detail="插件已下架（revoked），需先在后台『已下架』恢复（restore）后才能审核",
+            )
 
         if action == "approve":
             db.execute(
@@ -319,7 +350,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 " review_note = ? WHERE id = ?",
                 (admin.id, _now(), note, version_id),
             )
-            plugin = db.one("SELECT * FROM plugins WHERE id = ?", (row["plugin_id"],))
             latest = (
                 db.one("SELECT * FROM plugin_versions WHERE id = ?", (plugin["latest_version_id"],))
                 if plugin and plugin["latest_version_id"]
@@ -346,21 +376,58 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         body: dict,
         admin: CurrentUser = Depends(admin_user),
     ) -> dict:
-        note = str(body.get("note") or "")[:2000]
+        note = str(body.get("note") or "").strip()[:2000]
+        if not note:
+            raise HTTPException(status_code=400, detail="下架必须填写备注（note 不能为空）")
         plugin = db.one("SELECT * FROM plugins WHERE id = ?", (plugin_id,))
         if plugin is None:
             raise HTTPException(status_code=404, detail="插件不存在")
+        if plugin["status"] == "revoked":
+            return {"ok": True, "status": "revoked", "revoked_versions": 0, "already": True}
+
+        # 下架是插件级安全处置：所有 approved / pending 版本一起 revoke，
+        # 避免「只撤 latest，其它 approved 版本仍可被下载 / 被复活」。
+        rows = db.query(
+            "SELECT id FROM plugin_versions WHERE plugin_id = ?"
+            " AND status IN ('approved', 'pending')",
+            (plugin_id,),
+        )
         db.execute(
             "UPDATE plugins SET status = 'revoked', updated_at = ? WHERE id = ?",
             (_now(), plugin_id),
         )
-        if plugin["latest_version_id"]:
+        for row in rows:
             db.execute(
-                "UPDATE plugin_versions SET status = 'revoked' WHERE id = ?",
-                (plugin["latest_version_id"],),
+                "UPDATE plugin_versions SET status = 'revoked', reviewed_by = ?, reviewed_at = ?"
+                " WHERE id = ?",
+                (admin.id, _now(), row["id"]),
             )
-            _audit(db, plugin["latest_version_id"], admin.id, "revoke", note)
-        return {"ok": True, "status": "revoked"}
+            _audit(db, row["id"], admin.id, "revoke", note)
+        return {"ok": True, "status": "revoked", "revoked_versions": len(rows)}
+
+    @app.post("/api/v1/admin/plugins/{plugin_id}/restore")
+    def restore_plugin(
+        plugin_id: str,
+        body: dict,
+        admin: CurrentUser = Depends(admin_user),
+    ) -> dict:
+        """恢复被下架的插件（只解封插件，不复活历史版本）。
+
+        恢复后插件状态回到 active，但此前被 revoke 的版本仍是 revoked；需要新版本
+        重新审核通过才会成为 latest，避免「一次 restore 把有问题版本全放出来」。
+        """
+        note = str(body.get("note") or "").strip()[:2000]
+        plugin = db.one("SELECT * FROM plugins WHERE id = ?", (plugin_id,))
+        if plugin is None:
+            raise HTTPException(status_code=404, detail="插件不存在")
+        if plugin["status"] != "revoked":
+            return {"ok": True, "status": plugin["status"], "restored": False}
+        db.execute(
+            "UPDATE plugins SET status = 'active', updated_at = ? WHERE id = ?",
+            (_now(), plugin_id),
+        )
+        _audit(db, plugin["latest_version_id"] or "", admin.id, "restore", note)
+        return {"ok": True, "status": "active", "restored": True}
 
     @app.get("/api/v1/admin/stats")
     def stats(_: CurrentUser = Depends(admin_user)) -> dict:
@@ -368,6 +435,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "plugins": db.one("SELECT COUNT(*) AS n FROM plugins")["n"],
             "versions": db.one("SELECT COUNT(*) AS n FROM plugin_versions")["n"],
             "pending": db.one("SELECT COUNT(*) AS n FROM plugin_versions WHERE status='pending'")["n"],
+            "approved": db.one("SELECT COUNT(*) AS n FROM plugin_versions WHERE status='approved'")["n"],
+            "rejected": db.one("SELECT COUNT(*) AS n FROM plugin_versions WHERE status='rejected'")["n"],
+            "revoked": db.one("SELECT COUNT(*) AS n FROM plugin_versions WHERE status='revoked'")["n"],
             "downloads": db.one("SELECT COUNT(*) AS n FROM downloads")["n"],
         }
 
@@ -443,4 +513,14 @@ def _audit(db: Database, version_id: str, reviewer_id: str, action: str, note: s
     )
 
 
-app = create_app()
+def __getattr__(name: str):
+    """惰性 ASGI 入口。
+
+    ``uvicorn app.main:app`` 仍然可用，但 ``import app.main`` 不会立刻连库/建表/seed。
+    这样测试/工具只 import ``create_app`` 时不会误连 ``PLUGIN_SERVER_DATABASE_URL``
+    指向的库（此前模块级 ``app = create_app()`` 会在 import 时建表并写种子账号）。
+    """
+    if name == "app":
+        return create_app()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+

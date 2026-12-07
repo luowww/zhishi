@@ -103,6 +103,13 @@ export type PluginPageNode =
   | { type: "stat"; source: PluginDataSource; value_path: string; label: string }
   | { type: "host"; component: string; props?: Record<string, unknown> }
   | { type: "split"; left: PluginPageNode; right: PluginPageNode; ratio?: number }
+  | {
+      /** C6：插件自带前端包（sandbox iframe）；由页面宿主注入 renderC6 渲染 */
+      type: "c6"
+      bundle: string
+      title?: string
+      height?: number
+    }
 
 /** 页面组件树：单个根节点，或一组根节点。 */
 export type PluginLayout = PluginPageNode | PluginPageNode[]
@@ -113,6 +120,13 @@ export type PluginHostRenderer = (
   props: Record<string, unknown>,
 ) => ReactNode
 
+/** 渲染 C6 自定义界面（sandbox iframe）；返回 null 表示跳过。 */
+export type PluginC6Renderer = (node: {
+  bundle: string
+  title?: string
+  height?: number
+}) => ReactNode
+
 export interface PluginLayoutRendererProps {
   layout: unknown
   /** 宿主组件渲染函数；没有的话 host 节点整块跳过 */
@@ -121,10 +135,14 @@ export interface PluginLayoutRendererProps {
   onHostAction?: (action: PluginHostAction) => void
   /** 动态数据加载（list / stat）；没有的话动态组件显示「不支持」 */
   loadSource?: PluginLoadSource
+  /** C6 自定义界面渲染；没有的话 c6 节点整块跳过（不自己拼 iframe URL） */
+  renderC6?: PluginC6Renderer
 }
 
 /** 前端自己的防御上限（后端 MAX_DEPTH=6；脏数据也不能把递归打爆）。 */
 const MAX_RENDER_DEPTH = 8
+/** C6 bundle 前端兜底白名单（后端已严格校验；不可信数据不能拼出路径）。 */
+const C6_BUNDLE_SEGMENT = /^[a-z0-9][a-z0-9._-]*$/
 /** 动态数据字段的展示上限（字符）；后端已按 API 语义截断，这里防脏数据。 */
 const MAX_SOURCE_FIELD_CHARS = 200
 /** 动态列表最多渲染多少条（再多前端也看不过来，且会拖慢渲染）。 */
@@ -136,6 +154,7 @@ type RenderCtx = {
   renderHost?: PluginHostRenderer
   onHostAction?: (action: PluginHostAction) => void
   loadSource?: PluginLoadSource
+  renderC6?: PluginC6Renderer
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -148,6 +167,21 @@ function str(value: unknown): string {
 
 function childrenOf(node: Record<string, unknown>): unknown[] {
   return Array.isArray(node.children) ? node.children : []
+}
+
+/**
+ * C6 bundle 路径兜底白名单：只允许「小写 ASCII 相对路径」。
+ *
+ * 后端注册期已严格校验（``plugins/c6.py``），这里再挡一次是为了把渲染器当
+ * 「外部输入」处理：脏页面不能把绝对路径/协议/``..`` 送进 iframe src。
+ */
+function safeC6Bundle(value: unknown): string | null {
+  if (typeof value !== "string") return null
+  if (!value || value.length > 256 || value.includes("..")) return null
+  const segments = value.split("/")
+  if (value.length > 256) return null
+  if (segments.some((segment) => !C6_BUNDLE_SEGMENT.test(segment))) return null
+  return value
 }
 
 /** 站内路径用 react-router 的 Link，http(s) 外链用 <a>；其它协议不渲染。 */
@@ -758,6 +792,22 @@ function renderNode(value: unknown, depth: number, ctx: RenderCtx): ReactNode {
       )
     }
 
+    case "c6": {
+      // C6 由页面宿主渲染（它负责换 token / 拼 URL / 管 iframe 生命周期）；
+      // 渲染器不直接 import 网络层，也不自己拼 iframe 地址。
+      const bundle = safeC6Bundle(node.bundle)
+      if (!bundle || !ctx.renderC6) return null
+      const title = str(node.title)
+      const height = typeof node.height === "number" ? node.height : undefined
+      const rendered = ctx.renderC6({
+        bundle,
+        ...(title ? { title } : {}),
+        ...(height !== undefined ? { height } : {}),
+      })
+      if (rendered === null || rendered === undefined) return null
+      return rendered
+    }
+
     default:
       // 不认识的组件：跳过，不抛错、不白屏
       return null
@@ -769,8 +819,9 @@ export function PluginLayoutRenderer({
   renderHost,
   onHostAction,
   loadSource,
+  renderC6,
 }: PluginLayoutRendererProps) {
-  const ctx: RenderCtx = { renderHost, onHostAction, loadSource }
+  const ctx: RenderCtx = { renderHost, onHostAction, loadSource, renderC6 }
   if (Array.isArray(layout)) {
     return (
       <div className="space-y-3">

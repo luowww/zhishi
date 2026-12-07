@@ -8,6 +8,7 @@ import { SearchInput } from "@/components/ui/search-input"
 import { Button } from "@/components/ui/button"
 import { systemApi, type MarketPlugin, type PluginItem } from "@/lib/api"
 import { lifecycleHint } from "@/lib/pluginLifecycle"
+import { notifyPluginsChanged } from "@/features/settings/pluginEvents"
 import { toast } from "sonner"
 
 /** 插件市场：检索远程仓库、一键安装、从本地 zip 安装。 */
@@ -55,6 +56,8 @@ export function PluginMarketPage() {
     setInstalling(pluginId)
     try {
       const res = await systemApi.installFromMarket(pluginId, version)
+      // 安装成功（即使加载失败也已落盘）→ 通知侧栏刷新入口
+      notifyPluginsChanged()
       if (res.state && res.state !== "ready") {
         toast.error(`已安装但未加载：${res.state_reason || res.state}`)
       } else {
@@ -75,6 +78,8 @@ export function PluginMarketPage() {
     setUploading(true)
     try {
       const res = await systemApi.installPlugin(file)
+      // 本地 zip 安装成功（即使加载失败也已落盘）→ 通知侧栏刷新入口
+      notifyPluginsChanged()
       const base = `已安装 ${res.install?.plugin_id || ""}`
       const text = base + lifecycleHint(res.lifecycle)
       if (lifecycleHint(res.lifecycle)) toast.warning(text)

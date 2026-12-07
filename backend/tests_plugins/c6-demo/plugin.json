@@ -1,0 +1,19 @@
+{
+  "id": "c6-demo",
+  "name": "C6 自定义界面演示",
+  "version": "0.1.0",
+  "api_version": "1",
+  "entry": "main.py",
+  "description": "验证 C6 sandbox iframe + postMessage 握手：插件自带 ui/index.html，主程序通过短期 token 静态托管",
+  "permissions": ["ui_page", "ui_c6"],
+  "author": "知拾测试",
+  "ui": {
+    "bundle": "ui/index.html"
+  },
+  "features": [
+    "C6 自定义页面：/plugins/c6-demo/page/demo",
+    "sandbox iframe（只 allow-scripts，不开 allow-same-origin）",
+    "postMessage 握手：c6.init / c6.ready / c6.resize / c6.toast",
+    "静态资源通过短期 HMAC token 鉴权"
+  ]
+}

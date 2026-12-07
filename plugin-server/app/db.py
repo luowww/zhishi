@@ -77,6 +77,16 @@ SCHEMA_STATEMENTS = [
     )
     """,
     "CREATE INDEX IF NOT EXISTS ix_downloads_plugin ON downloads(plugin_id, created_at)",
+    """
+    CREATE TABLE IF NOT EXISTS admin_sessions (
+      sid_hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      expires_at BIGINT NOT NULL,
+      revoked INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS ix_admin_sessions_expires ON admin_sessions(expires_at)",
 ]
 
 
@@ -129,12 +139,45 @@ class Database:
         return self.one("SELECT * FROM users WHERE token_hash = ?", (token_hash,))
 
     def upsert_seed_user(self, name: str, token_hash: str, *, is_admin: bool, now: str) -> dict[str, Any]:
+        """按用户名 upsert 种子账号。
+
+        注意必须是**真 upsert**：轮换 ``PLUGIN_SERVER_ADMIN_TOKEN`` 后重启要能立即生效，
+        不能因为「用户已存在」就保留旧 ``token_hash``（旧 token 会永久有效）。
+        """
         existing = self.one("SELECT * FROM users WHERE name = ?", (name,))
         if existing:
-            return existing
+            self.execute(
+                "UPDATE users SET token_hash = ?, is_admin = ? WHERE id = ?",
+                (token_hash, 1 if is_admin else 0, existing["id"]),
+            )
+            return self.one("SELECT * FROM users WHERE id = ?", (existing["id"],))  # type: ignore[return-value]
         uid = uuid.uuid4().hex
         self.execute(
             "INSERT INTO users(id, name, token_hash, is_admin, created_at) VALUES (?,?,?,?,?)",
             (uid, name, token_hash, 1 if is_admin else 0, now),
         )
         return self.one("SELECT * FROM users WHERE id = ?", (uid,))  # type: ignore[return-value]
+
+    # ---- 管理后台会话（服务端可吊销） ----
+
+    def insert_admin_session(
+        self, sid_hash: str, user_id: str, expires_at: int, now: str
+    ) -> None:
+        self.execute(
+            "INSERT INTO admin_sessions(sid_hash, user_id, expires_at, revoked, created_at)"
+            " VALUES (?,?,?,0,?)",
+            (sid_hash, user_id, int(expires_at), now),
+        )
+
+    def admin_session_by_hash(self, sid_hash: str) -> dict[str, Any] | None:
+        return self.one("SELECT * FROM admin_sessions WHERE sid_hash = ?", (sid_hash,))
+
+    def revoke_admin_session(self, sid_hash: str) -> None:
+        self.execute(
+            "UPDATE admin_sessions SET revoked = 1 WHERE sid_hash = ?", (sid_hash,)
+        )
+
+    def delete_expired_admin_sessions(self, now_epoch: int) -> None:
+        self.execute(
+            "DELETE FROM admin_sessions WHERE expires_at <= ?", (int(now_epoch),)
+        )

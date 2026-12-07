@@ -1,0 +1,16 @@
+/* C6 demo 的外部样式：随 index.html 之后动态加载，验证静态服务 MIME/白名单。 */
+body[data-theme="dark"] {
+  background: #111827;
+  color: #f9fafb;
+}
+
+body[data-theme="dark"] #c6-status {
+  color: #9ca3af;
+}
+
+#c6-card {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid #d1d5db;
+  border-radius: 10px;
+}

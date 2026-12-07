@@ -16,6 +16,7 @@ import { ProfilePage } from "@/features/profile/ProfilePage"
 import { SettingsPage } from "@/features/settings/SettingsPage"
 import { PromptsPage } from "@/features/settings/PromptsPage"
 import { PluginsPage } from "@/features/settings/PluginsPage"
+import { PluginMarketPage } from "@/features/settings/PluginMarketPage"
 import { ServerSetupPage } from "@/features/setup/ServerSetupPage"
 import { LoginPage } from "@/features/auth/LoginPage"
 import { RegisterPage } from "@/features/auth/RegisterPage"
@@ -117,6 +118,7 @@ export function AppRoutes() {
       <Route path="/settings/prompts/:category?/:name?" element={<RequireServer><PromptsPage /></RequireServer>} />
       {/* 插件是独立一级页面；老路径 /settings/plugins 兜底重定向（别让书签 404） */}
       <Route path="/plugins" element={<RequireServer><PluginsPage /></RequireServer>} />
+        <Route path="/plugins/market" element={<RequireServer><PluginMarketPage /></RequireServer>} />
       <Route path="/settings/plugins" element={<Navigate to="/plugins" replace />} />
       {/* ─── 学习：学习首页 / 章节关卡 / 刷题记录 ─── */}
       <Route path="/study" element={<RequireServer><StudyHomePage /></RequireServer>} />

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import {
   Loader2,
   PackagePlus,
@@ -26,9 +26,10 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import { useNavigate } from "react-router-dom"
+
 import {
   systemApi,
-  type MarketPlugin,
   type PluginItem,
   type PluginLogLine,
   type PluginsStatus,
@@ -49,10 +50,10 @@ const MCP_KEY = "__mcp__"
  * `plugins` 段）；「第三方」= 用户自己装进来的（`storage/plugins/<id>/`）。
  */
 export function PluginsPage() {
+  const navigate = useNavigate()
   const [status, setStatus] = useState<PluginsStatus | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<string | null>(null)
-  const [installing, setInstalling] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
   /** 待确认卸载的插件（用 AlertDialog，不用浏览器原生 confirm） */
   const [uninstallTarget, setUninstallTarget] = useState<PluginItem | null>(null)
@@ -62,16 +63,8 @@ export function PluginsPage() {
   /** 插件运行日志（P1）：切插件时拉一次，可手动刷新 */
   const [logLines, setLogLines] = useState<PluginLogLine[]>([])
   const [logsLoading, setLogsLoading] = useState(false)
-  /** 插件市场：检索 + 一键安装 */
-  const [marketOpen, setMarketOpen] = useState(true)
-  const [marketQuery, setMarketQuery] = useState("")
-  const [marketItems, setMarketItems] = useState<MarketPlugin[]>([])
-  const [marketLoading, setMarketLoading] = useState(false)
-  const [marketError, setMarketError] = useState<string | null>(null)
-  const [marketInstalling, setMarketInstalling] = useState<string | null>(null)
   /** 已安装列表的本地筛选（与市场搜索是两回事） */
   const [query, setQuery] = useState("")
-  const fileRef = useRef<HTMLInputElement | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -87,42 +80,6 @@ export function PluginsPage() {
   useEffect(() => {
     void load()
   }, [load])
-
-  const loadMarket = useCallback(async (query?: string) => {
-    setMarketLoading(true)
-    setMarketError(null)
-    try {
-      const res = await systemApi.getMarketPlugins(query)
-      setMarketItems(res.plugins || [])
-      if (!res.configured) setMarketError(res.error || "插件市场未配置")
-    } catch (err) {
-      setMarketItems([])
-      setMarketError(err instanceof Error ? err.message : "插件市场加载失败")
-    } finally {
-      setMarketLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    void loadMarket()
-  }, [loadMarket])
-
-  const installFromMarket = async (pluginId: string, version?: string) => {
-    setMarketInstalling(pluginId)
-    try {
-      const res = await systemApi.installFromMarket(pluginId, version)
-      if (res.state && res.state !== "ready") {
-        toast.error(`已安装但未加载：${res.state_reason || res.state}`)
-      } else {
-        toast.success(`已安装 ${pluginId} ${res.version ? `v${res.version}` : ""}`)
-      }
-      await load()
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "安装失败")
-    } finally {
-      setMarketInstalling(null)
-    }
-  }
 
   const builtin = status?.builtin ?? []
   const external = status?.external ?? []
@@ -238,28 +195,6 @@ export function PluginsPage() {
       toast.error(err instanceof Error ? err.message : "重载失败")
     } finally {
       setBusy(null)
-    }
-  }
-
-  const install = async (file: File) => {
-    if (!file.name.toLowerCase().endsWith(".zip")) {
-      toast.error("只接受 .zip 插件包")
-      return
-    }
-    setInstalling(true)
-    try {
-      const res = await systemApi.installPlugin(file)
-      toast.success(res.install?.message || "安装成功")
-      const failed = (res.errors || []).find(
-        (e) => e.plugin_id === res.install?.plugin_id,
-      )
-      if (failed) toast.error(`但加载失败：${failed.error}`)
-      if (res.install?.plugin_id) setSelected(res.install.plugin_id)
-      await load()
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "安装失败")
-    } finally {
-      setInstalling(false)
     }
   }
 
@@ -429,7 +364,7 @@ export function PluginsPage() {
           <div className="flex shrink-0 items-center gap-2">
             <Switch
               checked={plugin.enabled ?? false}
-              disabled={busy !== null || installing}
+              disabled={busy !== null}
               onCheckedChange={(next) => void toggle(plugin.plugin_id, next)}
               aria-label={`${plugin.name || plugin.plugin_id} 开关`}
             />
@@ -437,7 +372,7 @@ export function PluginsPage() {
               <Button
                 variant="ghost"
                 size="sm"
-                disabled={busy !== null || installing}
+                disabled={busy !== null}
                 onClick={() => setUninstallTarget(plugin)}
                 className="text-ink-tertiary hover:text-danger"
               >
@@ -760,18 +695,9 @@ export function PluginsPage() {
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => fileRef.current?.click()}
-          disabled={installing}
-        >
-          {installing ? (
-            <RefreshCw className="w-3.5 h-3.5 mr-1 animate-spin" strokeWidth={2} />
-          ) : (
-            <PackagePlus className="w-3.5 h-3.5 mr-1" strokeWidth={2} />
-          )}
-          {installing ? "安装中…" : "安装插件"}
+        <Button variant="secondary" size="sm" onClick={() => navigate("/plugins/market")}>
+          <PackagePlus className="w-3.5 h-3.5 mr-1" strokeWidth={2} />
+          插件市场
         </Button>
         <Button variant="ghost" size="sm" onClick={() => void reload()} disabled={busy === "*"}>
           <RefreshCw
@@ -780,99 +706,7 @@ export function PluginsPage() {
           />
           重新加载
         </Button>
-        <input
-          ref={fileRef}
-          type="file"
-          accept=".zip,application/zip"
-          className="hidden"
-          onChange={(e) => {
-            const file = e.target.files?.[0]
-            e.target.value = ""
-            if (file) void install(file)
-          }}
-        />
       </div>
-
-      {/* 插件市场：检索 + 一键安装（市场服务器是独立部署的） */}
-      <section className="mb-3 rounded-lg border border-line-light bg-paper p-3">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-caption font-medium uppercase tracking-wider text-ink-disabled">
-            插件市场
-          </h3>
-          <div className="flex items-center gap-2">
-            <input
-              className="h-7 w-48 rounded-md border border-line bg-paper px-2 text-caption text-ink-primary focus:outline-none focus:border-primary/50"
-              placeholder="搜索市场插件（回车）"
-              value={marketQuery}
-              onChange={(e) => setMarketQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") void loadMarket(marketQuery.trim())
-              }}
-            />
-            <Button variant="ghost" size="sm" onClick={() => setMarketOpen((v) => !v)}>
-              {marketOpen ? "收起" : "展开"}
-            </Button>
-          </div>
-        </div>
-
-        {marketOpen ? (
-          <div className="mt-2">
-            {marketLoading ? (
-              <p className="text-caption text-ink-tertiary">正在连市场…</p>
-            ) : marketError ? (
-              <p className="text-caption text-danger">{marketError}</p>
-            ) : marketItems.length === 0 ? (
-              <p className="text-caption text-ink-disabled">市场里还没有上架插件</p>
-            ) : (
-              <ul className="max-h-40 space-y-1 overflow-y-auto">
-                {marketItems.map((item) => (
-                  <li
-                    key={item.plugin_id}
-                    className="flex items-center justify-between gap-3 rounded-md border border-line-light px-2 py-1.5"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-small text-ink-primary">
-                        {item.name || item.plugin_id}
-                        {item.latest_version ? (
-                          <span className="ml-1 text-caption text-ink-tertiary">
-                            v{item.latest_version}
-                          </span>
-                        ) : null}
-                      </p>
-                      <p className="truncate text-caption text-ink-tertiary">
-                        {item.summary || item.plugin_id}
-                      </p>
-                    </div>
-                    {(() => {
-                      const installed = all.find((p) => p.plugin_id === item.plugin_id)
-                      const sameVersion =
-                        installed && item.latest_version && installed.version === item.latest_version
-                      return (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          disabled={marketInstalling === item.plugin_id || Boolean(sameVersion)}
-                          onClick={() =>
-                            void installFromMarket(item.plugin_id, item.latest_version || undefined)
-                          }
-                        >
-                          {marketInstalling === item.plugin_id
-                            ? "安装中…"
-                            : sameVersion
-                              ? "已安装"
-                              : installed
-                                ? "更新"
-                                : "安装"}
-                        </Button>
-                      )
-                    })()}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        ) : null}
-      </section>
 
       <div className="flex h-[calc(100vh-230px)] min-h-[460px] gap-3">
         {/* 左：插件列表 */}

@@ -1,0 +1,1 @@
+{"id": "hello-log", "name": "日志示例", "version": "0.1.0", "api_version": "1", "entry": "main.py", "description": "加载成功并往插件日志里写 hello world", "permissions": []}

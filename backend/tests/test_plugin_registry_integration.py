@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import pathlib
 import shutil
 
 import pytest
@@ -14,6 +15,8 @@ import pytest
 from src.core.config import config
 from src.plugins import external
 from src.plugins.registry import plugin_registry
+
+_HELLO_LOG = pathlib.Path(__file__).resolve().parent.parent / "tests_plugins" / "hello-log"
 
 _MAIN = 'PLUGIN = {"id": "%s", "name": "%s"}\n\n\ndef register(api):\n    pass\n'
 _MAIN_FAIL = (
@@ -129,3 +132,24 @@ def test_reload_resets_failed_status(make_plugin):
     make_plugin("solo")
     plugin_registry.reload()
     assert _external_status()["solo"]["state"] == "ready"
+
+
+def test_hello_log_plugin_writes_hello_world(monkeypatch):
+    """仓库自带的 hello-log 样例：加载成功 + 日志里能看到 hello world。"""
+    from src.plugins import log_buffer
+
+    monkeypatch.setattr(external, "trust_of", lambda pkg: (True, "test"))
+    root = config.storage_dir / "plugins"
+    target = root / "hello-log"
+    shutil.rmtree(target, ignore_errors=True)
+    shutil.copytree(_HELLO_LOG, target)
+    log_buffer.clear("hello-log")
+    try:
+        plugin_registry.reload()
+        status = {item["plugin_id"]: item for item in plugin_registry.status()["external"]}
+        assert status["hello-log"]["state"] == "ready"
+        messages = [line["message"] for line in log_buffer.get("hello-log")]
+        assert any("hello world" in message for message in messages), messages
+    finally:
+        shutil.rmtree(target, ignore_errors=True)
+        plugin_registry.reload()

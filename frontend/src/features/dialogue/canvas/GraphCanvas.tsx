@@ -632,7 +632,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
   const busyRef = useRef(false)
   const mountedRef = useRef(true)
   const autoPickedRef = useRef(false)
-  const lastFitGraphRef = useRef<GraphLayout | null>(null)
+  const lastFitDocRef = useRef<GraphData | null>(null)
   /** 用户手动缩放过/平移过后，不再随壳层拖宽自动重新适配 */
   const userAdjustedRef = useRef(false)
 
@@ -805,12 +805,13 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
   // 若用户手动缩放或平移过，直到点「复位」前不再自动改视图（壳层拖宽时保持手感）。
   useEffect(() => {
     if (!graph || viewport.width < 80 || viewport.height < 80) return
-    const graphChanged = lastFitGraphRef.current !== graph
-    if (!graphChanged && userAdjustedRef.current) return
-    lastFitGraphRef.current = graph
+    // 只有换资料/首次拿到视口才自动 fit。Tina 子节点导致 graph 布局变化时，
+    // 保留用户当前的缩放和平移，否则一点「和 Tina 展开」就被拉回初始视图。
+    if (lastFitDocRef.current === graphData) return
+    lastFitDocRef.current = graphData
     userAdjustedRef.current = false
     setView(fitToViewport(graphBounds ?? graph.bounds, viewport, { padding: 28 }))
-  }, [graph, graphBounds, viewport])
+  }, [graph, graphBounds, graphData, viewport])
 
   const resetView = useCallback(() => {
     if (!graph || viewport.width < 80 || viewport.height < 80) return
@@ -822,6 +823,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
   useEffect(() => {
     if (!graph || viewport.width < 80 || viewport.height < 80) return
     userAdjustedRef.current = false
+    lastFitDocRef.current = null
     setView(fitToViewport(graphBounds ?? graph.bounds, viewport, { padding: 28 }))
     // 只在 full 切换时触发；viewport/graph 变化由上面的自适应 effect 处理
     // eslint-disable-next-line react-hooks/exhaustive-deps

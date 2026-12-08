@@ -1,10 +1,20 @@
 {
   "id": "english",
   "name": "英语",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "api_version": "1",
   "entry": "__init__.py",
   "official": true,
-  "description": "英文题的发音与生词、英语卷子（卷面 + 听力 + 做题 + 资料流水线抽取题目）、查词",
-  "permissions": ["kb:read", "storage:write", "plugin_data", "material"]
+  "description": "英语学科：查词/发音、生词本、听力材料托管。试卷由主程序通用 exam_paper 处理。",
+  "permissions": [
+    "kb:read",
+    "storage:write",
+    "plugin_data",
+    "ui_page",
+    "host_ui",
+    "prompt",
+    "skill",
+    "events",
+    "material"
+  ]
 }

@@ -527,14 +527,14 @@ def test_dynamic_walkers_tolerate_very_deep_layout():
 def loaded_builtins():
     """确保内置插件已加载（其它测试文件可能 reload / 关闭过 api）。"""
     plugin_registry.status()
-    api = plugin_registry._apis.get("english_wordbook")
+    api = plugin_registry._apis.get("english")
     if api is None or api.closed:
         plugin_registry.reload()
     yield
 
 
 def test_english_wordbook_page_uses_dynamic_stat_and_list(loaded_builtins):
-    entry = plugin_registry.page_entry("english_wordbook", "wordbook")
+    entry = plugin_registry.page_entry("english", "wordbook")
     assert entry is not None
     layout = entry["layout"]
     assert layout["type"] == "split"
@@ -562,7 +562,7 @@ def test_english_wordbook_page_uses_dynamic_stat_and_list(loaded_builtins):
     # 页面引用的两个接口都是本插件已注册路由
     registered = {
         (path, str(method).upper())
-        for path, _handler, methods in plugin_registry._apis["english_wordbook"].routes
+        for path, _handler, methods in plugin_registry._apis["english"].routes
         for method in methods
     }
     for source in dynamic_source_entries(layout):
@@ -575,9 +575,9 @@ def test_wordbook_words_route_returns_total_for_dynamic_list(loaded_builtins, mo
 
     # 生词本已迁到 official_plugins，动态加载成 zhishi_plugin_english_wordbook；
     # 路由 handler 引用的是**动态模块**的 store，monkeypatch 必须打在同一份模块上。
-    store = sys.modules["zhishi_plugin_english_wordbook.store"]
+    from src.plugins.builtin.english.wordbook import store
 
-    api = plugin_registry._apis["english_wordbook"]
+    api = plugin_registry._apis["english"]
     handlers = {path: handler for path, handler, _methods in api.routes}
     monkeypatch.setattr(store, "ensure_seeded_safely", lambda _api: 0)
     monkeypatch.setattr(store, "page_words", lambda *_a, **_k: ([{"word": "a"}], None))

@@ -1,4 +1,4 @@
-﻿"""英语插件：英文题挂发音和生词，外加「卷子」（卷面 + 听力 + 做题）。
+"""英语插件：英文题挂发音和生词，外加「卷子」（卷面 + 听力 + 做题）。
 
 几个面都用上了（见 ``plugins/api.py``）：
 
@@ -30,6 +30,7 @@ import re
 
 from ...hooks import add_extension
 from . import listening, routes, tools
+from .wordbook import register as register_wordbook
 
 PLUGIN = {
     "id": "english",
@@ -151,6 +152,29 @@ def attach_english_extras(payload: dict) -> dict:
     return add_extension(payload, PLUGIN["id"], data)
 
 
+
+class _WordbookProxy:
+    """把生词本模块注册到 english 插件上（pages/routes/tools 都归英语插件）。"""
+
+    def __init__(self, api):
+        self._api = api
+
+    def __getattr__(self, name):
+        return getattr(self._api, name)
+
+    def page(self, name, layout, **kwargs):
+        def rewrite(value):
+            if isinstance(value, str):
+                return value.replace("/plugins/english_wordbook/page/", "/plugins/english/page/")
+            if isinstance(value, list):
+                return [rewrite(item) for item in value]
+            if isinstance(value, builtins.dict):
+                return {key: rewrite(item) for key, item in value.items()}
+            return value
+
+        return self._api.page(name, rewrite(layout), **kwargs)
+
+
 def register(api) -> None:
     # ---- 接口 ----
     api.route("/dict", routes.dict_lookup)
@@ -160,6 +184,9 @@ def register(api) -> None:
     for path, handler, methods in listening.build_routes(api):
         api.route(path, handler, methods=methods)
     api.page("listening", listening.page_layout(), title="听力")
+
+    # 生词本是英语插件的一部分，不再是独立官方插件。
+    register_wordbook(_WordbookProxy(api))
 
     # ---- 工具 ----
     api.tool(tools.lookup_word)

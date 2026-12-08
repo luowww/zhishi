@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+﻿import { describe, expect, it } from "vitest"
 import { maskStreamingHtml } from "./streamingHtmlMask"
 
 /**
@@ -19,11 +19,10 @@ describe("maskStreamingHtml", () => {
     expect(r.text).toContain("看这张图")
   })
 
-  it("已闭合的 ```html 块隐藏并提示稍后显示", () => {
+  it("已闭合的 ```html 块直接保留，流式期间即可渲染", () => {
     const r = maskStreamingHtml("看这张图：\n```html\n<svg/>\n```\n后面还有话")
     expect(r.drawing).toBe(false)
-    expect(r.text).not.toContain("<svg")
-    expect(r.text).toContain("输出结束后显示")
+    expect(r.text).toContain("<svg")
     expect(r.text).toContain("后面还有话")
   })
 
@@ -36,6 +35,7 @@ describe("maskStreamingHtml", () => {
 
   it("大小写语言标记也识别", () => {
     const r = maskStreamingHtml("```HTML\n<div>x</div>\n```")
-    expect(r.text).not.toContain("<div>")
+    expect(r.text).toContain("<div>")
   })
 })
+

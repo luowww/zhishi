@@ -1,6 +1,7 @@
 import { cn } from "@/lib/utils"
 import { MarkdownWithMath, markdownProseDangerClass } from "@/components/blocks/MarkdownWithMath"
 import { ThinkingLabel } from "@/components/blocks/ThinkingLabel"
+import { InlineHtmlFrame } from "@/components/blocks/InlineHtmlFrame"
 import { maskStreamingHtml } from "@/components/blocks/streamingHtmlMask"
 
 /** 按「字素」切分：中文/emoji 不会被切成半截（Intl 不可用时退回按码位）。 */
@@ -37,7 +38,7 @@ export function StreamingInk({
   crimson?: boolean
   className?: string
 }) {
-  const { text: visible, drawing } = maskStreamingHtml(text)
+  const { text: visible, drawing, streamingHtml } = maskStreamingHtml(text)
 
   // 最后一个换行之后才是"正在写"的部分
   const lastBreak = visible.lastIndexOf("\n")
@@ -64,12 +65,20 @@ export function StreamingInk({
           </span>
         ))}
       </div>
-      {drawing && (
+            {streamingHtml ? (
+        <div className="mt-2 overflow-hidden rounded-lg border border-line-light bg-surface">
+          <InlineHtmlFrame html={streamingHtml} />
+          <div className="flex items-center gap-1 border-t border-line-light/70 px-2.5 py-1.5 text-caption text-ink-tertiary">
+            <span className="w-1.5 h-1.5 shrink-0 rounded-full bg-sea animate-pulse" />
+            正在绘制
+          </div>
+        </div>
+      ) : drawing ? (
         <div className="mt-2 flex items-center gap-1 text-caption text-ink-tertiary">
           <span className="w-1.5 h-1.5 shrink-0 rounded-full bg-sea animate-pulse" />
-          <ThinkingLabel prefix="正在绘图" active />
+          <ThinkingLabel prefix="姝ｅ湪缁樺浘" active />
         </div>
-      )}
+      ) : null}
     </div>
   )
 }

@@ -25,6 +25,8 @@ type Props = {
   hideToolbar?: boolean
   /** 总页数（外部工具条显示页码） */
   onPageCount?: (count: number) => void
+  /** 受控缩放（1 = 适应宽度；外部工具条用） */
+  zoom?: number
 }
 
 /** 每页之间的间距（渲染前先铺占位，避免滚动条乱跳） */
@@ -41,7 +43,7 @@ const PAGE_GAP = 16
  * 懒加载：先按第一页尺寸铺占位，IntersectionObserver 进入视口才真正渲染，
  * 800 页的书也不会一次把内存吃光。
  */
-export function PdfReader({ docId, fileUrl, className, initialPage, onPageChange, onPageText, page, hideToolbar, onPageCount }: Props) {
+export function PdfReader({ docId, fileUrl, className, initialPage, onPageChange, onPageText, page, hideToolbar, onPageCount, zoom: zoomProp }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const pdfRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null)
   const [pageCount, setPageCount] = useState(0)
@@ -50,7 +52,7 @@ export function PdfReader({ docId, fileUrl, className, initialPage, onPageChange
   const [pageSize, setPageSize] = useState({ width: 720, height: 1018 })
   const [currentPage, setCurrentPage] = useState(initialPage ?? 1)
   /** 缩放：1 = 适应宽度，其它是相对容器宽度的倍数 */
-  const [zoom, setZoom] = useState(1)
+  const [zoom, setZoom] = useState(zoomProp ?? 1)
   /** zoom 变化时用它重挂页列表（否则已画的 canvas 不会按新尺寸重画） */
   const [zoomEpoch, setZoomEpoch] = useState(0)
   const renderedRef = useRef<Set<number>>(new Set())
@@ -217,6 +219,13 @@ export function PdfReader({ docId, fileUrl, className, initialPage, onPageChange
     el?.scrollIntoView({ block: "start", behavior: "smooth" })
   }
 
+  // 外部工具条控制缩放
+  useEffect(() => {
+    if (zoomProp == null) return
+    const clamped = Math.min(2, Math.max(0.5, Math.round(zoomProp * 100) / 100))
+    setZoom(clamped)
+  }, [zoomProp])
+
   // 3) zoom 变了：清渲染标记、重挂列表、滚回当前页
   useEffect(() => {
     if (zoomEpoch === 0) return
@@ -335,7 +344,7 @@ export function PdfReader({ docId, fileUrl, className, initialPage, onPageChange
       <div
         key={zoomEpoch}
         ref={containerRef}
-        className="flex flex-col items-center"
+        className={`flex flex-col overflow-x-auto ${zoom > 1 ? "items-start" : "items-center"}`}
         style={{ gap: PAGE_GAP, paddingTop: PAGE_GAP }}
       >
         {Array.from({ length: pageCount }, (_, i) => i + 1).map((pageNo) => (
@@ -345,7 +354,8 @@ export function PdfReader({ docId, fileUrl, className, initialPage, onPageChange
             className="relative bg-white shadow-[0_1px_3px_rgba(0,0,0,0.12)]"
             style={{
               width: `${Math.round(860 * zoom)}px`,
-              maxWidth: "100%",
+              maxWidth: zoom <= 1 ? "100%" : "none",
+              flexShrink: 0,
               aspectRatio: `${pageSize.width} / ${pageSize.height}`,
               minHeight: Math.min(placeholderHeight, 1200),
             }}

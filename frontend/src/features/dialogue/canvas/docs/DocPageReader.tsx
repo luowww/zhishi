@@ -70,6 +70,7 @@ export const DocPageReader = forwardRef<DocPageReaderHandle, Props>(function Doc
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [highlightWord, setHighlightWord] = useState("")
+  const [pdfZoom, setPdfZoom] = useState(1)
   const listRef = useRef<HTMLDivElement | null>(null)
 
   const pdfMode = isPdfMode(meta)
@@ -270,6 +271,32 @@ export const DocPageReader = forwardRef<DocPageReaderHandle, Props>(function Doc
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
+            onClick={() => setPdfZoom((z) => Math.max(0.5, Math.round((z - 0.25) * 100) / 100))}
+            aria-label="缩小 PDF"
+            title="缩小 PDF"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-line-soft text-caption text-ink-soft transition-colors hover:border-sea/40"
+          >
+            −
+          </button>
+          <button
+            type="button"
+            onClick={() => setPdfZoom(1)}
+            title="适应宽度"
+            className="inline-flex h-8 items-center justify-center rounded-md border border-line-soft px-1.5 text-[11px] tabular-nums text-ink-tertiary transition-colors hover:border-sea/40"
+          >
+            {Math.round(pdfZoom * 100)}%
+          </button>
+          <button
+            type="button"
+            onClick={() => setPdfZoom((z) => Math.min(2, Math.round((z + 0.25) * 100) / 100))}
+            aria-label="放大 PDF"
+            title="放大 PDF"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-line-soft text-caption text-ink-soft transition-colors hover:border-sea/40"
+          >
+            +
+          </button>
+          <button
+            type="button"
             onClick={() => void copyPageText()}
             title="复制本页显示的文字（OCR 解析文本）"
             className="inline-flex h-8 items-center gap-1 rounded-md border border-line-soft px-2 text-caption text-ink-soft transition-colors hover:border-sea/40"
@@ -318,6 +345,7 @@ export const DocPageReader = forwardRef<DocPageReaderHandle, Props>(function Doc
           page={pageNo}
           initialPage={pageNo}
           hideToolbar
+          zoom={pdfZoom}
           onPageChange={setPage}
           onPageText={(_page, text) => setPdfPageText(text)}
           onPageCount={setPdfTotal}

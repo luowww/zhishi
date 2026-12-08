@@ -83,6 +83,7 @@ export const LocalPreviewPane = forwardRef<LocalPreviewHandle, Props>(function L
   const [loading, setLoading] = useState(!isPdf && !isImage)
   const [error, setError] = useState<string | null>(null)
   const [highlightWord, setHighlightWord] = useState("")
+  const [pdfZoom, setPdfZoom] = useState(1)
   const [askOpen, setAskOpen] = useState(true)
   const listRef = useRef<HTMLDivElement | null>(null)
   const total = isPdf ? Math.max(1, pdfTotal) : isDocx ? 1 : Math.max(1, pages.length)
@@ -279,6 +280,34 @@ export const LocalPreviewPane = forwardRef<LocalPreviewHandle, Props>(function L
           {pageNo} / {total} 页
         </span>
         <div className="flex items-center gap-1">
+          {isPdf && (
+            <>
+              <button
+                type="button"
+                onClick={() => setPdfZoom((z) => Math.max(0.5, Math.round((z - 0.25) * 100) / 100))}
+                aria-label="缩小 PDF"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-line-soft text-caption text-ink-soft"
+              >
+                −
+              </button>
+              <button
+                type="button"
+                onClick={() => setPdfZoom(1)}
+                title="适应宽度"
+                className="inline-flex h-8 items-center rounded-md border border-line-soft px-1.5 text-[11px] tabular-nums text-ink-tertiary"
+              >
+                {Math.round(pdfZoom * 100)}%
+              </button>
+              <button
+                type="button"
+                onClick={() => setPdfZoom((z) => Math.min(2, Math.round((z + 0.25) * 100) / 100))}
+                aria-label="放大 PDF"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-line-soft text-caption text-ink-soft"
+              >
+                +
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={() => jump(-1)}
@@ -316,6 +345,7 @@ export const LocalPreviewPane = forwardRef<LocalPreviewHandle, Props>(function L
           fileUrl={fileUrl}
           page={pageNo}
           hideToolbar
+          zoom={pdfZoom}
           onPageChange={setPage}
           onPageText={(_page, text) => setPdfPageText(text)}
           onPageCount={setPdfTotal}

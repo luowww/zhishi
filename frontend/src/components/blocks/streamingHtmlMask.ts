@@ -1,18 +1,28 @@
-/**
- * 流式输出里把 ```html 代码块抠掉。
+﻿/**
+ * 流式输出里的 ```html 代码块处理。
  *
- * 流式期间是纯文本渲染，代码块会原样显示成一堆 `<svg>` 源码；与其让用户看代码，
- * 不如先藏起来，等这条消息结束（换回 Markdown）再渲染成图。
+ * - 已闭合的块直接保留：Markdown 立即把它渲染成内联画布，不必等整条消息结束；
+ * - 未闭合的块先从正文里拿掉，返回已生成的部分 HTML，交给 StreamingInk
+ *   边生成边在沙箱 iframe 里绘制（画布会随 token 生长）。
  */
-export function maskStreamingHtml(text: string): { text: string; drawing: boolean } {
+export function maskStreamingHtml(text: string): {
+  text: string
+  drawing: boolean
+  streamingHtml?: string
+} {
   if (!text || !text.includes("```")) return { text, drawing: false }
   let drawing = false
+  let streamingHtml: string | undefined
   const out = text.replace(/```html\b[\s\S]*?(?:```|$)/gi, (block) => {
     const trimmed = block.trimEnd()
-    // "```html" 本身 7 个字符：只有开头没有结尾说明还在写
     const closed = trimmed.length > 7 && trimmed.endsWith("```")
-    if (!closed) drawing = true
-    return closed ? "\n（图示已生成，输出结束后显示）\n" : "\n"
+    if (closed) return block + "\n"
+    drawing = true
+    // 去掉开始的 ```html，保留后面已经生成的内容
+    const body = block.replace(/^```html\b[^\n]*\n?/i, "")
+    if (body.trim()) streamingHtml = body
+    return "\n"
   })
-  return { text: out, drawing }
+  return { text: out, drawing, streamingHtml }
 }
+

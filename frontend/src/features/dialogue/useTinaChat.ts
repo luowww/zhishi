@@ -30,6 +30,8 @@ export type TinaChatMessage = {
   failed?: boolean
   /** 这条正在流式输出（渲染光标） */
   streaming?: boolean
+  /** 模型思考过程（流式） */
+  reasoning?: string
   /** Tina 的结构化载荷：题目卡片 / tip / 函数图 / 画布（与旧聊天一致） */
   payload?: NonNullable<ChatMessage["payload"]>
 }
@@ -233,8 +235,18 @@ export function useTinaChat() {
                 if (sid) { sessionIdRef.current = sid; setSessionId(sid) }
               }
               // 只把正文塞进打字机；reasoning 不展示
-              if (typeof chunk.content === "string" && chunk.reasoning_content !== true) {
-                smooth.push(chunk.content, "text")
+              if (typeof chunk.content === "string") {
+                if (chunk.reasoning_content === true) {
+                  setMessages((prev) =>
+                    prev.map((m) =>
+                      m.id === assistantId
+                        ? { ...m, reasoning: (m.reasoning || "") + chunk.content }
+                        : m,
+                    ),
+                  )
+                } else {
+                  smooth.push(chunk.content, "text")
+                }
               }
               // 结构化卡片：旧聊天页能渲染，Tina 工作台之前没接，导致「卡片已弹出」但页面空白
               if (chunk.event === "show_question" && chunk.question && typeof chunk.question === "object") {

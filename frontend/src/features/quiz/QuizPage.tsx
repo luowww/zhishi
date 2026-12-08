@@ -1100,7 +1100,7 @@ export function QuizPage() {
             {/* 材料题也逐题作答：材料作为上下文挂在题目上方（可折叠），不再整组一次提交 */}
             <>
             {/* 题干滚动区：只滚动题目/反馈内容 */}
-            <div className="flex-1 min-h-0 overflow-y-auto scroll-thin p-6">
+            <div className="flex-1 min-h-0 overflow-y-auto p-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {currentQuestion.material?.content ? (
                 <details
                   key={currentQuestion.material_id || currentQuestion.question_id}

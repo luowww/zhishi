@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { GraphCanvas } from "@/features/dialogue/canvas/GraphCanvas"
 import { useTinaDocs } from "@/features/dialogue/useTinaDocs"
+import { chatApi } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import type { CanvasMode } from "@/features/dialogue/canvas/types"
 
@@ -46,15 +47,18 @@ export function StudyGraphPage() {
   // 图谱里的「问 Tina」→ 回工作台，问题预填在输入框（不自动发，避免偷跑 token）。
   // 运行时返回一个 Promise<string>：GraphCanvas 会优先复用它做节点气泡，
   // 否则它拿不到返回值会自己再发一次 chatApi 请求（我们马上就要跳走，纯浪费）。
-  const onAskTina = useCallback(
-    (text: string) => {
-      const content = text.trim()
-      if (!content) return
-      navigate(`/tina?draft=${encodeURIComponent(content)}`)
-      return Promise.resolve("已带到 Tina 工作台，在对话里接着问吧。") as unknown as void
-    },
-    [navigate],
-  )
+  // 图谱里的「和 Tina 一起展开」在当前图谱打开 Tina 浮窗，不再跳 /tina?draft=。
+  const onAskTina = useCallback(async (text: string) => {
+    const content = text.trim()
+    if (!content) return "（问题为空）"
+    try {
+      const res = (await chatApi.send({ content, stream: false })) as { content?: string } | null
+      return String(res?.content || "Tina 没有返回内容。")
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      return `（Tina 暂时没回上：${message.slice(0, 160)}）`
+    }
+  }, [])
 
   // 画布内部想切去学习/刷题/资料：都回 /tina 的对应画布模式
   const onOpenMode = useCallback(

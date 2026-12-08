@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react"
+﻿import { useMemo, useState } from "react"
 import { ChevronRight, FileUp, Library, Loader2, Search } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
@@ -114,7 +114,7 @@ export function DocListPane({ docs, demo, importing, onOpen, onImport }: Props) 
           </Button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+        <div className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(240px,1fr))]">
           {filtered.map((doc) => {
             const status = docStatusMeta(doc.status)
             return (
@@ -167,3 +167,4 @@ export function DocListPane({ docs, demo, importing, onOpen, onImport }: Props) 
     </div>
   )
 }
+

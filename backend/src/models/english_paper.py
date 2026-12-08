@@ -1,4 +1,4 @@
-"""英语试卷跨端同步：试卷排版与考试历史。
+"""试卷跨端同步：试卷排版与考试历史（主程序通用）。
 
 题目/材料仍存题库（QuestionMaterial/GlobalQuestion），这两张表只保存
 「原卷怎么排版」和「某次考试考了多少分」，客户端为权威，云端存快照。
@@ -23,14 +23,15 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-class EnglishPaperImport(Base):
-    """一份英语试卷的排版记录（id = 客户端 document_id，稳定跨端）。"""
+class ExamPaper(Base):
+    """一份试卷的排版记录（主程序通用，id = 客户端 document_id）。"""
 
-    __tablename__ = "english_paper_imports"
+    __tablename__ = "exam_papers"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     document_id: Mapped[str] = mapped_column(String(36), unique=True, index=True, nullable=False)
-    title: Mapped[str] = mapped_column(String(200), default="英语试卷")
+    title: Mapped[str] = mapped_column(String(200), default="试卷")
+    subject: Mapped[str] = mapped_column(String(32), default="generic")
     source_sha256: Mapped[str | None] = mapped_column(String(64))
     status: Mapped[str] = mapped_column(String(20), default="ready")
     # JSON: [{part_index, kind, title, material_id, question_ids, page_start, page_end}]

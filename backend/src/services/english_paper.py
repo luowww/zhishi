@@ -1,4 +1,4 @@
-"""英语试卷排版 / 考试历史：本地写入 + 入同步 outbox。
+"""试卷排版 / 考试历史：主程序本地写入 + 入同步 outbox。
 
 题目和材料仍由题库服务维护；这里只负责「原卷怎么排」和「这次考了多少分」。
 """
@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session
 
-from ..models import EnglishPaperImport, ExamAttempt
+from ..models import ExamPaper, ExamAttempt
 from .sync import sync_service
 
 
@@ -18,20 +18,22 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def save_paper_import(
+def save_exam_paper(
     db: Session,
     *,
     document_id: str,
     title: str,
     layout: list[dict],
     source_sha256: str | None = None,
+    subject: str = "generic",
     status: str = "ready",
-) -> EnglishPaperImport:
-    row = db.get(EnglishPaperImport, document_id)
+) -> ExamPaper:
+    row = db.get(ExamPaper, document_id)
     if row is None:
-        row = EnglishPaperImport(id=document_id, document_id=document_id)
+        row = ExamPaper(id=document_id, document_id=document_id)
         db.add(row)
-    row.title = (title or "英语试卷")[:200]
+    row.title = (title or "试卷")[:200]
+    row.subject = (subject or "generic")[:32]
     row.source_sha256 = source_sha256
     row.status = status[:20]
     row.layout_json = json.dumps(layout or [], ensure_ascii=False)
@@ -41,12 +43,13 @@ def save_paper_import(
     db.commit()
     sync_service.enqueue(
         db,
-        "english_paper_imports",
+        "exam_papers",
         document_id,
         payload={
             "id": document_id,
             "document_id": document_id,
             "title": row.title,
+            "subject": row.subject,
             "source_sha256": row.source_sha256,
             "status": row.status,
             "layout_json": row.layout_json,
@@ -84,7 +87,7 @@ def save_exam_attempt(
     row.document_id = document_id
     row.paper_import_id = paper_import_id or document_id
     row.attempt_no = attempt_no
-    row.title = (title or "英语试卷")[:200]
+    row.title = (title or "试卷")[:200]
     row.status = status[:20]
     row.total_questions = total_questions
     row.correct_count = correct_count
@@ -108,6 +111,7 @@ def save_exam_attempt(
             "paper_import_id": row.paper_import_id,
             "attempt_no": row.attempt_no,
             "title": row.title,
+            "subject": row.subject,
             "status": row.status,
             "total_questions": row.total_questions,
             "correct_count": row.correct_count,
@@ -123,3 +127,4 @@ def save_exam_attempt(
         },
     )
     return row
+

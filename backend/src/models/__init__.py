@@ -27,7 +27,7 @@ from .goal import DailyTask, Goal, UserProfile
 from .auth import AuthSession, AuthUser, ZhixuAccount
 from .plugin import PluginData, PluginDataOutbox
 from .sync import SyncOutbox, SyncState
-from .english_paper import EnglishPaperImport, ExamAttempt
+from .english_paper import ExamPaper, ExamAttempt
 
 __all__ = [
     "KBCollection",
@@ -71,7 +71,7 @@ __all__ = [
     "PluginDataOutbox",
     "SyncState",
     "SyncOutbox",
-    "EnglishPaperImport",
+    "ExamPaper",
     "ExamAttempt",
 ]
 

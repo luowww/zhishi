@@ -51,7 +51,7 @@ from ..models import (
     SyncState,
     UserNote,
     UserProfile,
-    EnglishPaperImport,
+    ExamPaper,
     ExamAttempt,
 )
 
@@ -100,7 +100,7 @@ SYNC_TABLES: tuple[str, ...] = (
     "document_learning_paths",
     "chapter_study_plans",
     "daily_tasks",
-    "english_paper_imports",
+    "exam_papers",
     "exam_attempts",
 )
 
@@ -1307,23 +1307,24 @@ def _write_quiz_answer(db: Session, record: dict) -> int:
 
 
 # 表名 → 写回函数；不在这里的表只记日志跳过（契约 §3.4）
-def _write_english_paper_import(db: Session, record: dict) -> int:
-    """english_paper_imports：按 document_id 快照 upsert。"""
+def _write_exam_paper(db: Session, record: dict) -> int:
+    """exam_papers：按 document_id 快照 upsert。"""
     rid = _record_id(record)
     payload = _payload_of(record)
     if not rid or not payload:
         return 0
-    row = db.get(EnglishPaperImport, rid)
+    row = db.get(ExamPaper, rid)
     if record.get("deleted"):
         if row is not None:
             db.delete(row)
             return 1
         return 0
     if row is None:
-        row = EnglishPaperImport(id=rid, document_id=str(payload.get("document_id") or rid))
+        row = ExamPaper(id=rid, document_id=str(payload.get("document_id") or rid))
         db.add(row)
     row.document_id = str(payload.get("document_id") or rid)
-    row.title = str(payload.get("title") or "英语试卷")[:200]
+    row.title = str(payload.get("title") or "试卷")[:200]
+    row.subject = str(payload.get("subject") or "generic")[:32]
     row.source_sha256 = payload.get("source_sha256") or None
     row.status = str(payload.get("status") or "ready")[:20]
     row.layout_json = payload.get("layout_json") or payload.get("sections_json") or "[]"
@@ -1384,7 +1385,7 @@ _TABLE_MODELS: dict[str, Any] = {
     "document_learning_paths": DocumentLearningPath,
     "chapter_study_plans": ChapterStudyPlan,
     "daily_tasks": DailyTask,
-    "english_paper_imports": EnglishPaperImport,
+    "exam_papers": ExamPaper,
     "exam_attempts": ExamAttempt,
 }
 
@@ -1423,7 +1424,7 @@ _WRITE_BACK: dict[str, Callable[[Session, dict], int]] = {
     "document_learning_paths": _write_learning_path,
     "chapter_study_plans": _write_chapter_plan,
     "daily_tasks": _write_daily_task,
-    "english_paper_imports": _write_english_paper_import,
+    "exam_papers": _write_exam_paper,
     "exam_attempts": _write_exam_attempt,
 }
 

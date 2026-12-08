@@ -363,9 +363,10 @@ class QuestionService:
         """按 (文档, kind, 内容) 去重地取或建一个材料。返回 (材料, 是否新建)。"""
         kind = (kind or "").strip() or "material"
         content = (content or "").strip()
-        if not content:
+        audio_ref = (audio_ref or "").strip() or None
+        if not content and not audio_ref:
             raise AppError("材料内容为空")
-        content_hash = _hash_material(kind, content)
+        content_hash = _hash_material(kind, content or f"audio:{audio_ref}")
         mat = (
             db.query(QuestionMaterial)
             .filter(
@@ -397,6 +398,8 @@ class QuestionService:
                 mat.pages_json = json.dumps(merged)
             if not mat.title and (title or "").strip():
                 mat.title = (title or "").strip()[:200]
+            if not mat.audio_ref and audio_ref:
+                mat.audio_ref = audio_ref
         return mat, created
 
     def get_material(self, db: Session, material_id: str) -> Optional[QuestionMaterial]:

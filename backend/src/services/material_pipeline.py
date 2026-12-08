@@ -863,11 +863,13 @@ def _process_document(
     _plugin_log(
         plugin_id,
         "info",
-        f"资料处理完成：doc={doc_id} kind={kind_id} 耗时 {duration_ms}ms {summary}"
-        "（宿主题库未写入；结构化结果请插件用 api.data 自行保存）",
+        f"资料处理完成：doc={doc_id} kind={kind_id} 耗时 {duration_ms}ms {summary}",
     )
-    # 宿主策略 A：只保证资料 + 解析文本入库；handler 返回的结构化结果**不写题库**。
+    # 主程序内置 exam_paper handler 已在宿主事务里写题库；
+    # 插件 handler 的结构化结果仍不写题库（保持原策略）。
     stored_questions = 0
+    if plugin_id == "__host__":
+        stored_questions = int((structured.get("paper") or {}).get("question_count") or 0)
     _emit_processed(
         doc_id,
         kind_id=kind_id,
@@ -1589,14 +1591,24 @@ def _emit_processed(
 
 
 def _kind_entries() -> list[dict]:
-    """当前启用插件声明的资料类型快照（测试 monkeypatch 这里可脱离插件加载）。"""
+    """主程序内置资料类型 + 当前启用插件声明的类型。"""
     from ..plugins.registry import plugin_registry
+    from .exam_paper_extractor import KIND_ENTRY
 
-    return plugin_registry.material_kind_entries()
+    return [KIND_ENTRY, *plugin_registry.material_kind_entries()]
 
 
 def _handler_for(kind_id: str) -> Optional[dict]:
-    """按类型取可派发 handler（测试 monkeypatch 这里可脱离插件加载）。"""
+    """按类型取可派发 handler：主程序 exam_paper 优先，其余走插件。"""
+    from .exam_paper_extractor import KIND_ENTRY, handle_material
+
+    if str(kind_id or "").strip() == KIND_ENTRY["kind_id"]:
+        return {
+            "kind": KIND_ENTRY,
+            "plugin_id": "__host__",
+            "handler": handle_material,
+            "plugin_api": None,
+        }
     from ..plugins.registry import plugin_registry
 
     return plugin_registry.material_handler_for(kind_id)

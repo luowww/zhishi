@@ -29,7 +29,7 @@ import builtins
 import re
 
 from ...hooks import add_extension
-from . import exam_paper, routes, tools
+from . import routes, tools
 
 PLUGIN = {
     "id": "english",
@@ -169,7 +169,7 @@ def register(api) -> None:
     # ---- 资料类型流水线（官方插件 demo → 真业务）----
     # 声明 english_exam_paper + 处理钩子：宿主分类命中后调本插件用 ctx.llm 抽取
     # 结构化卷子，结果存 api.data("papers", document_id)；宿主题库默认不写。
-    exam_paper.register_material(api)
+    # 试卷是主程序通用资料类型；英语插件不再注册 english_exam_paper。
 
     # ---- 工具 ----
     api.tool(tools.lookup_word)
@@ -187,3 +187,4 @@ def register(api) -> None:
         "上传英语试卷后系统会自动识别并抽取题目（卷子页可查看已导入的试卷），"
         "不用手工逐题录入。"
     )
+

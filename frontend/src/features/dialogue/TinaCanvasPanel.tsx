@@ -81,6 +81,7 @@ export function TinaCanvasPanel({
   onReadingContext,
   onDocsChanged,
 }: TinaCanvasPanelProps) {
+  const [docsSubview, setDocsSubview] = useState("list")
   // 拖拽期间挂 window 监听；组件卸载时兜底移除，避免切页后残留
   const dragCleanupRef = useRef<(() => void) | null>(null)
   const [dragging, setDragging] = useState(false)
@@ -166,6 +167,9 @@ export function TinaCanvasPanel({
 
   const meta = CANVAS_MODE_META[mode]
   const ModeIcon = meta.icon
+  // 打开资料阅读/预览时，收起「资料 + 模式 tabs」这组高标题头，
+  // 只保留 DocsCanvas 自己的「返回 + 页码 + 上一页/下一页」条
+  const readerFocus = mode === "docs" && (docsSubview === "reader" || docsSubview === "preview")
 
   const common: CanvasCommonProps = {
     docs,
@@ -179,6 +183,7 @@ export function TinaCanvasPanel({
     onPreviewConsumed,
     onReadingContext,
     onDocsChanged,
+    onSubviewChange: setDocsSubview,
   }
 
   const renderCanvas = () => {
@@ -225,7 +230,8 @@ export function TinaCanvasPanel({
         </div>
       )}
 
-      {/* 画布头：标题 + 放大/收起；下面一行切换模式 */}
+      {/* 画布头：标题 + 放大/收起；下面一行切换模式（阅读/预览时收起） */}
+      {!readerFocus && (
       <div className="flex shrink-0 flex-col gap-2 border-b border-line-soft bg-paper/80 px-3 py-2.5">
         <div className="flex items-center gap-2">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-sea-subtle text-sea">
@@ -282,6 +288,7 @@ export function TinaCanvasPanel({
           })}
         </div>
       </div>
+      )}
 
       {/* 画布主体：只挂载当前 mode，切换重放淡入 */}
       <div data-canvas-body className="scroll-thin min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">

@@ -59,6 +59,8 @@ export type CanvasCommonProps = {
   onReadingContext?: (context: ReadingContext | null) => void
   /** 资料导入成功：壳层刷新资料列表 */
   onDocsChanged?: () => void
+  /** 资料画布当前子视图（list/detail/reader/preview），画布容器据此在阅读时收起高标题头 */
+  onSubviewChange?: (view: string) => void
 }
 
 /** 壳层 → 伴读画布的控制指令（Tina 回复里解析出来） */

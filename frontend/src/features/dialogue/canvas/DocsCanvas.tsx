@@ -63,6 +63,7 @@ export const DocsCanvas = forwardRef<DocsCanvasHandle, CanvasCommonProps>(functi
     onPreviewConsumed,
     onReadingContext,
     onDocsChanged,
+    onSubviewChange,
   } = props
   const navigate = useNavigate()
 
@@ -74,6 +75,10 @@ export const DocsCanvas = forwardRef<DocsCanvasHandle, CanvasCommonProps>(functi
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const readerRef = useRef<DocPageReaderHandle | null>(null)
   const previewRef = useRef<LocalPreviewHandle | null>(null)
+
+  useEffect(() => {
+    onSubviewChange?.(view)
+  }, [onSubviewChange, view])
 
   const [detail, setDetail] = useState<DocDetailData | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)

@@ -495,7 +495,7 @@ export function DialogueFirstPage() {
 
               {hasMessages ? (
                 // 对话态：消息贴底（mt-auto），新消息从下方顶上来
-                <div className="mt-auto space-y-4 pt-6">
+                <div className="space-y-4">
                   {messages.map((message) => (
                     <MessageRow key={message.id} message={message} />
                   ))}

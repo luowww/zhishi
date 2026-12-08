@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 学习画布（Tina 工作台 · learn 模式）。
  *
  * 三级视图：
@@ -428,7 +428,7 @@ export function LearnCanvas({
               <div
                 className={cn(
                   "grid gap-3",
-                  full ? "grid-cols-2 sm:grid-cols-3 xl:grid-cols-4" : "grid-cols-2 sm:grid-cols-3",
+                  full ? "grid-cols-2 sm:grid-cols-3 xl:grid-cols-4" : "grid-cols-2",
                 )}
               >
                 {sortedDocs.map((doc) => (
@@ -879,3 +879,4 @@ function LearnDocCard({ doc, onOpen }: { doc: DocLite; onOpen: (doc: DocLite) =>
     </button>
   )
 }
+

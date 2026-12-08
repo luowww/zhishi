@@ -356,6 +356,7 @@ function GraphNodeView(props: {
     <g
       role="button"
       tabIndex={0}
+      data-graph-node="true"
       aria-label={`${nodeKindLabel(node.kind)}：${node.fullText}`}
       aria-pressed={active}
       onClick={(event) => {
@@ -790,6 +791,11 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
 
   const handlePointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (event.button !== 0 || view.scale <= 0) return
+    const target = event.target as Element | null
+    if (target?.closest('[data-graph-node="true"], button, a, input, textarea')) {
+      // 点在节点/控件上不要启动平移，否则 pointer capture 会把 click 抢走
+      return
+    }
     const element = event.currentTarget
     try {
       element.setPointerCapture(event.pointerId)
@@ -1200,6 +1206,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
                       key={`tina:${node.id}`}
                       role="button"
                       tabIndex={0}
+                      data-graph-node="true"
                       aria-label={`Tina 对话记录：${node.fullText}`}
                       onClick={(event) => {
                         event.stopPropagation()

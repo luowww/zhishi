@@ -1043,6 +1043,7 @@ export function QuizPage() {
           <div
             className={cn(
               "bg-surface border border-line-soft rounded-lg shadow-xs flex-col min-h-0 overflow-hidden",
+              embedded && "flex-1",
               mobilePane === "question" ? "flex" : "hidden lg:flex",
             )}
           >

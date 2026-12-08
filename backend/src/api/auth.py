@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -178,6 +179,28 @@ def _ensure_local_user(db: Session, username: str, password: str) -> AuthUser:
     return auth_service.create_user(db, (username or "").strip()[:64] or "zhixu", password)
 
 
+
+def _post_login_sync_background() -> None:
+    """登录后的全量同步放到后台，登录接口先返回（否则 9k+ 条补推会让代理 502）。"""
+    try:
+        from ..core.database import SessionLocal
+        from ..services.sync import sync_service
+
+        db = SessionLocal()
+        try:
+            asyncio.run(sync_service.bootstrap(db))
+        finally:
+            db.close()
+    except Exception:  # noqa: BLE001 - 同步失败不影响登录
+        logger.warning("登录后 bootstrap 失败", exc_info=True)
+    try:
+        from ..plugins import data_sync
+
+        data_sync.sync_now()
+    except Exception:  # noqa: BLE001
+        logger.warning("登录后插件数据同步失败", exc_info=True)
+
+
 @router.post("/zhixu/login")
 async def zhixu_login(
     body: auth_schemas.ZhixuLoginIn,
@@ -249,41 +272,8 @@ async def zhixu_login(
     auth_service.clear_login_failures(key)
     _set_session_cookie(response, request, session_token)
     logger.info("zhixu 登录成功：%s @ %s", username, client.base_url)
-    # 登录后：拉云端全量 + 补推本地历史数据（用户不用点任何按钮）
-    try:
-        from ..services.sync import sync_service
-
-        result = await sync_service.bootstrap(db)
-        logger.info(
-            "登录后 bootstrap：拉取 %s 条，补推入队 %s",
-            (result.get("pull") or {}).get("pulled"),
-            result.get("enqueued"),
-        )
-    except Exception:  # noqa: BLE001 - 同步失败不影响登录
-        logger.warning("登录后 bootstrap 失败", exc_info=True)
-
-    # 插件数据也要在登录后拉一次（独立队列，见 plugins/data_sync.py）
-    try:
-        from ..plugins import data_sync
-
-        plugin_result = await asyncio.to_thread(data_sync.sync_now)
-        logger.info(
-            "登录后插件数据同步：拉取 %s 条，推送 %s 条",
-            (plugin_result.get("pull") or {}).get("applied"),
-            (plugin_result.get("push") or {}).get("pushed"),
-        )
-    except Exception:  # noqa: BLE001 - 同步失败不影响登录
-        logger.warning("登录后插件数据同步失败", exc_info=True)
-
-    # 切库之后（登录会把库切到 data/users/<hash>/）再跑一次分区合并：
-    # 启动时跑的是匿名库，账号库里如果还残留老分区（随机 UUID / 生活区），
-    # 不在这里收口的话，一登录又会看到「学习区/生活区/学习区/生活区」。
-    try:
-        from ..services.kb import merge_collections_into_study
-
-        merge_collections_into_study(db)
-    except Exception:  # noqa: BLE001 - 迁移失败不影响登录
-        logger.warning("登录后分区合并失败", exc_info=True)
+    # 登录后同步放后台：登录请求先返回，前端不用等 9k+ 条补推
+    threading.Thread(target=_post_login_sync_background, name="post-login-sync", daemon=True).start()
 
     return {
         "ok": True,

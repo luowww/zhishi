@@ -1,4 +1,4 @@
-﻿import type React from "react"
+import type React from "react"
 import { useMemo } from "react"
 import { ChevronRight, GraduationCap, MessageSquareText, PanelLeftClose, PanelLeftOpen, Plus, Trash2 } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -132,6 +132,8 @@ export interface TinaHistorySidebarProps extends TinaHistoryListProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   onNewSession: () => void
+  /** 工作台里收起时完全隐藏，不保留 44px 竖条（用对话区按钮重新打开） */
+  hideCollapsedRail?: boolean
 }
 
 /**
@@ -142,8 +144,11 @@ export function TinaHistorySidebar({
   open,
   onOpenChange,
   onNewSession,
+  hideCollapsedRail = false,
   ...listProps
 }: TinaHistorySidebarProps) {
+  // 工作台里收起时不保留 44px 竖条：全局侧栏旁边再挂一条“历史”很挤。
+  if (!open && hideCollapsedRail) return null
   return (
     <div
       className={cn(

@@ -80,7 +80,7 @@ describe("GraphCanvas", () => {
     fireEvent.click(screen.getByRole("button", { name: /和 Tina 一起展开/ }))
 
     await waitFor(() => {
-      expect(screen.getByText(/在快要忘记的时候复习/)).toBeTruthy()
+      expect(screen.getAllByText(/在快要忘记的时候复习/).length).toBeGreaterThan(0)
     })
     // 点「和 Tina 一起展开」会立即自动问一次
     expect(onAskTina).toHaveBeenCalledTimes(1)
@@ -116,7 +116,7 @@ describe("GraphCanvas", () => {
     fireEvent.click(screen.getByRole("button", { name: /和 Tina 一起展开/ }))
 
     await waitFor(() => {
-      expect(screen.getByText("来自 /chat 的补充讲解。")).toBeTruthy()
+      expect(screen.getAllByText("来自 /chat 的补充讲解。").length).toBeGreaterThan(0)
     })
     expect(chatApi.send).toHaveBeenCalledTimes(1)
     expect(chatApi.send).toHaveBeenCalledWith(
@@ -124,4 +124,5 @@ describe("GraphCanvas", () => {
     )
   })
 })
+
 

@@ -1,4 +1,4 @@
-import { cn } from "@/lib/utils"
+﻿import { cn } from "@/lib/utils"
 import { MarkdownWithMath, markdownProseDangerClass } from "@/components/blocks/MarkdownWithMath"
 import { ThinkingLabel } from "@/components/blocks/ThinkingLabel"
 import { InlineHtmlFrame } from "@/components/blocks/InlineHtmlFrame"
@@ -76,9 +76,10 @@ export function StreamingInk({
       ) : drawing ? (
         <div className="mt-2 flex items-center gap-1 text-caption text-ink-tertiary">
           <span className="w-1.5 h-1.5 shrink-0 rounded-full bg-sea animate-pulse" />
-          <ThinkingLabel prefix="姝ｅ湪缁樺浘" active />
+          <ThinkingLabel prefix="正在绘图" active />
         </div>
       ) : null}
     </div>
   )
 }
+

@@ -84,6 +84,7 @@ export function StudyGraphPage() {
             onToast={onToast}
             onOpenMode={onOpenMode}
             initialDocId={selectedDocId || undefined}
+            fill
           />
         </div>
       </div>

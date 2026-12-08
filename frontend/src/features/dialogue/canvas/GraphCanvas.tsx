@@ -239,6 +239,19 @@ function demoChapters(docId: string, docName: string): GraphChapterInput[] {
   ]
 }
 
+function wrapSvgText(text: string, charsPerLine: number, maxLines: number): string[] {
+  const source = text.replace(/\s+/g, " ").trim()
+  if (!source) return ["（暂无回复）"]
+  const lines: string[] = []
+  for (let i = 0; i < source.length && lines.length < maxLines; i += charsPerLine) {
+    lines.push(source.slice(i, i + charsPerLine))
+  }
+  if (source.length > charsPerLine * maxLines) {
+    lines[maxLines - 1] = `${lines[maxLines - 1].slice(0, Math.max(1, charsPerLine - 1))}…`
+  }
+  return lines
+}
+
 function nodeKindLabel(kind: GraphNode["kind"]): string {
   if (kind === "root") return "主题"
   if (kind === "chapter") return "章节"
@@ -1267,19 +1280,33 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
                   )
                 })() : null}
 
-                {/* 有过 Tina 追问的节点：长出一个小对话节点，保留在图上 */}
+                {/* 有过 Tina 追问的节点：直接长出带正文的对话子节点，不点也能看到回复 */}
                 {graph.nodes.map((node) => {
-                  const count = (threads[node.id] ?? []).length
-                  if (count === 0) return null
-                  const cx = node.x + node.w + 26
-                  const cy = node.y + node.h / 2
+                  const messages = threads[node.id] ?? []
+                  if (messages.length === 0) return null
+                  const latest = [...messages]
+                    .reverse()
+                    .find((message) => message.role === "tina" && !message.pending && message.text)
+                  const pending = messages.some((message) => message.pending)
+                  const raw = latest?.text || (pending ? "Tina 正在想…" : "（暂无回复）")
+                  const clean = stripMoodMarkup(raw).replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim()
+                  const lines = wrapSvgText(clean, 18, 4)
+                  const w = 220
+                  const h = 26 + lines.length * 14 + 8
+                  const gap = 26
+                  const right = node.x + node.w + gap
+                  const fitsRight = right + w <= graph.bounds.maxX + 48
+                  const bx = fitsRight ? right : node.x - gap - w
+                  const by = node.y + node.h / 2 - h / 2
+                  const linkFrom = fitsRight ? node.x + node.w : node.x
+                  const linkTo = fitsRight ? bx : bx + w
                   return (
                     <g
                       key={`tina:${node.id}`}
                       role="button"
                       tabIndex={0}
                       data-graph-node="true"
-                      aria-label={`Tina 对话记录：${node.fullText}`}
+                      aria-label={`Tina 回复：${clean.slice(0, 80)}`}
                       onClick={(event) => {
                         event.stopPropagation()
                         setSelectedNodeId(node.id)
@@ -1289,33 +1316,45 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
                       className="group"
                     >
                       <path
-                        d={`M ${node.x + node.w} ${node.y + node.h / 2} C ${node.x + node.w + 12} ${node.y + node.h / 2}, ${cx - 12} ${cy}, ${cx} ${cy}`}
+                        d={`M ${linkFrom} ${node.y + node.h / 2} C ${(linkFrom + linkTo) / 2} ${node.y + node.h / 2}, ${(linkFrom + linkTo) / 2} ${by + h / 2}, ${linkTo} ${by + h / 2}`}
                         fill="none"
                         stroke="var(--sea)"
-                        strokeWidth="1.4"
-                        strokeOpacity="0.55"
+                        strokeWidth="1.2"
+                        strokeOpacity="0.5"
                       />
                       <rect
-                        x={cx}
-                        y={cy - 12}
-                        width="58"
-                        height="24"
-                        rx="12"
+                        x={bx}
+                        y={by}
+                        width={w}
+                        height={h}
+                        rx="10"
                         fill="var(--paper)"
-                        stroke="var(--sea)"
-                        strokeOpacity="0.55"
-                        className="transition-colors group-hover:fill-[var(--sea-subtle)]"
+                        stroke="var(--line)"
+                        strokeOpacity="0.9"
+                        className="transition-colors group-hover:stroke-[var(--sea)]"
                       />
                       <text
-                        x={cx + 29}
-                        y={cy + 4}
-                        textAnchor="middle"
-                        fontSize="10"
+                        x={bx + 10}
+                        y={by + 15}
+                        fontSize="9"
+                        fontWeight="600"
                         fill="var(--sea)"
-                        style={{ fontFamily: FONT_FAMILY, fontWeight: 600 }}
+                        style={{ fontFamily: FONT_FAMILY }}
                       >
-                        Tina {count}
+                        Tina · {messages.length}
                       </text>
+                      {lines.map((line, index) => (
+                        <text
+                          key={index}
+                          x={bx + 10}
+                          y={by + 29 + index * 14}
+                          fontSize="9.5"
+                          fill="var(--ink-soft)"
+                          style={{ fontFamily: FONT_FAMILY }}
+                        >
+                          {line}
+                        </text>
+                      ))}
                     </g>
                   )
                 })}
@@ -1454,6 +1493,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
     </div>
   )
 }
+
 
 
 

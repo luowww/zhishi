@@ -1,4 +1,4 @@
-/** 内联图示的沙箱文档：iframe 里跑的那份 HTML + 自动缩放脚本。 */
+﻿/** 内联图示的沙箱文档：iframe 里跑的那份 HTML + 自动缩放脚本。 */
 
 const CSP =
   "default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src data:;"
@@ -140,3 +140,4 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
 </body>
 </html>`
 }
+

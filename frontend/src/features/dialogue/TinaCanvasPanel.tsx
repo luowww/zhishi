@@ -242,7 +242,7 @@ export function TinaCanvasPanel({
       {!readerFocus && (
         <div className="flex shrink-0 items-center justify-end gap-1.5 border-b border-line-soft bg-paper/80 px-2.5 py-2">
           <div
-            className="ml-auto flex items-center gap-1 overflow-x-auto scroll-thin"
+            className="ml-auto flex flex-wrap items-center justify-end gap-1"
             role="tablist"
             aria-label="画布模式"
           >
@@ -317,6 +317,7 @@ export function TinaCanvasPanel({
     </aside>
   )
 }
+
 
 
 

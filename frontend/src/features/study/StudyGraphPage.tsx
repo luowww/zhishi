@@ -10,11 +10,9 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { ArrowLeft, RefreshCw } from "lucide-react"
 import { toast } from "sonner"
 
 import { AppShell } from "@/components/layout/AppShell"
-import { Button } from "@/components/ui/button"
 import { GraphCanvas } from "@/features/dialogue/canvas/GraphCanvas"
 import { useTinaDocs } from "@/features/dialogue/useTinaDocs"
 import { chatApi } from "@/lib/api"
@@ -23,10 +21,9 @@ import type { CanvasMode } from "@/features/dialogue/canvas/types"
 
 export function StudyGraphPage() {
   const navigate = useNavigate()
-  const { docs, docsAreDemo, refresh } = useTinaDocs()
+  const { docs, docsAreDemo } = useTinaDocs()
   const [selectedDocId, setSelectedDocId] = useState("")
   const [full, setFull] = useState(false)
-  const [refreshing, setRefreshing] = useState(false)
 
   // 资料列表到位后默认选第一本；刷新后如果当前这本还在，保持选中
   useEffect(() => {
@@ -67,29 +64,10 @@ export function StudyGraphPage() {
     [navigate],
   )
 
-  const handleRefresh = async () => {
-    setRefreshing(true)
-    try {
-      await refresh()
-    } finally {
-      setRefreshing(false)
-    }
-  }
 
   return (
     <AppShell noPadding maxWidth={null}>
       <div className="flex h-full min-h-0 flex-col px-4 py-2 md:px-6 lg:px-8">
-        {/* 顶栏已经显示「知识图谱」，这里不再重复大标题，只保留操作 */}
-        <div className="mb-2 flex flex-wrap items-center justify-end gap-2">
-          <Button variant="secondary" size="sm" onClick={() => navigate("/study")}>
-            <ArrowLeft className="h-4 w-4" strokeWidth={2} />
-            学习首页
-          </Button>
-          <Button variant="ghost" size="sm" onClick={() => void handleRefresh()} disabled={refreshing}>
-            <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin")} strokeWidth={2} />
-            刷新
-          </Button>
-        </div>
 
         <div
           className={cn(

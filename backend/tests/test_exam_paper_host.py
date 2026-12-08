@@ -89,6 +89,17 @@ def test_import_extracted_paper_creates_generic_paper(db):
     assert "exam_papers" in tables
 
 
+def test_host_material_kind_is_registered():
+    from src.services.material_pipeline import _handler_for, _kind_entries
+
+    kinds = {k["kind_id"] for k in _kind_entries()}
+    assert "exam_paper" in kinds
+    dispatch = _handler_for("exam_paper")
+    assert dispatch is not None
+    assert dispatch["plugin_id"] == "__host__"
+    assert callable(dispatch["handler"])
+
+
 def test_import_extracted_paper_is_idempotent(db):
     first = import_extracted_paper(db, document_id="doc_test", title="卷", parts=PARTS)
     second = import_extracted_paper(db, document_id="doc_test", title="卷", parts=PARTS)

@@ -737,6 +737,20 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
     return buildGraphLayout({ title: graphData.title, chapters: graphData.chapters })
   }, [graphData])
 
+  const graphBounds = useMemo(() => {
+    if (!graph) return null
+    const childRight = graph.nodes.reduce((max, node) => {
+      if ((threads[node.id] ?? []).length === 0) return max
+      return Math.max(max, node.x + node.w + 26 + 220)
+    }, graph.bounds.maxX)
+    const extra = Math.max(0, childRight - graph.bounds.maxX)
+    return {
+      ...graph.bounds,
+      maxX: graph.bounds.maxX + extra,
+      width: graph.bounds.width + extra,
+    }
+  }, [graph, threads])
+
   const graphTitle = graphData?.title ?? activeDocName
 
   // 视口尺寸（画布可能被壳层拖宽/放大，用 ResizeObserver 跟随）。
@@ -762,14 +776,14 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
     if (!graphChanged && userAdjustedRef.current) return
     lastFitGraphRef.current = graph
     userAdjustedRef.current = false
-    setView(fitToViewport(graph.bounds, viewport, { padding: 28 }))
-  }, [graph, viewport])
+    setView(fitToViewport(graphBounds ?? graph.bounds, viewport, { padding: 28 }))
+  }, [graph, graphBounds, viewport])
 
   const resetView = useCallback(() => {
     if (!graph || viewport.width < 80 || viewport.height < 80) return
     userAdjustedRef.current = false
-    setView(fitToViewport(graph.bounds, viewport, { padding: 28 }))
-  }, [graph, viewport])
+    setView(fitToViewport(graphBounds ?? graph.bounds, viewport, { padding: 28 }))
+  }, [graph, graphBounds, viewport])
 
   const zoomBy = useCallback(
     (factor: number) => {
@@ -1294,12 +1308,10 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
                   const w = 220
                   const h = 26 + lines.length * 14 + 8
                   const gap = 26
-                  const right = node.x + node.w + gap
-                  const fitsRight = right + w <= graph.bounds.maxX + 48
-                  const bx = fitsRight ? right : node.x - gap - w
+                  const bx = node.x + node.w + gap
                   const by = node.y + node.h / 2 - h / 2
-                  const linkFrom = fitsRight ? node.x + node.w : node.x
-                  const linkTo = fitsRight ? bx : bx + w
+                  const linkFrom = node.x + node.w
+                  const linkTo = bx
                   return (
                     <g
                       key={`tina:${node.id}`}

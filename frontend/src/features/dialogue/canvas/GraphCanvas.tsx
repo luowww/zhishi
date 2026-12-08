@@ -1269,7 +1269,15 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
                   const h = 26
                   const gap = 28
                   const right = selectedNode.x + selectedNode.w + gap
-                  const fitsRight = right + w <= graph.bounds.maxX + 48
+                  // 只有右侧同一高度真的有别的节点时才翻到左边；章节没有知识点时右侧是空的。
+                  const hasRightNeighbor = graph.nodes.some(
+                    (other) =>
+                      other.id !== selectedNode.id &&
+                      other.x >= selectedNode.x + selectedNode.w &&
+                      other.y < selectedNode.y + selectedNode.h &&
+                      other.y + other.h > selectedNode.y,
+                  )
+                  const fitsRight = !hasRightNeighbor
                   const bx = fitsRight ? right : selectedNode.x - gap - w
                   const by = selectedNode.y + selectedNode.h / 2 - h / 2
                   const linkX = fitsRight ? selectedNode.x + selectedNode.w : selectedNode.x

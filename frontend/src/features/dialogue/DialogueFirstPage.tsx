@@ -587,7 +587,7 @@ export function DialogueFirstPage() {
               type="button"
               onClick={() => setHistoryOpen(true)}
               title="展开历史会话"
-              className="absolute left-3 top-3 z-20 inline-flex items-center gap-1 rounded-lg border border-line-soft bg-paper/90 px-2.5 py-1.5 text-caption text-ink-soft shadow-xs backdrop-blur transition-colors hover:border-sea/40 hover:text-sea"
+              className="absolute left-3 top-3 z-20 inline-flex items-center gap-1 rounded-full border border-line-soft bg-paper/90 px-2.5 py-1.5 text-caption text-ink-soft shadow-xs backdrop-blur transition-colors hover:border-sea/40 hover:text-sea"
             >
               <PanelLeftOpen className="h-3.5 w-3.5" strokeWidth={2} />
               历史

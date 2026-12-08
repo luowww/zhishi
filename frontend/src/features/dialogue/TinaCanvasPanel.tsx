@@ -167,6 +167,12 @@ export function TinaCanvasPanel({
 
   // 打开资料阅读/预览时，收起「资料 + 模式 tabs」这组高标题头，
   // 只保留 DocsCanvas 自己的「返回 + 页码 + 上一页/下一页」条
+  // 切走/重新打开画布时，阅读子状态复位：否则 docsSubview 可能停在 reader/preview，
+  // 下次进 docs 时会误把整个画布头（含模式 tab）隐藏掉。
+  useEffect(() => {
+    setDocsSubview("list")
+  }, [mode])
+
   const readerFocus = mode === "docs" && (docsSubview === "reader" || docsSubview === "preview")
 
   const common: CanvasCommonProps = {
@@ -311,6 +317,7 @@ export function TinaCanvasPanel({
     </aside>
   )
 }
+
 
 
 

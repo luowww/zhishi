@@ -129,7 +129,7 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
 <style>
   html,body{margin:0;padding:0;overflow:hidden;color-scheme:${scheme};background:transparent;color:${fg};
     font-family:"Inter","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;font-size:14px;line-height:1.5;}
-  #zhishi-inline-fit{display:inline-block;vertical-align:top;max-width:100%;box-sizing:border-box;}
+  #zhishi-inline-fit{display:block;width:100%;max-width:100%;box-sizing:border-box;padding:14px 16px;}
   #zhishi-inline-fit *{box-sizing:border-box;}
   #zhishi-inline-fit button{font:inherit;}
   img,svg,canvas{max-width:100%;height:auto;display:block;margin:0 auto;}
@@ -140,4 +140,5 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
 </body>
 </html>`
 }
+
 

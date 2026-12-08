@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 刷题画布（Tina 对话工作台 · 右侧画布）。
  *
  * 契约：`CanvasCommonProps`，纯 props、无 ref；壳层只传
@@ -385,7 +385,7 @@ export function QuizCanvas({
   const effectivePhase: Phase = phase === "run" && !session ? "landing" : phase
 
   return (
-    <div className="min-h-[220px]">
+    <div key={effectivePhase} className="min-h-[220px] animate-page-in">
       {effectivePhase === "landing" ? (
         <LandingView
           docs={docs}
@@ -463,3 +463,4 @@ function settleReason(result: PromiseSettledResult<unknown>): string {
   if (reason instanceof Error) return reason.message
   return typeof reason === "string" ? reason : ""
 }
+

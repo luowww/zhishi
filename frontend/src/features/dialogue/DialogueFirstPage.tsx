@@ -105,13 +105,14 @@ function MessageRow({
   }
 
   // 正文还没开始且没有卡片：不渲染空行和孤立光标，思考态由下面的 TypingDots 表达
-  if (message.streaming && !message.text.trim() && !message.payload) return null
+  if (message.streaming && !message.text.trim() && !message.payload && !message.reasoning) return null
 
   // 复用旧聊天页的 ChatMessage：平铺、无头像/气泡，同时恢复 Tina 的题目卡片、tip、函数图、画布
   const chatMessage = {
     id: message.id,
     role: "assistant",
     content: message.text,
+    reasoning_content: message.reasoning,
     payload: message.payload,
   } as ChatMessageType
 
@@ -119,6 +120,7 @@ function MessageRow({
     <ChatMessageBlock
       message={chatMessage}
       streaming={Boolean(message.streaming)}
+      thinkingActive={Boolean(message.streaming && message.reasoning && !message.text.trim())}
       onWidgetResolved={(questionId, next, followUp) =>
         onWidgetResolved(message.id, questionId, next, followUp)
       }

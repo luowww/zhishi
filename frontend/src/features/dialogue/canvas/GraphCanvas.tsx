@@ -45,6 +45,7 @@ import { MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
 import {
   buildGraphLayout,
   fitToViewport,
+  worldToScreen,
   zoomAt,
   type GraphChapterInput,
   type GraphEdge,
@@ -89,6 +90,10 @@ const DOT_PATTERN_ID = "kg-canvas-dots"
 
 function newId(): string {
   return Math.random().toString(36).slice(2, 10)
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
 }
 
 function errText(error: unknown): string {
@@ -900,6 +905,24 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
     return { width, maxHeight, top }
   }, [selectedNode, viewport])
 
+  // 「和 Tina 一起展开」按钮贴在选中节点右侧
+  const actionLayout = useMemo(() => {
+    if (!selectedNode || view.scale <= 0 || viewport.width < 160) return null
+    const screen = worldToScreen({ x: selectedNode.x, y: selectedNode.y }, view)
+    const width = 168
+    const left = clamp(
+      screen.x + selectedNode.w * view.scale + 8,
+      8,
+      Math.max(8, viewport.width - width - 8),
+    )
+    const top = clamp(
+      screen.y + (selectedNode.h * view.scale) / 2 - 16,
+      8,
+      Math.max(8, viewport.height - 44),
+    )
+    return { left, top, width }
+  }, [selectedNode, view, viewport])
+
   // 气泡里新消息 / 加载态变化时滚到底部
   useEffect(() => {
     const element = threadRef.current
@@ -950,6 +973,29 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
       }
     },
     [docsAreDemo, graphTitle, onAskTina, onToast],
+  )
+
+  const openGraphTina = useCallback(
+    (node: GraphNode) => {
+      setPanelOpen(true)
+      // 已有记录就只展开历史；第一次点则立即问「这个点是什么」，并带上父节点。
+      if ((threads[node.id] ?? []).length > 0) return
+      const parent =
+        node.kind === "point" && graph
+          ? graph.nodes.find(
+              (item) =>
+                item.kind === "chapter" &&
+                (item.id === node.chapterId ||
+                  (item.chapterId != null && item.chapterId === node.chapterId)),
+            )
+          : null
+      const parentText = parent?.fullText ? `父节点是「${parent.fullText}」。` : ""
+      void askNode(
+        node,
+        `这个知识点「${node.fullText}」是什么？${parentText}请结合它在知识图谱里的位置讲清楚。`,
+      )
+    },
+    [askNode, graph, threads],
   )
 
   const submitQuestion = (node: GraphNode) => {
@@ -1140,38 +1186,16 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
             </div>
 
             {/* 知识点气泡：Tina 追问 */}
-            {selectedNode && !panelOpen ? (
-              <div className="absolute right-3 top-3 z-20 w-[320px] max-w-[calc(100%-24px)] animate-page-in rounded-xl border border-line bg-surface/95 p-3 shadow-lg backdrop-blur">
-                <div className="flex items-start gap-2">
-                  <span className="mt-0.5 shrink-0 rounded-full bg-sea-subtle px-1.5 py-0.5 text-[10px] text-sea">
-                    {nodeKindLabel(selectedNode.kind)}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-caption font-semibold text-ink" title={selectedNode.fullText}>
-                      {selectedNode.fullText}
-                    </div>
-                    <div className="mt-0.5 text-[10px] text-ink-tertiary">
-                      {selectedThread.length > 0 ? `已有 ${selectedThread.length} 条追问记录` : graphTitle}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedNodeId(null)}
-                    aria-label="关闭知识点操作"
-                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ink-tertiary hover:bg-surface-soft hover:text-ink"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPanelOpen(true)}
-                  className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg bg-sea px-3 py-2 text-caption font-medium text-paper transition-opacity hover:opacity-90"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                  和 Tina 一起展开
-                </button>
-              </div>
+            {selectedNode && !panelOpen && actionLayout ? (
+              <button
+                type="button"
+                onClick={() => openGraphTina(selectedNode)}
+                style={{ left: actionLayout.left, top: actionLayout.top }}
+                className="absolute z-20 inline-flex h-8 -translate-y-0 items-center gap-1.5 rounded-full border border-sea/30 bg-paper px-3 text-caption font-medium text-sea shadow-lg transition-all hover:-translate-y-0.5 hover:bg-sea-subtle animate-page-in"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                和 Tina 一起展开
+              </button>
             ) : null}
 
             {selectedNode && panelOpen && panelLayout && (
@@ -1203,7 +1227,6 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
                     >
                       {selectedNode.fullText}
                     </div>
-                    <div className="truncate text-[10px] text-ink-tertiary">{graphTitle}</div>
                   </div>
                   <button
                     type="button"

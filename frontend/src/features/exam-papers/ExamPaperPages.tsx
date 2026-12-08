@@ -4,6 +4,7 @@ import { ArrowLeft, FileText, Loader2, Upload } from "lucide-react"
 import { AppShell } from "@/components/layout/AppShell"
 import { PageHeader } from "@/components/blocks/PageHeader"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { request } from "@/lib/api"
 import { examPaperApi, type ExamPaperSummary } from "./examPaperApi"
 
@@ -13,6 +14,15 @@ type ListeningUnit = {
   media_url: string
   title?: string | null
   transcript?: string | null
+}
+
+type SubmitResult = {
+  total: number
+  correct: number
+  wrong: number
+  unknown: number
+  unanswered: number
+  score: number
 }
 
 /** 主程序通用试卷列表：与学科插件无关。 */
@@ -81,11 +91,14 @@ export function ExamPaperListPage() {
   )
 }
 
-/** 原生试卷页（主程序）：只读展示卷面；听力由英语插件绑定，音频走宿主媒体。 */
+/** 原生试卷页（主程序）：卷面 + 作答 + 交卷；听力由英语插件绑定。 */
 export function ExamPaperDetailPage({ documentId }: { documentId: string }) {
   const [paper, setPaper] = useState<import("./examPaperApi").ExamPaperDetail | null>(null)
   const [listening, setListening] = useState<Record<string, ListeningUnit>>({})
+  const [answers, setAnswers] = useState<Record<string, string>>({})
+  const [result, setResult] = useState<SubmitResult | null>(null)
   const [loading, setLoading] = useState(true)
+  const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [uploading, setUploading] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
@@ -101,7 +114,6 @@ export function ExamPaperDetailPage({ documentId }: { documentId: string }) {
       for (const unit of res.units ?? []) map[unit.section_id] = unit
       setListening(map)
     } catch {
-      // 英语插件停用/未安装：试卷照样能看，只是没有听力
       setListening({})
     }
   }, [documentId])
@@ -145,6 +157,21 @@ export function ExamPaperDetailPage({ documentId }: { documentId: string }) {
     }
   }
 
+  const submit = async () => {
+    setSubmitting(true)
+    setError(null)
+    try {
+      const res = await request<SubmitResult>("POST", `/api/v1/exam-papers/${encodeURIComponent(documentId)}/submit`, {
+        answers,
+      })
+      setResult(res)
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "交卷失败")
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   return (
     <AppShell maxWidth={900}>
       <Link
@@ -178,6 +205,12 @@ export function ExamPaperDetailPage({ documentId }: { documentId: string }) {
               if (file && sectionId) void uploadListening(sectionId, file)
             }}
           />
+          {result ? (
+            <div className="mb-3 rounded-lg border border-sea/30 bg-sea/5 px-4 py-3 text-small text-ink">
+              已交卷：{result.correct} / {result.total} 题正确，得分 {result.score}。
+              {result.unanswered ? ` 未答 ${result.unanswered} 题。` : ""}
+            </div>
+          ) : null}
           <article className="space-y-6 rounded-lg border border-line-soft bg-paper px-5 py-5">
             {paper.sections.map((section) => {
               const sectionId = String(section.part_index)
@@ -222,20 +255,39 @@ export function ExamPaperDetailPage({ documentId }: { documentId: string }) {
                         {q.stem}
                       </p>
                       {q.options?.length ? (
-                        <ul className="space-y-1">
+                        <div className="space-y-1">
                           {q.options.map((option) => (
-                            <li key={option.key} className="text-small text-ink-soft">
-                              {option.key}. {option.text}
-                            </li>
+                            <label key={option.key} className="flex cursor-pointer items-start gap-2 text-small text-ink-soft">
+                              <input
+                                type="radio"
+                                name={`q-${q.id}`}
+                                checked={answers[q.id] === option.key}
+                                onChange={() => setAnswers((prev) => ({ ...prev, [q.id]: option.key }))}
+                                className="mt-1"
+                              />
+                              <span>{option.key}. {option.text}</span>
+                            </label>
                           ))}
-                        </ul>
-                      ) : null}
+                        </div>
+                      ) : (
+                        <input
+                          value={answers[q.id] || ""}
+                          onChange={(event) => setAnswers((prev) => ({ ...prev, [q.id]: event.target.value }))}
+                          placeholder="输入答案"
+                          className="w-full rounded-md border border-line bg-paper px-2.5 py-1.5 text-small"
+                        />
+                      )}
                     </div>
                   ))}
                 </section>
               )
             })}
           </article>
+          <div className="mt-3 flex justify-end">
+            <Button onClick={() => void submit()} disabled={submitting || Boolean(result)}>
+              {submitting ? "判分中…" : result ? "已交卷" : "交卷"}
+            </Button>
+          </div>
         </>
       )}
     </AppShell>

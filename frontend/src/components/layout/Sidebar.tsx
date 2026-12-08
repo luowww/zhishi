@@ -163,7 +163,7 @@ export function Sidebar() {
             sidebarCollapsed && "md:justify-center",
           )}
         >
-          <AppLogo size="md" className="h-8 w-8 rounded-lg ring-0" />
+          <AppLogo size="md" className="h-8 w-8 rounded-[5px] ring-0" />
           <div className={cn("min-w-0", sidebarCollapsed && "md:hidden")}>
             <div className="text-lg font-bold leading-tight text-ink">
               {BRAND_CONFIG.name}

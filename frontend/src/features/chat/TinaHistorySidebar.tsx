@@ -167,7 +167,7 @@ export function TinaHistorySidebar({
             <span className="text-card-title font-semibold text-ink-primary flex-1">历史会话</span>
             <button
               onClick={onNewSession}
-              className="w-8 h-8 rounded-md flex items-center justify-center text-ink-tertiary hover:text-primary hover:bg-primary-soft transition-colors"
+              className="w-8 h-8 rounded-[6px] flex items-center justify-center text-ink-tertiary hover:text-primary hover:bg-primary-soft transition-colors"
               title="新建会话"
             >
               <Plus className="w-4 h-4" strokeWidth={2} />
@@ -176,7 +176,7 @@ export function TinaHistorySidebar({
         )}
         <button
           onClick={() => onOpenChange(!open)}
-          className="w-8 h-8 rounded-md flex items-center justify-center text-ink-tertiary hover:text-ink-primary hover:bg-surface-soft transition-colors shrink-0"
+          className="w-8 h-8 rounded-[6px] flex items-center justify-center text-ink-tertiary hover:text-ink-primary hover:bg-surface-soft transition-colors shrink-0"
           title={open ? "折叠历史" : "展开历史"}
         >
           {open ? (

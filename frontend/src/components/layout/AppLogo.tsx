@@ -19,7 +19,7 @@ export function AppLogo({ size = "md", className }: AppLogoProps) {
     <img
       src={logoSrc}
       alt={BRAND_CONFIG.name}
-      className={cn(sizeMap[size], "object-cover rounded-sm shrink-0 ring-1 ring-line-light", className)}
+      className={cn(sizeMap[size], "object-cover rounded-[5px] shrink-0 ring-1 ring-line-light", className)}
     />
   )
 }

@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from ..core import storage as storage_mod
 from ..core.config import config
-from ..models import Document, DocumentLearningPath, DocumentSegment
+from ..models import Document, DocumentLearningPath, DocumentSegment, QuestionMaterial
 
 logger = logging.getLogger(__name__)
 
@@ -314,6 +314,28 @@ def upload_questions(db: Session, doc_id: str, token: str | None) -> dict[str, A
     if not qids:
         return {"ok": True, "created": 0, "updated": 0, "skipped": True}
     rows = db.query(GlobalQuestion).filter(GlobalQuestion.id.in_(qids)).all()
+
+    # 材料跟随题目一起上传：服务端把材料落 QuestionMaterial，题目带 material_id
+    material_ids = {q.material_id for q in rows if q.material_id}
+    materials = []
+    if material_ids:
+        for m in db.query(QuestionMaterial).filter(QuestionMaterial.id.in_(material_ids)).all():
+            pages = []
+            try:
+                pages = [int(x) for x in json.loads(m.pages_json or "[]")]
+            except (TypeError, ValueError, json.JSONDecodeError):
+                pages = []
+            materials.append(
+                {
+                    "id": m.id,
+                    "kind": m.kind or "material",
+                    "title": m.title,
+                    "content": m.content or "",
+                    "pages": pages,
+                    "audio_ref": getattr(m, "audio_ref", None),
+                }
+            )
+
     provenance_by_q: dict[str, list[dict]] = {}
     for p in provs:
         provenance_by_q.setdefault(p.question_id, []).append({
@@ -338,6 +360,7 @@ def upload_questions(db: Session, doc_id: str, token: str | None) -> dict[str, A
                 tags = json.loads(q.tags) or []
             except (TypeError, ValueError):
                 tags = []
+        prov = (provenance_by_q.get(q.id) or [{}])[0]
         questions.append(
             {
                 "id": q.id,
@@ -354,6 +377,8 @@ def upload_questions(db: Session, doc_id: str, token: str | None) -> dict[str, A
                 "answer_params": q.answer_params,
                 "material_id": q.material_id,
                 "sub_index": q.sub_index,
+                "page_number": prov.get("page_number"),
+                "reference_text": prov.get("excerpt"),
                 "created_at": q.created_at.isoformat() if q.created_at else None,
                 "provenance": provenance_by_q.get(q.id) or [],
             }
@@ -365,7 +390,7 @@ def upload_questions(db: Session, doc_id: str, token: str | None) -> dict[str, A
     with httpx.Client(timeout=_TIMEOUT, follow_redirects=True) as client:
         resp = client.post(
             base + QUESTIONS_PATH,
-            json={"document_id": doc_id, "questions": questions},
+            json={"document_id": doc_id, "materials": materials, "questions": questions},
             headers=_zhixu_headers(token),
         )
     if resp.status_code >= 400:

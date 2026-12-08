@@ -318,7 +318,7 @@ export function Sidebar() {
       {/* 折叠按钮 — 桌面端可见 */}
       <button
         onClick={toggleSidebar}
-        className="hidden lg:flex absolute top-7 -right-3 w-6 h-6 rounded-full bg-paper border border-line shadow-xs items-center justify-center text-ink-disabled hover:text-sea hover:border-sea/40 transition-colors"
+        className="hidden lg:flex absolute top-7 -right-3 w-6 h-6 rounded-[8px] bg-paper border border-line shadow-xs items-center justify-center text-ink-disabled hover:text-sea hover:border-sea/40 transition-colors"
         style={{ zIndex: 30 }}
         aria-label="折叠侧边栏"
       >

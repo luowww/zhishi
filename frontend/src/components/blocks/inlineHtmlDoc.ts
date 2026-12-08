@@ -101,6 +101,8 @@ function start(){
 
   window.addEventListener('load', refit);
   window.addEventListener('resize', refit);
+  // 交互画布点击后可能撑高/折叠，主动再量一次，避免结果被 iframe 高度截掉
+  document.addEventListener('click', function(){ setTimeout(refit, 0); setTimeout(refit, 150); }, true);
   window.addEventListener('message', function(e){
     var d=e.data;
     // 只认宿主页面发来的 refit；沙箱里的内容自己 postMessage 不该触发重算

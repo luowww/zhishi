@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Tina 工作台的右侧多功能画布容器。
  *
  * 职责边界（见 canvas/types.ts）：
@@ -286,8 +286,8 @@ export function TinaCanvasPanel({
         </div>
       )}
       {/* 画布主体：只挂载当前 mode，切换重放淡入 */}
-      <div data-canvas-body className={`scroll-thin min-h-0 flex-1 overflow-y-auto ${readerFocus ? "p-0" : "p-3 sm:p-4"}`}>
-        <div className="mx-auto w-full max-w-[1000px]">
+      <div data-canvas-body className={`scroll-thin min-h-0 flex-1 ${mode === "quiz" ? "overflow-hidden" : "overflow-y-auto"} ${readerFocus ? "p-0" : "p-3 sm:p-4"}`}>
+        <div className={cn("mx-auto w-full max-w-[1000px]", mode === "quiz" && "h-full")}>
           {docsAreDemo && (
             <div className="mb-2.5 rounded-lg border border-line-soft bg-paper-2/70 px-3 py-1.5 text-[11px] text-ink-tertiary">
               画布里先用演示资料；上传自己的资料后会自动换成你的书。
@@ -311,5 +311,6 @@ export function TinaCanvasPanel({
     </aside>
   )
 }
+
 
 

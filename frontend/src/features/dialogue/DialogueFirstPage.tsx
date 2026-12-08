@@ -689,7 +689,11 @@ export function DialogueFirstPage() {
                   {messages.map((message) => (
                     <MessageRow key={message.id} message={message} onWidgetResolved={handleWidgetResolved} />
                   ))}
-                  {busy && (!streaming || !messages.some((m) => m.streaming && m.text.trim())) && (
+                  {busy &&
+                  (!streaming ||
+                    !messages.some(
+                      (m) => m.streaming && (m.text.trim() || Boolean(m.reasoning?.trim())),
+                    )) && (
                     <TypingDots />
                   )}
                 </div>

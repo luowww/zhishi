@@ -14,7 +14,6 @@ import { ArrowLeft, Network, RefreshCw } from "lucide-react"
 import { toast } from "sonner"
 
 import { AppShell } from "@/components/layout/AppShell"
-import { PageHeader } from "@/components/blocks/PageHeader"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { GraphCanvas } from "@/features/dialogue/canvas/GraphCanvas"
@@ -81,7 +80,8 @@ export function StudyGraphPage() {
   return (
     <AppShell noPadding maxWidth={null}>
       <div className="flex h-full min-h-0 flex-col px-4 py-4 md:px-6 lg:px-8">
-        <PageHeader title="知识图谱">
+        {/* 顶栏已经显示「知识图谱」，这里不再重复大标题，只保留操作 */}
+        <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
           <Button variant="secondary" size="sm" onClick={() => navigate("/study")}>
             <ArrowLeft className="h-4 w-4" strokeWidth={2} />
             学习首页
@@ -90,7 +90,7 @@ export function StudyGraphPage() {
             <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin")} strokeWidth={2} />
             刷新
           </Button>
-        </PageHeader>
+        </div>
 
         {/* 资料选择：图谱按「一本书」组织，切书就换图 */}
         <div className="mb-3 flex items-center gap-2 overflow-x-auto scroll-thin pb-1">

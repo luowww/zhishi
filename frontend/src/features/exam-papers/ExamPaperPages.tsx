@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
-import { ArrowLeft, FileText, Loader2, Upload } from "lucide-react"
+import { ArrowLeft, FileText, Loader2, Upload, X } from "lucide-react"
 import { AppShell } from "@/components/layout/AppShell"
 import { PageHeader } from "@/components/blocks/PageHeader"
 import { Badge } from "@/components/ui/badge"
@@ -25,7 +25,6 @@ type SubmitResult = {
   score: number
 }
 
-/** 主程序通用试卷列表：与学科插件无关。 */
 export function ExamPaperListPage() {
   const [papers, setPapers] = useState<ExamPaperSummary[]>([])
   const [loading, setLoading] = useState(true)
@@ -101,6 +100,7 @@ export function ExamPaperDetailPage({ documentId }: { documentId: string }) {
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [uploading, setUploading] = useState<string | null>(null)
+  const [listeningDialog, setListeningDialog] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const uploadSectionRef = useRef<string | null>(null)
 
@@ -113,8 +113,10 @@ export function ExamPaperDetailPage({ documentId }: { documentId: string }) {
       const map: Record<string, ListeningUnit> = {}
       for (const unit of res.units ?? []) map[unit.section_id] = unit
       setListening(map)
+      return map
     } catch {
       setListening({})
+      return {}
     }
   }, [documentId])
 
@@ -123,7 +125,18 @@ export function ExamPaperDetailPage({ documentId }: { documentId: string }) {
     examPaperApi
       .get(documentId)
       .then((res) => {
-        if (!cancelled) setPaper(res)
+        if (cancelled) return
+        setPaper(res)
+        void loadListening().then((units) => {
+          if (cancelled) return
+          const englishListening = (res.sections || []).find(
+            (section) => section.kind === "listening" && !units[String(section.part_index)],
+          )
+          const skipped = sessionStorage.getItem(`exam-listening-skip:${documentId}`)
+          if (res.subject === "english" && englishListening && !skipped) {
+            setListeningDialog(String(englishListening.part_index))
+          }
+        })
       })
       .catch((err: unknown) => {
         if (!cancelled) setError(err instanceof Error ? err.message : "打开试卷失败")
@@ -131,7 +144,6 @@ export function ExamPaperDetailPage({ documentId }: { documentId: string }) {
       .finally(() => {
         if (!cancelled) setLoading(false)
       })
-    void loadListening()
     return () => {
       cancelled = true
     }
@@ -150,6 +162,7 @@ export function ExamPaperDetailPage({ documentId }: { documentId: string }) {
         title: file.name,
       })
       await loadListening()
+      setListeningDialog(null)
     } finally {
       setUploading(null)
       uploadSectionRef.current = null
@@ -161,9 +174,11 @@ export function ExamPaperDetailPage({ documentId }: { documentId: string }) {
     setSubmitting(true)
     setError(null)
     try {
-      const res = await request<SubmitResult>("POST", `/api/v1/exam-papers/${encodeURIComponent(documentId)}/submit`, {
-        answers,
-      })
+      const res = await request<SubmitResult>(
+        "POST",
+        `/api/v1/exam-papers/${encodeURIComponent(documentId)}/submit`,
+        { answers },
+      )
       setResult(res)
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "交卷失败")
@@ -257,22 +272,31 @@ export function ExamPaperDetailPage({ documentId }: { documentId: string }) {
                       {q.options?.length ? (
                         <div className="space-y-1">
                           {q.options.map((option) => (
-                            <label key={option.key} className="flex cursor-pointer items-start gap-2 text-small text-ink-soft">
+                            <label
+                              key={option.key}
+                              className="flex cursor-pointer items-start gap-2 text-small text-ink-soft"
+                            >
                               <input
                                 type="radio"
                                 name={`q-${q.id}`}
                                 checked={answers[q.id] === option.key}
-                                onChange={() => setAnswers((prev) => ({ ...prev, [q.id]: option.key }))}
+                                onChange={() =>
+                                  setAnswers((prev) => ({ ...prev, [q.id]: option.key }))
+                                }
                                 className="mt-1"
                               />
-                              <span>{option.key}. {option.text}</span>
+                              <span>
+                                {option.key}. {option.text}
+                              </span>
                             </label>
                           ))}
                         </div>
                       ) : (
                         <input
                           value={answers[q.id] || ""}
-                          onChange={(event) => setAnswers((prev) => ({ ...prev, [q.id]: event.target.value }))}
+                          onChange={(event) =>
+                            setAnswers((prev) => ({ ...prev, [q.id]: event.target.value }))
+                          }
                           placeholder="输入答案"
                           className="w-full rounded-md border border-line bg-paper px-2.5 py-1.5 text-small"
                         />
@@ -288,6 +312,52 @@ export function ExamPaperDetailPage({ documentId }: { documentId: string }) {
               {submitting ? "判分中…" : result ? "已交卷" : "交卷"}
             </Button>
           </div>
+
+          {listeningDialog ? (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/30 px-4">
+              <div className="w-full max-w-md rounded-xl border border-line-soft bg-paper p-5 shadow-lg">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-card-title font-semibold text-ink">上传英语听力</h3>
+                    <p className="mt-1 text-caption text-ink-tertiary">
+                      这份卷子被识别为英语试卷。可以现在上传听力音频，也可以稍后在试卷里补传。
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="rounded p-1 text-ink-tertiary hover:bg-paper-2"
+                    onClick={() => {
+                      sessionStorage.setItem(`exam-listening-skip:${documentId}`, "1")
+                      setListeningDialog(null)
+                    }}
+                    aria-label="关闭"
+                  >
+                    <X className="h-4 w-4" strokeWidth={2} />
+                  </button>
+                </div>
+                <div className="mt-4 flex items-center gap-2">
+                  <Button
+                    onClick={() => {
+                      uploadSectionRef.current = listeningDialog
+                      inputRef.current?.click()
+                    }}
+                    disabled={uploading === listeningDialog}
+                  >
+                    {uploading === listeningDialog ? "上传中…" : "选择音频文件"}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    onClick={() => {
+                      sessionStorage.setItem(`exam-listening-skip:${documentId}`, "1")
+                      setListeningDialog(null)
+                    }}
+                  >
+                    稍后再说
+                  </Button>
+                </div>
+              </div>
+            </div>
+          ) : null}
         </>
       )}
     </AppShell>

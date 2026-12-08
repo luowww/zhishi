@@ -79,14 +79,10 @@ describe("GraphCanvas", () => {
     fireEvent.click(point!)
     fireEvent.click(screen.getByRole("button", { name: /和 Tina 一起展开/ }))
 
-    const input = await screen.findByPlaceholderText("追问这个知识点…")
-    const form = input.closest("form")
-    expect(form).toBeTruthy()
-    fireEvent.submit(form!)
-
     await waitFor(() => {
       expect(screen.getByText(/在快要忘记的时候复习/)).toBeTruthy()
     })
+    // 点「和 Tina 一起展开」会立即自动问一次
     expect(onAskTina).toHaveBeenCalledTimes(1)
     expect(onAskTina).toHaveBeenCalledWith(expect.stringContaining("Flutter 核心组件"))
     expect(chatApi.send).not.toHaveBeenCalled()
@@ -118,9 +114,6 @@ describe("GraphCanvas", () => {
     })
     fireEvent.click(container.querySelector('g[aria-label^="知识点"]')!)
     fireEvent.click(screen.getByRole("button", { name: /和 Tina 一起展开/ }))
-
-    const input = await screen.findByPlaceholderText("追问这个知识点…")
-    fireEvent.submit(input.closest("form")!)
 
     await waitFor(() => {
       expect(screen.getByText("来自 /chat 的补充讲解。")).toBeTruthy()

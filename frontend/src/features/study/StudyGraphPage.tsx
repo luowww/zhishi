@@ -10,12 +10,11 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { ArrowLeft, Network, RefreshCw } from "lucide-react"
+import { ArrowLeft, RefreshCw } from "lucide-react"
 import { toast } from "sonner"
 
 import { AppShell } from "@/components/layout/AppShell"
 import { Button } from "@/components/ui/button"
-import { Skeleton } from "@/components/ui/skeleton"
 import { GraphCanvas } from "@/features/dialogue/canvas/GraphCanvas"
 import { useTinaDocs } from "@/features/dialogue/useTinaDocs"
 import { chatApi } from "@/lib/api"
@@ -24,7 +23,7 @@ import type { CanvasMode } from "@/features/dialogue/canvas/types"
 
 export function StudyGraphPage() {
   const navigate = useNavigate()
-  const { docs, docsAreDemo, loading, refresh } = useTinaDocs()
+  const { docs, docsAreDemo, refresh } = useTinaDocs()
   const [selectedDocId, setSelectedDocId] = useState("")
   const [full, setFull] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
@@ -79,9 +78,9 @@ export function StudyGraphPage() {
 
   return (
     <AppShell noPadding maxWidth={null}>
-      <div className="flex h-full min-h-0 flex-col px-4 py-4 md:px-6 lg:px-8">
+      <div className="flex h-full min-h-0 flex-col px-4 py-2 md:px-6 lg:px-8">
         {/* 顶栏已经显示「知识图谱」，这里不再重复大标题，只保留操作 */}
-        <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
+        <div className="mb-2 flex flex-wrap items-center justify-end gap-2">
           <Button variant="secondary" size="sm" onClick={() => navigate("/study")}>
             <ArrowLeft className="h-4 w-4" strokeWidth={2} />
             学习首页
@@ -90,45 +89,6 @@ export function StudyGraphPage() {
             <RefreshCw className={cn("h-4 w-4", refreshing && "animate-spin")} strokeWidth={2} />
             刷新
           </Button>
-        </div>
-
-        {/* 资料选择：图谱按「一本书」组织，切书就换图 */}
-        <div className="mb-3 flex items-center gap-2 overflow-x-auto scroll-thin pb-1">
-          <span className="flex shrink-0 items-center gap-1.5 text-caption text-ink-tertiary">
-            <Network className="h-3.5 w-3.5 text-sea" strokeWidth={2} />
-            资料
-          </span>
-          {loading && docs.length === 0 ? (
-            Array.from({ length: 3 }).map((_, i) => (
-              <Skeleton key={i} className="h-7 w-24 shrink-0 rounded-full" />
-            ))
-          ) : (
-            docs.map((doc) => {
-              const active = doc.id === selectedDocId
-              return (
-                <button
-                  key={doc.id}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setSelectedDocId(doc.id)}
-                  title={doc.name}
-                  className={cn(
-                    "max-w-[14rem] shrink-0 truncate rounded-full border px-3 py-1 text-caption transition-colors",
-                    active
-                      ? "border-sea/40 bg-sea-subtle text-sea"
-                      : "border-line-soft bg-surface text-ink-soft hover:border-sea/30 hover:text-ink",
-                  )}
-                >
-                  {doc.name}
-                </button>
-              )
-            })
-          )}
-          {docsAreDemo && (
-            <span className="shrink-0 text-[11px] text-ink-disabled">
-              （演示资料，上传后自动换成你的书）
-            </span>
-          )}
         </div>
 
         <div

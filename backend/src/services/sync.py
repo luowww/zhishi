@@ -14,11 +14,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import shutil
 import threading
 import uuid
+import weakref
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable
 
@@ -49,6 +51,8 @@ from ..models import (
     SyncState,
     UserNote,
     UserProfile,
+    EnglishPaperImport,
+    ExamAttempt,
 )
 
 logger = logging.getLogger(__name__)
@@ -69,6 +73,7 @@ except Exception:  # pragma: no cover
         def __init__(self, status: int = 0, detail: str = "") -> None:
             super().__init__(detail or f"zhixu 请求失败（HTTP {status}）")
             self.status = status
+            self.status_code = int(status)
             self.detail = detail
 
 
@@ -95,6 +100,8 @@ SYNC_TABLES: tuple[str, ...] = (
     "document_learning_paths",
     "chapter_study_plans",
     "daily_tasks",
+    "english_paper_imports",
+    "exam_attempts",
 )
 
 PUSH_PATH = "/api/v1/sync/push"
@@ -117,6 +124,17 @@ _PULL_DEPTH: list[int] = [0]
 #: 用户要的语义是「打开页面先对账，谁新用谁」——本地新就必须把云端补上，
 #: 否则另一台设备永远看到旧数据（原来只保护本地，从不回推）。
 _LOCAL_WINS: list[tuple[str, str, dict]] = []
+#: 每次 pull 独立的本地胜出队列，避免并发 pull 串台；未在 pull 上下文中时退回 _LOCAL_WINS。
+_LOCAL_WINS_CTX: contextvars.ContextVar[list[tuple[str, str, dict]] | None] = (
+    contextvars.ContextVar("_LOCAL_WINS_CTX", default=None)
+)
+
+
+def _record_local_win(table_name: str, rid: str, payload: dict) -> None:
+    target = _LOCAL_WINS_CTX.get()
+    if target is None:
+        target = _LOCAL_WINS
+    target.append((table_name, rid, payload))
 
 
 # ---------------------------------------------------------------- 小工具
@@ -867,11 +885,11 @@ def _write_learning_path(db: Session, record: dict) -> int:
         return 1
     if incoming_chapters < local_chapters:
         # 本地的更全：保留本地，但要把云端补上（否则另一台设备永远看到旧目录）
-        _LOCAL_WINS.append(("document_learning_paths", str(row.id), _row_payload(row)))
+        _record_local_win("document_learning_paths", str(row.id), _row_payload(row))
         return 0
 
     if not _apply_fields(row, payload, _LEARNING_PATH_FIELDS):
-        _LOCAL_WINS.append(("document_learning_paths", str(row.id), _row_payload(row)))
+        _record_local_win("document_learning_paths", str(row.id), _row_payload(row))
         return 0  # 本地更新，保留本地（同样要回推）
     return 1
 
@@ -1289,6 +1307,66 @@ def _write_quiz_answer(db: Session, record: dict) -> int:
 
 
 # 表名 → 写回函数；不在这里的表只记日志跳过（契约 §3.4）
+def _write_english_paper_import(db: Session, record: dict) -> int:
+    """english_paper_imports：按 document_id 快照 upsert。"""
+    rid = _record_id(record)
+    payload = _payload_of(record)
+    if not rid or not payload:
+        return 0
+    row = db.get(EnglishPaperImport, rid)
+    if record.get("deleted"):
+        if row is not None:
+            db.delete(row)
+            return 1
+        return 0
+    if row is None:
+        row = EnglishPaperImport(id=rid, document_id=str(payload.get("document_id") or rid))
+        db.add(row)
+    row.document_id = str(payload.get("document_id") or rid)
+    row.title = str(payload.get("title") or "英语试卷")[:200]
+    row.source_sha256 = payload.get("source_sha256") or None
+    row.status = str(payload.get("status") or "ready")[:20]
+    row.layout_json = payload.get("layout_json") or payload.get("sections_json") or "[]"
+    row.imported_at = _parse_dt(payload.get("imported_at")) or row.imported_at
+    row.updated_at = _parse_dt(payload.get("updated_at")) or row.updated_at
+    row.deleted = 0
+    return 1
+
+
+def _write_exam_attempt(db: Session, record: dict) -> int:
+    """exam_attempts：按 session id 快照 upsert。"""
+    rid = _record_id(record)
+    payload = _payload_of(record)
+    if not rid or not payload:
+        return 0
+    row = db.get(ExamAttempt, rid)
+    if record.get("deleted"):
+        if row is not None:
+            db.delete(row)
+            return 1
+        return 0
+    if row is None:
+        row = ExamAttempt(id=rid, document_id=str(payload.get("document_id") or ""))
+        db.add(row)
+    row.document_id = str(payload.get("document_id") or row.document_id or "")
+    row.paper_import_id = payload.get("paper_import_id") or None
+    row.attempt_no = int(payload.get("attempt_no") or 1)
+    row.title = str(payload.get("title") or "英语试卷")[:200]
+    row.status = str(payload.get("status") or "in_progress")[:20]
+    row.total_questions = int(payload.get("total_questions") or 0)
+    row.correct_count = int(payload.get("correct_count") or 0)
+    row.wrong_count = int(payload.get("wrong_count") or 0)
+    row.unknown_count = int(payload.get("unknown_count") or 0)
+    row.score = payload.get("score")
+    row.max_score = payload.get("max_score")
+    row.duration_seconds = payload.get("duration_seconds")
+    row.started_at = _parse_dt(payload.get("started_at"))
+    row.submitted_at = _parse_dt(payload.get("submitted_at"))
+    row.updated_at = _parse_dt(payload.get("updated_at")) or row.updated_at
+    row.deleted = 0
+    return 1
+
+
 # 表名 → 模型（全量补推时用来遍历本地所有行）
 _TABLE_MODELS: dict[str, Any] = {
     "user_notes": UserNote,
@@ -1306,6 +1384,8 @@ _TABLE_MODELS: dict[str, Any] = {
     "document_learning_paths": DocumentLearningPath,
     "chapter_study_plans": ChapterStudyPlan,
     "daily_tasks": DailyTask,
+    "english_paper_imports": EnglishPaperImport,
+    "exam_attempts": ExamAttempt,
 }
 
 # 主键不是 id 的表：record_id 用哪个列
@@ -1343,6 +1423,8 @@ _WRITE_BACK: dict[str, Callable[[Session, dict], int]] = {
     "document_learning_paths": _write_learning_path,
     "chapter_study_plans": _write_chapter_plan,
     "daily_tasks": _write_daily_task,
+    "english_paper_imports": _write_english_paper_import,
+    "exam_attempts": _write_exam_attempt,
 }
 
 
@@ -1380,6 +1462,18 @@ class SyncService:
         # 并发 push 会在服务器撞唯一约束（client_snapshots 409），
         # 客户端看到的是 502，白跑一轮。用锁保证同一时刻只有一次 push。
         self._push_lock = threading.Lock()
+        # pull 串行化（按事件循环持有 AsyncLock）：防止后台同步与切页 usePageSync 并发拉取写库。
+        self._pull_locks: weakref.WeakKeyDictionary[
+            asyncio.AbstractEventLoop, asyncio.Lock
+        ] = weakref.WeakKeyDictionary()
+
+    def _get_pull_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        lock = self._pull_locks.get(loop)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._pull_locks[loop] = lock
+        return lock
 
     # ---- 入队（业务代码改完数据后调） ----
 
@@ -1649,6 +1743,8 @@ class SyncService:
         since_override: str | None = None,
         _failed_tables: set[str] | None = None,
         _write_failures: list[dict[str, str]] | None = None,
+        _depth: int = 0,
+        _local_wins: list[tuple[str, str, dict]] | None = None,
     ) -> dict:
         """从上次 server_time 开始拉增量，写回本地表并推进游标。
 
@@ -1660,9 +1756,50 @@ class SyncService:
         ``_failed_tables`` / ``_write_failures`` 是同一轮续批共享的内部状态：
         任一续批有记录写回异常，该表整轮都不推进游标，避免后一批成功又把它推进。
         """
+        if _depth == 0:
+            async with self._get_pull_lock():
+                local_wins: list[tuple[str, str, dict]] = []
+                ctx_token = _LOCAL_WINS_CTX.set(local_wins)
+                try:
+                    return await self._pull_batch(
+                        db,
+                        tables=tables,
+                        limit=limit,
+                        since_override=since_override,
+                        _failed_tables=_failed_tables,
+                        _write_failures=_write_failures,
+                        _depth=0,
+                        _local_wins=local_wins,
+                    )
+                finally:
+                    _LOCAL_WINS_CTX.reset(ctx_token)
+        return await self._pull_batch(
+            db,
+            tables=tables,
+            limit=limit,
+            since_override=since_override,
+            _failed_tables=_failed_tables,
+            _write_failures=_write_failures,
+            _depth=_depth,
+            _local_wins=_local_wins,
+        )
+
+    async def _pull_batch(
+        self,
+        db: Session,
+        *,
+        tables: list[str] | None = None,
+        limit: int = DEFAULT_PULL_LIMIT,
+        since_override: str | None = None,
+        _failed_tables: set[str] | None = None,
+        _write_failures: list[dict[str, str]] | None = None,
+        _depth: int = 0,
+        _local_wins: list[tuple[str, str, dict]] | None = None,
+    ) -> dict:
         limit = max(1, int(limit or DEFAULT_PULL_LIMIT))
         failed_tables = _failed_tables if _failed_tables is not None else set()
         write_failures = _write_failures if _write_failures is not None else []
+        local_wins = _local_wins if _local_wins is not None else []
         wanted = [str(t).strip() for t in (tables or SYNC_TABLES) if str(t).strip()]
         if not wanted:
             return {
@@ -1672,8 +1809,6 @@ class SyncService:
                 "failed_tables": sorted(failed_tables),
                 "write_failures": list(write_failures),
             }
-        if _PULL_DEPTH[0] == 0:
-            _LOCAL_WINS.clear()  # 新一轮 pull：清掉上一轮残留
 
         token = _access_token(db)
         if not token:
@@ -1770,32 +1905,30 @@ class SyncService:
         # 这一批被撑满（has_more）：必须接着拉下一批。
         # 服务器一批最多 limit 条，早期实现只拉一批就收工 —— 分段 497 条把 500 的
         # 配额占满后，文档表/墓碑永远轮不到（实测：笔记本少了两本书，删除也进不来）。
-        if resp.get("has_more") and _PULL_DEPTH[0] < _MAX_PULL_BATCHES:
-            _PULL_DEPTH[0] += 1
-            try:
-                nxt = await self.pull(
-                    db,
-                    tables=wanted,
-                    limit=limit,
-                    # **必须用精确的 server_time**，不能用减去容错窗口后的 cursor：
-                    # 这一批的数据全都晚于 cursor，用它续拉会把同样的前 500 条
-                    # 反复拉 200 轮（实测 pulled=100497，而服务器只有 1486 条）。
-                    since_override=_iso_z(server_time),
-                    _failed_tables=failed_tables,
-                    _write_failures=write_failures,
-                )
-            finally:
-                _PULL_DEPTH[0] -= 1
+        if resp.get("has_more") and _depth < _MAX_PULL_BATCHES:
+            nxt = await self.pull(
+                db,
+                tables=wanted,
+                limit=limit,
+                # **必须用精确的 server_time**，不能用减去容错窗口后的 cursor：
+                # 这一批的数据全都晚于 cursor，用它续拉会把同样的前 500 条
+                # 反复拉 200 轮（实测 pulled=100497，而服务器只有 1486 条）。
+                since_override=_iso_z(server_time),
+                _failed_tables=failed_tables,
+                _write_failures=write_failures,
+                _depth=_depth + 1,
+                _local_wins=local_wins,
+            )
             for name, value in (nxt.get("tables") or {}).items():
                 counts[name] = counts.get(name, 0) + int(value or 0)
             skipped.extend(nxt.get("skipped") or [])
             server_time = _parse_dt(nxt.get("server_time")) or server_time
-            if _PULL_DEPTH[0] == 0:
+            if _depth == 0:
                 logger.info("pull 连续拉取完成（含续拉批次）：%s", counts)
 
         # 只有最外层在整轮续批完成后推进游标。这样无论失败发生在第几批，
         # 失败表都保留本轮开始前的游标；其它成功表推进到最后一批的水位线。
-        if _PULL_DEPTH[0] == 0:
+        if _depth == 0:
             # 所有「写回成功」的请求表都推进游标（包括这次没数据的）：
             # 否则它永远是 None，_pull_cursor 会一直退回全量（每 5 分钟全表重拉）。
             # 任一记录异常的表不推进，让下一轮从旧游标重拉；其它表不受影响。
@@ -1826,9 +1959,9 @@ class SyncService:
 
         # 对账回推：本轮里「本地更新、云端较旧」的记录，拉完立刻推上去。
         # 只在最外层做一次（续批共用同一个列表），避免每批都触发推送。
-        if _PULL_DEPTH[0] == 0 and _LOCAL_WINS:
-            pending = list(_LOCAL_WINS)
-            _LOCAL_WINS.clear()
+        if _depth == 0 and local_wins:
+            pending = list(local_wins)
+            local_wins.clear()
             for table_name, rid, payload in pending:
                 try:
                     self.enqueue(db, table_name, rid, "upsert", payload)

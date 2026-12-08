@@ -137,7 +137,7 @@ export function TinaCanvasPanel({
           onClick={() => onModeChange("learn")}
           title="展开画布"
           aria-label="展开画布"
-          className="flex h-9 w-9 items-center justify-center rounded-full text-ink-tertiary transition-colors hover:bg-sea-subtle hover:text-sea"
+          className="flex h-9 w-9 items-center justify-center rounded-lg text-ink-tertiary transition-colors hover:bg-sea-subtle hover:text-sea"
         >
           <PanelRightOpen className="h-[18px] w-[18px]" />
         </button>
@@ -152,7 +152,7 @@ export function TinaCanvasPanel({
               onClick={() => onModeChange(item)}
               title={`打开${meta.title}`}
               aria-label={`打开${meta.title}画布`}
-              className="flex h-9 w-9 items-center justify-center rounded-full text-ink-soft transition-colors hover:bg-paper-2 hover:text-ink"
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-ink-soft transition-colors hover:bg-paper-2 hover:text-ink"
             >
               <Icon className="h-[18px] w-[18px]" strokeWidth={1.8} />
             </button>

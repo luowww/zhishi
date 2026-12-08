@@ -263,7 +263,16 @@ export function DialogueFirstPage() {
   const [mode, setMode] = useState<CanvasMode | null>(() => {
     const params = new URLSearchParams(window.location.search)
     const raw = params.get("canvas") ?? params.get("demo")
-    return isCanvasMode(raw) ? raw : null
+    if (isCanvasMode(raw)) return raw
+    // 刷新保留当前画布；重新打开软件（sessionStorage 清空）时回到快捷卡片
+    try {
+      const saved = sessionStorage.getItem("zhishi.tina.canvasMode")
+      if (saved === "null") return null
+      if (isCanvasMode(saved)) return saved
+    } catch {
+      /* ignore */
+    }
+    return null
   })
   const [full, setFull] = useState(false)
   const [canvasWidth, setCanvasWidth] = useState(readCanvasWidth)
@@ -291,6 +300,11 @@ export function DialogueFirstPage() {
     modeRef.current = next
     setMode(next)
     if (!next) setFull(false)
+    try {
+      sessionStorage.setItem("zhishi.tina.canvasMode", next ?? "null")
+    } catch {
+      /* ignore */
+    }
   }, [])
 
   const updateCanvasWidth = useCallback((next: number) => {
@@ -587,7 +601,7 @@ export function DialogueFirstPage() {
               type="button"
               onClick={() => setHistoryOpen(true)}
               title="展开历史会话"
-              className="absolute left-3 top-3 z-20 inline-flex items-center gap-1 rounded-full border border-line-soft bg-paper/90 px-2.5 py-1.5 text-caption text-ink-soft shadow-xs backdrop-blur transition-colors hover:border-sea/40 hover:text-sea"
+              className="absolute left-3 top-3 z-20 inline-flex items-center gap-1 rounded-lg border border-line-soft bg-paper/90 px-2.5 py-1.5 text-caption text-ink-soft shadow-xs backdrop-blur transition-colors hover:border-sea/40 hover:text-sea"
             >
               <PanelLeftOpen className="h-3.5 w-3.5" strokeWidth={2} />
               历史

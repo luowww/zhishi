@@ -18,7 +18,7 @@ export function AppLogo({ size = "md", className }: AppLogoProps) {
     <img
       src={logoSrc}
       alt="知拾"
-      className={cn(sizeMap[size], "object-cover rounded-[8px] shrink-0", className)}
+      className={cn(sizeMap[size], "object-cover rounded-full shrink-0", className)}
     />
   )
 }

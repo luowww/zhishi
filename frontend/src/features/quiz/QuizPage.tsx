@@ -104,6 +104,8 @@ function QuestionStatusBadge({
 }
 
 export function QuizPage() {
+  // 被 Tina 工作台 iframe 内嵌时：左侧已经有 Tina，旧页面的「辅导」面板是重复入口
+  const embedded = typeof window !== "undefined" && window.self !== window.top
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const {
@@ -349,6 +351,26 @@ export function QuizPage() {
   }
 
   const currentQuestion = session?.questions[currentIndex]
+
+  // 嵌入 Tina 工作台时：把当前题目交给左侧 Tina，旧「辅导」面板已隐藏
+  useEffect(() => {
+    if (!embedded) return
+    const context =
+      session && currentQuestion
+        ? {
+            sessionId: session.id,
+            index: currentIndex + 1,
+            total: session.total_questions,
+            questionType: currentQuestion.question_type,
+            stem: currentQuestion.stem,
+            options: (currentQuestion.options || [])
+              .map((option) => `${option.key}. ${option.text}`)
+              .join("\n"),
+          }
+        : null
+    window.parent.postMessage({ type: "zhishi:quiz-context", context }, window.location.origin)
+  }, [currentIndex, currentQuestion, embedded, session])
+
 
   useEffect(() => {
     if (phase !== "quiz" || !currentQuestion || lastResult) {
@@ -990,7 +1012,7 @@ export function QuizPage() {
           className={cn(
             "flex flex-col gap-3 lg:grid lg:gap-6 lg:h-[calc(100dvh-9rem)] min-h-0",
             // 统一结算模式不需要辅导（没有即时反馈，问了也没意义），题目占满宽度
-            (session.mode || "instant") === "deferred"
+            embedded || (session.mode || "instant") === "deferred"
               ? "lg:grid-cols-1"
               : "lg:grid-cols-[1fr_340px]",
           )}
@@ -1000,7 +1022,7 @@ export function QuizPage() {
           onTouchEnd={handleTouchEnd}
         >
           {/* 手机：题目 / 辅导 二选一，避免「题目 + 420px 辅导」上下堆叠 */}
-          {(session.mode || "instant") !== "deferred" && (
+          {!embedded && (session.mode || "instant") !== "deferred" && (
             <div className="lg:hidden flex items-center gap-1 rounded-full border border-line bg-paper p-0.5 shrink-0">
               {([["question", "题目"], ["tutor", "辅导"]] as const).map(([key, label]) => (
                 <button
@@ -1228,7 +1250,7 @@ export function QuizPage() {
             </>
           </div>
 
-          {(session.mode || "instant") !== "deferred" && (
+          {!embedded && (session.mode || "instant") !== "deferred" && (
             <div
               className={cn(
                 "flex-col min-h-0 overflow-hidden",

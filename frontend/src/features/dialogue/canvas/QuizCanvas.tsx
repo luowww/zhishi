@@ -20,7 +20,7 @@ export function QuizCanvas({ full, onMaximize }: CanvasCommonProps) {
         <div className="min-w-0">
           <div className="text-card-title font-semibold text-ink">刷题</div>
           <div className="truncate text-caption text-ink-tertiary">
-            复用书库 / 选范围 / 作答 / 结算的完整老流程
+            从书库挑资料，选范围开始作答；左侧 Tina 随时讲题
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">

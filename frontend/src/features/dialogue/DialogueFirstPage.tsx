@@ -237,6 +237,13 @@ export function DialogueFirstPage() {
   const [previewFile, setPreviewFile] = useState<File | null>(null)
   const readingContextRef = useRef<ReadingContext | null>(null)
   const [reading, setReading] = useState<ReadingContext | null>(null)
+  const [quizContext, setQuizContext] = useState<{
+    index: number
+    total: number
+    questionType: string
+    stem: string
+    options: string
+  } | null>(null)
 
   // 从知识图谱等页面「问 Tina」带过来的问题：只预填，不自动发
   const [initialDraft] = useState(() => new URLSearchParams(window.location.search).get("draft") ?? "")
@@ -382,6 +389,27 @@ export function DialogueFirstPage() {
     [changeMode, executeReaderCommand],
   )
 
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return
+      const data = event.data as { type?: unknown; context?: unknown } | null
+      if (data?.type !== "zhishi:quiz-context") return
+      setQuizContext(
+        data.context && typeof data.context === "object"
+          ? (data.context as {
+              index: number
+              total: number
+              questionType: string
+              stem: string
+              options: string
+            })
+          : null,
+      )
+    }
+    window.addEventListener("message", onMessage)
+    return () => window.removeEventListener("message", onMessage)
+  }, [])
+
   const sendAndHandle = useCallback(
     (text: string, attachmentIds: string[] = [], silent = false, displayText?: string) => {
       if (busy) {
@@ -406,6 +434,13 @@ export function DialogueFirstPage() {
       autoFollowRef.current = true
       const ctx = readingContextRef.current
       if (!ctx) {
+        if (quizContext) {
+          const content = `【刷题上下文】第 ${quizContext.index} / ${quizContext.total} 题（${quizContext.questionType}）\n题干：${quizContext.stem}${
+            quizContext.options ? `\n选项：\n${quizContext.options}` : ""
+          }\n我的问题：${text}`
+          sendAndHandle(content, attachmentIds, false, text)
+          return
+        }
         sendAndHandle(text, attachmentIds)
         return
       }
@@ -416,7 +451,7 @@ export function DialogueFirstPage() {
       }\n我的问题：${text}`
       sendAndHandle(content, attachmentIds, false, text)
     },
-    [sendAndHandle],
+    [quizContext, sendAndHandle],
   )
 
   const handlePreviewFile = useCallback(

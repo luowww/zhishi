@@ -897,14 +897,37 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
     return ids
   }, [selectedNodeId, hoveredId, graph])
 
-  // 浮窗固定在画布右上角，不跟随节点，避免遮挡和出界
+  // Tina 浮窗像从节点长出来的子节点：贴着节点右侧，并用连线连回节点
   const panelLayout = useMemo(() => {
-    if (!selectedNode || viewport.width < 260 || viewport.height < 220) return null
-    const width = Math.max(260, Math.min(380, viewport.width - 24))
-    const top = 12
-    const maxHeight = Math.max(260, Math.min(520, viewport.height - 24))
-    return { width, maxHeight, top }
-  }, [selectedNode, viewport])
+    if (!selectedNode || view.scale <= 0 || viewport.width < 300 || viewport.height < 240) {
+      return null
+    }
+    const screen = worldToScreen({ x: selectedNode.x, y: selectedNode.y }, view)
+    const width = Math.max(260, Math.min(360, viewport.width - 24))
+    const gap = 30
+    const nodeRight = screen.x + selectedNode.w * view.scale
+    const nodeCenterY = screen.y + (selectedNode.h * view.scale) / 2
+    let left = nodeRight + gap
+    let fromRight = true
+    if (left + width > viewport.width - 8) {
+      left = screen.x - width - gap
+      fromRight = false
+    }
+    left = clamp(left, 8, Math.max(8, viewport.width - width - 8))
+    const maxHeight = Math.max(240, Math.min(500, viewport.height - 24))
+    const top = clamp(
+      screen.y - 4,
+      8,
+      Math.max(8, viewport.height - Math.min(maxHeight, 320) - 8),
+    )
+    const anchor = {
+      x1: fromRight ? nodeRight : screen.x,
+      y1: nodeCenterY,
+      x2: fromRight ? left : left + width,
+      y2: top + 26,
+    }
+    return { left, top, width, maxHeight, anchor }
+  }, [selectedNode, view, viewport])
 
   // 「和 Tina 一起展开」按钮贴在选中节点右侧
   const actionLayout = useMemo(() => {
@@ -1198,10 +1221,27 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
               </button>
             ) : null}
 
+            {selectedNode && panelOpen && panelLayout ? (
+              <svg
+                className="pointer-events-none absolute inset-0 z-10 h-full w-full"
+                aria-hidden="true"
+              >
+                <path
+                  d={`M ${panelLayout.anchor.x1} ${panelLayout.anchor.y1} C ${(panelLayout.anchor.x1 + panelLayout.anchor.x2) / 2} ${panelLayout.anchor.y1}, ${(panelLayout.anchor.x1 + panelLayout.anchor.x2) / 2} ${panelLayout.anchor.y2}, ${panelLayout.anchor.x2} ${panelLayout.anchor.y2}`}
+                  fill="none"
+                  stroke="var(--sea)"
+                  strokeWidth="1.5"
+                  strokeOpacity="0.55"
+                />
+                <circle cx={panelLayout.anchor.x1} cy={panelLayout.anchor.y1} r="3" fill="var(--sea)" />
+              </svg>
+            ) : null}
+
             {selectedNode && panelOpen && panelLayout && (
               <div
-                className="absolute right-3 z-20 flex animate-page-in flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-lg"
+                className="absolute z-20 flex animate-page-in flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-lg"
                 style={{
+                  left: panelLayout.left,
                   top: panelLayout.top,
                   width: panelLayout.width,
                   maxHeight: panelLayout.maxHeight,

@@ -18,7 +18,9 @@ import { BookMarked, Sparkles } from "lucide-react"
 import { toast } from "sonner"
 
 import { AppShell } from "@/components/layout/AppShell"
-import { markdownProseClass, MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
+import { ChatMessage as ChatMessageBlock } from "@/components/blocks/ChatMessage"
+import type { ChatQuestionWidget } from "@/features/chat/ChatQuestionCard"
+import type { ChatMessage as ChatMessageType } from "@/types"
 import { MessageImages } from "@/components/blocks/ImageAttachments"
 import { Button } from "@/components/ui/button"
 import { TimeMotif } from "@/components/decor/PaperMotifs"
@@ -68,7 +70,13 @@ function TypingDots() {
   )
 }
 
-function MessageRow({ message }: { message: TinaChatMessage }) {
+function MessageRow({
+  message,
+  onWidgetResolved,
+}: {
+  message: TinaChatMessage
+  onWidgetResolved: (messageId: string, questionId: string, next: ChatQuestionWidget, followUp: string) => void
+}) {
   if (message.role === "user") {
     return (
       <div className="flex justify-end animate-msg-in">
@@ -94,22 +102,25 @@ function MessageRow({ message }: { message: TinaChatMessage }) {
     )
   }
 
-  // 正文还没开始：不渲染空行和孤立光标，思考态由下面的 TypingDots 表达
-  if (message.streaming && !message.text.trim()) return null
+  // 正文还没开始且没有卡片：不渲染空行和孤立光标，思考态由下面的 TypingDots 表达
+  if (message.streaming && !message.text.trim() && !message.payload) return null
 
-  // Tina 的回复平铺在页面上：不带头像、不带气泡框（用户明确要求）
+  // 复用旧聊天页的 ChatMessage：平铺、无头像/气泡，同时恢复 Tina 的题目卡片、tip、函数图、画布
+  const chatMessage = {
+    id: message.id,
+    role: "assistant",
+    content: message.text,
+    payload: message.payload,
+  } as ChatMessageType
+
   return (
-    <div className="animate-msg-in">
-      <MarkdownWithMath proseClass={markdownProseClass} className="text-body leading-relaxed">
-        {message.text}
-      </MarkdownWithMath>
-      {message.streaming && (
-        <span
-          className="ml-0.5 inline-block h-[1.05em] w-[2px] translate-y-[2px] animate-pulse rounded-full bg-sea align-baseline"
-          aria-hidden="true"
-        />
-      )}
-    </div>
+    <ChatMessageBlock
+      message={chatMessage}
+      streaming={Boolean(message.streaming)}
+      onWidgetResolved={(questionId, next, followUp) =>
+        onWidgetResolved(message.id, questionId, next, followUp)
+      }
+    />
   )
 }
 
@@ -210,7 +221,7 @@ export function DialogueFirstPage() {
     setSidebarCollapsed(true)
   }, [setSidebarCollapsed])
 
-  const { messages, busy, streaming, send } = useTinaChat()
+  const { messages, busy, streaming, send, updateMessage } = useTinaChat()
   const { docs, docsAreDemo, loading: docsLoading, refresh: refreshDocs } = useTinaDocs()
 
   // 画布：?canvas=learn 可直接展开（截图/深链用），?demo= 兼容旧原型参数
@@ -423,6 +434,23 @@ export function DialogueFirstPage() {
     [busy, handleToast, runReplyCommands, send],
   )
 
+  const handleWidgetResolved = useCallback(
+    (messageId: string, questionId: string, next: ChatQuestionWidget, followUp: string) => {
+      updateMessage(messageId, (message) => ({
+        ...message,
+        payload: {
+          ...message.payload,
+          widgets: (message.payload?.widgets ?? []).map((widget) =>
+            widget.question.question_id === questionId ? next : widget,
+          ),
+        },
+      }))
+      // 交卷后把「我的答案 / 我不会」发回 Tina，让她继续讲下一题（和旧聊天一致）
+      if (followUp.trim()) void send(followUp)
+    },
+    [send, updateMessage],
+  )
+
   const confirmImport = useCallback(() => {
     const name = importAsk?.name
     setImportAsk(null)
@@ -497,7 +525,7 @@ export function DialogueFirstPage() {
                 // 对话态：消息贴底（mt-auto），新消息从下方顶上来
                 <div className="space-y-4">
                   {messages.map((message) => (
-                    <MessageRow key={message.id} message={message} />
+                    <MessageRow key={message.id} message={message} onWidgetResolved={handleWidgetResolved} />
                   ))}
                   {busy && (!streaming || !messages.some((m) => m.streaming && m.text.trim())) && (
                     <TypingDots />

@@ -13,6 +13,11 @@
 import { useCallback, useRef, useState } from "react"
 import { chatApi } from "@/lib/api"
 import { createSmoothStream } from "@/features/chat/smoothStream"
+import type { ChatMessage } from "@/types"
+import type { ChatQuestionWidget } from "@/features/chat/ChatQuestionCard"
+import type { ChatTipPayload } from "@/features/chat/ChatTipCard"
+import type { ChatPlotPayload } from "@/features/chat/ChatFunctionPlot"
+import type { ChatHtmlCanvas } from "@/features/chat/ChatCanvasSidebar"
 import { newMessageId, stripMoodMarkup, toReadableError } from "./utils"
 
 export type TinaChatMessage = {
@@ -25,6 +30,8 @@ export type TinaChatMessage = {
   failed?: boolean
   /** 这条正在流式输出（渲染光标） */
   streaming?: boolean
+  /** Tina 的结构化载荷：题目卡片 / tip / 函数图 / 画布（与旧聊天一致） */
+  payload?: NonNullable<ChatMessage["payload"]>
 }
 
 const CHAT_TIMEOUT_MS = 90_000
@@ -96,6 +103,12 @@ export function useTinaChat() {
       setBusy(true)
       setStreaming(true)
 
+      const patchPayload = (mutate: (payload: NonNullable<ChatMessage["payload"]>) => NonNullable<ChatMessage["payload"]>) => {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === assistantId ? { ...m, payload: mutate(m.payload ?? {}) } : m)),
+        )
+      }
+
       let displayedChars = 0
       const smooth = createSmoothStream((piece) => {
         displayedChars += piece.length
@@ -118,6 +131,39 @@ export function useTinaChat() {
               // 只把正文塞进打字机；reasoning 不展示
               if (typeof chunk.content === "string" && chunk.reasoning_content !== true) {
                 smooth.push(chunk.content, "text")
+              }
+              // 结构化卡片：旧聊天页能渲染，Tina 工作台之前没接，导致「卡片已弹出」但页面空白
+              if (chunk.event === "show_question" && chunk.question && typeof chunk.question === "object") {
+                const widget = { question: chunk.question } as ChatQuestionWidget
+                const qid = widget.question.question_id
+                patchPayload((payload) => ({
+                  ...payload,
+                  widgets: [
+                    ...(payload.widgets ?? []).filter((w) => w.question.question_id !== qid),
+                    widget,
+                  ],
+                }))
+              }
+              if (chunk.event === "show_tip" && chunk.tip && typeof chunk.tip === "object") {
+                const tip = chunk.tip as ChatTipPayload
+                patchPayload((payload) => ({
+                  ...payload,
+                  tips: [...(payload.tips ?? []).filter((t) => t.id !== tip.id), tip],
+                }))
+              }
+              if (chunk.event === "show_plot" && chunk.plot && typeof chunk.plot === "object") {
+                const plot = chunk.plot as ChatPlotPayload
+                patchPayload((payload) => ({
+                  ...payload,
+                  plots: [...(payload.plots ?? []).filter((p) => p.id !== plot.id), plot],
+                }))
+              }
+              if (chunk.event === "show_canvas" && chunk.canvas && typeof chunk.canvas === "object") {
+                const canvas = chunk.canvas as ChatHtmlCanvas
+                patchPayload((payload) => ({
+                  ...payload,
+                  canvases: [...(payload.canvases ?? []).filter((c) => c.id !== canvas.id), canvas],
+                }))
               }
             },
           }),
@@ -168,5 +214,12 @@ export function useTinaChat() {
     [pushUser],
   )
 
-  return { messages, busy, streaming, send, pushUser, pushAi }
+  const updateMessage = useCallback(
+    (id: string, mutate: (message: TinaChatMessage) => TinaChatMessage) => {
+      setMessages((prev) => prev.map((m) => (m.id === id ? mutate(m) : m)))
+    },
+    [],
+  )
+
+  return { messages, busy, streaming, send, pushUser, pushAi, updateMessage }
 }

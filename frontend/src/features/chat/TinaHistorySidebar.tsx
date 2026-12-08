@@ -1,4 +1,4 @@
-import type React from "react"
+﻿import type React from "react"
 import { useMemo } from "react"
 import { ChevronRight, GraduationCap, MessageSquareText, PanelLeftClose, PanelLeftOpen, Plus, Trash2 } from "lucide-react"
 import { cn } from "@/lib/utils"
@@ -152,7 +152,7 @@ export function TinaHistorySidebar({
   return (
     <div
       className={cn(
-        "shrink-0 border-r border-line-soft bg-surface/60 flex-col transition-all duration-200 hidden lg:flex lg:order-1",
+        "shrink-0 border-r border-line-soft bg-surface/60 flex-col transition-all duration-200 hidden lg:flex",
         open ? "w-[260px]" : "w-[44px]",
       )}
     >
@@ -205,3 +205,4 @@ export function TinaHistorySidebar({
     </div>
   )
 }
+

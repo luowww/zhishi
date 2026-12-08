@@ -6,6 +6,7 @@ import remarkMath from "remark-math"
 import rehypeKatex from "rehype-katex"
 import "katex/dist/katex.min.css"
 import { cn } from "@/lib/utils"
+import { sanitizeMarkdownUrl } from "@/lib/sanitizeHtml"
 import { InlineHtmlFrame } from "@/components/blocks/InlineHtmlFrame"
 import { rehypeDictWords } from "@/lib/rehypeDictWords"
 
@@ -210,14 +211,9 @@ export const MarkdownWithMath = memo(function MarkdownWithMath({
 
   const processed = preprocessLatex(children)
 
-  // 把相对图片路径 images/xxx 解析为完整 URL（图床式引用）
-  const urlTransform = (url: string): string => {
-    if (!imageBaseUrl || !url) return url
-    if (/^(https?:|data:|blob:|#|\/)/i.test(url)) return url
-    // 接口路径已含 /images，markdown 的 images/xxx 只取文件名
-    const cleaned = url.replace(/^(?:\.\/)?images\//, "").replace(/^\.\//, "")
-    return `${imageBaseUrl.replace(/\/$/, "")}/${cleaned}`
-  }
+  // 保留 react-markdown 默认协议白名单，并把相对图片路径 images/xxx 解析为完整 URL
+  const urlTransform = (url: string, key: string): string =>
+    sanitizeMarkdownUrl(url, key, imageBaseUrl)
 
   const body = (
     <ReactMarkdown

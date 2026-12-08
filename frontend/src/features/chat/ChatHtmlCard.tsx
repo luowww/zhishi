@@ -34,7 +34,7 @@ export function ChatHtmlCard({
       <button
         type="button"
         onClick={() => onOpen?.(canvas)}
-        className="hidden lg:block mt-3 w-full max-w-[560px] text-left rounded-[18px] border border-line bg-paper px-4 py-3 shadow-[0_8px_24px_-8px_rgba(20,33,43,0.12)] hover:border-sea/40 transition-colors"
+        className="hidden lg:block mt-3 w-full max-w-[560px] text-left rounded-lg border border-line bg-surface px-4 py-3 shadow-card can-hover:hover:border-sea/40 transition-colors"
       >
         <span className="inline-flex items-center gap-1 h-5 px-2 rounded-full bg-sea-subtle text-sea text-[10px] font-semibold tracking-wide">
           <PencilRuler className="w-3 h-3" strokeWidth={2} />

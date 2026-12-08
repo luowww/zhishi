@@ -97,7 +97,6 @@ def test_pull_drains_local_wins_into_outbox(db, monkeypatch, tmp_path):
     monkeypatch.setattr(
         sync_mod.storage, "document_dir", lambda doc_id: tmp_path / doc_id
     )
-    monkeypatch.setattr(sync_mod, "_PULL_DEPTH", [0])
 
     asyncio.run(
         sync_mod.sync_service.pull(db, tables=["document_learning_paths"])

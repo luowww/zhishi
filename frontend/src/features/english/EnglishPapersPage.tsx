@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { ArrowLeft, FileAudio, FileText, Headphones, Loader2, Trash2, UploadCloud } from "lucide-react"
+import { ArrowLeft, FileAudio, FileText, Loader2, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { AppShell } from "@/components/layout/AppShell"
 import { PageHeader } from "@/components/blocks/PageHeader"
-import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { kbApi } from "@/lib/api"
-import { cn } from "@/lib/utils"
 import { englishApi, type EnglishPaperSummary } from "@/features/english/englishApi"
 
 /**
@@ -107,28 +105,23 @@ export function EnglishPapersPage() {
       <button
         type="button"
         onClick={() => navigate("/quiz")}
-        className="mb-2 inline-flex items-center gap-1 text-caption text-ink-soft hover:text-sea"
+        className="mb-2 inline-flex items-center gap-1 rounded-sm text-caption text-ink-soft transition-colors focus-ring can-hover:hover:text-sea"
       >
         <ArrowLeft className="w-3.5 h-3.5" strokeWidth={2} />
         返回资料
       </button>
 
-      <PageHeader title="英语卷子" />
+      <PageHeader title="英语卷子" subtitle="上传卷面 PDF 或图片，并关联配套听力音频" />
 
-      <div className="space-y-5">
-        <Card className="overflow-hidden">
-          <div className="flex items-center gap-3 border-b border-line-light bg-paper-2/50 px-5 py-3.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-md bg-sea-subtle text-sea">
-              <UploadCloud className="h-4 w-4" strokeWidth={2} />
-            </div>
-            <div className="flex-1">
-              <h3 className="text-card-title font-semibold text-ink">上传</h3>
-              <p className="text-caption text-ink-tertiary">卷面和听力</p>
-            </div>
+      <div className="divide-y divide-line-light">
+        <section className="py-6 first:pt-2">
+          <div className="mb-4">
+            <h2 className="text-[16px] font-semibold tracking-tight text-ink">上传</h2>
+            <p className="mt-1 text-caption text-ink-soft">卷面和听力</p>
           </div>
 
-          <div className="space-y-3 px-5 py-4">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="space-y-3.5">
+            <div className="flex flex-wrap items-center gap-3">
               <input
                 ref={paperInput}
                 type="file"
@@ -136,8 +129,8 @@ export function EnglishPapersPage() {
                 className="hidden"
                 onChange={(e) => setPaperFile(e.target.files?.[0] ?? null)}
               />
-              <Button variant="outline" size="sm" onClick={() => paperInput.current?.click()}>
-                <FileText className="mr-1 h-3.5 w-3.5" strokeWidth={2} />
+              <Button variant="secondary" size="sm" onClick={() => paperInput.current?.click()}>
+                <FileText className="h-3.5 w-3.5" strokeWidth={2} />
                 选择卷面
               </Button>
               <span className="text-small text-ink-soft">
@@ -145,7 +138,7 @@ export function EnglishPapersPage() {
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-3">
               <input
                 ref={audioInput}
                 type="file"
@@ -154,8 +147,8 @@ export function EnglishPapersPage() {
                 className="hidden"
                 onChange={(e) => setAudioFiles(Array.from(e.target.files ?? []))}
               />
-              <Button variant="outline" size="sm" onClick={() => audioInput.current?.click()}>
-                <FileAudio className="mr-1 h-3.5 w-3.5" strokeWidth={2} />
+              <Button variant="secondary" size="sm" onClick={() => audioInput.current?.click()}>
+                <FileAudio className="h-3.5 w-3.5" strokeWidth={2} />
                 选择听力音频
               </Button>
               <span className="text-small text-ink-soft">
@@ -163,9 +156,9 @@ export function EnglishPapersPage() {
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" disabled={!paperFile || Boolean(stage)} onClick={() => void upload()}>
-                {stage ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" strokeWidth={2} /> : null}
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <Button variant="primary" size="sm" disabled={!paperFile || Boolean(stage)} onClick={() => void upload()}>
+                {stage ? <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2} /> : null}
                 {stage || "建卷子"}
               </Button>
               {error ? <span className="text-caption text-danger">{error}</span> : null}
@@ -175,16 +168,13 @@ export function EnglishPapersPage() {
               <p className="text-caption text-ink-tertiary">{stage}</p>
             ) : null}
           </div>
-        </Card>
+        </section>
 
-        <Card className="overflow-hidden">
-          <div className="flex items-center gap-3 border-b border-line-light bg-paper-2/50 px-5 py-3.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-md bg-ink-tertiary/10 text-ink-soft">
-              <Headphones className="h-4 w-4" strokeWidth={2} />
-            </div>
-            <div className="flex-1">
-              <h3 className="text-card-title font-semibold text-ink">我的卷子</h3>
-              <p className="text-caption text-ink-tertiary">按上传时间倒序</p>
+        <section className="py-6">
+          <div className="mb-4 flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-[16px] font-semibold tracking-tight text-ink">我的卷子</h2>
+              <p className="mt-1 text-caption text-ink-soft">按上传时间倒序</p>
             </div>
             <Badge variant="neutral" size="sm">
               {papers.length} 份
@@ -193,12 +183,12 @@ export function EnglishPapersPage() {
 
           <div className="divide-y divide-line-light">
             {loading ? (
-              <div className="px-5 py-6 text-small text-ink-tertiary">加载中…</div>
+              <div className="py-6 text-small text-ink-tertiary">加载中…</div>
             ) : papers.length === 0 ? (
-              <div className="px-5 py-6 text-small text-ink-tertiary">还没有卷子，先在上面传一份。</div>
+              <div className="py-6 text-small text-ink-tertiary">还没有卷子，先在上面传一份。</div>
             ) : (
               papers.map((paper) => (
-                <div key={paper.paper_id} className="flex items-start gap-3 px-5 py-4">
+                <div key={paper.paper_id} className="flex items-center gap-3 py-3.5">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-body font-medium text-ink">{paper.title}</span>
@@ -213,17 +203,17 @@ export function EnglishPapersPage() {
                     </div>
                   </div>
                   <Button
-                    variant="ghost"
+                    variant="secondary"
                     size="sm"
-                    className={cn("shrink-0")}
+                    className="shrink-0"
                     onClick={() => navigate(`/english/paper/${paper.paper_id}`)}
                   >
                     打开
                   </Button>
                   <Button
                     variant="ghost"
-                    size="sm"
-                    className="shrink-0 text-ink-tertiary hover:text-danger"
+                    size="icon-sm"
+                    className="shrink-0 text-ink-tertiary can-hover:hover:text-danger"
                     onClick={() => void remove(paper.paper_id)}
                     aria-label={`删除 ${paper.title}`}
                   >
@@ -233,7 +223,7 @@ export function EnglishPapersPage() {
               ))
             )}
           </div>
-        </Card>
+        </section>
       </div>
     </AppShell>
   )

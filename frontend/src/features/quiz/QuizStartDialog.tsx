@@ -98,7 +98,7 @@ function Chip({
         disabled
           ? "border-line-soft text-ink-tertiary opacity-45 cursor-not-allowed"
           : active
-            ? "border-sea/45 bg-sea-subtle text-sea font-medium"
+            ? "border-line-light bg-black/[0.06] dark:bg-white/[0.08] text-ink font-medium"
             : "border-line bg-paper text-ink-secondary hover:border-sea/40 hover:text-ink-primary",
       )}
     >
@@ -286,7 +286,7 @@ export function QuizStartDialog({
                   className={cn(
                     "text-left rounded-lg border px-3.5 py-3 transition-colors",
                     sel.mode === opt.key
-                      ? "border-sea/45 bg-sea-subtle"
+                      ? "border-line-light bg-black/[0.06] dark:bg-white/[0.08]"
                       : "border-line bg-paper hover:border-sea/40",
                   )}
                 >
@@ -294,7 +294,7 @@ export function QuizStartDialog({
                     <span
                       className={cn(
                         "w-3.5 h-3.5 rounded-full border shrink-0",
-                        sel.mode === opt.key ? "border-sea bg-sea" : "border-line",
+                        sel.mode === opt.key ? "border-line-light bg-black/[0.06] dark:bg-white/[0.08]" : "border-line",
                       )}
                     />
                     <span className="text-small font-medium text-ink-primary">{opt.label}</span>
@@ -382,7 +382,7 @@ export function QuizStartDialog({
                 className={cn(
                   "w-full flex items-center gap-2 h-10 px-3.5 rounded-lg border text-caption transition-colors",
                   sel.tags.length > 0
-                    ? "border-sea/45 bg-sea-subtle text-sea"
+                    ? "border-line-light bg-black/[0.06] dark:bg-white/[0.08] text-sea"
                     : "border-line bg-paper text-ink-secondary hover:border-sea/40",
                 )}
               >
@@ -545,7 +545,6 @@ export function QuizStartDialog({
               className="flex-1 sm:flex-none"
               onClick={start}
               disabled={disabled}
-              style={{ color: "#FFFFFF" }}
             >
               {starting ? (
                 <Loader2 className="w-4 h-4 animate-spin" />

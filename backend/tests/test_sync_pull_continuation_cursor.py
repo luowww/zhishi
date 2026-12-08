@@ -47,7 +47,6 @@ def test_continuation_uses_cursor_from_previous_batch(db, monkeypatch, tmp_path)
     monkeypatch.setattr(
         sync_mod.storage, "document_dir", lambda doc_id: tmp_path / doc_id
     )
-    monkeypatch.setattr(sync_mod, "_PULL_DEPTH", [0])
     monkeypatch.setattr(sync_mod.sync_service, "_pull_cursor", lambda db, tables: None)
 
     asyncio.run(sync_mod.sync_service.pull(db, tables=["documents"]))

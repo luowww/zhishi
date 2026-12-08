@@ -71,8 +71,7 @@ export function StreakCelebrationDialog({
           <button
             type="button"
             onClick={onClose}
-            className="mt-2 rounded-lg bg-primary text-white px-8 py-2 text-body font-medium hover:opacity-90 transition-opacity"
-            style={{ color: '#FFFFFF' }}
+            className="mt-2 rounded-sm bg-action text-action-foreground px-8 py-2 text-body font-medium hover:bg-action-hover transition-colors shadow-xs"
           >
             继续
           </button>

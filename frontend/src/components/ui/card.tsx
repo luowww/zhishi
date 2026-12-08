@@ -3,36 +3,44 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 
 /**
- * 知拾卡片 · 对应设计第 10.3 节
- * variant:
- *   - default   白底 + 浅边框 + 轻阴影 (默认)
- *   - soft      浅灰底，无边框
- *   - elevated  重点卡片，渐变底 + 紫色阴影
+ * 竹渐卡片 · 1:1 外部端（zhishi-web）规范（24px 大圆角 rounded-2xl + 弱暖描边）
+ * - default   白底 + 弱描边（与外部端 card.tsx 一致）
+ * - soft      嵌套浅雾青底 + 弱描边
+ * - elevated  重点抬升白底 + 明显悬浮阴影
+ * - flat      白底 + 弱描边
  */
 const cardVariants = cva(
-  "rounded-lg flex flex-col text-ink-primary",
+  "rounded-2xl flex flex-col text-ink-primary transition-fine",
   {
     variants: {
       variant: {
-        default: "bg-surface border border-line-soft shadow-xs",
-        soft: "bg-surface-soft border border-transparent",
-        elevated: "bg-card-elevated border border-primary/15 shadow-primary",
+        default: "bg-surface border border-line-soft",
+        soft: "bg-surface-soft border border-line-soft",
+        elevated: "bg-surface border border-line-soft shadow-md",
         flat: "bg-surface border border-line-soft",
       },
+      padding: {
+        none: "",
+        sm: "p-4",
+        md: "p-5",
+        lg: "p-6",
+        xl: "p-8",
+      },
     },
-    defaultVariants: { variant: "default" },
+    defaultVariants: { variant: "default", padding: "none" },
   }
 )
 
 function Card({
   className,
   variant,
+  padding,
   ...props
 }: React.ComponentProps<"div"> & VariantProps<typeof cardVariants>) {
   return (
     <div
       data-slot="card"
-      className={cn(cardVariants({ variant }), className)}
+      className={cn(cardVariants({ variant, padding }), className)}
       {...props}
     />
   )

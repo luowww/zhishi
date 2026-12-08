@@ -80,13 +80,18 @@ describe("注册页（云端账号）", () => {
     refreshAuthMock.mockResolvedValue("authed")
   })
 
-  it("邮箱 / 验证码 / 密码 / 确认密码都在，且有去登录的入口", () => {
+  it("邮箱 / 验证码 / 密码 / 确认密码都在，复用双栏品牌插画且品牌统一为竹渐", () => {
     renderRegister()
     expect(screen.getByPlaceholderText("邮箱")).toBeInTheDocument()
     expect(screen.getByPlaceholderText("验证码")).toBeInTheDocument()
     expect(screen.getByPlaceholderText("密码")).toBeInTheDocument()
     expect(screen.getByPlaceholderText("确认密码")).toBeInTheDocument()
     expect(screen.getByRole("link", { name: "登录" })).toHaveAttribute("href", "/login")
+    expect(screen.getByTestId("login-brand-bg")).toBeInTheDocument()
+    expect(screen.getByTestId("login-brand-bg-scrim")).toBeInTheDocument()
+    expect(screen.queryByText(/知拾/)).toBeNull()
+    expect(screen.queryByRole("link", { name: /官网/ })).toBeNull()
+    expect(screen.queryByText(/ICP|备案/)).toBeNull()
   })
 
   it("移动端输入框 ≥16px 高 48px，邮箱不自动大写", () => {

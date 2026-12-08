@@ -705,8 +705,11 @@ export interface PlanTask {
 /** 学习报告 */
 export interface LearningReport {
   id: string
+  report_id?: string
   title: string
   content_md: string
+  content?: string | null
+  summary?: string | null
   collection_id?: string | null
   note_type?: string
   created_at?: string | null

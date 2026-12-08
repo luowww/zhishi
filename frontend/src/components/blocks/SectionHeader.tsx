@@ -1,15 +1,13 @@
 import * as React from "react"
 import { cn } from "@/lib/utils"
 
-/** 模块标题区 · 模块标题 + 可选副标题 + 可选右侧操作 */
+/** 模块标题区 · 现代无衬线层次 */
 interface SectionHeaderProps {
   title: string
   subtitle?: string
   children?: React.ReactNode
   className?: string
-  /** 传入后标题可点击（如切换目录 / 思维导图） */
   onTitleClick?: () => void
-  /** 可点击标题时右侧的提示文案 */
   titleHint?: string
 }
 
@@ -22,7 +20,7 @@ export function SectionHeader({
   titleHint,
 }: SectionHeaderProps) {
   return (
-    <div className={cn("flex items-center justify-between gap-4 mb-4", className)}>
+    <div className={cn("flex items-center justify-between gap-4 mb-3.5", className)}>
       <div className="min-w-0">
         {onTitleClick ? (
           <button
@@ -31,19 +29,19 @@ export function SectionHeader({
             className="group inline-flex items-baseline gap-2 text-left"
             title={titleHint || "点击切换"}
           >
-            <h2 className="font-display text-display-m text-ink leading-tight group-hover:text-sea transition-colors">
+            <h2 className="text-[15.5px] font-semibold text-ink leading-tight can-hover:group-hover:text-sea transition-colors">
               {title}
             </h2>
             {titleHint ? (
-              <span className="text-caption text-sea font-medium whitespace-nowrap">
+              <span className="text-small text-sea font-medium whitespace-nowrap">
                 {titleHint}
               </span>
             ) : null}
           </button>
         ) : (
-          <h2 className="font-display text-display-m text-ink leading-tight">{title}</h2>
+          <h2 className="text-[15.5px] font-semibold text-ink leading-tight">{title}</h2>
         )}
-        {subtitle && <p className="text-caption text-ink-disabled mt-0.5">{subtitle}</p>}
+        {subtitle && <p className="text-small text-ink-disabled mt-0.5">{subtitle}</p>}
       </div>
       {children && <div className="flex items-center gap-2 shrink-0">{children}</div>}
     </div>

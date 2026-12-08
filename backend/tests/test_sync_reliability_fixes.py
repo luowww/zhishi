@@ -16,8 +16,7 @@ OLD_CURSOR = datetime(2026, 12, 1, 0, 0)
 
 
 @pytest.fixture(autouse=True)
-def _reset_pull_state(monkeypatch):
-    monkeypatch.setattr(sync_mod, "_PULL_DEPTH", [0])
+def _reset_pull_state():
     sync_mod._LOCAL_WINS.clear()
     yield
     sync_mod._LOCAL_WINS.clear()

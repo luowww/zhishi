@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
-import { ArrowRight, Loader2, UploadCloud } from "lucide-react"
+import { ArrowRight, ArrowUp, Loader2, Plus, UploadCloud } from "lucide-react"
 import { AppLogo } from "@/components/layout/AppLogo"
+import { BRAND_CONFIG } from "@/lib/brand"
 import { useAuth } from "@/context/AuthContext"
 import { kbApi, chatApi, onboardingApi, profileApi, type OnboardingUiItem } from "@/lib/api"
 import { notifyCompletedTasks } from "@/lib/taskNotify"
 import { cn } from "@/lib/utils"
+import { isPlainEnterSubmit, syncTextareaHeight } from "@/lib/sanitizeHtml"
 
 type RailId = "meet" | "goal" | "docs" | "done"
 type RailMark = "" | "on" | "done" | "skip"
@@ -160,6 +162,15 @@ export function OnboardingPage() {
 
   const goHome = () => navigate("/", { replace: true })
 
+  const skipOnboarding = async () => {
+    try {
+      await profileApi.put({ onboarding_status: "completed" })
+    } catch {
+      // 模型或档案接口异常时仍允许跳过引导进入工作台
+    }
+    navigate("/", { replace: true })
+  }
+
   const finishDocsStep = useCallback((fileName?: string) => {
     setCompleted(true)
     setMessages((prev) => {
@@ -202,6 +213,10 @@ export function OnboardingPage() {
     },
     [setNickname]
   )
+
+  useEffect(() => {
+    syncTextareaHeight(inputRef.current, 160)
+  }, [input])
 
   const send = useCallback(
     async (text: string, opts?: { kickoff?: boolean; hideUser?: boolean }) => {
@@ -315,27 +330,46 @@ export function OnboardingPage() {
 
   return (
     <div className="h-dvh overflow-hidden flex flex-col bg-paper text-ink">
-      <header className="h-16 px-6 sm:px-8 flex items-center justify-between border-b border-line shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
+      <header className="h-16 px-6 sm:px-8 flex items-center justify-between border-b border-line-soft bg-paper shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
           <AppLogo size="sm" />
-          <span className="font-semibold">知拾</span>
+          <span className="font-semibold">{BRAND_CONFIG.name}</span>
           <span className="text-caption text-ink-disabled hidden sm:inline">· 和 Tina 开始</span>
         </div>
-        {goalSaved && (
-          <button
-            type="button"
-            onClick={goHome}
-            className="h-8 px-3 rounded-full border border-line bg-paper-2 text-caption text-ink-soft hover:text-sea"
-          >
-            进入工作台
-          </button>
-        )}
+        <div className="flex items-center gap-2 shrink-0">
+          {goalSaved ? (
+            <button
+              type="button"
+              onClick={goHome}
+              className="h-9 px-4 rounded-full bg-action text-action-foreground text-caption font-semibold transition-fine can-hover:hover:bg-action-hover focus-ring"
+            >
+              进入工作台
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => navigate("/settings")}
+                className="h-9 px-3.5 rounded-full border border-line-soft bg-surface text-caption font-medium text-ink-soft transition-fine can-hover:hover:border-primary/40 can-hover:hover:text-primary focus-ring"
+              >
+                配置模型
+              </button>
+              <button
+                type="button"
+                onClick={() => void skipOnboarding()}
+                className="h-9 px-3.5 rounded-full bg-action text-action-foreground text-caption font-medium transition-fine can-hover:hover:bg-action-hover focus-ring"
+              >
+                跳过引导，进入首页
+              </button>
+            </>
+          )}
+        </div>
       </header>
 
       <div className="flex-1 flex min-h-0">
-        <aside className="hidden md:flex w-[280px] shrink-0 border-r border-line bg-paper-2/40 flex-col p-5 overflow-y-auto">
+        <aside className="hidden md:flex w-[280px] shrink-0 rounded-r-workspace bg-sidebar flex-col p-5 overflow-y-auto">
           <p className="text-[11px] font-semibold text-sea">新手指引</p>
-          <h1 className="mt-2 text-lg font-semibold">第一次使用知拾</h1>
+          <h1 className="mt-2 text-lg font-semibold">第一次使用{BRAND_CONFIG.name}</h1>
           <p className="mt-2 text-caption leading-6 text-ink-soft">
             这就是和 Tina 聊天。左边只在她调用工具时亮起来，不是填表步骤。
           </p>
@@ -386,7 +420,7 @@ export function OnboardingPage() {
                   return (
                     <div
                       key={m.id}
-                      className="self-end bg-sea text-white rounded-2xl px-4 py-2.5 text-body leading-relaxed max-w-[80%]"
+                      className="self-end bg-action text-action-foreground dark:bg-paper-2 dark:text-ink dark:border dark:border-line rounded-lg rounded-br-xs px-4 py-2.5 text-body leading-relaxed max-w-[80%] shadow-xs"
                     >
                       {m.text}
                     </div>
@@ -434,7 +468,7 @@ export function OnboardingPage() {
                             })
                             void send("我确认这个目标，就是这个。")
                           }}
-                          className="h-8 px-3 rounded-full bg-sea text-white text-caption disabled:opacity-40"
+                          className="h-8 px-3 rounded-full bg-action text-action-foreground text-caption font-medium disabled:opacity-40"
                         >
                           确认，就是这个
                         </button>
@@ -475,6 +509,7 @@ export function OnboardingPage() {
                         onDragOver={(e) => e.preventDefault()}
                         onDrop={(e) => {
                           e.preventDefault()
+                          if (m.locked || busy) return
                           void takeFile(e.dataTransfer.files?.[0])
                         }}
                       >
@@ -508,7 +543,7 @@ export function OnboardingPage() {
                       key={m.id}
                       type="button"
                       onClick={goHome}
-                      className="inline-flex h-8 px-4 rounded-full bg-sea text-white text-caption items-center w-fit"
+                      className="inline-flex h-8 px-4 rounded-full bg-action text-action-foreground text-caption font-medium items-center w-fit"
                     >
                       去首页
                       <ArrowRight className="w-3.5 h-3.5 ml-1" />
@@ -531,29 +566,49 @@ export function OnboardingPage() {
                 void send(text)
               }}
             >
-              <div className="rounded-[24px] border border-line bg-paper-2/80">
-                <div className="flex items-end gap-2 pl-4 pr-2 py-2">
+              <div className="rounded-[28px] border border-line bg-surface shadow-xs focus-within:border-line-strong focus-within:shadow-card transition-fine">
+                <div className="flex items-end gap-2.5 p-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => fileRef.current?.click()}
+                    aria-label="添加学习资料"
+                    title="添加学习资料"
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-paper-2 text-ink transition-fine can-hover:hover:bg-paper-deep focus-ring active:scale-[0.96] disabled:opacity-45"
+                  >
+                    <Plus className="h-[18px] w-[18px]" strokeWidth={2} />
+                  </button>
                   <textarea
                     ref={inputRef}
                     rows={1}
                     value={input}
                     disabled={busy}
-                    onChange={(e) => setInput(e.target.value)}
+                    onChange={(e) => {
+                      setInput(e.target.value)
+                      syncTextareaHeight(e.currentTarget, 160)
+                    }}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" && !e.shiftKey) {
+                      if (isPlainEnterSubmit(e)) {
                         e.preventDefault()
                         ;(e.currentTarget.form as HTMLFormElement | null)?.requestSubmit()
                       }
                     }}
+                    style={{ overflowY: "hidden" }}
                     placeholder="回复 Tina…"
-                    className="flex-1 py-2 bg-transparent border-0 text-body resize-none focus:outline-none focus:ring-0 placeholder:text-ink-disabled disabled:opacity-50"
+                    className="flex-1 min-h-[36px] max-h-[160px] py-1.5 bg-transparent border-0 text-[15px] leading-6 text-ink resize-none focus:outline-none focus:ring-0 placeholder:text-ink-disabled disabled:opacity-50"
                   />
                   <button
                     type="submit"
                     disabled={busy || !input.trim()}
-                    className="w-9 h-9 rounded-full bg-sea text-white flex items-center justify-center shrink-0 mb-0.5 disabled:opacity-40"
+                    aria-label="发送"
+                    className={cn(
+                      "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-fine focus-ring active:scale-[0.96]",
+                      !busy && input.trim()
+                        ? "bg-action text-action-foreground can-hover:hover:bg-action-hover"
+                        : "bg-paper-2/90 text-ink-disabled cursor-not-allowed",
+                    )}
                   >
-                    <ArrowRight className="w-4 h-4" />
+                    <ArrowUp className="h-[18px] w-[18px]" strokeWidth={2} />
                   </button>
                 </div>
               </div>

@@ -29,7 +29,7 @@ export function StudyPlanMessageCard({
   const title = payload.chapter_title || "这一章"
 
   return (
-    <div className="rounded-[4px] border border-line-light bg-paper px-4 py-3">
+    <div className="rounded-md border border-line bg-surface px-4 py-3 shadow-xs">
       <div className="flex items-center gap-1.5 text-caption tracking-[0.12em] text-ink-tertiary">
         <Sparkles className="h-3.5 w-3.5" strokeWidth={2} />
         学习关卡已排好

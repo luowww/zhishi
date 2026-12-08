@@ -575,7 +575,7 @@ export function UploadPage() {
             <div>
               <div className="text-small text-ink-tertiary mb-2">可选：加入资料组</div>
               <select
-                className="h-10 px-3 rounded-lg border border-line-soft bg-surface text-body min-w-[220px]"
+                className="h-10 px-3 rounded-sm border border-line bg-surface text-body w-full sm:w-auto sm:min-w-[220px]"
                 value={selectedGroupId}
                 onChange={(e) => setSelectedGroupId(e.target.value)}
               >
@@ -592,7 +592,7 @@ export function UploadPage() {
       )}
 
       {/* 流程条 */}
-      <div className="bg-surface border border-line-soft rounded-lg shadow-xs p-5 mb-8">
+      <div className="bg-surface border border-line-light rounded-2xl shadow-card p-5 mb-8">
         <div className="flex items-center justify-between max-w-2xl mx-auto">
           {[
             { label: "上传", icon: UploadCloud, done: tasks.length > 0 },
@@ -606,9 +606,9 @@ export function UploadPage() {
                   className={cn(
                     "w-10 h-10 rounded-full flex items-center justify-center transition-colors",
                     step.done
-                      ? "bg-success text-white"
+                      ? "bg-success text-primary-foreground"
                       : step.active
-                        ? "bg-primary text-white"
+                        ? "bg-primary text-primary-foreground"
                         : "bg-surface-soft text-ink-tertiary border border-line-soft"
                   )}
                 >
@@ -644,18 +644,19 @@ export function UploadPage() {
         {uploadMethods.map((m) => (
           <button
             key={m.id}
+            type="button"
             onClick={() => setActive(m.id)}
             className={cn(
-              "text-left bg-surface border rounded-lg p-5 transition-all duration-160",
+              "text-left bg-surface border rounded-xl p-5 transition-all duration-160 focus-ring",
               active === m.id
                 ? "border-primary/40 shadow-primary bg-card-elevated"
-                : "border-line-soft shadow-xs hover:-translate-y-0.5 hover:shadow-md hover:border-primary/30"
+                : "border-line-light shadow-card can-hover:hover:-translate-y-0.5 can-hover:hover:shadow-md can-hover:hover:border-primary/30"
             )}
           >
             <div
               className={cn(
                 "w-11 h-11 rounded-md flex items-center justify-center mb-3 transition-colors",
-                active === m.id ? "bg-primary text-white" : "bg-primary-soft text-primary"
+                active === m.id ? "bg-primary text-primary-foreground" : "bg-primary-soft text-primary"
               )}
             >
               <m.icon className="w-5 h-5" strokeWidth={2} />
@@ -737,10 +738,10 @@ export function UploadPage() {
           else fileInputRef.current?.click()
         }}
         className={cn(
-          "border-2 border-dashed rounded-lg p-10 text-center transition-all duration-160 cursor-pointer",
+          "border-2 border-dashed rounded-2xl p-10 text-center transition-all duration-160 cursor-pointer",
           dragging
             ? "border-primary bg-primary-soft/50 scale-[1.01]"
-            : "border-line bg-surface hover:border-primary/40 hover:bg-surface-soft/50"
+            : "border-line bg-surface can-hover:hover:border-primary/40 can-hover:hover:bg-surface-soft/50"
         )}
       >
         {busy ? (
@@ -797,7 +798,7 @@ export function UploadPage() {
           )}
         </SectionHeader>
         {tasks.length > 0 ? (
-          <div className="bg-surface border border-line-soft rounded-lg shadow-xs p-5">
+          <div className="bg-surface border border-line-light rounded-2xl shadow-card p-5">
             {tasks.map((task, i) => (
               <TimelineStep
                 key={task.id}
@@ -836,7 +837,7 @@ export function UploadPage() {
             ))}
           </div>
         ) : (
-          <div className="bg-surface border border-line-soft rounded-lg shadow-xs">
+          <div className="bg-surface border border-line-light rounded-2xl shadow-card">
             <EmptyState
               icon={FileUp}
               title="还没有上传任务"

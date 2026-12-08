@@ -135,6 +135,7 @@ export function QuizDocDetailPage() {
   const [reparseError, setReparseError] = useState<string | null>(null)
   /** 重新提取目录（重跑目录 Agent，和「重新解析 PDF」是两件事） */
   const [reparseTocOpen, setReparseTocOpen] = useState(false)
+  const [failedCoverId, setFailedCoverId] = useState<string | null>(null)
 
   const docFromList = useMemo(() => documents.find((d) => d.id === docId), [documents, docId])
   const [fallbackDoc, setFallbackDoc] = useState<KnowledgeDoc | null>(null)
@@ -656,13 +657,20 @@ export function QuizDocDetailPage() {
       <div className="grid grid-cols-1 md:grid-cols-[minmax(0,240px)_minmax(0,1fr)] gap-6 md:gap-8 mb-8 short:mb-6">
         {/* 左侧：封面 */}
         <div className="space-y-3">
-          <div className="aspect-[3/4] max-h-[340px] short:max-h-[300px] rounded-xl overflow-hidden border border-line-soft bg-gradient-to-br from-primary/10 to-surface-soft shadow-xs">
-            <img src={getThumbnailUrl(doc.id)} alt={doc.name} className="w-full h-full object-cover"
-              onError={(e) => {
-                const el = e.currentTarget; el.style.display = "none"
-                const p = el.parentElement!; p.classList.add("flex", "items-center", "justify-center")
-                p.innerHTML = `<div class="flex flex-col items-center gap-2 text-ink-tertiary"><svg class="w-12 h-12" stroke="currentColor" fill="none" viewBox="0 0 24 24" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625..."/></svg><span class="text-caption">${doc.name}</span></div>`
-              }} />
+          <div className="aspect-[3/4] max-h-[340px] short:max-h-[300px] rounded-xl overflow-hidden border border-line-soft bg-gradient-to-br from-primary/10 to-surface-soft shadow-xs flex items-center justify-center">
+            {failedCoverId === doc.id ? (
+              <div className="flex flex-col items-center gap-2 px-4 text-center text-ink-tertiary">
+                <FileText className="w-12 h-12" strokeWidth={1.5} />
+                <span className="text-caption line-clamp-3">{doc.name}</span>
+              </div>
+            ) : (
+              <img
+                src={getThumbnailUrl(doc.id)}
+                alt={doc.name}
+                className="w-full h-full object-cover"
+                onError={() => setFailedCoverId(doc.id)}
+              />
+            )}
           </div>
           <div>
             <h1 className="text-card-title font-semibold text-ink-primary mb-1">{doc.name}</h1>
@@ -687,7 +695,7 @@ export function QuizDocDetailPage() {
             </div>
           </div>
           {stats && stats.total > 0 && (
-            <div className="bg-surface border border-line-soft rounded-lg p-4 text-center">
+            <div className="bg-surface border border-line-light rounded-2xl shadow-card p-4 text-center">
               <div className="relative w-24 h-24 mx-auto mb-2">
                 <svg className="w-24 h-24 -rotate-90" viewBox="0 0 120 120">
                   <circle cx="60" cy="60" r="52" fill="none" stroke="var(--color-line-soft)" strokeWidth="8" />
@@ -714,7 +722,7 @@ export function QuizDocDetailPage() {
               <button
                 type="button"
                 onClick={() => navigate(`/quiz/doc/${doc.id}/questions`)}
-                className="text-left rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                className="text-left rounded-2xl focus-ring"
               >
                 <StatCard icon={FileText} label="总题数" value={stats.total} hint="点击查看题目" tone="primary" />
               </button>
@@ -745,7 +753,6 @@ export function QuizDocDetailPage() {
                   variant="primary"
                   size="lg"
                   className="w-full"
-                  style={{ color: "#FFFFFF" }}
                   disabled={starting || loadingQuestions || startingChapter !== null}
                   onClick={() => setStartOpen(true)}
                 >
@@ -762,7 +769,7 @@ export function QuizDocDetailPage() {
                 </p>
               </>
             ) : (
-              <div className="bg-surface border border-line-soft rounded-lg p-5 text-center">
+              <div className="bg-surface border border-line-light rounded-2xl shadow-card p-5 text-center">
                 {doc.question_gen_status === "processing" || genJobs.length > 0 ? (
                   <div className="flex items-center justify-center gap-2 text-ink-tertiary">
                     <Loader2 className="w-4 h-4 animate-spin" /><span>文档正在出题中，请稍后再来</span>
@@ -867,31 +874,35 @@ export function QuizDocDetailPage() {
                 />
               </Card>
             ) : (
-            <Card className="overflow-hidden">
-              <div className="flex flex-wrap gap-1.5 px-3 py-2.5 border-b border-line-soft bg-paper-2/40">
-                {(
-                  [
-                    { key: "all", label: `全部 ${chapterLearnStats.total}` },
-                    { key: "unread", label: `未学 ${chapterLearnStats.unread}` },
-                    { key: "read", label: `学习过 ${chapterLearnStats.read}` },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    onClick={() => {
-                      setChapterLearnFilter(opt.key)
-                      setExpandedChapter(null)
-                    }}
-                    className={
-                      chapterLearnFilter === opt.key
-                        ? "rounded-full px-2.5 py-1 text-caption font-medium bg-sea text-paper"
-                        : "rounded-full px-2.5 py-1 text-caption font-medium bg-paper text-ink-soft border border-line hover:border-sea/35"
-                    }
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+            <Card className="p-4">
+              <div className="mb-3">
+                <div role="tablist" className="inline-flex w-fit max-w-full overflow-x-auto items-center gap-0.5 rounded-full border border-line-light bg-paper-2 p-1">
+                  {(
+                    [
+                      { key: "all", label: `全部 ${chapterLearnStats.total}` },
+                      { key: "unread", label: `未学 ${chapterLearnStats.unread}` },
+                      { key: "read", label: `学习过 ${chapterLearnStats.read}` },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={chapterLearnFilter === opt.key}
+                      onClick={() => {
+                        setChapterLearnFilter(opt.key)
+                        setExpandedChapter(null)
+                      }}
+                      className={
+                        chapterLearnFilter === opt.key
+                          ? "rounded-full h-7 px-3 whitespace-nowrap shrink-0 text-caption font-medium transition-fine focus-ring bg-surface text-primary shadow-sm"
+                          : "rounded-full h-7 px-3 whitespace-nowrap shrink-0 text-caption font-medium transition-fine focus-ring text-ink-soft can-hover:hover:text-ink"
+                      }
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
               <div className="max-h-[420px] overflow-y-auto divide-y divide-line-soft">
                 {visibleChapters.length === 0 ? (
@@ -917,7 +928,7 @@ export function QuizDocDetailPage() {
                           className="flex-1 min-w-0 px-3 py-2 text-left"
                         >
                           <div className="flex items-center gap-2.5">
-                            <div className="w-6 h-6 rounded-[4px] bg-sea-subtle text-sea flex items-center justify-center shrink-0 text-caption font-semibold">
+                            <div className="w-6 h-6 rounded-sm bg-sea-subtle text-sea flex items-center justify-center shrink-0 text-caption font-semibold">
                               {ch.order || i + 1}
                             </div>
                             <div className="min-w-0 flex-1 text-small font-medium text-ink-primary truncate">

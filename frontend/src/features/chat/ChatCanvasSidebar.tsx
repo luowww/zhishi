@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
+import { useTheme } from "next-themes"
 import { ArrowLeft, ArrowLeftRight, LineChart, Minus, PanelRightClose, PanelRightOpen, PencilRuler, Plus, RotateCcw } from "lucide-react"
 import { ChatFunctionPlot, type ChatPlotPayload } from "@/features/chat/ChatFunctionPlot"
 import { QuizRunnerPanel } from "@/features/chat/QuizRunnerPanel"
@@ -70,7 +71,7 @@ function clampZoom(z: number): number {
 }
 
 /** 默认按视口适配；支持父页 postMessage 调整 userZoom，并可滚轮 Ctrl 缩放。 */
-export function wrapCanvasHtml(fragment: string): string {
+export function wrapCanvasHtml(fragment: string, dark = false): string {
   const fitScript = `(function(){
   var root=document.getElementById('zhishi-fit');
   var host=document.getElementById('zhishi-host');
@@ -172,14 +173,18 @@ export function wrapCanvasHtml(fragment: string): string {
   setTimeout(function(){ if(last<0) layout(true); }, 2000);
 })();`
 
+  const bg = dark ? "#131517" : "#FFFFFF"
+  const fg = dark ? "#F3F5F6" : "#11181C"
+  const scheme = dark ? "dark" : "light"
+
   return `<!DOCTYPE html>
 <html>
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${CSP}">
 <style>
-  html,body{height:100%;margin:0;padding:0;box-sizing:border-box;overflow:auto;background:#F3EFE6;color:#14212B;font-family:ui-sans-serif,system-ui,sans-serif;font-size:14px;}
-  body{margin:0;padding:8px;box-sizing:border-box;}
+  html,body{height:100%;margin:0;padding:0;box-sizing:border-box;overflow:auto;color-scheme:${scheme};background:${bg};color:${fg};font-family:"Inter","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;font-size:14px;}
+  body{margin:0;padding:10px;box-sizing:border-box;}
   #zhishi-host{position:relative;margin:0 auto;}
   #zhishi-fit{display:block;width:max-content;box-sizing:border-box;}
   #zhishi-fit canvas,#zhishi-fit svg,#zhishi-fit img{
@@ -206,6 +211,8 @@ export function ChatHtmlFrame({
   onZoomChange?: (zoom: number) => void
 }) {
   const iframeRef = useRef<HTMLIFrameElement>(null)
+  const { resolvedTheme } = useTheme()
+  const isDark = resolvedTheme === "dark"
 
   const postZoom = useCallback((z: number) => {
     const win = iframeRef.current?.contentWindow
@@ -251,12 +258,12 @@ export function ChatHtmlFrame({
       title={canvas.title || "画布"}
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"
-      srcDoc={wrapCanvasHtml(canvas.html || "")}
+      srcDoc={wrapCanvasHtml(canvas.html || "", isDark)}
       onLoad={() => {
         postZoom(zoom)
         requestRelayout()
       }}
-      className="block w-full h-full min-h-0 rounded-[12px] border border-line bg-paper"
+      className="block w-full h-full min-h-0 rounded-lg border border-line-light bg-surface"
     />
   )
 }

@@ -1,8 +1,10 @@
 import { BrowserRouter } from "react-router-dom"
 import { useEffect } from "react"
+import { ThemeProvider, useTheme } from "next-themes"
 import { toast } from "sonner"
 import { UIProvider } from "@/context/UIContext"
-import { AuthProvider } from "@/context/AuthContext"
+import { AuthProvider, useAuth } from "@/context/AuthContext"
+import { SyncStatusProvider } from "@/context/SyncStatusContext"
 import { TinaCrisisProvider } from "@/context/TinaCrisisContext"
 import { AppRoutes } from "@/routes"
 import { Toaster } from "@/components/ui/sonner"
@@ -11,7 +13,24 @@ import { TinaCrisisLock } from "@/components/layout/TinaCrisisLock"
 import { GlobalTipCapture } from "@/components/layout/GlobalTipCapture"
 import { useActiveTime } from "@/hooks/useActiveTime"
 import { achievementsApi, tasksApi } from "@/lib/api"
+import { BRAND_CONFIG } from "@/lib/brand"
 import { noticeTodayTasks } from "@/lib/taskNotify"
+
+function ThemeMetaSync() {
+  const { resolvedTheme } = useTheme()
+
+  useEffect(() => {
+    document.title = BRAND_CONFIG.name
+  }, [])
+
+  useEffect(() => {
+    const color = resolvedTheme === "dark" ? "#111317" : "#FAF9F8"
+    const metas = document.querySelectorAll('meta[name="theme-color"]')
+    metas.forEach((m) => m.setAttribute("content", color))
+  }, [resolvedTheme])
+
+  return null
+}
 
 function TaskWatcher() {
   useEffect(() => {
@@ -61,30 +80,52 @@ function AchievementWatcher() {
   return null
 }
 
-function App() {
-  useActiveTime()
-
+/** 仅在已登录态激活后台轮询与活跃时长埋点，避免未登录页刷 401 */
+export function AuthenticatedWatchers() {
+  const { authPhase } = useAuth()
+  const authed = authPhase === "authed"
+  useActiveTime(authed)
+  if (!authed) return null
   return (
-    <UIProvider>
-      <AuthProvider>
-        <BrowserRouter
-          future={{
-            v7_startTransition: true,
-            v7_relativeSplatPath: true,
-          }}
-        >
-          <TinaCrisisProvider>
-            <TinaCrisisLock />
-            <AppRoutes />
-            <GlobalTipCapture />
-            <AchievementWatcher />
-            <TaskWatcher />
-            <Toaster closeButton />
-            <TinaEscapeOverlay />
-          </TinaCrisisProvider>
-        </BrowserRouter>
-      </AuthProvider>
-    </UIProvider>
+    <>
+      <AchievementWatcher />
+      <TaskWatcher />
+    </>
+  )
+}
+
+function App() {
+  return (
+    <ThemeProvider
+      attribute="class"
+      defaultTheme="system"
+      enableSystem
+      storageKey="zhujian.theme"
+      disableTransitionOnChange
+    >
+      <ThemeMetaSync />
+      <UIProvider>
+        <AuthProvider>
+          <BrowserRouter
+            future={{
+              v7_startTransition: true,
+              v7_relativeSplatPath: true,
+            }}
+          >
+            <SyncStatusProvider>
+              <TinaCrisisProvider>
+                <TinaCrisisLock />
+                <AppRoutes />
+                <GlobalTipCapture />
+                <AuthenticatedWatchers />
+                <Toaster closeButton />
+                <TinaEscapeOverlay />
+              </TinaCrisisProvider>
+            </SyncStatusProvider>
+          </BrowserRouter>
+        </AuthProvider>
+      </UIProvider>
+    </ThemeProvider>
   )
 }
 

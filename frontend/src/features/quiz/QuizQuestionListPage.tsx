@@ -212,7 +212,7 @@ export function QuizQuestionListPage() {
                 value={keyword}
                 onChange={(e) => setKeyword(e.target.value)}
                 placeholder="搜索题干、标签"
-                className="w-full h-9 pl-9 pr-3 rounded-[4px] bg-paper-2 border border-line text-small text-ink placeholder:text-ink-disabled focus:outline-none focus:border-sea"
+                className="w-full h-9 pl-9 pr-3 rounded-sm bg-paper-2 border border-line text-small text-ink placeholder:text-ink-disabled focus:outline-none focus:border-sea"
               />
             </div>
 
@@ -226,7 +226,7 @@ export function QuizQuestionListPage() {
                   className={cn(
                     "rounded-full px-2.5 py-1 text-caption font-medium transition-colors",
                     status === opt.key
-                      ? "bg-sea text-paper"
+                      ? "bg-black/[0.06] dark:bg-white/[0.08] text-ink"
                       : "bg-paper text-ink-soft border border-line hover:border-sea/35"
                   )}
                 >
@@ -302,7 +302,7 @@ export function QuizQuestionListPage() {
                       className={cn(
                         "w-full text-left rounded-lg border px-3 py-2.5 transition-colors",
                         active
-                          ? "border-sea/50 bg-primary-soft/40"
+                          ? "border-line-light bg-black/[0.06] dark:bg-white/[0.08]"
                           : "border-line-soft bg-paper hover:border-sea/35"
                       )}
                     >
@@ -340,7 +340,7 @@ export function QuizQuestionListPage() {
                     className={cn(
                       "w-full text-left rounded-lg border px-3 py-2.5 transition-colors",
                       active
-                        ? "border-sea/50 bg-primary-soft/40"
+                        ? "border-line-light bg-black/[0.06] dark:bg-white/[0.08]"
                         : "border-line-soft bg-paper hover:border-sea/35"
                     )}
                   >

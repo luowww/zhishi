@@ -32,7 +32,7 @@ export function OnboardingGoalCard({
           type="button"
           disabled={locked || busy}
           onClick={onConfirm}
-          className="h-8 px-3 rounded-full bg-sea text-white text-caption disabled:opacity-40"
+          className="h-8 px-3 rounded-full bg-action text-action-foreground text-caption font-medium disabled:opacity-40"
         >
           确认，就是这个
         </button>
@@ -108,7 +108,7 @@ export function OnboardingDoneCard({ onHome }: { onHome?: () => void }) {
     <button
       type="button"
       onClick={() => (onHome ? onHome() : navigate("/"))}
-      className="mt-3 inline-flex h-8 px-4 rounded-full bg-sea text-white text-caption items-center w-fit"
+      className="mt-3 inline-flex h-8 px-4 rounded-full bg-action text-action-foreground text-caption font-medium items-center w-fit"
     >
       去首页
       <ArrowRight className="w-3.5 h-3.5 ml-1" />

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, Request
@@ -579,6 +580,21 @@ def set_plugin_enabled(plugin_id: str, body: PluginToggle) -> dict:
     return patch_plugin_enabled(plugin_id, body)
 
 
+_SECRET_PLACEHOLDER = "••••••"
+
+
+def _mask_plugin_values(manifest: dict, values: dict) -> dict:
+    masked: dict = {}
+    for item in manifest.get("settings") or []:
+        key = str(item.get("key") or "")
+        value = values.get(key)
+        if item.get("secret") and value:
+            masked[key] = _SECRET_PLACEHOLDER
+        else:
+            masked[key] = value
+    return masked
+
+
 @router.get("/plugins/{plugin_id}/config")
 def get_plugin_config(plugin_id: str) -> dict:
     """读一个外部插件的设置：返回声明（settings）+ 当前值（secret 打码）。
@@ -594,18 +610,10 @@ def get_plugin_config(plugin_id: str) -> dict:
 
     values = external.resolved_config(manifest, external.read_config(plugin_id))
     declared = {str(item.get("key")) for item in manifest.get("settings") or []}
-    masked: dict = {}
-    for item in manifest.get("settings") or []:
-        key = str(item.get("key") or "")
-        value = values.get(key)
-        if item.get("secret") and value:
-            masked[key] = "••••••"
-        else:
-            masked[key] = value
     return {
         "plugin_id": plugin_id,
         "settings": manifest.get("settings") or [],
-        "values": masked,
+        "values": _mask_plugin_values(manifest, values),
         "declared_keys": sorted(declared),
     }
 
@@ -632,11 +640,16 @@ def put_plugin_config(plugin_id: str, body: dict) -> dict:
     declared = {
         str(item.get("key") or ""): item for item in manifest.get("settings") or []
     }
+    existing = external.read_config(plugin_id)
     clean: dict = {}
     for key, value in raw.items():
         item = declared.get(str(key))
         if item is None:
             continue  # 没声明过的键直接忽略（别让前端塞垃圾进来）
+        if item.get("secret") and str(value or "").strip() == _SECRET_PLACEHOLDER:
+            if key in existing:
+                clean[key] = existing[key]
+            continue
         kind = str(item.get("type") or "string")
         try:
             if kind == "number":
@@ -658,10 +671,11 @@ def put_plugin_config(plugin_id: str, body: dict) -> dict:
 
     external.write_config(plugin_id, clean)
     plugin_registry.reload()
+    resolved = external.resolved_config(manifest, clean)
     return {
         "ok": True,
         "plugin_id": plugin_id,
-        "values": external.resolved_config(manifest, clean),
+        "values": _mask_plugin_values(manifest, resolved),
     }
 
 
@@ -833,6 +847,13 @@ async def install_plugin(request: Request) -> dict:
     tmp_dir: Optional[Path] = None
     try:
         if "application/json" in ctype:
+            client_host = request.client.host if request.client else ""
+            allow_local_path = (
+                client_host in ("127.0.0.1", "::1", "testclient")
+                or os.environ.get("ZHISHI_ALLOW_LOCAL_PLUGIN_PATH") == "1"
+            )
+            if not allow_local_path:
+                raise AppError("仅允许本机通过目录路径安装插件，远程请上传 .zip 插件包", status_code=403)
             try:
                 body = await request.json()
             except Exception as e:  # noqa: BLE001 - 前端传错 body 要给中文提示
@@ -847,7 +868,7 @@ async def install_plugin(request: Request) -> dict:
             if not target.is_absolute():
                 # 相对路径以 backend/ 为基准，和 storage_dir 的解析规则一致
                 target = (backend_dir() / target).resolve()
-            if not target.exists():
+            if not target.exists() or not target.is_dir():
                 raise AppError(f"目录不存在：{target}")
             # 文件 IO / 原子替换放线程池：async 端点里同步做会阻塞事件循环
             result = await asyncio.to_thread(

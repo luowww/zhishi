@@ -19,15 +19,14 @@ const UIContext = createContext<UIState | null>(null)
 export function UIProvider({ children }: { children: ReactNode }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     const w = typeof window !== "undefined" ? window.innerWidth : 1280
-    // Tina 工作台（/tina）是默认入口，首帧就该是图标栏，避免展开→收起的闪动；
-    // 其它页面保持原有规则：平板横屏（1024–1279）默认收起，给内容让宽度
-    if (typeof window !== "undefined" && window.location.pathname.startsWith("/tina")) return true
-    return w >= 1024 && w < 1280
+    // 平板（768–1199）默认常驻 68px 窄图标轨，桌面 ≥1200 默认展开
+    return w >= 768 && w < 1200
   })
   const [rightPanelOpen, setRightPanelOpen] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [hasCustomRightPanel, setHasCustomRightPanel] = useState(false)
   const customCountRef = useRef(0)
+  const prevWidthRef = useRef(typeof window !== "undefined" ? window.innerWidth : 1280)
 
   const registerRightPanel = useCallback(() => {
     customCountRef.current += 1
@@ -40,8 +39,16 @@ export function UIProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onResize = () => {
+      const prev = prevWidthRef.current
       const w = window.innerWidth
-      if (w >= 1024 && w < 1280) setSidebarCollapsed(true)
+      prevWidthRef.current = w
+      if (w >= 768 && w < 1200) {
+        if (prev < 768 || prev >= 1200) setSidebarCollapsed(true)
+        setMobileMenuOpen(false)
+      } else if (w >= 1200) {
+        if (prev < 1200) setSidebarCollapsed(false)
+        setMobileMenuOpen(false)
+      }
     }
     window.addEventListener("resize", onResize)
     return () => window.removeEventListener("resize", onResize)

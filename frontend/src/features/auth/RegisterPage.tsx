@@ -1,20 +1,27 @@
 import { useEffect, useState, type FormEvent } from "react"
 import { Link, Navigate, useNavigate } from "react-router-dom"
-import { Loader2, MailCheck, UserPlus } from "lucide-react"
+import { AlertCircle, CheckCircle2, Loader2, UserPlus } from "lucide-react"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
 import { authApi, isServerConfigured } from "@/lib/api"
+import { humanizeError } from "@/lib/errors"
+import { BRAND_CONFIG } from "@/lib/brand"
 import { useAuth } from "@/context/AuthContext"
 import { AppLogo } from "@/components/layout/AppLogo"
-import { AUTH_BUTTON_CLASS, AUTH_INPUT_CLASS, AuthScaffold } from "@/components/layout/AuthScaffold"
+import {
+  AUTH_BUTTON_CLASS,
+  AUTH_INPUT_CLASS,
+  AuthMobileHeader,
+  AuthScaffold,
+} from "@/components/layout/AuthScaffold"
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 /** 验证码倒计时秒数（防重复点） */
 const RESEND_SECONDS = 60
 
 /**
- * 注册云端（zhixu）账号。
- * 流程：发验证码 → 填验证码 + 密码 → 注册 → 自动登录 → 回首页。
+ * 注册竹渐云端账号。
+ * 流程：发验证码 → 填验证码 + 密码 + 18 岁确认 → 注册 → 自动登录 → 回首页。
  */
 export function RegisterPage() {
   const navigate = useNavigate()
@@ -24,7 +31,7 @@ export function RegisterPage() {
   const [code, setCode] = useState("")
   const [password, setPassword] = useState("")
   const [confirm, setConfirm] = useState("")
-  /** 年满 18 周岁确认：zhixu 服务端硬性要求（协议 V1.6 §1.3），不勾不能注册 */
+  /** 年满 18 周岁确认：服务端硬性要求，不勾不能注册 */
   const [adult, setAdult] = useState(false)
   const [busy, setBusy] = useState(false)
   const [sending, setSending] = useState(false)
@@ -56,7 +63,7 @@ export function RegisterPage() {
       setCountdown(RESEND_SECONDS)
       setNotice("验证码已发送，请查收邮箱（也可能在垃圾箱里）")
     } catch (err) {
-      setError(err instanceof Error ? err.message : "验证码发送失败，请稍后重试")
+      setError(humanizeError(err, { context: "auth" }).message)
     } finally {
       setSending(false)
     }
@@ -90,7 +97,7 @@ export function RegisterPage() {
         agreed_privacy: true,
       })
     } catch (err) {
-      setError(err instanceof Error ? err.message : "注册失败，请检查验证码")
+      setError(humanizeError(err, { context: "auth" }).message)
       setBusy(false)
       return
     }
@@ -123,24 +130,18 @@ export function RegisterPage() {
 
   return (
     <AuthScaffold>
-      <div className="text-center mb-7 sm:mb-10">
-        <AppLogo size="lg" className="mx-auto mb-4" />
-        <h1 className="font-display text-display-xl text-paper">知拾</h1>
-        <p className="text-caption text-mist tracking-[0.16em] uppercase mt-2">
-          self-learning companion
-        </p>
-      </div>
+      <div className="w-full rounded-2xl border border-line-soft bg-surface/95 backdrop-blur-sm p-6 shadow-float sm:p-8">
+        <AuthMobileHeader />
 
-      <div className="bg-paper rounded-[4px] border border-line p-5 sm:p-8">
-        <div className="flex items-center gap-2.5 mb-2">
-          <MailCheck className="w-5 h-5 text-sea" strokeWidth={2} />
-          <h2 className="font-display text-display-m text-ink">注册云端账号</h2>
+        <div className="mb-6 flex flex-col items-center text-center">
+          <AppLogo size="lg" className="mb-3.5 shadow-card" />
+          <h2 className="text-section-title font-semibold text-ink-primary">创建账号</h2>
+          <p className="text-caption text-ink-secondary mt-1.5 leading-relaxed">
+            用邮箱注册{BRAND_CONFIG.name}账号，学习记录将在多台设备间自动同步
+          </p>
         </div>
-        <p className="text-caption text-ink-soft mb-6 leading-relaxed">
-          用邮箱注册，学习记录会在多台设备间同步。
-        </p>
 
-        <form className="space-y-4" onSubmit={submit} noValidate>
+        <form className="space-y-3.5" onSubmit={submit} noValidate>
           <input
             type="email"
             name="email"
@@ -176,10 +177,10 @@ export function RegisterPage() {
               disabled={sending || countdown > 0}
               className={cn(
                 AUTH_BUTTON_CLASS,
-                "shrink-0 px-4 text-small",
+                "shrink-0 px-4 text-small shadow-xs",
                 sending || countdown > 0
                   ? "bg-paper-2 text-ink-disabled border border-line cursor-not-allowed"
-                  : "bg-paper-2 text-ink border border-line hover:border-sea hover:text-sea",
+                  : "bg-surface text-ink border border-line can-hover:hover:border-sea can-hover:hover:text-sea",
               )}
             >
               {codeButtonLabel}
@@ -207,32 +208,34 @@ export function RegisterPage() {
             className={AUTH_INPUT_CLASS}
           />
 
-          <label className="flex items-start gap-2.5 text-small text-ink-soft leading-relaxed cursor-pointer">
+          <label className="flex items-start gap-2.5 text-small text-ink-soft leading-relaxed cursor-pointer pt-0.5">
             <input
               type="checkbox"
               name="confirmed-adult"
               checked={adult}
               onChange={(e) => setAdult(e.target.checked)}
-              className="mt-0.5 h-4 w-4 shrink-0 accent-[#1F5C5A]"
+              className="mt-0.5 h-4 w-4 shrink-0 rounded-xs accent-sea"
             />
             <span>
               我已年满 <strong className="text-ink">18 周岁</strong>，并同意《用户协议》与《隐私政策》。
-              知拾只保存与学习相关的数据。
+              {BRAND_CONFIG.name}只保存与学习相关的数据。
             </span>
           </label>
 
           {notice && !error && (
-            <div className="text-small px-3 py-2.5 rounded-[4px] border bg-sea-subtle border-sea/20 text-sea">
-              {notice}
+            <div className="flex items-start gap-2 text-small px-3 py-2.5 rounded-sm border bg-success-soft border-success/25 text-success">
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={2} />
+              <span>{notice}</span>
             </div>
           )}
 
           {error && (
             <div
               role="alert"
-              className="text-small px-3 py-2.5 rounded-[4px] border bg-danger-soft border-danger/20 text-danger"
+              className="flex items-start gap-2 text-small px-3 py-2.5 rounded-sm border bg-danger-soft border-danger/25 text-danger"
             >
-              {error}
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={2} />
+              <span>{error}</span>
             </div>
           )}
 
@@ -241,10 +244,10 @@ export function RegisterPage() {
             disabled={busy}
             className={cn(
               AUTH_BUTTON_CLASS,
-              "w-full",
+              "w-full shadow-xs",
               busy
-                ? "bg-ink-disabled text-paper cursor-not-allowed"
-                : "bg-ink text-paper hover:bg-sea",
+                ? "bg-paper-2 text-ink-disabled cursor-not-allowed"
+                : "bg-action text-action-foreground can-hover:hover:bg-action-hover",
             )}
           >
             {busy ? (
@@ -256,9 +259,9 @@ export function RegisterPage() {
           </button>
         </form>
 
-        <p className="mt-4 text-center text-small text-ink-soft">
+        <p className="mt-5 text-center text-small text-ink-soft">
           已有账号？
-          <Link to="/login" className="text-sea hover:underline">
+          <Link to="/login" className="ml-1 font-medium text-sea can-hover:hover:underline">
             登录
           </Link>
         </p>

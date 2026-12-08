@@ -327,6 +327,8 @@ def fetch_document_file(doc_id: str, db: Session = Depends(get_db)):
 
 @router.get("/documents/{doc_id}/thumbnail")
 def fetch_thumbnail(doc_id: str, db: Session = Depends(get_db)):
+    if not doc_id or "/" in doc_id or "\\" in doc_id or ".." in doc_id or "\x00" in doc_id:
+        raise HTTPException(400, "非法文档标识")
     # 不强制本地存在：云端专属的资料本机没有副本，也要能出封面
     doc = db.query(Document).filter(Document.id == doc_id).first()
     if doc is not None:
@@ -376,6 +378,8 @@ def list_document_images(
 
 @router.get("/documents/{doc_id}/images/{filename}")
 def fetch_image(doc_id: str, filename: str, db: Session = Depends(get_db)):
+    if not filename or "/" in filename or "\\" in filename or ".." in filename or "\x00" in filename:
+        raise HTTPException(400, "非法图片文件名")
     kb_service.get_document(db, doc_id)
     data = storage.read_image(doc_id, filename)
     if not data:

@@ -80,7 +80,7 @@ export function StudyPlanLevelCard({
                     aria-expanded={isOpen}
                     onClick={() => setOpenIndex((prev) => (prev === i ? null : i))}
                     className={cn(
-                      "group flex w-full items-start gap-3 rounded-[4px] px-3 py-2.5 text-left transition-colors",
+                      "group flex w-full items-start gap-3 rounded-sm px-3 py-2.5 text-left transition-colors",
                       "hover:bg-paper-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
                       isOpen && "bg-paper-2",
                     )}
@@ -108,7 +108,7 @@ export function StudyPlanLevelCard({
                   {isOpen && (
                     <div
                       data-testid="point-detail"
-                      className="animate-row-in mb-1 ml-8 mr-1 rounded-[4px] border border-line-light bg-paper px-4 py-3"
+                      className="animate-row-in mb-1 ml-8 mr-1 rounded-md border border-line-light bg-surface px-4 py-3 shadow-xs"
                     >
                       {detail ? (
                         <MarkdownWithMath className="md-emphasis text-small leading-7 text-ink-soft">

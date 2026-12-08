@@ -1,4 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react"
+import { useTheme } from "next-themes"
 import { cn } from "@/lib/utils"
 import { HEIGHT_MESSAGE, MAX_HEIGHT, REFIT_MESSAGE, wrapInlineHtml } from "./inlineHtmlDoc"
 
@@ -15,6 +16,8 @@ export const InlineHtmlFrame = memo(function InlineHtmlFrame({
 }) {
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const [height, setHeight] = useState(120)
+  const { resolvedTheme } = useTheme()
+  const isDark = resolvedTheme === "dark"
 
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
@@ -54,9 +57,9 @@ export const InlineHtmlFrame = memo(function InlineHtmlFrame({
       title="内联图示"
       sandbox="allow-scripts"
       referrerPolicy="no-referrer"
-      srcDoc={wrapInlineHtml(html, MAX_HEIGHT)}
+      srcDoc={wrapInlineHtml(html, MAX_HEIGHT, isDark)}
       className={cn(
-        "block w-full max-w-full overflow-hidden rounded-md border border-line-soft bg-paper/60",
+        "block w-full max-w-full overflow-hidden rounded-lg border border-line-light bg-surface",
         className,
       )}
       style={{ height }}

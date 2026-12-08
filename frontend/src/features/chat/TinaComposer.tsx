@@ -1,27 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
-import { ArrowUp, X } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { useLayoutEffect, useRef, useState } from "react"
+import { ArrowUp } from "lucide-react"
 import {
-  AttachImageButton,
+  AttachMenuButton,
   AttachmentThumbnails,
-  CaptureImageButton,
 } from "@/components/blocks/ImageAttachments"
 import { useImageAttachments } from "@/hooks/useImageAttachments"
 import { cn } from "@/lib/utils"
+import { isPlainEnterSubmit } from "@/lib/sanitizeHtml"
 import { SLASH_COMMANDS, isGlitchCmd } from "@/features/chat/tinaGlitch"
-
-/** 技能 chips 的最小展示信息（来自 GET /api/v1/plugins-ui/skills，F11） */
-export interface TinaComposerSkill {
-  plugin_id: string
-  name: string
-  description: string
-  icon?: string | null
-}
-
-/** chips 的稳定 key：plugin_id + name（不同插件可能重名技能） */
-export function skillChipKey(skill: { plugin_id: string; name: string }): string {
-  return `${skill.plugin_id}::${skill.name}`
-}
 
 export interface TinaComposerProps {
   /**
@@ -33,63 +19,42 @@ export interface TinaComposerProps {
   disabled?: boolean
   /** 输入框占位文案 */
   placeholder?: string
-  /**
-   * 预填到输入框的文本（只填不发）。插件页 host 的 ``initialMessage`` 用它——
-   * 绝不能直接当用户消息自动发送/落库（P1-3）。
-   */
-  draftText?: string
   /** 内容最大宽度 px（默认 860） */
   maxWidth?: number
-  /** 可选的插件技能（F11）；空数组/不传时整行不渲染 */
-  skills?: TinaComposerSkill[]
-  /** 当前选中的技能 key（``skillChipKey``）；单选，null = 未选 */
-  selectedSkillKey?: string | null
-  /** 点 chip：选中/再次点击取消；选中态点 × 也取消 */
-  onSelectSkill?: (key: string | null) => void
   className?: string
 }
 
 /**
- * Tina 的输入区：多行输入 + 斜杠指令面板 + 图片附件（选图/拍照/粘贴）+ 发送
- * + 插件技能 chips（F11，输入框下方一行、单选、可关闭）。
- * 输入内容与附件都由它自己管，外部只需要给 onSend；技能选择状态由外部持有。
+ * Tina 的输入区：多行输入 + 斜杠指令面板 + 图片附件（选图/拍照/粘贴）+ 发送。
+ * 输入内容与附件都由它自己管，外部只需要给 onSend。
  */
 export function TinaComposer({
   onSend,
   disabled = false,
   placeholder = "有什么想问 Tina 的…",
-  draftText,
   maxWidth = 860,
-  skills,
-  selectedSkillKey = null,
-  onSelectSkill,
   className,
 }: TinaComposerProps) {
-  const [input, setInput] = useState(draftText ?? "")
+  const [input, setInput] = useState("")
   const [slashIndex, setSlashIndex] = useState(0)
   const attachments = useImageAttachments()
   const inputRef = useRef<HTMLTextAreaElement>(null)
-  const lastDraftRef = useRef<string | undefined>(draftText)
 
-  // 外部预填（插件页 initialMessage）：只在值变化时填一次，不覆盖用户已输入的内容
-  useEffect(() => {
-    if (draftText === undefined || draftText === lastDraftRef.current) return
-    lastDraftRef.current = draftText
-    setInput(draftText)
-  }, [draftText])
-
-  // 多行输入自动长高（上限 200px）
+  // 多行输入自动长高（上限 200px，单行隐藏滚动条保持胶囊纯净）
   useLayoutEffect(() => {
     const el = inputRef.current
     if (!el) return
     el.style.height = "0px"
-    el.style.height = `${Math.min(el.scrollHeight, 200)}px`
+    const next = Math.min(el.scrollHeight, 200)
+    el.style.height = `${Math.max(next, 36)}px`
+    el.style.overflowY = el.scrollHeight > 200 ? "auto" : "hidden"
   }, [input])
 
   const slashQuery = input.startsWith("/") ? input.trim() : ""
   // 只保留「指令以输入为前缀」：输入 /tina 时同时出现 /tina 与 /tina?
   const slashHits = slashQuery ? SLASH_COMMANDS.filter((c) => c.cmd.startsWith(slashQuery)) : []
   const slashOpen = slashHits.length > 0 && !disabled
+  const canSend = (Boolean(input.trim()) || attachments.ids.length > 0) && !disabled && !attachments.uploading
 
   const handleSend = () => {
     if (disabled || attachments.uploading) return
@@ -103,10 +68,10 @@ export function TinaComposer({
   return (
     <div className={cn("px-4 sm:px-8 pt-3 pb-3", className)}>
       <div className="mx-auto" style={{ maxWidth }}>
-        <div className="relative rounded-[24px] border border-line bg-surface shadow-xs focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/10 transition-all">
+        <div className="relative rounded-[28px] border border-line bg-surface shadow-xs focus-within:border-line-strong focus-within:shadow-card transition-fine">
           {slashOpen && (
-            <div className="absolute left-0 right-0 bottom-full mb-2 rounded-[4px] border border-line bg-paper shadow-sm overflow-hidden z-20">
-              <div className="px-3 py-1.5 text-caption text-ink-disabled border-b border-line-light">
+            <div className="absolute left-0 right-0 bottom-full mb-2 rounded-2xl border border-line bg-popover shadow-float overflow-hidden z-20 animate-in fade-in-0 zoom-in-95 duration-150">
+              <div className="px-3.5 py-1.5 text-small font-medium text-ink-disabled border-b border-line-light">
                 指令
               </div>
               {slashHits.map((item, i) => (
@@ -119,8 +84,10 @@ export function TinaComposer({
                     setSlashIndex(0)
                   }}
                   className={cn(
-                    "w-full flex items-center gap-3 px-3 py-2.5 text-left text-small",
-                    i === slashIndex ? "bg-danger-soft text-danger" : "text-ink-soft hover:bg-paper-2",
+                    "w-full flex items-center gap-3 px-3.5 py-2.5 text-left text-small transition-colors",
+                    i === slashIndex
+                      ? "bg-black/[0.06] dark:bg-white/[0.08] text-ink font-medium"
+                      : "text-ink-soft can-hover:hover:bg-paper-2",
                   )}
                 >
                   <span className="font-mono">{item.cmd}</span>
@@ -136,16 +103,10 @@ export function TinaComposer({
               className="px-4 pt-3"
             />
           )}
-          <div className="flex items-end gap-2 pl-4 pr-2 py-2">
-            <CaptureImageButton
+          <div className="flex items-end gap-2.5 p-2">
+            <AttachMenuButton
               onFiles={attachments.addFiles}
               disabled={disabled || attachments.uploading}
-              className="lg:hidden mb-0.5"
-            />
-            <AttachImageButton
-              onFiles={attachments.addFiles}
-              disabled={disabled || attachments.uploading}
-              className="mb-0.5"
             />
             <textarea
               ref={inputRef}
@@ -175,7 +136,7 @@ export function TinaComposer({
                   setInput(slashHits[slashIndex]?.cmd || slashHits[0].cmd)
                   return
                 }
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (isPlainEnterSubmit(e)) {
                   e.preventDefault()
                   if (slashOpen && !isGlitchCmd(input) && input.trim() !== slashHits[slashIndex]?.cmd) {
                     setInput(slashHits[slashIndex]?.cmd || slashHits[0].cmd)
@@ -186,55 +147,26 @@ export function TinaComposer({
               }}
               placeholder={placeholder}
               rows={1}
-              className="flex-1 resize-none bg-transparent py-2 text-body text-ink-primary placeholder:text-ink-tertiary focus:outline-none leading-relaxed"
-              style={{ maxHeight: "200px", overflowY: "auto" }}
+              className="flex-1 min-h-[36px] resize-none bg-transparent py-1.5 text-[16px] lg:text-[15px] text-ink placeholder:text-ink-disabled focus:outline-none leading-6"
+              style={{ maxHeight: "200px", overflowY: "hidden" }}
               disabled={disabled}
             />
-            <Button
-              variant={(input.trim() || attachments.ids.length > 0) && !disabled ? "primary" : "secondary"}
-              size="icon"
+            <button
+              type="button"
               onClick={handleSend}
-              disabled={
-                (!input.trim() && attachments.ids.length === 0) || disabled || attachments.uploading
-              }
+              disabled={!canSend}
               aria-label="发送"
-              className="shrink-0 rounded-full mb-0.5"
+              className={cn(
+                "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-fine focus-ring active:scale-[0.96]",
+                canSend
+                  ? "bg-action text-action-foreground can-hover:hover:bg-action-hover"
+                  : "bg-paper-2/90 text-ink-disabled cursor-not-allowed",
+              )}
             >
-              <ArrowUp className="w-[18px] h-[18px]" strokeWidth={2} />
-            </Button>
+              <ArrowUp className="h-[18px] w-[18px]" strokeWidth={2} />
+            </button>
           </div>
         </div>
-        {/* 技能 chips（F11）：没有技能时整行不渲染；单选，选中后随聊天请求发送 */}
-        {skills && skills.length > 0 ? (
-          <div className="mt-2 flex items-start gap-2" role="group" aria-label="技能">
-            <span className="shrink-0 pt-1 text-caption text-ink-tertiary">技能</span>
-            <div className="flex flex-1 flex-wrap gap-1.5">
-              {skills.map((skill) => {
-                const key = skillChipKey(skill)
-                const selected = selectedSkillKey === key
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    title={skill.description}
-                    aria-pressed={selected}
-                    aria-label={selected ? `${skill.name}（点击取消）` : skill.name}
-                    onClick={() => onSelectSkill?.(selected ? null : key)}
-                    className={cn(
-                      "inline-flex max-w-[12rem] items-center gap-1 rounded-full border px-2.5 py-1 text-caption transition-colors",
-                      selected
-                        ? "border-primary bg-primary-soft text-primary"
-                        : "border-line bg-paper text-ink-soft hover:border-primary/40 hover:text-ink-primary",
-                    )}
-                  >
-                    <span className="truncate">{skill.name}</span>
-                    {selected ? <X className="h-3 w-3 shrink-0" strokeWidth={2} /> : null}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        ) : null}
         {attachments.error && (
           <div className="text-small text-danger mt-2 text-center">{attachments.error}</div>
         )}

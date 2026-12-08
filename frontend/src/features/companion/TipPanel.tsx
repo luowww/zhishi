@@ -45,7 +45,7 @@ export function TipPanel({ docId, open, onOpenChange, onJumpToPage }: TipPanelPr
   return (
     <>
       {open && (
-        <div className="fixed inset-0 z-40 bg-ink/10" onClick={() => onOpenChange(false)} aria-hidden="true" />
+        <div className="fixed inset-0 z-40 bg-black/25" onClick={() => onOpenChange(false)} aria-hidden="true" />
       )}
 
       <aside

@@ -5,10 +5,10 @@ import dialogSrc from "../../components/ui/dialog.tsx?raw"
 import topbarSrc from "../../components/layout/Topbar.tsx?raw"
 
 /**
- * 层级防回归：模态一开，页面骨架（顶栏 / 侧栏 / 底部 tab）必须在遮罩之下。
+ * 层级防回归：
+ *   Topbar (z-[45]) < Mobile Sidebar Drawer (z-[48]) < Dialog Overlay/Content (z-50)
  *
- * 这个坑踩过两次（顶栏曾用 z-[55]，比弹层的 z-50 还高 → 遮罩像被咬掉一条）。
- * 组件层级的 z-index 用 `tsc` 查不出来，单测里也没法量样式，所以直接读源码比对。
+ * 既保证模态弹层一开能盖住顶栏和侧栏抽屉，又保证手机端侧栏抽屉展开时顶部不被顶栏切割遮挡。
  */
 function topbarZ(): number {
   const m = /<header[\s\S]*?z-\[(\d+)\]/.exec(topbarSrc)
@@ -17,9 +17,9 @@ function topbarZ(): number {
 }
 
 function sidebarDrawerZ(): number {
-  const m = /transition-all duration-200 z-(\d+)/.exec(appShellSrc)
+  const m = /transition-all duration-200 z-(?:\[(\d+)\]|(\d+))/.exec(appShellSrc)
   if (!m) throw new Error("AppShell.tsx 里找不到侧栏抽屉的 z-index")
-  return Number(m[1])
+  return Number(m[1] || m[2])
 }
 
 function dialogLayerZ(): { overlay: number; content: number } {
@@ -29,17 +29,19 @@ function dialogLayerZ(): { overlay: number; content: number } {
   return { overlay: Number(overlay[1]), content: Number(content[1]) }
 }
 
-describe("层级：顶栏与弹层", () => {
+describe("层级：顶栏、抽屉与弹层", () => {
   const bar = topbarZ()
   const drawer = sidebarDrawerZ()
   const dialog = dialogLayerZ()
 
-  it("顶栏必须低于弹层（否则遮罩盖不住顶栏）", () => {
+  it("顶栏与侧栏抽屉必须低于弹层（否则遮罩盖不住）", () => {
     expect(bar).toBeLessThan(dialog.overlay)
     expect(bar).toBeLessThan(dialog.content)
+    expect(drawer).toBeLessThan(dialog.overlay)
+    expect(drawer).toBeLessThan(dialog.content)
   })
 
-  it("顶栏仍要高于侧栏抽屉（保持现在的观感）", () => {
-    expect(bar).toBeGreaterThan(drawer)
+  it("手机端侧栏抽屉必须高于顶栏（展开时顶部品牌区不被顶栏切割）", () => {
+    expect(drawer).toBeGreaterThan(bar)
   })
 })

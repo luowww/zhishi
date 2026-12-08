@@ -104,21 +104,32 @@ describe("登录页（移动端 / 云端账号）", () => {
     expect(screen.getByRole("button", { name: "登录" })).toHaveAttribute("type", "submit")
   })
 
-  it("只有云端账号：没有「本地账号 / 新建本地账号」Tab", () => {
+  it("对齐双栏品牌插画且去 Web 化：无本地账号 Tab、无返回官网、无备案行、无只读服务器地址输入框", async () => {
     renderLogin()
     expect(screen.queryByRole("tab")).toBeNull()
     expect(screen.queryByText(/本地账号/)).toBeNull()
-    expect(screen.getByText(/用云端（zhixu）账号登录/)).toBeTruthy()
+    expect(screen.queryByText(/zhixu/i)).toBeNull()
+    expect(screen.queryByLabelText("服务器地址")).toBeNull()
+    expect(screen.queryByRole("link", { name: /官网/ })).toBeNull()
+    expect(screen.queryByText(/ICP|备案/)).toBeNull()
+    expect(screen.getByTestId("login-brand-bg")).toBeInTheDocument()
+    expect(screen.getByTestId("login-brand-bg-scrim")).toBeInTheDocument()
+    expect(screen.getByText(/基于你自己的资料/)).toBeInTheDocument()
+    await waitFor(() => expect(zhixuStatusMock).toHaveBeenCalledTimes(1))
   })
 
-  it("有邮箱 + 密码 + 服务器地址（只读）+ 注册入口", async () => {
+  it("后端未配置云端服务时仅显示轻提示；有邮箱 + 密码 + 注册入口", async () => {
+    zhixuStatusMock.mockResolvedValue({
+      configured: false,
+      base_url: "",
+      logged_in: false,
+      email: null,
+    })
     renderLogin()
     expect(screen.getByPlaceholderText("邮箱")).toBeTruthy()
     expect(screen.getByPlaceholderText("密码")).toBeTruthy()
-    const base = screen.getByLabelText("服务器地址") as HTMLInputElement
-    expect(base.readOnly).toBe(true)
-    await waitFor(() => expect(base.value).toBe("http://127.0.0.1:8765"))
     expect(screen.getByRole("link", { name: "注册" })).toHaveAttribute("href", "/register")
+    expect(await screen.findByText(/云端服务暂未配置/)).toBeInTheDocument()
   })
 
   it("云端登录：调 zhixuLogin（邮箱当用户名）+ refreshAuth → 回首页", async () => {

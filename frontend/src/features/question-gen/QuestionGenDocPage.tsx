@@ -341,13 +341,13 @@ export function QuestionGenDocPage() {
         </div>
 
         {error && (
-          <div className="mx-8 mt-4 rounded-[4px] border border-danger/30 bg-danger-soft px-4 py-2 text-caption text-danger shrink-0">
+          <div className="mx-8 mt-4 rounded-sm border border-danger/30 bg-danger-soft px-4 py-2 text-caption text-danger shrink-0">
             {error}
           </div>
         )}
 
         {!hasPageMarkers && pages.length === 1 && (
-          <div className="mx-8 mt-4 rounded-[4px] border border-line-light bg-paper-2 px-4 py-2 text-caption text-ink-soft shrink-0">
+          <div className="mx-8 mt-4 rounded-sm border border-line-light bg-paper-2 px-4 py-2 text-caption text-ink-soft shrink-0">
             该文档没有按页拆分，当前按全文单页出题。
           </div>
         )}
@@ -381,7 +381,7 @@ export function QuestionGenDocPage() {
                     <div
                       key={page.page_number}
                       className={cn(
-                        "rounded-[4px] mb-0.5 transition-colors flex items-start gap-1",
+                        "rounded-sm mb-0.5 transition-colors flex items-start gap-1",
                         isActive && "bg-sea-subtle"
                       )}
                     >
@@ -504,7 +504,7 @@ export function QuestionGenDocPage() {
                       value={questionsPerPage}
                       onChange={(e) => handleQuestionsPerPageChange(e.target.value)}
                       disabled={working}
-                      className="flex-1 rounded-[4px] border border-line-light bg-paper px-2 py-1 text-small text-ink outline-none focus:border-sea"
+                      className="flex-1 rounded-sm border border-line-light bg-paper px-2 py-1 text-small text-ink outline-none focus:border-sea"
                     />
                     <span className="text-caption text-ink-disabled shrink-0">道/页</span>
                   </div>
@@ -537,7 +537,7 @@ export function QuestionGenDocPage() {
               </Button>
 
               {result && !working && (
-                <div className="rounded-[4px] border border-sea-subtle bg-sea-subtle px-3 py-2 text-caption text-ink">
+                <div className="rounded-sm border border-sea-subtle bg-sea-subtle px-3 py-2 text-caption text-ink">
                   <span>生成完成：</span>
                   {result.total_questions > 0 ? (
                     <>

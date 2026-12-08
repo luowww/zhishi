@@ -2,9 +2,11 @@ import { useCallback, useEffect, useState } from "react"
 import { useNavigate, useLocation } from "react-router-dom"
 import { Folder, Loader2, NotebookPen, Plus, StickyNote } from "lucide-react"
 import { AppShell } from "@/components/layout/AppShell"
+import { PageHeader } from "@/components/blocks/PageHeader"
 import { Button } from "@/components/ui/button"
 import { EmptyState } from "@/components/ui/empty-state"
 import { SearchInput } from "@/components/ui/search-input"
+import { SegmentedTabs } from "@/components/ui/segmented-tabs"
 import { notesApi, type NoteFolder, type NoteItem } from "@/lib/api"
 import { onPageSynced, usePageSync } from "@/hooks/usePageSync"
 import { NoteCard } from "@/components/blocks/NoteCard"
@@ -80,13 +82,15 @@ function FolderTab({
       type="button"
       onClick={onClick}
       className={cn(
-        "inline-flex items-center gap-2 h-9 px-3 rounded-lg text-small whitespace-nowrap transition-colors shrink-0",
-        active ? "bg-sea-subtle text-sea font-medium" : "text-ink-soft hover:bg-sea-subtle hover:text-ink",
+        "inline-flex items-center gap-2 h-9 px-3 rounded-[10px] text-small whitespace-nowrap transition-fine focus-ring shrink-0",
+        active
+          ? "bg-black/[0.06] dark:bg-white/[0.08] text-ink font-medium"
+          : "text-ink-soft can-hover:hover:bg-black/[0.04] dark:can-hover:hover:bg-white/[0.05] can-hover:hover:text-ink",
       )}
     >
       <Folder className="w-4 h-4" strokeWidth={2} />
       <span className="truncate-1 max-w-[9rem]">{label}</span>
-      <span className={cn("text-[11px]", active ? "text-sea" : "text-ink-disabled")}>{count}</span>
+      <span className={cn("text-[11px] tabular-nums", active ? "text-ink-soft" : "text-ink-disabled")}>{count}</span>
     </button>
   )
 }
@@ -178,43 +182,35 @@ export function NotesPage() {
 
   return (
     <AppShell maxWidth={1180}>
-      <div className="flex items-start justify-between gap-4 mb-6">
-        <div>
-          <h1 className="font-display text-[1.85rem] text-ink mb-1">{tab === "tips" ? "tip" : "笔记"}</h1>
-          <p className="text-body text-ink-soft">
-            {tab === "tips"
-              ? "划选收进来的短卡片。可多选 tag 筛选；点一张进入大卡堆叠翻看全文。"
-              : "学习报告和自己写下的长内容。"}
-          </p>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="flex rounded-xl border border-line bg-paper p-0.5 text-small">
-            <button
-              type="button"
-              onClick={() => setTab("notes")}
-              className={cn(
-                "px-4 py-1.5 rounded-lg font-medium transition-colors",
-                tab === "notes" ? "bg-sea text-paper" : "text-ink-soft hover:text-sea",
-              )}
-            >
-              笔记 {notes.length}
-            </button>
-            <button
-              type="button"
-              onClick={() => setTab("tips")}
-              className={cn(
-                "px-4 py-1.5 rounded-lg font-medium transition-colors",
-                tab === "tips" ? "bg-sea text-paper" : "text-ink-soft hover:text-sea",
-              )}
-            >
-              tip {tips.length}
-            </button>
-          </div>
+      <PageHeader title="笔记" subtitle="长内容笔记、学习报告与划选 tip 卡片" />
+
+      {/* 固定左锚点分段切换 + 固定右操作位：切换笔记 / tip 时横向与纵向均零跳动 */}
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-5 min-h-[40px]">
+        <SegmentedTabs
+          value={tab}
+          onChange={(v) => setTab(v === "tips" ? "tips" : "notes")}
+          tabs={[
+            { value: "notes", label: `笔记 ${notes.length}` },
+            { value: "tips", label: `tip ${tips.length}` },
+          ]}
+        />
+        <div className="flex items-center gap-2 shrink-0 min-h-[36px]">
           {tab === "notes" ? (
             <Button variant="primary" size="sm" onClick={() => navigate("/notes/new")}>
               <Plus className="w-4 h-4" strokeWidth={2} />
               新建笔记
             </Button>
+          ) : tips.length > 0 ? (
+            <>
+              {!expanded && (
+                <Button variant="secondary" size="sm" onClick={cycle}>
+                  下一张
+                </Button>
+              )}
+              <Button variant="primary" size="sm" onClick={() => setExpanded((v) => !v)}>
+                {expanded ? "堆叠翻看" : "全部展开"}
+              </Button>
+            </>
           ) : null}
         </div>
       </div>
@@ -226,61 +222,41 @@ export function NotesPage() {
         </div>
       ) : tab === "tips" ? (
         <section>
-          {tips.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-              <div className="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setTagFilter([])}
-                  className={cn(
-                    "h-7 px-2.5 rounded-full border text-[11px] font-medium",
-                    tagFilter.length === 0
-                      ? "bg-sea text-paper border-sea"
-                      : "border-line text-ink-soft bg-paper",
-                  )}
-                >
-                  全部
-                </button>
-                {tipTags.map((tag) => {
-                  const on = tagFilter.includes(tag)
-                  return (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() => toggleTag(tag)}
-                      className={cn(
-                        "h-7 px-2.5 rounded-full border text-[11px] font-medium",
-                        on
-                          ? "bg-sea text-paper border-sea"
-                          : "border-line text-ink-soft bg-paper hover:border-sea/40",
-                      )}
-                    >
-                      {tag}
-                    </button>
-                  )
-                })}
-              </div>
-              <div className="flex items-center gap-2">
-                {!expanded && (
-                  <button
-                    type="button"
-                    onClick={cycle}
-                    className="h-8 px-3 rounded-full border border-line bg-paper text-caption text-ink-soft hover:text-sea hover:border-sea/40"
-                  >
-                    下一张
-                  </button>
+          {tips.length > 0 && tipTags.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 mb-4">
+              <button
+                type="button"
+                onClick={() => setTagFilter([])}
+                className={cn(
+                  "h-8 px-3 rounded-full border text-caption font-medium transition-fine focus-ring",
+                  tagFilter.length === 0
+                    ? "border-sea/40 bg-sea-subtle text-sea"
+                    : "border-line bg-surface text-ink-soft can-hover:hover:border-line-strong can-hover:hover:text-ink",
                 )}
-                <button
-                  type="button"
-                  onClick={() => setExpanded((v) => !v)}
-                  className="h-8 px-3 rounded-full bg-sea text-paper text-caption font-medium"
-                >
-                  {expanded ? "堆叠翻看" : "全部展开"}
-                </button>
-              </div>
+              >
+                全部
+              </button>
+              {tipTags.map((tag) => {
+                const on = tagFilter.includes(tag)
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => toggleTag(tag)}
+                    className={cn(
+                      "h-8 px-3 rounded-full border text-caption font-medium transition-fine focus-ring",
+                      on
+                        ? "border-sea/40 bg-sea-subtle text-sea"
+                        : "border-line bg-surface text-ink-soft can-hover:hover:border-line-strong can-hover:hover:text-ink",
+                    )}
+                  >
+                    {tag}
+                  </button>
+                )
+              })}
             </div>
           )}
-          <div className="rounded-xl border-0 bg-transparent p-0 md:rounded-2xl md:border md:border-line md:bg-paper-2/50 md:p-5 lg:p-6">
+          <div className="rounded-2xl border border-line-light bg-surface shadow-card p-5 lg:p-6">
             {tips.length === 0 ? (
               <EmptyState
                 icon={StickyNote}
@@ -342,7 +318,7 @@ export function NotesPage() {
             </aside>
             <div className="min-w-0">
               {filteredNotes.length === 0 ? (
-                <div className="rounded-2xl border border-line bg-paper p-4">
+                <div className="rounded-2xl border border-line-light bg-surface shadow-card p-5">
                   <EmptyState
                     icon={NotebookPen}
                     title={notes.length === 0 ? "还没有笔记" : "这个文件夹里没有笔记"}
@@ -355,14 +331,14 @@ export function NotesPage() {
                   />
                 </div>
               ) : (
-                <div className="rounded-2xl border border-line bg-paper p-4">
+                <div className="rounded-2xl border border-line-light bg-surface shadow-card p-5">
                   <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
                     {filteredNotes.map((n) => (
                       <NoteCard
                         key={n.id}
                         note={toNote(n)}
                         onClick={() => navigate(`/notes/${n.id}`)}
-                        className="rounded-2xl bg-paper-2 border-line"
+                        className="bg-paper-2/60 border-line-light shadow-none"
                       />
                     ))}
                   </div>

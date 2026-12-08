@@ -131,7 +131,7 @@ export function TrainingTutorPanel({
             className={cn(
               "rounded-lg px-3 py-2 text-small max-w-[95%]",
               msg.role === "user"
-                ? "ml-auto bg-primary text-white"
+                ? "ml-auto bg-action text-white dark:bg-paper-2 dark:text-ink dark:border dark:border-line shadow-xs"
                 : "mr-auto bg-surface-soft border border-line-soft"
             )}
           >

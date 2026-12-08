@@ -4,33 +4,35 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 
 /**
- * 知拾按钮 · 纸本设定集风格
- * variant:
- *   - secondary 细描边，悬停转 sea 色
- *   - ghost     透明，悬停 sea 色文字
- *   - danger    砖红底
- * size: sm(36) / md(40) / lg(44) / xl(48)
- * 所有圆角统一为 9999px（胶囊），与卡片 4px 圆角形成对比
+ * 竹渐按钮 · 1:1 外部端（zhishi-web）全胶囊规范（rounded-full + 雾青黑字主按钮）
+ * - primary   雾青主色实心胶囊（黑字 7.06:1 高对比）
+ * - secondary 极浅雾青底，hover 转浅暖灰
+ * - outline   纯白底 + 暖灰细描边
+ * - ghost     透明底，hover 浅雾青底
+ * - danger    警示红底白字
  */
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-all duration-150 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-[18px] shrink-0 [&_svg]:shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-sea/30 active:scale-[0.98]",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap font-semibold select-none rounded-full transition-fine disabled:pointer-events-none disabled:bg-paper-2 disabled:text-ink-disabled disabled:opacity-60 disabled:shadow-none [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-[17px] shrink-0 [&_svg]:shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-sea-bright/30 focus-visible:ring-offset-2 focus-visible:ring-offset-paper active:scale-[0.97] motion-reduce:active:scale-100",
   {
     variants: {
       variant: {
-        primary: "bg-ink text-white hover:bg-sea rounded-full",
-        secondary: "bg-transparent text-ink border border-line hover:border-sea hover:text-sea rounded-full",
-        outline: "bg-transparent text-ink border border-line hover:border-sea hover:text-sea rounded-full",
-        ghost: "text-ink-soft hover:text-sea rounded-full",
-        danger: "bg-danger text-white hover:bg-danger/90 rounded-full",
+        primary: "bg-action text-action-foreground can-hover:hover:bg-action-hover",
+        secondary:
+          "bg-surface-soft text-ink can-hover:hover:bg-paper-2",
+        outline:
+          "bg-surface text-ink border border-line can-hover:hover:bg-surface-soft",
+        ghost:
+          "text-ink-soft can-hover:hover:bg-surface-soft can-hover:hover:text-ink",
+        danger: "bg-danger text-white shadow-xs can-hover:hover:bg-danger/90 can-hover:hover:shadow-md",
       },
       size: {
-        sm: "h-9 px-3 text-caption gap-1.5",
-        md: "h-10 px-4 text-body",
-        default: "h-10 px-4 text-body",
+        sm: "h-9 px-3.5 text-caption gap-1.5",
+        md: "h-10 px-4 text-sm",
+        default: "h-10 px-4 text-sm",
         lg: "h-11 px-5 text-body",
-        xl: "h-12 px-6 text-body",
-        icon: "h-10 w-10 rounded-full",
-        "icon-sm": "h-9 w-9 rounded-full",
+        xl: "h-[52px] px-6 text-body",
+        icon: "h-10 w-10",
+        "icon-sm": "h-9 w-9",
       },
     },
     defaultVariants: { variant: "primary", size: "md" },

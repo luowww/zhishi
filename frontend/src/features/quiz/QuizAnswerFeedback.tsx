@@ -50,7 +50,7 @@ function statusLabel(status: string): { text: string; className: string; icon: R
   }
   return {
     text: "回答错误",
-    className: "text-warning",
+    className: "text-danger",
     icon: <XCircle className="w-5 h-5" />,
   }
 }

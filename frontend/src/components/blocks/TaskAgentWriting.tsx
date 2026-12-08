@@ -1,20 +1,19 @@
 import { useEffect, useState } from "react"
-import { MistRings, SealMark } from "@/components/decor/PaperMotifs"
+import { Loader2 } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 const LINES = [
-  "翻了翻目标…",
-  "看看哪本书还缺练习…",
-  "挑几道值得刷的题…",
-  "要不要再学一章？",
-  "便签写好了，马上贴上…",
+  "正在核对当前学习目标…",
+  "检查各资料的掌握缺口…",
+  "挑选最合适的专项练习…",
+  "正在生成今日任务清单…",
 ]
 
-/** Tina 派任务时的纸本动效：便签落纸 + 文案轮换 */
+/** Tina 派发今日任务时的现代柔和扫光状态卡 */
 export function TaskAgentWriting({
   className,
   compact,
-  title = "Tina 正在安排今天",
+  title = "Tina 正在安排今日任务",
 }: {
   className?: string
   compact?: boolean
@@ -32,44 +31,37 @@ export function TaskAgentWriting({
   return (
     <div
       className={cn(
-        "relative overflow-hidden rounded-2xl border border-sea/25 bg-paper text-center",
-        "shadow-[0_4px_20px_-2px_rgba(20,33,43,0.05)]",
-        compact ? "px-3.5 py-5" : "px-5 py-10",
+        "relative overflow-hidden rounded-lg border border-line-light bg-surface shadow-card",
+        compact ? "p-4" : "p-6",
         className,
       )}
       role="status"
       aria-live="polite"
     >
-      <div className="paper-grain pointer-events-none absolute inset-0 opacity-50" />
-      <MistRings
-        className={cn(
-          "animate-mist pointer-events-none absolute text-sea opacity-40",
-          compact ? "-right-6 -top-8 w-28 h-28" : "-right-10 -top-12 w-44 h-44",
-        )}
-      />
-
-      <div className="relative mx-auto mb-4 flex h-20 w-40 items-end justify-center">
-        <div className="task-agent-slip task-agent-slip-a absolute left-4 bottom-1 h-14 w-24 rounded-md border border-line bg-paper-2" />
-        <div className="task-agent-slip task-agent-slip-b absolute left-10 bottom-2 h-14 w-24 rounded-md border border-line bg-paper" />
-        <div className="task-agent-slip task-agent-slip-c absolute left-16 bottom-3 h-14 w-24 rounded-md border border-sea/30 bg-paper shadow-sm">
-          <div className="paper-ruled h-full px-2 pt-2 opacity-70">
-            <span className="task-agent-ink-line block h-1 w-14 rounded-full bg-sea/35" />
-            <span className="task-agent-ink-line mt-1.5 block h-1 w-10 rounded-full bg-sea/25" />
-          </div>
-        </div>
-        <SealMark className="task-agent-stamp absolute -right-1 bottom-0 h-9 w-9 text-sea" label="派" />
-        <span className="task-agent-pen pointer-events-none absolute right-2 top-0 h-8 w-1.5 rounded-full bg-ink/70" />
+      <div className="absolute inset-x-0 top-0 h-[2px] overflow-hidden bg-paper-2">
+        <div className="animate-bar-runner h-full w-1/3 rounded-full bg-sea-bright" />
       </div>
 
-      <p className={cn("relative font-display text-ink", compact ? "text-body" : "text-[1.15rem]")}>
-        {title}
-      </p>
-      <p
-        key={line}
-        className="task-agent-line relative mt-1.5 text-caption text-ink-soft"
-      >
-        {LINES[line]}
-      </p>
+      <div className="flex items-center gap-3">
+        <div className="w-8 h-8 rounded-sm bg-sea-subtle text-sea flex items-center justify-center shrink-0">
+          <Loader2 className="w-4 h-4 animate-spin" strokeWidth={2} />
+        </div>
+        <div className="min-w-0">
+          <p className={cn("font-semibold text-ink", compact ? "text-caption" : "text-[15px]")}>
+            {title}
+          </p>
+          <p key={line} className="task-agent-line mt-0.5 text-caption text-ink-soft">
+            {LINES[line]}
+          </p>
+        </div>
+      </div>
+
+      {!compact && (
+        <div className="mt-4 space-y-2">
+          <div className="skeleton-glow h-3 w-3/4 rounded-xs" />
+          <div className="skeleton-glow h-3 w-1/2 rounded-xs" />
+        </div>
+      )}
     </div>
   )
 }

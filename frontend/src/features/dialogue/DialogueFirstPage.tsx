@@ -609,7 +609,7 @@ export function DialogueFirstPage() {
           ) : null}
           <div
             ref={scrollRef}
-            className="scroll-thin min-h-0 flex-1 overflow-y-auto"
+            className="scroll-thin min-h-0 flex-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
             onScroll={(event) => {
               const el = event.currentTarget
               autoFollowRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
@@ -748,4 +748,5 @@ export function DialogueFirstPage() {
     </AppShell>
   )
 }
+
 

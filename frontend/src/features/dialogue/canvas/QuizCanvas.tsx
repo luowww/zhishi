@@ -1,4 +1,4 @@
-import type { CanvasCommonProps } from "./types"
+﻿import type { CanvasCommonProps } from "./types"
 
 /**
  * 刷题画布：默认进入旧的「继续/历史刷题」页（/study/practice）。
@@ -6,7 +6,7 @@ import type { CanvasCommonProps } from "./types"
  */
 export function QuizCanvas(_props: CanvasCommonProps) {
   return (
-    <div className="h-full min-h-[520px]">
+    <div className="h-[calc(100dvh-150px)] min-h-[520px] w-full">
       <iframe
         title="刷题"
         src="/study/practice"
@@ -15,3 +15,4 @@ export function QuizCanvas(_props: CanvasCommonProps) {
     </div>
   )
 }
+

@@ -5,7 +5,6 @@ JSON Schema，推迟求值会把 ``str`` 变成字符串，参数会被当成 ob
 ``tools/chat_tools.py`` 顶部的说明）。
 """
 
-from . import papers
 from .dict import lookup
 
 
@@ -28,13 +27,3 @@ def lookup_word(word: str) -> str:
     return f"{head}\n{body}"
 
 
-def list_english_papers() -> str:
-    """列出用户上传过的英语卷子（卷面文档、听力段数、卷子 id）。"""
-    items = papers.list_papers()
-    if not items:
-        return "还没有上传过英语卷子。可以在「英语卷子」页上传卷面 PDF/图片和听力音频。"
-    lines = [
-        f'- {item["title"]} | paper_id="{item["paper_id"]}" | 听力 {item["audio_count"]} 段'
-        for item in items
-    ]
-    return "英语卷子：\n" + "\n".join(lines)

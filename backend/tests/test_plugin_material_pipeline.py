@@ -608,11 +608,10 @@ def test_disabled_plugin_kind_no_longer_participates(db, demo, monkeypatch):
 
     # 内置 english 插件也声明了 english_exam_paper（真业务）。领域表不为空的
     # 话流水线仍会调分类 LLM；这里把它也临时停用，验证「类型全部消失 → 不调 LLM」。
-    from src.plugins.builtin.english import exam_paper as english_exam_paper
-
     plugin_registry.detach_plugin("english")
     assert plugin_registry.material_kind_entries() == []
-    assert plugin_registry.material_handler_for(english_exam_paper.KIND_ID) is None
+    # 主程序内置 exam_paper 类型始终存在；这里显式清空类型表，验证“无类型不调 LLM”
+    monkeypatch.setattr(material_pipeline, "_kind_entries", lambda: [])
 
     _write_doc(db)
     _save_text("doc_test", "英语试卷")

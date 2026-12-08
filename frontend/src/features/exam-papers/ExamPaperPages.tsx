@@ -1,10 +1,19 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
-import { ArrowLeft, FileText, Loader2 } from "lucide-react"
+import { ArrowLeft, FileText, Loader2, Upload } from "lucide-react"
 import { AppShell } from "@/components/layout/AppShell"
 import { PageHeader } from "@/components/blocks/PageHeader"
 import { Badge } from "@/components/ui/badge"
+import { request } from "@/lib/api"
 import { examPaperApi, type ExamPaperSummary } from "./examPaperApi"
+
+type ListeningUnit = {
+  paper_id: string
+  section_id: string
+  media_url: string
+  title?: string | null
+  transcript?: string | null
+}
 
 /** 主程序通用试卷列表：与学科插件无关。 */
 export function ExamPaperListPage() {
@@ -72,11 +81,30 @@ export function ExamPaperListPage() {
   )
 }
 
-/** 原生试卷页（主程序）：只读展示卷面；作答/交卷后续复用 quiz session。 */
+/** 原生试卷页（主程序）：只读展示卷面；听力由英语插件绑定，音频走宿主媒体。 */
 export function ExamPaperDetailPage({ documentId }: { documentId: string }) {
   const [paper, setPaper] = useState<import("./examPaperApi").ExamPaperDetail | null>(null)
+  const [listening, setListening] = useState<Record<string, ListeningUnit>>({})
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [uploading, setUploading] = useState<string | null>(null)
+  const inputRef = useRef<HTMLInputElement | null>(null)
+  const uploadSectionRef = useRef<string | null>(null)
+
+  const loadListening = useCallback(async () => {
+    try {
+      const res = await request<{ units: ListeningUnit[] }>(
+        "GET",
+        `/api/v1/plugins/english/listening?paper_id=${encodeURIComponent(documentId)}`,
+      )
+      const map: Record<string, ListeningUnit> = {}
+      for (const unit of res.units ?? []) map[unit.section_id] = unit
+      setListening(map)
+    } catch {
+      // 英语插件停用/未安装：试卷照样能看，只是没有听力
+      setListening({})
+    }
+  }, [documentId])
 
   useEffect(() => {
     let cancelled = false
@@ -91,10 +119,31 @@ export function ExamPaperDetailPage({ documentId }: { documentId: string }) {
       .finally(() => {
         if (!cancelled) setLoading(false)
       })
+    void loadListening()
     return () => {
       cancelled = true
     }
-  }, [documentId])
+  }, [documentId, loadListening])
+
+  const uploadListening = async (sectionId: string, file: File) => {
+    setUploading(sectionId)
+    try {
+      const form = new FormData()
+      form.append("file", file)
+      const media = await request<{ url: string }>("POST", "/api/v1/media/audio", form, true)
+      await request("POST", "/api/v1/plugins/english/listening/bind", {
+        paper_id: documentId,
+        section_id: sectionId,
+        media_url: media.url,
+        title: file.name,
+      })
+      await loadListening()
+    } finally {
+      setUploading(null)
+      uploadSectionRef.current = null
+      if (inputRef.current) inputRef.current.value = ""
+    }
+  }
 
   return (
     <AppShell maxWidth={900}>
@@ -118,39 +167,74 @@ export function ExamPaperDetailPage({ documentId }: { documentId: string }) {
             title={paper.title}
             subtitle={`${paper.sections.length} 个部分 · ${paper.question_count} 道题`}
           />
+          <input
+            ref={inputRef}
+            type="file"
+            accept="audio/*,.mp3,.m4a,.aac,.wav,.ogg"
+            className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0]
+              const sectionId = uploadSectionRef.current
+              if (file && sectionId) void uploadListening(sectionId, file)
+            }}
+          />
           <article className="space-y-6 rounded-lg border border-line-soft bg-paper px-5 py-5">
-            {paper.sections.map((section) => (
-              <section key={`${section.part_index}-${section.title}`} className="space-y-3">
-                <h3 className="font-display text-card-title text-ink">
-                  {section.title || `Part ${section.part_index + 1}`}
-                </h3>
-                {section.material?.content ? (
-                  <div className="whitespace-pre-wrap rounded-md bg-paper-2/60 p-3 text-small leading-7 text-ink">
-                    {section.material.content}
-                  </div>
-                ) : null}
-                {section.listening_ref ? (
-                  <audio controls preload="none" className="w-full" src={section.listening_ref} />
-                ) : null}
-                {section.questions.map((q) => (
-                  <div key={q.id} className="space-y-2 border-t border-line-light pt-3">
-                    <p className="whitespace-pre-wrap text-body text-ink">
-                      {q.sub_index ? `${q.sub_index}. ` : ""}
-                      {q.stem}
-                    </p>
-                    {q.options?.length ? (
-                      <ul className="space-y-1">
-                        {q.options.map((option) => (
-                          <li key={option.key} className="text-small text-ink-soft">
-                            {option.key}. {option.text}
-                          </li>
-                        ))}
-                      </ul>
-                    ) : null}
-                  </div>
-                ))}
-              </section>
-            ))}
+            {paper.sections.map((section) => {
+              const sectionId = String(section.part_index)
+              const unit = listening[sectionId]
+              const audioUrl = unit?.media_url || section.listening_ref
+              return (
+                <section key={`${section.part_index}-${section.title}`} className="space-y-3">
+                  <h3 className="font-display text-card-title text-ink">
+                    {section.title || `Part ${section.part_index + 1}`}
+                  </h3>
+                  {section.kind === "listening" ? (
+                    audioUrl ? (
+                      <audio controls preload="none" className="w-full" src={audioUrl} />
+                    ) : (
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-1 rounded-md border border-line px-2.5 py-1.5 text-caption text-ink-soft hover:bg-paper-2"
+                        onClick={() => {
+                          uploadSectionRef.current = sectionId
+                          inputRef.current?.click()
+                        }}
+                        disabled={uploading === sectionId}
+                      >
+                        {uploading === sectionId ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2} />
+                        ) : (
+                          <Upload className="h-3.5 w-3.5" strokeWidth={2} />
+                        )}
+                        上传听力
+                      </button>
+                    )
+                  ) : null}
+                  {section.material?.content ? (
+                    <div className="whitespace-pre-wrap rounded-md bg-paper-2/60 p-3 text-small leading-7 text-ink">
+                      {section.material.content}
+                    </div>
+                  ) : null}
+                  {section.questions.map((q) => (
+                    <div key={q.id} className="space-y-2 border-t border-line-light pt-3">
+                      <p className="whitespace-pre-wrap text-body text-ink">
+                        {q.sub_index ? `${q.sub_index}. ` : ""}
+                        {q.stem}
+                      </p>
+                      {q.options?.length ? (
+                        <ul className="space-y-1">
+                          {q.options.map((option) => (
+                            <li key={option.key} className="text-small text-ink-soft">
+                              {option.key}. {option.text}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </div>
+                  ))}
+                </section>
+              )
+            })}
           </article>
         </>
       )}

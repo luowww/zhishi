@@ -142,8 +142,6 @@ class ChatTools:
         self.tools.register_tool(tool=self.search_tips)
         self.tools.register_tool(tool=self.list_tips)
         self.tools.register_tool(tool=self.show_tip)
-        self.tools.register_tool(tool=self.show_plot)
-        self.tools.register_tool(tool=self.show_canvas)
         self.tools.register_tool(tool=self.get_active_goal)
         self.tools.register_tool(tool=self.list_today_tasks)
         self.tools.register_tool(tool=self.ensure_today_tasks)

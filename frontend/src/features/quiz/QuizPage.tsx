@@ -1011,6 +1011,7 @@ export function QuizPage() {
         <div
           className={cn(
             "flex flex-col gap-3 lg:grid lg:gap-6 lg:h-[calc(100dvh-9rem)] min-h-0",
+            embedded && "h-[calc(100dvh-24px)] lg:h-[calc(100dvh-24px)]",
             // 统一结算模式不需要辅导（没有即时反馈，问了也没意义），题目占满宽度
             embedded || (session.mode || "instant") === "deferred"
               ? "lg:grid-cols-1"

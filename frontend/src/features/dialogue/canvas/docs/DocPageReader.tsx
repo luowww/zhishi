@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from "react"
-import { ArrowLeft, ChevronLeft, ChevronRight, Loader2 } from "lucide-react"
+import { ArrowLeft, ChevronLeft, ChevronRight, Copy, Loader2 } from "lucide-react"
 
 import { MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
 import { PdfReader } from "@/components/blocks/PdfReader"
@@ -233,6 +233,29 @@ export const DocPageReader = forwardRef<DocPageReaderHandle, Props>(function Doc
     if (!pdfMode) scrollToPage(target)
   }
 
+  /** 原版 PDF 的文字层来自扫描件字体，复制出来可能是乱码；提供 OCR 解析文本复制 */
+  const copyPageText = useCallback(async () => {
+    let text = docxMode ? docxText : contents[pageNo] || ""
+    if (pdfMode && !text) {
+      try {
+        const detail = (await kbApi.getDocumentPage(doc.id, pageNo)) as DocumentPageDetail
+        text = detail.content || ""
+      } catch {
+        text = ""
+      }
+    }
+    if (!text.trim()) {
+      onToast("这一页还没有可复制的解析文本", "info")
+      return
+    }
+    try {
+      await navigator.clipboard.writeText(text)
+      onToast("已复制本页文字（OCR）", "success")
+    } catch {
+      onToast("浏览器不允许写剪贴板，请手动选择解析稿复制", "info")
+    }
+  }, [contents, doc.id, docxMode, docxText, onToast, pageNo, pdfMode])
+
   return (
     <div className="min-w-0">
       <div className="sticky top-0 z-10 mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-line-soft bg-paper/95 py-2 backdrop-blur">
@@ -245,6 +268,15 @@ export const DocPageReader = forwardRef<DocPageReaderHandle, Props>(function Doc
           <span className="truncate">{doc.name}</span>
         </button>
         <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => void copyPageText()}
+            title="复制本页显示的文字（OCR 解析文本）"
+            className="inline-flex h-8 items-center gap-1 rounded-md border border-line-soft px-2 text-caption text-ink-soft transition-colors hover:border-sea/40"
+          >
+            <Copy className="h-3.5 w-3.5" />
+            复制本页
+          </button>
           <button
             type="button"
             onClick={() => jump(-1)}

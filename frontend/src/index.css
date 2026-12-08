@@ -1,4 +1,4 @@
-@tailwind base;
+﻿@tailwind base;
 @tailwind components;
 @tailwind utilities;
 
@@ -925,4 +925,10 @@
 .prose,
 .zhishi-editor {
   overflow-wrap: break-word;
+}
+/* PDF 文字层：选中时只保留高亮背景，不要让透明文字被 ::selection 的 color 暴露出来
+   （PDF 内嵌字体编码有问题时，选中会看到乱码/字形错位；画布本体才是原版渲染） */
+.textLayer ::selection {
+  color: transparent;
+  background: rgba(31, 92, 90, 0.22);
 }

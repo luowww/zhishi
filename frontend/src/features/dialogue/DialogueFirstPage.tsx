@@ -264,14 +264,6 @@ export function DialogueFirstPage() {
     const params = new URLSearchParams(window.location.search)
     const raw = params.get("canvas") ?? params.get("demo")
     if (isCanvasMode(raw)) return raw
-    // 刷新保留当前画布；重新打开软件（sessionStorage 清空）时回到快捷卡片
-    try {
-      const saved = sessionStorage.getItem("zhishi.tina.canvasMode")
-      if (saved === "null") return null
-      // 资料阅读器/更多不自动恢复：刷新后回到干净首屏；刷题/学习等有状态画布才恢复\n      if (isCanvasMode(saved) && saved !== "docs" && saved !== "more") return saved
-    } catch {
-      /* ignore */
-    }
     return null
   })
   const [full, setFull] = useState(false)
@@ -629,7 +621,7 @@ export function DialogueFirstPage() {
               autoFollowRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
             }}
           >
-            <div className="mx-auto flex min-h-full w-full max-w-[860px] flex-col px-4 py-6 md:px-8">
+            <div className="mx-auto flex min-h-full w-full max-w-[860px] flex-col px-4 pb-6 pt-14 md:px-8">
               {/* 空状态整块：首条消息发出时向上卷起并推出屏幕，而不是只把聊天区往上挤 */}
               <div
                 className={cn(

@@ -212,7 +212,8 @@ def test_pull_writes_back_user_notes(db, svc, logged_in, monkeypatch):
         "user_notes,chapter_study_plan_progress,quiz_answers,global_questions,"
         "documents,document_segments,question_provenance,user_profiles,"
         "kb_collections,chat_sessions,chat_messages,goals,"
-        "document_learning_paths,chapter_study_plans,daily_tasks"
+        "document_learning_paths,chapter_study_plans,daily_tasks,"
+        "english_paper_imports,exam_attempts"
     )
 
     # 幂等：再拉一次还是同一条（upsert 而不是插入新行）
@@ -621,3 +622,4 @@ def test_timeout_reads_config_zhixu_timeout(monkeypatch):
 
     monkeypatch.setitem(config._data, "zhixu", {})
     assert sync_module._timeout() == 15.0
+

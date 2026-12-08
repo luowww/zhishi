@@ -1,4 +1,4 @@
-"""英语生词本：官方 reference 插件（数据 + 页面 + 技能 + 提示词 + 生命周期）。
+﻿"""英语生词本：官方 reference 插件（数据 + 页面 + 技能 + 提示词 + 生命周期）。
 
 这个插件不是一个"演示壳"，而是把 P2（``api.data``）、P3（``api.page`` / host
 组件 / C2 动态数据绑定）、P4（``api.prompt`` / ``api.skill`` / 生命周期 /
@@ -192,7 +192,7 @@ def register(api) -> None:
                     {
                         "type": "link",
                         "label": "去「背单词」页（今日新学 / 已掌握）",
-                        "href": "/plugins/english_wordbook/page/review",
+                        "href": "/plugins/english/page/review",
                     },
                 ],
             },
@@ -296,7 +296,7 @@ def register(api) -> None:
                     {
                         "type": "link",
                         "label": "回生词本",
-                        "href": "/plugins/english_wordbook/page/wordbook",
+                        "href": "/plugins/english/page/wordbook",
                     },
                 ],
             },
@@ -394,3 +394,4 @@ def register(api) -> None:
         )
 
     api.on_event("answer.graded", on_answer_graded)
+

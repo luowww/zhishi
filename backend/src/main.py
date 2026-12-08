@@ -44,6 +44,7 @@ from .api.onboarding import router as onboarding_router
 from .api.system import router as system_router
 from .api.auth import router as auth_router
 from .api.uploads import router as uploads_router
+from .api.media import router as media_router
 from .api.jobs import router as jobs_router
 from .api.sync import router as sync_router
 from .core.config import config
@@ -398,6 +399,7 @@ app.include_router(tasks_router)
 app.include_router(onboarding_router)
 app.include_router(system_router)
 app.include_router(uploads_router)
+app.include_router(media_router)
 app.include_router(jobs_router)
 app.include_router(sync_router)
 
@@ -433,6 +435,28 @@ def _on_startup() -> None:
     except Exception:
         logger.exception("恢复/迁移账号库失败，继续用匿名库启动")
     config.ensure_dirs()  # 当前账号的 storage 目录
+
+    # 旧数据迁移：英语插件卷子 → 主程序 exam_papers；生词本 → english 插件
+    try:
+        from .models import PluginData, PluginDataOutbox
+        from .services.legacy_english_paper_migration import migrate_legacy_english_papers
+        from .services.wordbook_migration import migrate_wordbook_data
+
+        mig_db = SessionLocal()
+        try:
+            paper_report = migrate_legacy_english_papers(mig_db)
+            wordbook_report = migrate_wordbook_data(mig_db)
+            if paper_report["migrated"] or wordbook_report["copied"]:
+                logger.warning(
+                    "旧英语数据迁移完成：试卷=%s 生词本=%s",
+                    paper_report,
+                    wordbook_report,
+                )
+        finally:
+            mig_db.close()
+    except Exception:  # noqa: BLE001 - 迁移失败不阻塞启动
+        logger.exception("旧英语数据迁移失败（不影响启动）")
+
     db = SessionLocal()
     try:
         ensure_default_collections(db)
@@ -723,3 +747,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+

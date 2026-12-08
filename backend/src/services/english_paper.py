@@ -111,7 +111,6 @@ def save_exam_attempt(
             "paper_import_id": row.paper_import_id,
             "attempt_no": row.attempt_no,
             "title": row.title,
-            "subject": row.subject,
             "status": row.status,
             "total_questions": row.total_questions,
             "correct_count": row.correct_count,

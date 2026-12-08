@@ -77,10 +77,7 @@ export function StudyGraphPage() {
   return (
     <AppShell noPadding maxWidth={null}>
       <div className="flex h-full min-h-0 flex-col px-4 py-4 md:px-6 lg:px-8">
-        <PageHeader
-          title="知识图谱"
-          subtitle="把资料里的概念和关系摊开看；点节点或者问 Tina，都能接着讲下去。"
-        >
+        <PageHeader title="知识图谱">
           <Button variant="secondary" size="sm" onClick={() => navigate("/study")}>
             <ArrowLeft className="h-4 w-4" strokeWidth={2} />
             学习首页

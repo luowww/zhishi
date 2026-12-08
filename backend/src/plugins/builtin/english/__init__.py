@@ -29,7 +29,8 @@ import builtins
 import re
 
 from ...hooks import add_extension
-from . import routes, tools
+from . import listening, routes, tools
+from .wordbook import register as register_wordbook
 
 PLUGIN = {
     "id": "english",
@@ -151,29 +152,44 @@ def attach_english_extras(payload: dict) -> dict:
     return add_extension(payload, PLUGIN["id"], data)
 
 
+
+class _WordbookProxy:
+    """把生词本模块注册到 english 插件上（pages/routes/tools 都归英语插件）。"""
+
+    def __init__(self, api):
+        self._api = api
+
+    def __getattr__(self, name):
+        return getattr(self._api, name)
+
+    def page(self, name, layout, **kwargs):
+        def rewrite(value):
+            if isinstance(value, str):
+                return value.replace("/plugins/english_wordbook/page/", "/plugins/english/page/")
+            if isinstance(value, list):
+                return [rewrite(item) for item in value]
+            if isinstance(value, builtins.dict):
+                return {key: rewrite(item) for key, item in value.items()}
+            return value
+
+        return self._api.page(name, rewrite(layout), **kwargs)
+
+
 def register(api) -> None:
     # ---- 接口 ----
     api.route("/dict", routes.dict_lookup)
     api.route("/dict/batch", routes.dict_batch, methods=("POST",))
-    api.route("/papers", routes.list_papers_route)
-    api.route("/papers", routes.create_paper_route, methods=("POST",))
-    # 注意顺序：/papers/imported 必须早于 /papers/{paper_id} 注册，否则会被
-    # paper_id 路径参数吃掉（FastAPI 按注册顺序匹配，先到先得）。
-    for path, handler, methods in routes.build_imported_routes(api):
-        api.route(path, handler, methods=methods)
-    api.route("/papers/{paper_id}", routes.get_paper_route)
-    api.route("/papers/{paper_id}", routes.delete_paper_route, methods=("DELETE",))
-    api.route("/papers/{paper_id}/audio", routes.upload_audio_route, methods=("POST",))
-    api.route("/papers/{paper_id}/audio/{audio_id}", routes.get_audio_route)
 
-    # ---- 资料类型流水线（官方插件 demo → 真业务）----
-    # 声明 english_exam_paper + 处理钩子：宿主分类命中后调本插件用 ctx.llm 抽取
-    # 结构化卷子，结果存 api.data("papers", document_id)；宿主题库默认不写。
-    # 试卷是主程序通用资料类型；英语插件不再注册 english_exam_paper。
+    # 试卷是主程序通用类型；英语插件只托管听力材料。
+    for path, handler, methods in listening.build_routes(api):
+        api.route(path, handler, methods=methods)
+    api.page("listening", listening.page_layout(), title="听力")
+
+    # 生词本是英语插件的一部分，不再是独立官方插件。
+    register_wordbook(_WordbookProxy(api))
 
     # ---- 工具 ----
     api.tool(tools.lookup_word)
-    api.tool(tools.list_english_papers)
 
     # ---- 钩子 ----
     api.on("question.presented", attach_english_extras)
@@ -184,7 +200,7 @@ def register(api) -> None:
         "需要发音时提醒用户点题干旁的发音按钮（不要用音标符号硬凑）。\n"
         "学生要查单词可以直接调 english_lookup_word（只查单个词，别整句）。"
         "学生问「卷子/听力」时用 english_list_english_papers 看看上传过哪些卷子。"
-        "上传英语试卷后系统会自动识别并抽取题目（卷子页可查看已导入的试卷），"
-        "不用手工逐题录入。"
+        "上传英语试卷后主程序会自动识别并抽取题目；本插件只负责听力材料托管。"
     )
+
 

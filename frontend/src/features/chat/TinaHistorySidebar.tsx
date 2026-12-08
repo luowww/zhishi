@@ -132,6 +132,8 @@ export interface TinaHistorySidebarProps extends TinaHistoryListProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   onNewSession: () => void
+  /** 工作台里收起时完全隐藏，不保留 44px 竖条（用对话区按钮重新打开） */
+  hideCollapsedRail?: boolean
 }
 
 /**
@@ -142,12 +144,15 @@ export function TinaHistorySidebar({
   open,
   onOpenChange,
   onNewSession,
+  hideCollapsedRail = false,
   ...listProps
 }: TinaHistorySidebarProps) {
+  // 工作台里收起时不保留 44px 竖条：全局侧栏旁边再挂一条“历史”很挤。
+  if (!open && hideCollapsedRail) return null
   return (
     <div
       className={cn(
-        "shrink-0 border-r border-line-soft bg-surface/60 flex-col transition-all duration-200 hidden lg:flex lg:order-1",
+        "shrink-0 border-r border-line-soft bg-surface/60 flex-col transition-all duration-200 hidden lg:flex",
         open ? "w-[260px]" : "w-[44px]",
       )}
     >
@@ -200,3 +205,4 @@ export function TinaHistorySidebar({
     </div>
   )
 }
+

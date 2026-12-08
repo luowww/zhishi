@@ -637,7 +637,9 @@ export function LearnCanvas({
           </div>
 
           <div className="mb-3">
-            <p className="text-caption text-ink-tertiary">第 {chapterNo} 章</p>
+            {!/^第[一二三四五六七八九十百千万0-9]+章/.test(activeChapter.title) ? (
+              <p className="text-caption text-ink-tertiary">第 {chapterNo} 章</p>
+            ) : null}
             <h2 className="font-display text-display-m text-ink">{activeChapter.title}</h2>
             <p className="mt-1 text-caption text-ink-tertiary">
               {levels.length} 关 · 已通过 {passedInChapter} 关 · 点一关让 Tina 讲，讲完做过关测试
@@ -879,4 +881,6 @@ function LearnDocCard({ doc, onOpen }: { doc: DocLite; onOpen: (doc: DocLite) =>
     </button>
   )
 }
+
+
 

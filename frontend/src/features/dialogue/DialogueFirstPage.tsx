@@ -14,7 +14,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { BookMarked, MessageSquareText, PanelLeftOpen, Sparkles } from "lucide-react"
+import { BookMarked, MessageSquareText, PanelLeftOpen, Plus, Sparkles } from "lucide-react"
 import { toast } from "sonner"
 
 import { AppShell } from "@/components/layout/AppShell"
@@ -268,7 +268,7 @@ export function DialogueFirstPage() {
     try {
       const saved = sessionStorage.getItem("zhishi.tina.canvasMode")
       if (saved === "null") return null
-      if (isCanvasMode(saved)) return saved
+      // 资料阅读器/更多不自动恢复：刷新后回到干净首屏；刷题/学习等有状态画布才恢复\n      if (isCanvasMode(saved) && saved !== "docs" && saved !== "more") return saved
     } catch {
       /* ignore */
     }
@@ -597,15 +597,29 @@ export function DialogueFirstPage() {
         {/* ── 左/中：对话区 ── */}
         <section className="relative flex min-w-0 flex-1 flex-col">
           {!historyOpen ? (
-            <button
-              type="button"
-              onClick={() => setHistoryOpen(true)}
-              title="展开历史会话"
-              className="absolute left-3 top-3 z-20 inline-flex items-center gap-1 rounded-[6px] border border-line-soft bg-paper/90 px-2.5 py-1.5 text-caption text-ink-soft shadow-xs backdrop-blur transition-colors hover:border-sea/40 hover:text-sea"
-            >
-              <PanelLeftOpen className="h-3.5 w-3.5" strokeWidth={2} />
-              历史
-            </button>
+            <div className="absolute left-3 top-3 z-20 flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setHistoryOpen(true)}
+                title="展开历史会话"
+                className="inline-flex items-center gap-1 rounded-[6px] border border-line-soft bg-paper/90 px-2.5 py-1.5 text-caption text-ink-soft shadow-xs backdrop-blur transition-colors hover:border-sea/40 hover:text-sea"
+              >
+                <PanelLeftOpen className="h-3.5 w-3.5" strokeWidth={2} />
+                历史
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  startNew()
+                  changeMode(null)
+                }}
+                title="新对话"
+                className="inline-flex items-center gap-1 rounded-[6px] border border-line-soft bg-paper/90 px-2.5 py-1.5 text-caption text-ink-soft shadow-xs backdrop-blur transition-colors hover:border-sea/40 hover:text-sea"
+              >
+                <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+                新对话
+              </button>
+            </div>
           ) : null}
           <div
             ref={scrollRef}
@@ -748,6 +762,7 @@ export function DialogueFirstPage() {
     </AppShell>
   )
 }
+
 
 
 

@@ -65,6 +65,7 @@ export const DocPageReader = forwardRef<DocPageReaderHandle, Props>(function Doc
   const [contents, setContents] = useState<Record<number, string>>({})
   const [page, setPage] = useState(1)
   const [pdfPageText, setPdfPageText] = useState("")
+  const [pdfTotal, setPdfTotal] = useState(0)
   const [docxText, setDocxText] = useState("")
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -73,7 +74,11 @@ export const DocPageReader = forwardRef<DocPageReaderHandle, Props>(function Doc
 
   const pdfMode = isPdfMode(meta)
   const docxMode = isDocxMode(meta)
-  const total = docxMode ? 1 : Math.max(pages.length, meta?.pdf_page_count || 0, 1)
+  const total = docxMode
+    ? 1
+    : pdfMode
+      ? Math.max(pdfTotal, meta?.pdf_page_count || 0, 1)
+      : Math.max(pages.length, 1)
   const pageNo = Math.min(Math.max(1, page), total)
 
   useEffect(() => {
@@ -84,6 +89,7 @@ export const DocPageReader = forwardRef<DocPageReaderHandle, Props>(function Doc
     setContents({})
     setPages([])
     setPdfPageText("")
+    setPdfTotal(0)
     setDocxText("")
     setHighlightWord("")
     void Promise.all([
@@ -279,8 +285,10 @@ export const DocPageReader = forwardRef<DocPageReaderHandle, Props>(function Doc
           docId={doc.id}
           page={pageNo}
           initialPage={pageNo}
+          hideToolbar
           onPageChange={setPage}
           onPageText={(_page, text) => setPdfPageText(text)}
+          onPageCount={setPdfTotal}
         />
       ) : docxMode ? (
         <ReadingDocumentPane docId={doc.id} viewMode="docx" pageList={[]} />

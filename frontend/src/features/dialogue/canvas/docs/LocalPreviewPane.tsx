@@ -78,13 +78,14 @@ export const LocalPreviewPane = forwardRef<LocalPreviewHandle, Props>(function L
   const [docxHtml, setDocxHtml] = useState("")
   const [docxText, setDocxText] = useState("")
   const [pdfPageText, setPdfPageText] = useState("")
+  const [pdfTotal, setPdfTotal] = useState(0)
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(!isPdf && !isImage)
   const [error, setError] = useState<string | null>(null)
   const [highlightWord, setHighlightWord] = useState("")
   const [askOpen, setAskOpen] = useState(true)
   const listRef = useRef<HTMLDivElement | null>(null)
-  const total = isPdf || isDocx ? 1 : Math.max(1, pages.length)
+  const total = isPdf ? Math.max(1, pdfTotal) : isDocx ? 1 : Math.max(1, pages.length)
   const pageNo = Math.min(Math.max(1, page), Math.max(1, total))
 
   useEffect(() => {
@@ -92,6 +93,7 @@ export const LocalPreviewPane = forwardRef<LocalPreviewHandle, Props>(function L
     setError(null)
     setPage(1)
     setPages([])
+    setPdfTotal(0)
     setLoading(!isPdf && !isImage)
     setHighlightWord("")
     if (isImage) {
@@ -313,8 +315,10 @@ export const LocalPreviewPane = forwardRef<LocalPreviewHandle, Props>(function L
         <PdfReader
           fileUrl={fileUrl}
           page={pageNo}
+          hideToolbar
           onPageChange={setPage}
           onPageText={(_page, text) => setPdfPageText(text)}
+          onPageCount={setPdfTotal}
         />
       ) : isImage && fileUrl ? (
         <div className="rounded-xl border border-line-soft bg-paper p-3">

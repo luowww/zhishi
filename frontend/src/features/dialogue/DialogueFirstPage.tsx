@@ -236,6 +236,7 @@ export function DialogueFirstPage() {
   const [importAsk, setImportAsk] = useState<{ name?: string } | null>(null)
   const [previewFile, setPreviewFile] = useState<File | null>(null)
   const readingContextRef = useRef<ReadingContext | null>(null)
+  const [reading, setReading] = useState<ReadingContext | null>(null)
 
   // 从知识图谱等页面「问 Tina」带过来的问题：只预填，不自动发
   const [initialDraft] = useState(() => new URLSearchParams(window.location.search).get("draft") ?? "")
@@ -430,6 +431,7 @@ export function DialogueFirstPage() {
 
   const handleReadingContext = useCallback((ctx: ReadingContext | null) => {
     readingContextRef.current = ctx
+    setReading(ctx)
   }, [])
 
   /**
@@ -488,6 +490,7 @@ export function DialogueFirstPage() {
 
   const greeting = useMemo(() => greetingFor(user?.nickname), [user?.nickname])
   const hasMessages = messages.length > 0
+  const heroCollapsed = hasMessages || Boolean(reading)
 
   return (
     <AppShell noPadding maxWidth={null}>
@@ -507,11 +510,11 @@ export function DialogueFirstPage() {
               <div
                 className={cn(
                   "grid transition-[grid-template-rows,opacity,transform] duration-500 ease-out",
-                  hasMessages
+                  heroCollapsed
                     ? "pointer-events-none grid-rows-[0fr] -translate-y-10 opacity-0"
                     : "grid-rows-[1fr] translate-y-0 opacity-100",
                 )}
-                aria-hidden={hasMessages}
+                aria-hidden={heroCollapsed}
               >
                 <div className="min-h-0 overflow-hidden">
                   <header className="flex items-start justify-between gap-4">
@@ -547,6 +550,15 @@ export function DialogueFirstPage() {
                   </div>
                 </div>
               </div>
+
+              {!hasMessages && reading && (
+                <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl border border-sea/20 bg-sea-subtle/40 px-3 py-2 text-caption text-ink-secondary animate-msg-in">
+                  <BookMarked className="h-4 w-4 shrink-0 text-sea" />
+                  <span className="min-w-0 flex-1 truncate">
+                    正在读《{reading.docName}》第 {reading.page} / {reading.total} 页 · 直接在下面问 Tina：搜关键词、高亮、跳页
+                  </span>
+                </div>
+              )}
 
               {hasMessages ? (
                 // 对话态：消息贴底（mt-auto），新消息从下方顶上来

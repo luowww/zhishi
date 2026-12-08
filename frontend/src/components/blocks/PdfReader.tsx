@@ -21,6 +21,10 @@ type Props = {
   onPageText?: (page: number, text: string) => void
   /** 受控跳页（Tina 回复 [[jump:N]] 时用） */
   page?: number
+  /** 外部已有工具条时隐藏 PdfReader 自己的工具条 */
+  hideToolbar?: boolean
+  /** 总页数（外部工具条显示页码） */
+  onPageCount?: (count: number) => void
 }
 
 /** 每页之间的间距（渲染前先铺占位，避免滚动条乱跳） */
@@ -37,7 +41,7 @@ const PAGE_GAP = 16
  * 懒加载：先按第一页尺寸铺占位，IntersectionObserver 进入视口才真正渲染，
  * 800 页的书也不会一次把内存吃光。
  */
-export function PdfReader({ docId, fileUrl, className, initialPage, onPageChange, onPageText, page }: Props) {
+export function PdfReader({ docId, fileUrl, className, initialPage, onPageChange, onPageText, page, hideToolbar, onPageCount }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const pdfRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null)
   const [pageCount, setPageCount] = useState(0)
@@ -93,6 +97,7 @@ export function PdfReader({ docId, fileUrl, className, initialPage, onPageChange
         }
         pdfRef.current = pdf
         setPageCount(pdf.numPages)
+        onPageCount?.(pdf.numPages)
         try {
           const first = await pdf.getPage(1)
           const vp = first.getViewport({ scale: 1 })
@@ -269,7 +274,8 @@ export function PdfReader({ docId, fileUrl, className, initialPage, onPageChange
 
   return (
     <div className={cn("relative", className)} data-tip-doc={docId || undefined}>
-      {/* 顶部工具条：页码 + 跳转 */}
+      {/* 顶部工具条：页码 + 跳转（外部已有时不重复渲染） */}
+      {!hideToolbar && (
       <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-line-light bg-paper/95 px-3 py-1.5 backdrop-blur">
         <span className="text-caption text-ink-tertiary">
           {loading ? "加载 PDF…" : `第 ${currentPage} / ${pageCount} 页`}
@@ -323,6 +329,7 @@ export function PdfReader({ docId, fileUrl, className, initialPage, onPageChange
           </button>
         </div>
       </div>
+      )}
 
       {/* 页容器：每页一个占位，进入视口才渲染；zoom 变化靠 key 重挂 */}
       <div

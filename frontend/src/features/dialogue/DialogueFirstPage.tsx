@@ -554,14 +554,7 @@ export function DialogueFirstPage() {
                 <div className="min-h-0 overflow-hidden">
                   <header className="flex items-start justify-between gap-4">
                     <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.18em] text-ink-disabled">
-                        <Sparkles className="h-3.5 w-3.5 text-sea" strokeWidth={2} />
-                        Tina 工作台
-                        <span className="rounded-full bg-paper-2 px-1.5 py-0.5 text-[10px] tracking-normal text-ink-tertiary">
-                          新对话
-                        </span>
-                      </div>
-                      <h1 className="mt-1.5 font-display text-display-l leading-tight text-ink">{greeting}</h1>
+                      <h1 className="font-display text-display-l leading-tight text-ink">{greeting}</h1>
                       <p className="mt-1.5 text-caption text-ink-tertiary">
                         今天想从哪儿开始？点一张卡片，或者直接在下面跟我说。
                       </p>

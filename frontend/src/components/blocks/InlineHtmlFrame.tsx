@@ -15,6 +15,7 @@ export const InlineHtmlFrame = memo(function InlineHtmlFrame({
 }) {
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const [height, setHeight] = useState(120)
+  const [width, setWidth] = useState<number | null>(null)
 
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
@@ -22,11 +23,15 @@ export const InlineHtmlFrame = memo(function InlineHtmlFrame({
       // 不判断 source 的话所有实例都会套用最后到达的那个高度——
       // 高的图被压矮，看起来就是底部内容被裁掉。
       if (e.source !== iframeRef.current?.contentWindow) return
-      const d = e.data as { type?: string; height?: number } | null
+      const d = e.data as { type?: string; height?: number; width?: number } | null
       if (!d || d.type !== HEIGHT_MESSAGE) return
       const h = Number(d.height)
       if (!Number.isFinite(h) || h <= 0) return
       setHeight(Math.min(MAX_HEIGHT + 8, Math.max(32, Math.ceil(h))))
+      const w = Number(d.width)
+      if (Number.isFinite(w) && w > 0) {
+        setWidth(Math.min(760, Math.max(240, Math.ceil(w))))
+      }
     }
     window.addEventListener("message", onMsg)
     return () => window.removeEventListener("message", onMsg)
@@ -59,7 +64,7 @@ export const InlineHtmlFrame = memo(function InlineHtmlFrame({
         "block w-full max-w-full overflow-hidden rounded-md border border-line-soft bg-paper/60",
         className,
       )}
-      style={{ height }}
+      style={{ height, width: width ? `${width}px` : "100%" }}
     />
   )
 })

@@ -867,11 +867,21 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
     }
   }, [panning])
 
-  const handleSelectNode = useCallback((nodeId: string) => {
-    setSelectedNodeId((prev) => (prev === nodeId ? null : nodeId))
-    setPanelOpen(false)
-    setFollowUp("")
-  }, [])
+  const handleSelectNode = useCallback(
+    (nodeId: string) => {
+      if (selectedNodeId === nodeId) {
+        setSelectedNodeId(null)
+        setPanelOpen(false)
+        setFollowUp("")
+        return
+      }
+      setSelectedNodeId(nodeId)
+      // 已经聊过的节点直接展开历史，不再重复出现「和 Tina 一起展开」
+      setPanelOpen((threads[nodeId] ?? []).length > 0)
+      setFollowUp("")
+    },
+    [selectedNodeId, threads],
+  )
 
   // Esc 关闭气泡
   useEffect(() => {
@@ -1005,8 +1015,22 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
     [docsAreDemo, graphTitle, onAskTina, onToast],
   )
 
+  const focusNodeLeft = useCallback(
+    (node: GraphNode) => {
+      const screen = worldToScreen({ x: node.x, y: node.y }, view)
+      const nodeCenterX = screen.x + (node.w * view.scale) / 2
+      const targetCenterX = viewport.width * 0.25
+      const delta = targetCenterX - nodeCenterX
+      if (delta < -24) {
+        setView((prev) => ({ ...prev, x: prev.x + delta }))
+      }
+    },
+    [view, viewport.width],
+  )
+
   const openGraphTina = useCallback(
     (node: GraphNode) => {
+      focusNodeLeft(node)
       setPanelOpen(true)
       // 已有记录就只展开历史；第一次点则立即问「这个点是什么」，并带上父节点。
       if ((threads[node.id] ?? []).length > 0) return
@@ -1025,7 +1049,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
         `这个知识点「${node.fullText}」是什么？${parentText}请结合它在知识图谱里的位置讲清楚。`,
       )
     },
-    [askNode, graph, threads],
+    [askNode, focusNodeLeft, graph, threads],
   )
 
   const submitQuestion = (node: GraphNode) => {
@@ -1272,8 +1296,8 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
               <button
                 type="button"
                 onClick={() => openGraphTina(selectedNode)}
-                style={{ left: actionLayout.left, top: actionLayout.top }}
-                className="absolute z-20 inline-flex h-8 items-center overflow-hidden rounded-lg border border-sea/35 bg-[linear-gradient(110deg,var(--paper)_0%,var(--sea-subtle)_50%,var(--paper)_100%)] bg-[length:220%_100%] bg-[position:0%_0%] px-3 text-caption font-medium text-sea shadow-lg transition-[background-position,color,border-color,box-shadow] duration-500 hover:border-sea/60 hover:bg-[position:100%_0%] hover:text-sea focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sea/30 animate-page-in"
+                style={{ left: actionLayout.left, top: actionLayout.top, backgroundImage: "linear-gradient(110deg, var(--paper) 0%, var(--sea-subtle) 45%, var(--paper) 100%)", backgroundSize: "220% 100%" }}
+                className="graph-action-flow absolute z-20 inline-flex h-8 items-center overflow-hidden rounded-[7px] border border-sea/45 px-3 text-caption font-medium text-sea shadow-lg transition-[color,border-color,box-shadow] duration-300 hover:border-sea/80 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sea/30 animate-page-in"
               >
                 和 Tina 一起展开
               </button>

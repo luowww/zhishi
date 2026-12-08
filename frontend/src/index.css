@@ -947,3 +947,14 @@
 @media (max-width: 1023px) {
   .animate-canvas-collapse, .animate-canvas-expand { animation: none; }
 }
+
+
+/* 知识图谱节点右侧的「和 Tina 一起展开」：颜色缓慢流动 */
+@keyframes graph-action-flow {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+.graph-action-flow {
+  animation: graph-action-flow 4.5s ease-in-out infinite;
+}

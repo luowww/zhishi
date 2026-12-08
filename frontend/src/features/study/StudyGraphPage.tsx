@@ -10,13 +10,13 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
+import { createPortal } from "react-dom"
 import { toast } from "sonner"
 
 import { AppShell } from "@/components/layout/AppShell"
 import { GraphCanvas } from "@/features/dialogue/canvas/GraphCanvas"
 import { useTinaDocs } from "@/features/dialogue/useTinaDocs"
 import { chatApi } from "@/lib/api"
-import { cn } from "@/lib/utils"
 import type { CanvasMode } from "@/features/dialogue/canvas/types"
 
 export function StudyGraphPage() {
@@ -65,29 +65,38 @@ export function StudyGraphPage() {
   )
 
 
+  const graphCanvas = (
+    <GraphCanvas
+      docs={docs}
+      docsAreDemo={docsAreDemo}
+      onAskTina={onAskTina}
+      full={full}
+      onMaximize={setFull}
+      onToast={onToast}
+      onOpenMode={onOpenMode}
+      initialDocId={selectedDocId || undefined}
+      fill
+    />
+  )
+
+  // 整页模式：直接 portal 到 body，覆盖 Sidebar/Topbar，整个软件只剩画布
+  if (full) {
+    return createPortal(
+      <div className="fixed inset-0 z-[100] flex flex-col bg-paper p-2">
+        {graphCanvas}
+      </div>,
+      document.body,
+    )
+  }
+
   return (
     <AppShell noPadding maxWidth={null}>
       <div className="flex h-full min-h-0 flex-col px-4 py-2 md:px-6 lg:px-8">
-
-        <div
-          className={cn(
-            "min-h-0 flex-1 overflow-hidden rounded-2xl border border-line-soft bg-surface/40",
-            full && "fixed inset-0 z-50 rounded-none border-0 bg-paper p-3",
-          )}
-        >
-          <GraphCanvas
-            docs={docs}
-            docsAreDemo={docsAreDemo}
-            onAskTina={onAskTina}
-            full={full}
-            onMaximize={setFull}
-            onToast={onToast}
-            onOpenMode={onOpenMode}
-            initialDocId={selectedDocId || undefined}
-            fill
-          />
+        <div className="min-h-0 flex-1 overflow-hidden rounded-2xl border border-line-soft bg-surface/40">
+          {graphCanvas}
         </div>
       </div>
     </AppShell>
   )
 }
+

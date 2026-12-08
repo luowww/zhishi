@@ -1189,6 +1189,57 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
                     onHover={setHoveredId}
                   />
                 ))}
+                {/* 有过 Tina 追问的节点：长出一个小对话节点，保留在图上 */}
+                {graph.nodes.map((node) => {
+                  const count = (threads[node.id] ?? []).length
+                  if (count === 0) return null
+                  const cx = node.x + node.w + 26
+                  const cy = node.y + node.h / 2
+                  return (
+                    <g
+                      key={`tina:${node.id}`}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Tina 对话记录：${node.fullText}`}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        setSelectedNodeId(node.id)
+                        setPanelOpen(true)
+                      }}
+                      style={{ cursor: "pointer" }}
+                      className="group"
+                    >
+                      <path
+                        d={`M ${node.x + node.w} ${node.y + node.h / 2} C ${node.x + node.w + 12} ${node.y + node.h / 2}, ${cx - 12} ${cy}, ${cx} ${cy}`}
+                        fill="none"
+                        stroke="var(--sea)"
+                        strokeWidth="1.4"
+                        strokeOpacity="0.55"
+                      />
+                      <rect
+                        x={cx}
+                        y={cy - 12}
+                        width="58"
+                        height="24"
+                        rx="12"
+                        fill="var(--paper)"
+                        stroke="var(--sea)"
+                        strokeOpacity="0.55"
+                        className="transition-colors group-hover:fill-[var(--sea-subtle)]"
+                      />
+                      <text
+                        x={cx + 29}
+                        y={cy + 4}
+                        textAnchor="middle"
+                        fontSize="10"
+                        fill="var(--sea)"
+                        style={{ fontFamily: FONT_FAMILY, fontWeight: 600 }}
+                      >
+                        Tina {count}
+                      </text>
+                    </g>
+                  )
+                })}
               </g>
             </svg>
 

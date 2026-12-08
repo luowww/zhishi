@@ -958,3 +958,15 @@
 .graph-action-flow {
   animation: graph-action-flow 4.5s ease-in-out infinite;
 }
+
+
+@keyframes graph-action-fill {
+  0%, 100% { fill: var(--paper); }
+  50% { fill: var(--sea-subtle); }
+}
+.graph-action-shape {
+  animation: graph-action-fill 4.5s ease-in-out infinite;
+  transition: stroke 200ms ease;
+}
+.graph-action-group { cursor: pointer; }
+.graph-action-group:hover .graph-action-shape { stroke: var(--sea-bright); }

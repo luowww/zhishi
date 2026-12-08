@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Tina 工作台 · 对话优先壳层（/tina）
  *
  * 布局：左/中 = 问候 + 2x2 快捷卡片 + 消息流 + 输入框；右侧 = 多功能画布。
@@ -235,7 +235,7 @@ export function DialogueFirstPage() {
     restoreLast,
     loadSession,
   } = useTinaChat()
-  const [historyOpen, setHistoryOpen] = useState(true)
+  const [historyOpen, setHistoryOpen] = useState(false)
   const [historySessions, setHistorySessions] = useState<TinaSessionItem[]>([])
 
   const refreshHistory = useCallback(async () => {
@@ -585,7 +585,7 @@ export function DialogueFirstPage() {
               type="button"
               onClick={() => setHistoryOpen(true)}
               title="展开历史会话"
-              className="absolute right-3 top-3 z-20 inline-flex items-center gap-1 rounded-lg border border-line-soft bg-paper/90 px-2.5 py-1.5 text-caption text-ink-soft shadow-xs backdrop-blur transition-colors hover:border-sea/40 hover:text-sea"
+              className="absolute left-3 top-3 z-20 inline-flex items-center gap-1 rounded-lg border border-line-soft bg-paper/90 px-2.5 py-1.5 text-caption text-ink-soft shadow-xs backdrop-blur transition-colors hover:border-sea/40 hover:text-sea"
             >
               <PanelLeftOpen className="h-3.5 w-3.5" strokeWidth={2} />
               历史
@@ -728,3 +728,4 @@ export function DialogueFirstPage() {
     </AppShell>
   )
 }
+

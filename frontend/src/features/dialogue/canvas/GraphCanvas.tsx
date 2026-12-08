@@ -818,6 +818,15 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
     setView(fitToViewport(graphBounds ?? graph.bounds, viewport, { padding: 28 }))
   }, [graph, graphBounds, viewport])
 
+  // 进入/退出整页时强制重新适配，避免沿用侧栏小画布的平移/缩放位置
+  useEffect(() => {
+    if (!graph || viewport.width < 80 || viewport.height < 80) return
+    userAdjustedRef.current = false
+    setView(fitToViewport(graphBounds ?? graph.bounds, viewport, { padding: 28 }))
+    // 只在 full 切换时触发；viewport/graph 变化由上面的自适应 effect 处理
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.full])
+
   const zoomBy = useCallback(
     (factor: number) => {
       if (viewport.width < 1 || viewport.height < 1) return
@@ -1122,7 +1131,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
       style={{
         // 用 height 而不是 minHeight：画布内是 flex-1 + 百分比高度，minHeight 不会把
         // svg 的百分比高度撑开（窄画布下 svg 会塌成 150px，图完全看不见）
-        height: props.full ? "calc(100vh - 220px)" : props.fill ? "100%" : "clamp(420px, 62vh, 720px)",
+        height: props.full || props.fill ? "100%" : "clamp(420px, 62vh, 720px)",
       }}
     >
       {/* 工具栏：资料下拉 + 缩放/复位/整页 */}

@@ -19,6 +19,7 @@ export const HEIGHT_MESSAGE = "zhishi-inline-html-height"
  */
 export function wrapInlineHtml(fragment: string, maxHeight: number): string {
   const fitScript = `(function(){
+function start(){
   var root=document.getElementById('zhishi-inline-fit');
   if(!root) return;
   var MAX_H=${maxHeight};
@@ -112,6 +113,8 @@ export function wrapInlineHtml(fragment: string, maxHeight: number): string {
   setTimeout(refit, 0);
   setTimeout(refit, 120);
   setTimeout(refit, 400);
+}
+if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();`
 
   return `<!DOCTYPE html>
@@ -128,8 +131,7 @@ export function wrapInlineHtml(fragment: string, maxHeight: number): string {
   table{border-collapse:collapse;} td,th{padding:2px 6px;}
 </style>
 </head>
-<body><div id="zhishi-inline-fit">${fragment}</div>
-<script>${fitScript}</script>
+<body><script>${fitScript}</script><div id="zhishi-inline-fit">${fragment}</div>
 </body>
 </html>`
 }

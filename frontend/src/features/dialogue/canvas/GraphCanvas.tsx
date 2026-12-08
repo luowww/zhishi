@@ -59,6 +59,8 @@ import type { CanvasCommonProps, DocLite } from "./types"
 export type GraphCanvasProps = CanvasCommonProps & {
   /** 壳层可直接指定初始资料（例如从资料卡跳到图谱） */
   initialDocId?: string
+  /** 独立页面：高度填满父容器，而不是固定 720px */
+  fill?: boolean
 }
 
 type GraphData = { title: string; chapters: GraphChapterInput[] }
@@ -1060,7 +1062,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
       style={{
         // 用 height 而不是 minHeight：画布内是 flex-1 + 百分比高度，minHeight 不会把
         // svg 的百分比高度撑开（窄画布下 svg 会塌成 150px，图完全看不见）
-        height: props.full ? "calc(100vh - 220px)" : "clamp(420px, 62vh, 720px)",
+        height: props.full ? "calc(100vh - 220px)" : props.fill ? "100%" : "clamp(420px, 62vh, 720px)",
       }}
     >
       {/* 工具栏：资料下拉 + 缩放/复位/整页 */}

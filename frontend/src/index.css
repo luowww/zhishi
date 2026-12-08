@@ -932,3 +932,18 @@
   color: transparent;
   background: rgba(31, 92, 90, 0.22);
 }
+
+/* 画布展开/收起：宽度从图标栏到画布宽度，避免直接跳变 */
+@keyframes canvas-collapse {
+  from { width: var(--canvas-w, 440px); opacity: 1; }
+  to { width: 3rem; opacity: 1; }
+}
+@keyframes canvas-expand {
+  from { width: 3rem; opacity: 1; }
+  to { width: var(--canvas-w, 440px); opacity: 1; }
+}
+.animate-canvas-collapse { animation: canvas-collapse 260ms cubic-bezier(0.22, 1, 0.36, 1); }
+.animate-canvas-expand { animation: canvas-expand 260ms cubic-bezier(0.22, 1, 0.36, 1); }
+@media (max-width: 1023px) {
+  .animate-canvas-collapse, .animate-canvas-expand { animation: none; }
+}

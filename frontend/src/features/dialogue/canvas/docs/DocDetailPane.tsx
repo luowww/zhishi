@@ -1,9 +1,8 @@
-import type { ReactNode } from "react"
+﻿import type { ReactNode } from "react"
 import type { LucideIcon } from "lucide-react"
 import {
   ArrowLeft,
   BookOpen,
-  ChevronRight,
   FileUp,
   GraduationCap,
   ListChecks,
@@ -138,9 +137,6 @@ export function DocDetailPane({
               </>
             )}
           </div>
-          <div className="mt-2 text-small leading-relaxed text-ink-secondary">
-            点「伴读资料」按页阅读，左侧 Tina 会带着当前页讲解；要做题、收错题再往右走。
-          </div>
         </div>
       </div>
 
@@ -229,11 +225,7 @@ export function DocDetailPane({
                   </div>
                 </>
               ) : (
-                <div className="text-caption leading-relaxed text-ink-soft">
-                  还没有学习记录。
-                  <br />
-                  点「伴读资料」开始按页阅读，或去学习工作台建关卡。
-                </div>
+                <div className="text-caption text-ink-soft">还没有学习记录。</div>
               )}
             </StatCard>
 
@@ -265,23 +257,14 @@ export function DocDetailPane({
                   </div>
                 </>
               ) : (
-                <div className="text-caption leading-relaxed text-ink-soft">
-                  还没有刷题记录。
-                  <br />
-                  点「题库」挑题，或从「错题本」收以前的错题。
-                </div>
+                <div className="text-caption text-ink-soft">还没有刷题记录。</div>
               )}
             </StatCard>
           </>
         )}
       </div>
-
-      <div className="mt-3 flex items-center gap-2 rounded-xl border border-line-soft bg-surface px-3 py-2 text-caption text-ink-tertiary">
-        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-sea" />
-        <span className="min-w-0 flex-1">
-          题库会打开资料题目页；错题本会按「答错」开一场刷题，没有错题时回落到题库。
-        </span>
-      </div>
     </div>
   )
 }
+
+

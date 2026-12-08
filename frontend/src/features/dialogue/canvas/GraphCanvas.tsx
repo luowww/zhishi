@@ -1204,7 +1204,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
                   />
                 ))}
                 {/* 选中节点右侧的「和 Tina 一起展开」：画在图里，随缩放一起变 */}
-                {selectedNode && !panelOpen ? (() => {
+                {selectedNode && !panelOpen && selectedThread.length === 0 ? (() => {
                   const w = 132
                   const h = 26
                   const gap = 28
@@ -1454,6 +1454,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
     </div>
   )
 }
+
 
 
 

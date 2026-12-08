@@ -4,7 +4,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
-  useMemo,
+  useRef,
   useState,
 } from "react"
 import {
@@ -13,7 +13,6 @@ import {
   ChevronRight,
   FileText,
   Loader2,
-  Search,
   X,
 } from "lucide-react"
 
@@ -42,8 +41,10 @@ function extOf(name: string): string {
 function splitIntoPages(text: string): string[] {
   const source = (text || "").replace(/\r\n/g, "\n").trim()
   if (!source) return [""]
-  // Markdown/标题稿按标题分页，读起来才像一页一页的章节
-  const headingSplit = source.split(/\n(?=#{1,3}\s)/).map((part) => part.trim()).filter(Boolean)
+  const headingSplit = source
+    .split(/\n(?=#{1,3}\s)/)
+    .map((part) => part.trim())
+    .filter(Boolean)
   if (headingSplit.length > 1) return headingSplit
   const paragraphs = source.split(/\n{2,}/)
   const pages: string[] = []
@@ -63,7 +64,7 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
-/** 上传前预览：只在浏览器里读文件，用户确认后才入库 */
+/** 上传前预览：先在浏览器里读本地文件；可以自由滚动，也保留上一页/下一页/页码 */
 export const LocalPreviewPane = forwardRef<LocalPreviewHandle, Props>(function LocalPreviewPane(
   { file, importing, onImport, onClose, onReadingContext },
   ref,
@@ -71,15 +72,19 @@ export const LocalPreviewPane = forwardRef<LocalPreviewHandle, Props>(function L
   const ext = extOf(file.name)
   const isPdf = ext === "pdf"
   const isImage = ["png", "jpg", "jpeg", "webp", "bmp", "gif"].includes(ext)
+  const isDocx = ext === "docx" || ext === "doc"
   const [fileUrl, setFileUrl] = useState<string>("")
   const [pages, setPages] = useState<string[]>([])
+  const [docxHtml, setDocxHtml] = useState("")
+  const [docxText, setDocxText] = useState("")
   const [pdfPageText, setPdfPageText] = useState("")
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(!isPdf && !isImage)
   const [error, setError] = useState<string | null>(null)
   const [highlightWord, setHighlightWord] = useState("")
   const [askOpen, setAskOpen] = useState(true)
-  const total = isPdf ? 1 : pages.length
+  const listRef = useRef<HTMLDivElement | null>(null)
+  const total = isPdf || isDocx ? 1 : Math.max(1, pages.length)
   const pageNo = Math.min(Math.max(1, page), Math.max(1, total))
 
   useEffect(() => {
@@ -89,21 +94,25 @@ export const LocalPreviewPane = forwardRef<LocalPreviewHandle, Props>(function L
     setPages([])
     setLoading(!isPdf && !isImage)
     setHighlightWord("")
-    let objectUrl = ""
     if (isImage) {
-      objectUrl = URL.createObjectURL(file)
+      const objectUrl = URL.createObjectURL(file)
       setFileUrl(objectUrl)
+      return () => URL.revokeObjectURL(objectUrl)
     }
-    if (isPdf) return () => { if (objectUrl) URL.revokeObjectURL(objectUrl) }
-
+    if (isPdf) return
     const load = async () => {
       try {
         if (ext === "docx" || ext === "doc") {
           const mammoth = (await import("mammoth")).default
           const buffer = await file.arrayBuffer()
           const result = await mammoth.convertToHtml({ arrayBuffer: buffer })
-          const text = new DOMParser().parseFromString(result.value || "", "text/html").body.textContent || ""
-          if (!cancelled) setPages(splitIntoPages(text))
+          const html = result.value || ""
+          const text = new DOMParser().parseFromString(html, "text/html").body.textContent || ""
+          if (!cancelled) {
+            setDocxHtml(html)
+            setDocxText(text)
+            setPages([text])
+          }
         } else if (["md", "markdown", "txt", "text"].includes(ext) || file.type.startsWith("text/")) {
           const text = await file.text()
           if (!cancelled) setPages(splitIntoPages(text))
@@ -119,12 +128,10 @@ export const LocalPreviewPane = forwardRef<LocalPreviewHandle, Props>(function L
     void load()
     return () => {
       cancelled = true
-      if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [file, ext, isImage, isPdf])
 
-  // PDF 预览：对象 URL 只在本地生成，不传到后端
   useEffect(() => {
     if (!isPdf) return
     const url = URL.createObjectURL(file)
@@ -132,7 +139,7 @@ export const LocalPreviewPane = forwardRef<LocalPreviewHandle, Props>(function L
     return () => URL.revokeObjectURL(url)
   }, [file, isPdf])
 
-  const contextText = isPdf ? pdfPageText : pages[pageNo - 1] || ""
+  const contextText = isPdf ? pdfPageText : isDocx ? docxText : pages[pageNo - 1] || ""
   useEffect(() => {
     onReadingContext?.({
       docName: file.name,
@@ -144,9 +151,38 @@ export const LocalPreviewPane = forwardRef<LocalPreviewHandle, Props>(function L
 
   useEffect(() => () => onReadingContext?.(null), [onReadingContext])
 
+  const scrollToPage = useCallback((target: number) => {
+    const section = listRef.current?.querySelector<HTMLElement>(`[data-preview-page="${target}"]`)
+    section?.scrollIntoView?.({ block: "start", behavior: "smooth" })
+  }, [])
+
+  // 自由滚动时页码跟随当前页
+  useEffect(() => {
+    if (isPdf || pages.length === 0 || !listRef.current) return
+    const sections = listRef.current.querySelectorAll<HTMLElement>("[data-preview-page]")
+    if (typeof IntersectionObserver === "undefined") return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0]
+        if (!visible) return
+        const next = Number((visible.target as HTMLElement).dataset.previewPage || 0)
+        if (next > 0) setPage(next)
+      },
+      { root: null, rootMargin: "-18% 0px -55% 0px", threshold: [0.01, 0.2, 0.6] },
+    )
+    sections.forEach((section) => observer.observe(section))
+    return () => observer.disconnect()
+  }, [isPdf, pages.length])
+
   const jumpTo = useCallback(
-    (next: number) => setPage(Math.min(Math.max(1, Math.trunc(next)), Math.max(1, total))),
-    [total],
+    (next: number) => {
+      const target = Math.min(Math.max(1, Math.trunc(next)), Math.max(1, total))
+      setPage(target)
+      if (!isPdf) scrollToPage(target)
+    },
+    [isPdf, scrollToPage, total],
   )
 
   useImperativeHandle(
@@ -158,20 +194,21 @@ export const LocalPreviewPane = forwardRef<LocalPreviewHandle, Props>(function L
         if (!needle) return
         setHighlightWord(needle)
         const found = pages.findIndex((text) => text.includes(needle))
-        if (found >= 0) setPage(found + 1)
+        if (found >= 0) {
+          setPage(found + 1)
+          window.setTimeout(() => scrollToPage(found + 1), 60)
+        }
       },
     }),
-    [jumpTo, pages],
+    [jumpTo, pages, scrollToPage],
   )
 
-  const highlighted = useMemo(() => {
-    const text = pages[pageNo - 1] || ""
+  const jump = (delta: number) => jumpTo(pageNo + delta)
+
+  const highlightedFor = (text: string) => {
     if (!highlightWord || !text) return null
     return text.split(new RegExp(`(${escapeRegExp(highlightWord)})`, "gi"))
-  }, [highlightWord, pageNo, pages])
-
-  const jump = (delta: number) =>
-    setPage((prev) => Math.min(Math.max(1, prev + delta), Math.max(1, total)))
+  }
 
   return (
     <div className="min-w-0">
@@ -195,7 +232,14 @@ export const LocalPreviewPane = forwardRef<LocalPreviewHandle, Props>(function L
                 <Button variant="secondary" size="sm" onClick={() => setAskOpen(false)}>
                   先读一读
                 </Button>
-                <Button size="sm" onClick={() => { setAskOpen(false); onImport(file) }} disabled={importing}>
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setAskOpen(false)
+                    onImport(file)
+                  }}
+                  disabled={importing}
+                >
                   {importing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
                   加入资料库
                 </Button>
@@ -204,6 +248,7 @@ export const LocalPreviewPane = forwardRef<LocalPreviewHandle, Props>(function L
           </div>,
           document.body,
         )}
+
       <div className="mb-3 rounded-xl border border-ember/25 bg-ember-subtle/50 px-3 py-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1 rounded-full bg-paper px-2 py-0.5 text-[11px] font-medium text-ember">
@@ -226,36 +271,34 @@ export const LocalPreviewPane = forwardRef<LocalPreviewHandle, Props>(function L
         </div>
       </div>
 
-      {!isPdf && total > 0 && (
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1 text-caption text-ink-tertiary">
-            <FileText className="h-3.5 w-3.5" />
-            {pageNo} / {total} 页
-          </span>
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => jump(-1)}
-              disabled={pageNo <= 1}
-              aria-label="上一页"
-              className="inline-flex h-8 items-center gap-0.5 rounded-md border border-line-soft px-2 text-caption text-ink-soft disabled:opacity-40"
-            >
-              <ChevronLeft className="h-3.5 w-3.5" />
-              上一页
-            </button>
-            <button
-              type="button"
-              onClick={() => jump(1)}
-              disabled={pageNo >= total}
-              aria-label="下一页"
-              className="inline-flex h-8 items-center gap-0.5 rounded-md border border-line-soft px-2 text-caption text-ink-soft disabled:opacity-40"
-            >
-              下一页
-              <ChevronRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
+      <div className="sticky top-0 z-10 mb-2 flex items-center justify-between gap-2 border-b border-line-soft bg-paper/95 py-2 backdrop-blur">
+        <span className="inline-flex items-center gap-1 text-caption text-ink-tertiary">
+          <FileText className="h-3.5 w-3.5" />
+          {pageNo} / {total} 页
+        </span>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => jump(-1)}
+            disabled={pageNo <= 1}
+            aria-label="上一页"
+            className="inline-flex h-8 items-center gap-0.5 rounded-md border border-line-soft px-2 text-caption text-ink-soft disabled:opacity-40"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+            上一页
+          </button>
+          <button
+            type="button"
+            onClick={() => jump(1)}
+            disabled={pageNo >= total}
+            aria-label="下一页"
+            className="inline-flex h-8 items-center gap-0.5 rounded-md border border-line-soft px-2 text-caption text-ink-soft disabled:opacity-40"
+          >
+            下一页
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
         </div>
-      )}
+      </div>
 
       {loading ? (
         <div className="flex items-center justify-center gap-2 py-16 text-caption text-ink-tertiary">
@@ -277,31 +320,48 @@ export const LocalPreviewPane = forwardRef<LocalPreviewHandle, Props>(function L
         <div className="rounded-xl border border-line-soft bg-paper p-3">
           <img src={fileUrl} alt={file.name} className="mx-auto max-h-[70vh] w-auto max-w-full rounded" />
         </div>
+      ) : isDocx && docxHtml ? (
+        <div
+          className="reading-docx prose prose-lg max-w-none rounded-xl border border-line-soft bg-paper p-4 text-ink sm:p-5"
+          dangerouslySetInnerHTML={{ __html: docxHtml }}
+        />
       ) : (
-        <div className="rounded-xl border border-line-soft bg-paper p-4 sm:p-5">
-          {highlightWord && (
-            <div className="mb-2 inline-flex items-center gap-1 rounded-full bg-ember-subtle px-2 py-0.5 text-[11px] text-ember">
-              <Search className="h-3 w-3" />
-              {highlightWord}
-            </div>
-          )}
-          {highlighted ? (
-            <div className="select-text whitespace-pre-wrap text-body leading-8 text-ink-secondary">
-              {highlighted.map((part, index) =>
-                index % 2 === 1 ? (
-                  <mark key={index} className="rounded-[2px] bg-ember-subtle px-0.5 text-ink">
-                    {part}
-                  </mark>
-                ) : (
-                  <span key={index}>{part}</span>
-                ),
-              )}
-            </div>
-          ) : (
-            <MarkdownWithMath proseClass="prose prose-lg max-w-none prose-p:my-2">
-              {pages[pageNo - 1] || ""}
-            </MarkdownWithMath>
-          )}
+        <div ref={listRef} className="space-y-8">
+          {pages.map((text, index) => {
+            const highlighted = highlightedFor(text)
+            return (
+              <section
+                key={index}
+                data-preview-page={index + 1}
+                className="scroll-mt-14"
+              >
+                <div className="mb-2 flex items-center gap-2">
+                  <span className="rounded-full bg-paper-2 px-2 py-0.5 text-[11px] text-ink-tertiary">
+                    第 {index + 1} 页
+                  </span>
+                </div>
+                <div className="rounded-xl border border-line-soft bg-paper p-4 sm:p-5">
+                  {highlighted ? (
+                    <div className="select-text whitespace-pre-wrap text-body leading-8 text-ink-secondary">
+                      {highlighted.map((part, partIndex) =>
+                        partIndex % 2 === 1 ? (
+                          <mark key={partIndex} className="rounded-[2px] bg-ember-subtle px-0.5 text-ink">
+                            {part}
+                          </mark>
+                        ) : (
+                          <span key={partIndex}>{part}</span>
+                        ),
+                      )}
+                    </div>
+                  ) : (
+                    <MarkdownWithMath proseClass="prose prose-lg max-w-none prose-p:my-2">
+                      {text}
+                    </MarkdownWithMath>
+                  )}
+                </div>
+              </section>
+            )
+          })}
         </div>
       )}
     </div>

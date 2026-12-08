@@ -3,14 +3,14 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
-  useMemo,
   useRef,
   useState,
 } from "react"
-import { ArrowLeft, ChevronLeft, ChevronRight, Loader2, Search } from "lucide-react"
+import { ArrowLeft, ChevronLeft, ChevronRight, Loader2 } from "lucide-react"
 
 import { MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
 import { PdfReader } from "@/components/blocks/PdfReader"
+import { ReadingDocumentPane } from "@/features/companion/ReadingDocumentPane"
 import { kbApi } from "@/lib/api"
 import type { DocumentContentMeta, DocumentPage, DocumentPageDetail } from "@/types"
 
@@ -38,101 +38,139 @@ function isPdfMode(meta: DocumentContentMeta | null): boolean {
   if (!meta) return false
   if (meta.preview_mode === "pdf") return true
   const type = String(meta.file_type || "").toLowerCase()
-  return type === "pdf" && Boolean(meta.has_raw_file) && !meta.is_scanned_pdf
+  return type === "pdf" && Boolean(meta.has_raw_file)
+}
+
+function isDocxMode(meta: DocumentContentMeta | null): boolean {
+  if (!meta) return false
+  const type = String(meta.file_type || "").toLowerCase()
+  return (type === "docx" || type === "doc") && Boolean(meta.has_raw_file)
 }
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
-/** 一页一页地读资料；Tina 指令可跳页/高亮 */
+/**
+ * 资料阅读：PDF 原版交给 PdfReader（自带滚动/页码/缩放）；
+ * 解析稿把所有页连续铺在一个滚动流里，上方保留「上一页/下一页/页码」，
+ * 用户也可以自己滚着读；滚动时页码自动跟着当前页走。
+ */
 export const DocPageReader = forwardRef<DocPageReaderHandle, Props>(function DocPageReader(
   { doc, onBack, onToast, onReadingContext },
   ref,
 ) {
   const [meta, setMeta] = useState<DocumentContentMeta | null>(null)
   const [pages, setPages] = useState<DocumentPage[]>([])
+  const [contents, setContents] = useState<Record<number, string>>({})
   const [page, setPage] = useState(1)
-  const [detail, setDetail] = useState<DocumentPageDetail | null>(null)
   const [pdfPageText, setPdfPageText] = useState("")
-  const [pagesLoading, setPagesLoading] = useState(true)
-  const [pageLoading, setPageLoading] = useState(false)
+  const [docxText, setDocxText] = useState("")
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [highlightWord, setHighlightWord] = useState("")
-  const pendingRef = useRef<{ jump?: number; highlight?: string }>({})
+  const listRef = useRef<HTMLDivElement | null>(null)
 
   const pdfMode = isPdfMode(meta)
-  const total = Math.max(pages.length, meta?.pdf_page_count || 0, 1)
+  const docxMode = isDocxMode(meta)
+  const total = docxMode ? 1 : Math.max(pages.length, meta?.pdf_page_count || 0, 1)
   const pageNo = Math.min(Math.max(1, page), total)
 
-  // 载入页清单 + 内容元信息
   useEffect(() => {
     let cancelled = false
-    setPagesLoading(true)
+    setLoading(true)
     setError(null)
     setPage(1)
-    setDetail(null)
+    setContents({})
+    setPages([])
+    setPdfPageText("")
+    setDocxText("")
     setHighlightWord("")
     void Promise.all([
       kbApi.getDocumentPages(doc.id).catch(() => null),
       kbApi.getDocumentContent(doc.id, { metaOnly: true }).catch(() => null),
     ])
-      .then(([pageRes, contentMeta]) => {
+      .then(async ([pageRes, contentMeta]) => {
         if (cancelled) return
-        setPages(pageRes?.pages ?? [])
         setMeta(contentMeta)
-        const pending = pendingRef.current
-        pendingRef.current = {}
-        if (pending.jump) setPage(Math.max(1, Math.trunc(pending.jump)))
-        if (pending.highlight) setHighlightWord(pending.highlight)
+        const nextPages = pageRes?.pages ?? []
+        setPages(nextPages)
+        if (isDocxMode(contentMeta)) {
+          // 正文只用于 Tina 的阅读上下文；界面显示 Word 原件（ReadingDocumentPane）
+          kbApi
+            .getDocumentContent(doc.id)
+            .then((full) => { if (!cancelled) setDocxText(full.content || "") })
+            .catch(() => {})
+          return
+        }
+        if (isPdfMode(contentMeta)) return
+        // 解析稿：把所有页正文取回来连续渲染（数量不大；大书按页摘要占位）
+        const entries = await Promise.all(
+          nextPages.map(async (item) => {
+            try {
+              const detail = (await kbApi.getDocumentPage(doc.id, item.page_number)) as DocumentPageDetail
+              return [item.page_number, detail.content || item.preview || ""] as const
+            } catch {
+              return [item.page_number, item.preview || ""] as const
+            }
+          }),
+        )
+        if (cancelled) return
+        setContents(Object.fromEntries(entries))
       })
       .catch((err) => {
         if (!cancelled) setError(errText(err))
       })
       .finally(() => {
-        if (!cancelled) setPagesLoading(false)
+        if (!cancelled) setLoading(false)
       })
     return () => {
       cancelled = true
     }
   }, [doc.id])
 
-  // 解析稿：逐页拉正文（PDF 原版由 PdfReader 自己读）
+  const contextText = pdfMode ? pdfPageText : docxMode ? docxText : contents[pageNo] || ""
   useEffect(() => {
-    if (pdfMode || pages.length === 0) return
-    let cancelled = false
-    setPageLoading(true)
-    kbApi
-      .getDocumentPage(doc.id, pageNo)
-      .then((next) => {
-        if (!cancelled) setDetail(next)
-      })
-      .catch(() => {
-        if (!cancelled) setDetail(null)
-      })
-      .finally(() => {
-        if (!cancelled) setPageLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [doc.id, pageNo, pdfMode, pages.length])
-
-  // 把「当前页 + 正文」交给壳层，左侧 Tina 提问时自动带上
-  useEffect(() => {
-    const text = pdfMode ? pdfPageText : detail?.content || ""
     onReadingContext?.({
       docId: doc.id,
       docName: doc.name,
       page: pageNo,
       total,
-      text,
+      text: contextText,
     })
-  }, [detail?.content, doc.id, doc.name, onReadingContext, pageNo, pdfMode, pdfPageText, total])
+  }, [contextText, doc.id, doc.name, onReadingContext, pageNo, total])
 
+  useEffect(() => () => onReadingContext?.(null), [onReadingContext])
+
+  const scrollToPage = useCallback(
+    (target: number) => {
+      const section = listRef.current?.querySelector<HTMLElement>(
+        `[data-reader-page="${target}"]`,
+      )
+      section?.scrollIntoView?.({ block: "start", behavior: "smooth" })
+    },
+    [],
+  )
+
+  // 用户自己滚动时，页码跟着当前页更新
   useEffect(() => {
-    return () => onReadingContext?.(null)
-  }, [onReadingContext])
+    if (pdfMode || docxMode || pages.length === 0 || !listRef.current) return
+    const sections = listRef.current.querySelectorAll<HTMLElement>("[data-reader-page]")
+    if (typeof IntersectionObserver === "undefined") return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0]
+        if (!visible) return
+        const next = Number((visible.target as HTMLElement).dataset.readerPage || 0)
+        if (next > 0) setPage(next)
+      },
+      { root: null, rootMargin: "-18% 0px -55% 0px", threshold: [0.01, 0.2, 0.6] },
+    )
+    sections.forEach((section) => observer.observe(section))
+    return () => observer.disconnect()
+  }, [docxMode, pdfMode, pages.length])
 
   const clampPage = useCallback(
     (next: number) => Math.min(Math.max(1, Math.trunc(next)), total),
@@ -144,48 +182,54 @@ export const DocPageReader = forwardRef<DocPageReaderHandle, Props>(function Doc
     () => ({
       jumpTo: (next: number) => {
         const target = clampPage(next)
-        if (pdfMode) {
-          setPage(target)
-          return
-        }
-        if (pages.length === 0) {
-          pendingRef.current.jump = target
-          return
-        }
         setPage(target)
+        if (!pdfMode) scrollToPage(target)
       },
       highlight: (word: string) => {
         const needle = String(word ?? "").trim()
         if (!needle) return
-        setHighlightWord(needle)
-        if (pdfMode) {
-          // PDF 原版：按页摘要找一次，找到就翻页（原版文字高亮交给浏览器文本层，不强行上色）
-          const found = pages.find((item) => (item.preview || "").includes(needle))
-          if (found) setPage(found.page_number)
-          else onToast(`原版 PDF 第 ${pageNo} 页附近没有找到「${needle}」`, "info")
+        if (docxMode) {
+          onToast("Word 原件用系统阅读视图显示，暂不支持在原件上做文字高亮", "info")
           return
         }
-        if (detail?.content?.includes(needle)) return
-        const found = pages.find((item) => (item.preview || "").includes(needle))
-        if (found) setPage(found.page_number)
-        else onToast(`本资料没有找到「${needle}」`, "info")
+        setHighlightWord(needle)
+        if (pdfMode) {
+          const found = pages.find((item) => (item.preview || "").includes(needle))
+          if (found) setPage(found.page_number)
+          else onToast(`原版 PDF 附近没有找到「${needle}」`, "info")
+          return
+        }
+        const found = pages.find((item) =>
+          String(contents[item.page_number] || "").includes(needle),
+        )
+        if (found) {
+          setPage(found.page_number)
+          window.setTimeout(() => scrollToPage(found.page_number), 60)
+        } else {
+          onToast(`本资料没有找到「${needle}」`, "info")
+        }
       },
     }),
-    [clampPage, detail?.content, onToast, pageNo, pages, pdfMode],
+    [clampPage, contents, docxMode, onToast, pages, pdfMode, scrollToPage],
   )
 
-  const highlighted = useMemo(() => {
-    const text = detail?.content || ""
-    if (!highlightWord || !text) return null
-    const re = new RegExp(`(${escapeRegExp(highlightWord)})`, "gi")
-    return text.split(re)
-  }, [detail?.content, highlightWord])
+  const makeHighlighted = useCallback(
+    (text: string) => {
+      if (!highlightWord || !text) return null
+      return text.split(new RegExp(`(${escapeRegExp(highlightWord)})`, "gi"))
+    },
+    [highlightWord],
+  )
 
-  const jump = (delta: number) => setPage((prev) => clampPage(prev + delta))
+  const jump = (delta: number) => {
+    const target = clampPage(pageNo + delta)
+    setPage(target)
+    if (!pdfMode) scrollToPage(target)
+  }
 
   return (
     <div className="min-w-0">
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <div className="sticky top-0 z-10 mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-line-soft bg-paper/95 py-2 backdrop-blur">
         <button
           type="button"
           onClick={onBack}
@@ -205,7 +249,7 @@ export const DocPageReader = forwardRef<DocPageReaderHandle, Props>(function Doc
             <ChevronLeft className="h-3.5 w-3.5" />
             上一页
           </button>
-          <span className="min-w-[72px] text-center text-caption tabular-nums text-ink-tertiary">
+          <span className="min-w-[76px] text-center text-caption tabular-nums text-ink-tertiary">
             {pageNo} / {total}
           </span>
           <button
@@ -221,7 +265,7 @@ export const DocPageReader = forwardRef<DocPageReaderHandle, Props>(function Doc
         </div>
       </div>
 
-      {pagesLoading ? (
+      {loading ? (
         <div className="flex items-center justify-center gap-2 py-16 text-caption text-ink-tertiary">
           <Loader2 className="h-4 w-4 animate-spin" />
           正在打开资料…
@@ -238,45 +282,53 @@ export const DocPageReader = forwardRef<DocPageReaderHandle, Props>(function Doc
           onPageChange={setPage}
           onPageText={(_page, text) => setPdfPageText(text)}
         />
+      ) : docxMode ? (
+        <ReadingDocumentPane docId={doc.id} viewMode="docx" pageList={[]} />
       ) : pages.length === 0 ? (
         <div className="rounded-xl border border-line-soft bg-paper px-4 py-12 text-center text-caption text-ink-tertiary">
           这本资料还没有可读的分页正文（可能还在解析）。
         </div>
       ) : (
-        <div className="rounded-xl border border-line-soft bg-paper p-4 sm:p-5">
-          <div className="mb-2 flex items-center justify-between gap-2 text-small text-ink-tertiary">
-            <span className="truncate">
-              {detail?.title || pages.find((item) => item.page_number === pageNo)?.title || `第 ${pageNo} 页`}
-            </span>
-            {highlightWord && (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-ember-subtle px-2 py-0.5 text-[11px] text-ember">
-                <Search className="h-3 w-3" />
-                {highlightWord}
-              </span>
-            )}
-          </div>
-          {pageLoading ? (
-            <div className="flex items-center gap-2 py-10 text-caption text-ink-tertiary">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              正在读第 {pageNo} 页…
-            </div>
-          ) : highlighted ? (
-            <div className="select-text whitespace-pre-wrap text-body leading-8 text-ink-secondary">
-              {highlighted.map((part, index) =>
-                index % 2 === 1 ? (
-                  <mark key={index} className="rounded-[2px] bg-ember-subtle px-0.5 text-ink">
-                    {part}
-                  </mark>
-                ) : (
-                  <span key={index}>{part}</span>
-                ),
-              )}
-            </div>
-          ) : (
-            <MarkdownWithMath proseClass="prose prose-lg max-w-none prose-p:my-2 prose-headings:text-ink">
-              {detail?.content || ""}
-            </MarkdownWithMath>
-          )}
+        <div ref={listRef} className="space-y-8">
+          {pages.map((item) => {
+            const text = contents[item.page_number] || item.preview || ""
+            const highlighted = makeHighlighted(text)
+            return (
+              <section
+                key={item.page_number}
+                data-reader-page={item.page_number}
+                className="scroll-mt-14"
+              >
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="rounded-full bg-paper-2 px-2 py-0.5 text-[11px] text-ink-tertiary">
+                    第 {item.page_number} 页
+                  </span>
+                  {item.title && (
+                    <span className="min-w-0 truncate text-small text-ink-soft">{item.title}</span>
+                  )}
+                </div>
+                <div className="rounded-xl border border-line-soft bg-paper p-4 sm:p-5">
+                  {highlighted ? (
+                    <div className="select-text whitespace-pre-wrap text-body leading-8 text-ink-secondary">
+                      {highlighted.map((part, index) =>
+                        index % 2 === 1 ? (
+                          <mark key={index} className="rounded-[2px] bg-ember-subtle px-0.5 text-ink">
+                            {part}
+                          </mark>
+                        ) : (
+                          <span key={index}>{part}</span>
+                        ),
+                      )}
+                    </div>
+                  ) : (
+                    <MarkdownWithMath proseClass="prose prose-lg max-w-none prose-p:my-2 prose-headings:text-ink">
+                      {text}
+                    </MarkdownWithMath>
+                  )}
+                </div>
+              </section>
+            )
+          })}
         </div>
       )}
     </div>

@@ -107,6 +107,8 @@ function QuestionStatusBadge({
 }
 
 export function QuizPage() {
+  // 嵌在 Tina 画布 iframe 里时，左侧已有 Tina，不再渲染旧辅导面板/手机辅导 tab
+  const embedded = typeof window !== "undefined" && window.self !== window.top
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const {
@@ -992,7 +994,7 @@ export function QuizPage() {
           className={cn(
             "flex flex-col gap-3 lg:grid lg:gap-6 lg:h-[calc(100dvh-9rem)] min-h-0",
             // 统一结算模式不需要辅导（没有即时反馈，问了也没意义），题目占满宽度
-            (session.mode || "instant") === "deferred"
+            embedded || (session.mode || "instant") === "deferred"
               ? "lg:grid-cols-1"
               : "lg:grid-cols-[1fr_340px]",
           )}
@@ -1002,7 +1004,7 @@ export function QuizPage() {
           onTouchEnd={handleTouchEnd}
         >
           {/* 手机：题目 / 辅导 二选一，避免「题目 + 420px 辅导」上下堆叠 */}
-          {(session.mode || "instant") !== "deferred" && (
+          {!embedded && (session.mode || "instant") !== "deferred" && (
             <div role="tablist" className="lg:hidden flex items-center gap-1 rounded-full border border-line-light bg-paper-2 p-1 shrink-0">
               {([["question", "题目"], ["tutor", "辅导"]] as const).map(([key, label]) => (
                 <button
@@ -1249,7 +1251,7 @@ export function QuizPage() {
             </>
           </div>
 
-          {(session.mode || "instant") !== "deferred" && (
+          {!embedded && (session.mode || "instant") !== "deferred" && (
             <div
               className={cn(
                 "flex-col min-h-0 overflow-hidden",

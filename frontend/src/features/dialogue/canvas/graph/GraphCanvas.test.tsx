@@ -77,6 +77,7 @@ describe("GraphCanvas", () => {
     const point = container.querySelector('g[aria-label^="知识点"]')
     expect(point).toBeTruthy()
     fireEvent.click(point!)
+    fireEvent.click(screen.getByRole("button", { name: /和 Tina 一起展开/ }))
 
     const input = await screen.findByPlaceholderText("追问这个知识点…")
     const form = input.closest("form")
@@ -116,6 +117,7 @@ describe("GraphCanvas", () => {
       expect(container.querySelector('g[aria-label^="知识点"]')).toBeTruthy()
     })
     fireEvent.click(container.querySelector('g[aria-label^="知识点"]')!)
+    fireEvent.click(screen.getByRole("button", { name: /和 Tina 一起展开/ }))
 
     const input = await screen.findByPlaceholderText("追问这个知识点…")
     fireEvent.submit(input.closest("form")!)

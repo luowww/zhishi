@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 知识图谱画布（Tina 工作台 · graph mode）。
  *
  * 数据来源
@@ -45,7 +45,6 @@ import { MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
 import {
   buildGraphLayout,
   fitToViewport,
-  worldToScreen,
   zoomAt,
   type GraphChapterInput,
   type GraphEdge,
@@ -85,16 +84,11 @@ type DragState = {
 const MIN_SCALE = 0.2
 const MAX_SCALE = 2.6
 const ASK_TIMEOUT_MS = 25_000
-const BUBBLE_MAX_WIDTH = 320
 const FONT_FAMILY = "Outfit, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif"
 const DOT_PATTERN_ID = "kg-canvas-dots"
 
 function newId(): string {
   return Math.random().toString(36).slice(2, 10)
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value))
 }
 
 function errText(error: unknown): string {
@@ -584,6 +578,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
   const [panning, setPanning] = useState(false)
 
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+  const [panelOpen, setPanelOpen] = useState(false)
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [threads, setThreads] = useState<Threads>({})
   const [busyNodeId, setBusyNodeId] = useState<string | null>(null)
@@ -862,6 +857,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
 
   const handleSelectNode = useCallback((nodeId: string) => {
     setSelectedNodeId((prev) => (prev === nodeId ? null : nodeId))
+    setPanelOpen(false)
     setFollowUp("")
   }, [])
 
@@ -869,7 +865,10 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
   useEffect(() => {
     if (!selectedNodeId) return
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setSelectedNodeId(null)
+      if (event.key === "Escape") {
+        setPanelOpen(false)
+        setSelectedNodeId(null)
+      }
     }
     window.addEventListener("keydown", handleKeyDown)
     return () => window.removeEventListener("keydown", handleKeyDown)
@@ -892,22 +891,14 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
     return ids
   }, [selectedNodeId, hoveredId, graph])
 
-  // 气泡跟随节点；贴边时翻到左侧，避免超出画布
-  const bubbleLayout = useMemo(() => {
-    if (!selectedNode || view.scale <= 0 || viewport.width < 120 || viewport.height < 120) {
-      return null
-    }
-    const screen = worldToScreen({ x: selectedNode.x, y: selectedNode.y }, view)
-    const width = Math.max(220, Math.min(BUBBLE_MAX_WIDTH, viewport.width - 20))
-    const gap = 10
-    const nodeRight = screen.x + selectedNode.w * view.scale
-    let left = nodeRight + gap
-    if (left + width > viewport.width - 8) left = screen.x - gap - width
-    left = clamp(left, 8, Math.max(8, viewport.width - width - 8))
-    const top = clamp(screen.y - 6, 8, Math.max(8, viewport.height - 260))
-    const maxHeight = Math.max(190, Math.min(390, viewport.height - top - 12))
-    return { left, top, width, maxHeight }
-  }, [selectedNode, view, viewport])
+  // 浮窗固定在画布右上角，不跟随节点，避免遮挡和出界
+  const panelLayout = useMemo(() => {
+    if (!selectedNode || viewport.width < 260 || viewport.height < 220) return null
+    const width = Math.max(260, Math.min(380, viewport.width - 24))
+    const top = 12
+    const maxHeight = Math.max(260, Math.min(520, viewport.height - 24))
+    return { width, maxHeight, top }
+  }, [selectedNode, viewport])
 
   // 气泡里新消息 / 加载态变化时滚到底部
   useEffect(() => {
@@ -1149,14 +1140,47 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
             </div>
 
             {/* 知识点气泡：Tina 追问 */}
-            {selectedNode && bubbleLayout && (
+            {selectedNode && !panelOpen ? (
+              <div className="absolute right-3 top-3 z-20 w-[320px] max-w-[calc(100%-24px)] animate-page-in rounded-xl border border-line bg-surface/95 p-3 shadow-lg backdrop-blur">
+                <div className="flex items-start gap-2">
+                  <span className="mt-0.5 shrink-0 rounded-full bg-sea-subtle px-1.5 py-0.5 text-[10px] text-sea">
+                    {nodeKindLabel(selectedNode.kind)}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-caption font-semibold text-ink" title={selectedNode.fullText}>
+                      {selectedNode.fullText}
+                    </div>
+                    <div className="mt-0.5 text-[10px] text-ink-tertiary">
+                      {selectedThread.length > 0 ? `已有 ${selectedThread.length} 条追问记录` : graphTitle}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedNodeId(null)}
+                    aria-label="关闭知识点操作"
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ink-tertiary hover:bg-surface-soft hover:text-ink"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPanelOpen(true)}
+                  className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg bg-sea px-3 py-2 text-caption font-medium text-paper transition-opacity hover:opacity-90"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  和 Tina 一起展开
+                </button>
+              </div>
+            ) : null}
+
+            {selectedNode && panelOpen && panelLayout && (
               <div
-                className="absolute z-20 flex flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-lg"
+                className="absolute right-3 z-20 flex animate-page-in flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-lg"
                 style={{
-                  left: bubbleLayout.left,
-                  top: bubbleLayout.top,
-                  width: bubbleLayout.width,
-                  maxHeight: bubbleLayout.maxHeight,
+                  top: panelLayout.top,
+                  width: panelLayout.width,
+                  maxHeight: panelLayout.maxHeight,
                 }}
               >
                 <div className="flex items-start gap-2 border-b border-line-soft bg-paper/70 px-2.5 py-2">
@@ -1183,9 +1207,9 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
                   </div>
                   <button
                     type="button"
-                    onClick={() => setSelectedNodeId(null)}
-                    title="关闭"
-                    aria-label="关闭知识点气泡"
+                    onClick={() => setPanelOpen(false)}
+                    title="收起 Tina 浮窗"
+                    aria-label="收起 Tina 浮窗"
                     className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-ink-tertiary transition-colors hover:bg-surface-soft hover:text-ink"
                   >
                     <X className="h-3.5 w-3.5" />
@@ -1248,3 +1272,5 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
     </div>
   )
 }
+
+

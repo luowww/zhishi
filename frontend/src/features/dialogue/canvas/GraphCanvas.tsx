@@ -945,24 +945,6 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
     return { left, top, width, maxHeight, anchor }
   }, [selectedNode, view, viewport])
 
-  // 「和 Tina 一起展开」按钮贴在选中节点右侧
-  const actionLayout = useMemo(() => {
-    if (!selectedNode || view.scale <= 0 || viewport.width < 160) return null
-    const screen = worldToScreen({ x: selectedNode.x, y: selectedNode.y }, view)
-    const width = 168
-    const left = clamp(
-      screen.x + selectedNode.w * view.scale + 8,
-      8,
-      Math.max(8, viewport.width - width - 8),
-    )
-    const top = clamp(
-      screen.y + (selectedNode.h * view.scale) / 2 - 16,
-      8,
-      Math.max(8, viewport.height - 44),
-    )
-    return { left, top, width }
-  }, [selectedNode, view, viewport])
-
   // 气泡里新消息 / 加载态变化时滚到底部
   useEffect(() => {
     const element = threadRef.current
@@ -1219,6 +1201,70 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
                     onHover={setHoveredId}
                   />
                 ))}
+                {/* 选中节点右侧的「和 Tina 一起展开」：画在图里，随缩放一起变 */}
+                {selectedNode && !panelOpen ? (() => {
+                  const w = 132
+                  const h = 26
+                  const gap = 28
+                  const right = selectedNode.x + selectedNode.w + gap
+                  const fitsRight = right + w <= graph.bounds.maxX + 48
+                  const bx = fitsRight ? right : selectedNode.x - gap - w
+                  const by = selectedNode.y + selectedNode.h / 2 - h / 2
+                  const linkX = fitsRight ? selectedNode.x + selectedNode.w : selectedNode.x
+                  const linkToX = fitsRight ? bx : bx + w
+                  return (
+                    <g
+                      key="graph-action"
+                      role="button"
+                      tabIndex={0}
+                      data-graph-node="true"
+                      aria-label="和 Tina 一起展开"
+                      className="graph-action-group"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        openGraphTina(selectedNode)
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault()
+                          event.stopPropagation()
+                          openGraphTina(selectedNode)
+                        }
+                      }}
+                    >
+                      <path
+                        d={`M ${linkX} ${selectedNode.y + selectedNode.h / 2} L ${linkToX} ${by + h / 2}`}
+                        stroke="var(--sea)"
+                        strokeWidth="1.2"
+                        strokeOpacity="0.55"
+                      />
+                      <rect
+                        className="graph-action-shape"
+                        x={bx}
+                        y={by}
+                        width={w}
+                        height={h}
+                        rx="7"
+                        fill="var(--paper)"
+                        stroke="var(--sea)"
+                        strokeOpacity="0.55"
+                        strokeWidth="1.2"
+                      />
+                      <text
+                        x={bx + w / 2}
+                        y={by + h / 2 + 3.5}
+                        textAnchor="middle"
+                        fontSize="11"
+                        fontWeight="600"
+                        fill="var(--sea)"
+                        style={{ fontFamily: FONT_FAMILY }}
+                      >
+                        和 Tina 一起展开
+                      </text>
+                    </g>
+                  )
+                })() : null}
+
                 {/* 有过 Tina 追问的节点：长出一个小对话节点，保留在图上 */}
                 {graph.nodes.map((node) => {
                   const count = (threads[node.id] ?? []).length
@@ -1292,17 +1338,6 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
             </div>
 
             {/* 知识点气泡：Tina 追问 */}
-            {selectedNode && !panelOpen && actionLayout ? (
-              <button
-                type="button"
-                onClick={() => openGraphTina(selectedNode)}
-                style={{ left: actionLayout.left, top: actionLayout.top, backgroundImage: "linear-gradient(110deg, var(--paper) 0%, var(--sea-subtle) 45%, var(--paper) 100%)", backgroundSize: "220% 100%" }}
-                className="graph-action-flow absolute z-20 inline-flex h-8 items-center overflow-hidden rounded-[7px] border border-sea/45 px-3 text-caption font-medium text-sea shadow-lg transition-[color,border-color,box-shadow] duration-300 hover:border-sea/80 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sea/30 animate-page-in"
-              >
-                和 Tina 一起展开
-              </button>
-            ) : null}
-
             {selectedNode && panelOpen && panelLayout ? (
               <svg
                 className="pointer-events-none absolute inset-0 z-10 h-full w-full"

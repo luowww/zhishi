@@ -1192,9 +1192,8 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
                 type="button"
                 onClick={() => openGraphTina(selectedNode)}
                 style={{ left: actionLayout.left, top: actionLayout.top }}
-                className="absolute z-20 inline-flex h-8 -translate-y-0 items-center gap-1.5 rounded-full border border-sea/30 bg-paper px-3 text-caption font-medium text-sea shadow-lg transition-all hover:-translate-y-0.5 hover:bg-sea-subtle animate-page-in"
+                className="absolute z-20 inline-flex h-8 items-center overflow-hidden rounded-lg border border-sea/35 bg-[linear-gradient(110deg,var(--paper)_0%,var(--sea-subtle)_50%,var(--paper)_100%)] bg-[length:220%_100%] bg-[position:0%_0%] px-3 text-caption font-medium text-sea shadow-lg transition-[background-position,color,border-color,box-shadow] duration-500 hover:border-sea/60 hover:bg-[position:100%_0%] hover:text-sea focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sea/30 animate-page-in"
               >
-                <Sparkles className="h-3.5 w-3.5" />
                 和 Tina 一起展开
               </button>
             ) : null}
@@ -1296,6 +1295,8 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
     </div>
   )
 }
+
+
 
 
 

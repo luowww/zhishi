@@ -93,7 +93,7 @@ function start(){
       document.body.style.height=shownH+'px';
       if(shownW===lastW && shownH===lastH) return;
       lastW=shownW; lastH=shownH;
-      try{ parent.postMessage({type:'${HEIGHT_MESSAGE}', height:shownH}, '*'); }catch(e){}
+      try{ parent.postMessage({type:'${HEIGHT_MESSAGE}', height:shownH, width:shownW}, '*'); }catch(e){}
     } finally { busy=false; }
   }
 
@@ -129,7 +129,9 @@ if(document.readyState==='loading') document.addEventListener('DOMContentLoaded'
 <style>
   html,body{margin:0;padding:0;overflow:hidden;color-scheme:${scheme};background:transparent;color:${fg};
     font-family:"Inter","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;font-size:14px;line-height:1.5;}
-  #zhishi-inline-fit{display:inline-block;vertical-align:top;}
+  #zhishi-inline-fit{display:inline-block;vertical-align:top;max-width:100%;box-sizing:border-box;}
+  #zhishi-inline-fit *{box-sizing:border-box;}
+  #zhishi-inline-fit button{font:inherit;}
   img,svg,canvas{max-width:100%;height:auto;display:block;margin:0 auto;}
   table{border-collapse:collapse;} td,th{padding:2px 6px;}
 </style>

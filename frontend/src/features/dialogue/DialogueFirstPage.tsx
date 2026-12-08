@@ -14,7 +14,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { BookMarked, Sparkles } from "lucide-react"
+import { BookMarked, MessageSquareText, Sparkles } from "lucide-react"
 import { toast } from "sonner"
 
 import { AppShell } from "@/components/layout/AppShell"
@@ -25,6 +25,8 @@ import { MessageImages } from "@/components/blocks/ImageAttachments"
 import { Button } from "@/components/ui/button"
 import { TimeMotif } from "@/components/decor/PaperMotifs"
 import { cn } from "@/lib/utils"
+import { chatApi } from "@/lib/api"
+import { TinaHistorySidebar, type TinaSessionItem } from "@/features/chat/TinaHistorySidebar"
 import { useAuth } from "@/context/AuthContext"
 import { useUI } from "@/context/UIContext"
 
@@ -221,7 +223,38 @@ export function DialogueFirstPage() {
     setSidebarCollapsed(true)
   }, [setSidebarCollapsed])
 
-  const { messages, busy, streaming, send, updateMessage } = useTinaChat()
+  const {
+    messages,
+    busy,
+    streaming,
+    sessionId,
+    lastConversation,
+    send,
+    updateMessage,
+    startNew,
+    restoreLast,
+    loadSession,
+  } = useTinaChat()
+  const [historyOpen, setHistoryOpen] = useState(true)
+  const [historySessions, setHistorySessions] = useState<TinaSessionItem[]>([])
+
+  const refreshHistory = useCallback(async () => {
+    try {
+      const res = await chatApi.getSessions()
+      setHistorySessions((res.sessions || res.data || []) as TinaSessionItem[])
+    } catch {
+      setHistorySessions([])
+    }
+  }, [])
+
+  useEffect(() => {
+    void refreshHistory()
+  }, [refreshHistory, sessionId])
+
+  useEffect(() => {
+    if (!sessionId) return
+    void refreshHistory()
+  }, [sessionId, refreshHistory])
   const { docs, docsAreDemo, loading: docsLoading, refresh: refreshDocs } = useTinaDocs()
 
   // 画布：?canvas=learn 可直接展开（截图/深链用），?demo= 兼容旧原型参数
@@ -530,6 +563,20 @@ export function DialogueFirstPage() {
   return (
     <AppShell noPadding maxWidth={null}>
       <div className="relative flex h-full min-h-0">
+        <TinaHistorySidebar
+          open={historyOpen}
+          onOpenChange={setHistoryOpen}
+          onNewSession={startNew}
+          sessions={historySessions}
+          sessionId={sessionId}
+          onSelect={(session) => void loadSession(session.id)}
+          onDelete={async (session, event) => {
+            event.stopPropagation()
+            await chatApi.deleteSession(session.id)
+            await refreshHistory()
+          }}
+        />
+
         {/* ── 左/中：对话区 ── */}
         <section className="flex min-w-0 flex-1 flex-col">
           <div
@@ -566,6 +613,26 @@ export function DialogueFirstPage() {
                   </header>
 
                   <QuickCards onOpen={changeMode} className="mt-5" />
+
+                  {lastConversation && messages.length === 0 ? (
+                    <button
+                      type="button"
+                      onClick={restoreLast}
+                      className="mt-4 flex w-full items-center gap-3 rounded-xl border border-line-soft bg-paper px-4 py-3 text-left transition-colors hover:border-sea/40 hover:bg-paper-2"
+                    >
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sea-subtle text-sea">
+                        <MessageSquareText className="h-4 w-4" strokeWidth={2} />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-body text-ink">
+                          继续上次对话：{lastConversation.title}
+                        </span>
+                        <span className="text-caption text-ink-tertiary">
+                          {new Date(lastConversation.updatedAt).toLocaleString("zh-CN")} · 点击恢复
+                        </span>
+                      </span>
+                    </button>
+                  ) : null}
 
                   {docsAreDemo && (
                     <p className="mt-2.5 text-[11px] leading-relaxed text-ink-disabled animate-msg-in">

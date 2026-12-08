@@ -552,6 +552,18 @@ function DocPicker(props: {
   )
 }
 
+
+const GRAPH_MEMORY_PREFIX = "zhishi.tina.graphMemory."
+
+function readGraphMemory(docId: string): { threads?: Threads; selectedNodeId?: string | null } | null {
+  try {
+    const raw = localStorage.getItem(`${GRAPH_MEMORY_PREFIX}${docId}`)
+    return raw ? JSON.parse(raw) : null
+  } catch {
+    return null
+  }
+}
+
 export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
   const [selectedDocId, setSelectedDocId] = useState<string>(() => {
     if (props.initialDocId) return props.initialDocId
@@ -634,12 +646,18 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
       return
     }
 
-    setSelectedNodeId(null)
+    const memory = readGraphMemory(selectedDocId)
+    setSelectedNodeId(memory?.selectedNodeId ?? null)
     setHoveredId(null)
     setFollowUp("")
-    setThreads({})
+    setThreads(memory?.threads ?? {})
     setBusyNodeId(null)
     busyRef.current = false
+    try {
+      localStorage.setItem("zhishi.tina.graphDocId", selectedDocId)
+    } catch {
+      /* ignore */
+    }
 
     const fallbackName = activeDocName
 
@@ -683,6 +701,19 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
       cancelled = true
     }
   }, [selectedDocId, props.docsAreDemo, activeDocName, reloadKey])
+
+  // 用户在图谱里的展开/追问/选中节点，按资料保存，下次回来还在
+  useEffect(() => {
+    if (!selectedDocId) return
+    try {
+      localStorage.setItem(
+        `${GRAPH_MEMORY_PREFIX}${selectedDocId}`,
+        JSON.stringify({ threads, selectedNodeId }),
+      )
+    } catch {
+      /* ignore */
+    }
+  }, [selectedDocId, threads, selectedNodeId])
 
   const graph = useMemo<GraphLayout | null>(() => {
     if (!graphData || graphData.chapters.length === 0) return null

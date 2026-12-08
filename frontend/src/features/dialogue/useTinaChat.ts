@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 工作台对话状态：追加消息 + 调 chatApi + 会话续接。
  *
  * 关键约束（产品要求）：
@@ -10,8 +10,8 @@
  * - busy 期间禁止并发发送，避免后端一次建出两个会话
  */
 
-import { useCallback, useRef, useState } from "react"
-import { chatApi } from "@/lib/api"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { chatApi, normalizeChatHistory } from "@/lib/api"
 import { createSmoothStream } from "@/features/chat/smoothStream"
 import type { ChatMessage } from "@/types"
 import type { ChatQuestionWidget } from "@/features/chat/ChatQuestionCard"
@@ -65,12 +65,116 @@ function streamingDisplay(raw: string): string {
   return stripMoodMarkup(raw).replace(/\[[A-Z]{0,12}$/, "")
 }
 
+const WORKSPACE_CHAT_KEY = "zhishi.tina.workspace.chat.v1"
+const WORKSPACE_ACTIVE_KEY = "zhishi.tina.workspace.active"
+
+type SavedConversation = {
+  sessionId: string | null
+  messages: TinaChatMessage[]
+  updatedAt: number
+  title: string
+}
+
+function readSavedConversation(): SavedConversation | null {
+  try {
+    const raw = localStorage.getItem(WORKSPACE_CHAT_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as SavedConversation
+    if (!Array.isArray(parsed.messages) || parsed.messages.length === 0) return null
+    return parsed
+  } catch {
+    return null
+  }
+}
+
+function conversationTitle(messages: TinaChatMessage[]): string {
+  const firstUser = messages.find((m) => m.role === "user" && m.text.trim())
+  return (firstUser?.text || "上次对话").trim().slice(0, 40)
+}
+
+export type TinaLastConversation = SavedConversation | null
+
 export function useTinaChat() {
-  const [messages, setMessages] = useState<TinaChatMessage[]>([])
+  const savedRef = useRef<SavedConversation | null>(typeof window === "undefined" ? null : readSavedConversation())
+  const autoRestore =
+    typeof window !== "undefined" && sessionStorage.getItem(WORKSPACE_ACTIVE_KEY) === "1"
+  const [messages, setMessages] = useState<TinaChatMessage[]>(
+    autoRestore && savedRef.current ? savedRef.current.messages : [],
+  )
+  const [lastConversation, setLastConversation] = useState<SavedConversation | null>(
+    autoRestore ? null : savedRef.current,
+  )
+  const [sessionId, setSessionId] = useState<string | null>(
+    autoRestore && savedRef.current ? savedRef.current.sessionId : null,
+  )
   const [busy, setBusy] = useState(false)
   const [streaming, setStreaming] = useState(false)
-  const sessionIdRef = useRef<string | null>(null)
+  const sessionIdRef = useRef<string | null>(autoRestore && savedRef.current ? savedRef.current.sessionId : null)
   const busyRef = useRef(false)
+
+  useEffect(() => {
+    if (messages.length === 0) return
+    const saved: SavedConversation = {
+      sessionId: sessionIdRef.current,
+      messages,
+      updatedAt: Date.now(),
+      title: conversationTitle(messages),
+    }
+    try {
+      localStorage.setItem(WORKSPACE_CHAT_KEY, JSON.stringify(saved))
+      sessionStorage.setItem(WORKSPACE_ACTIVE_KEY, "1")
+    } catch {
+      /* 本地存储满/隐私模式：只影响刷新恢复，不影响聊天 */
+    }
+    setLastConversation(saved)
+  }, [messages, sessionId])
+
+  const startNew = useCallback(() => {
+    const current = readSavedConversation()
+    if (current) setLastConversation(current)
+    setMessages([])
+    sessionIdRef.current = null
+    setSessionId(null)
+    try {
+      sessionStorage.removeItem(WORKSPACE_ACTIVE_KEY)
+    } catch {
+      /* ignore */
+    }
+  }, [])
+
+  const restoreLast = useCallback(() => {
+    const saved = readSavedConversation()
+    if (!saved) return
+    setMessages(saved.messages)
+    sessionIdRef.current = saved.sessionId
+    setSessionId(saved.sessionId)
+    setLastConversation(saved)
+    try {
+      sessionStorage.setItem(WORKSPACE_ACTIVE_KEY, "1")
+    } catch {
+      /* ignore */
+    }
+  }, [])
+
+  const loadSession = useCallback(async (sid: string) => {
+    const res = await chatApi.getHistory(sid)
+    const rows = normalizeChatHistory(res) as Array<Record<string, unknown>>
+    const loaded: TinaChatMessage[] = rows.map((m, index) => ({
+      id: String(m.id || `h-${index}`),
+      role: m.role === "assistant" ? "ai" : "user",
+      text: String(m.content || ""),
+      payload: (m.payload as TinaChatMessage["payload"]) || undefined,
+      attachments: Array.isArray(m.attachments) ? (m.attachments as string[]) : undefined,
+    }))
+    sessionIdRef.current = sid
+    setSessionId(sid)
+    setMessages(loaded)
+    try {
+      sessionStorage.setItem(WORKSPACE_ACTIVE_KEY, "1")
+    } catch {
+      /* ignore */
+    }
+  }, [])
 
   const append = useCallback((message: Omit<TinaChatMessage, "id">) => {
     setMessages((prev) => [...prev, { ...message, id: newMessageId() }])
@@ -126,7 +230,7 @@ export function useTinaChat() {
             onChunk: (chunk) => {
               if (chunk.session_id && !sessionIdRef.current) {
                 const sid = String(chunk.session_id)
-                if (sid) sessionIdRef.current = sid
+                if (sid) { sessionIdRef.current = sid; setSessionId(sid) }
               }
               // 只把正文塞进打字机；reasoning 不展示
               if (typeof chunk.content === "string" && chunk.reasoning_content !== true) {
@@ -221,5 +325,19 @@ export function useTinaChat() {
     [],
   )
 
-  return { messages, busy, streaming, send, pushUser, pushAi, updateMessage }
+  return {
+    messages,
+    busy,
+    streaming,
+    sessionId,
+    lastConversation,
+    send,
+    pushUser,
+    pushAi,
+    updateMessage,
+    startNew,
+    restoreLast,
+    loadSession,
+  }
 }
+

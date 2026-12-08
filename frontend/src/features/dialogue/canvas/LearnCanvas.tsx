@@ -87,6 +87,7 @@ export function LearnCanvas({
   const [openChapterId, setOpenChapterId] = useState("")
 
   const [activeChapter, setActiveChapter] = useState<LearnChapter | null>(null)
+  const [orchestratingChapterId, setOrchestratingChapterId] = useState("")
   const [activeChapterIndex, setActiveChapterIndex] = useState<number | null>(null)
   const [levels, setLevels] = useState<LearnLevel[]>([])
   const [planPhase, setPlanPhase] = useState<PlanPhase>("idle")
@@ -269,7 +270,7 @@ export function LearnCanvas({
       onToast(`开始学习：${chapter.title}`, "success")
       setActiveChapter(chapter)
       setActiveChapterIndex(chapterIndex)
-      setView("outline")
+      setOrchestratingChapterId(chapter.id)
       setPassedLevels(readChapterProgress(activeDoc.id, chapter.id))
       setActiveLevelIndex(null)
       setQuizLevelIndex(null)
@@ -282,6 +283,15 @@ export function LearnCanvas({
     },
     [activeDoc, loadPlan, onToast],
   )
+
+  // 编排完成/降级后才切到关卡页；期间目录卡片显示“正在编排”动画
+  useEffect(() => {
+    if (!orchestratingChapterId) return
+    if (planPhase === "ready" || planPhase === "fallback") {
+      setOrchestratingChapterId("")
+      setView("outline")
+    }
+  }, [orchestratingChapterId, planPhase])
 
   /** 把当前资料带到知识图谱画布（GraphCanvas 会从 localStorage 读取初始资料） */
   const openKnowledgeGraph = useCallback(() => {
@@ -554,8 +564,14 @@ export function LearnCanvas({
                         <span className="text-caption text-ink-soft">
                           {chapter.keyPoints.length
                             ? `${chapter.keyPoints.length} 个知识点`
-                            : "点开看这一章怎么学"}
+                            : ""}
                         </span>
+                        {orchestratingChapterId === chapter.id ? (
+                          <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-sea">
+                            <Loader2 className="h-3 w-3 animate-spin" strokeWidth={2} />
+                            正在编排学习内容…
+                          </span>
+                        ) : null}
                       </span>
                       <ChevronRight
                         className={cn(
@@ -592,6 +608,7 @@ export function LearnCanvas({
                           size="sm"
                           className="mt-2"
                           onClick={() => beginChapter(chapter, chapterIndex)}
+                          disabled={orchestratingChapterId === chapter.id}
                         >
                           <Play className="h-3.5 w-3.5" />
                           开始学习

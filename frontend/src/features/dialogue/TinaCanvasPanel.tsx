@@ -200,9 +200,13 @@ export function TinaCanvasPanel({
         "z-30 flex h-full min-h-0 w-full shrink-0 flex-col border-l border-line-soft bg-paper",
         // 非全屏时才是贴边的侧栏（relative + 可拖宽度）；全屏必须去掉这两个，
         // 否则 relative / lg:w-[var] 会盖过 fixed/w-full（实测全屏只有 760px 宽）
-        !full && "relative transition-[width] duration-200 lg:w-[var(--canvas-w)]",
-        // 手机上画布铺满一屏（从卡片进来就是全屏工作区）
-        !full && "max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:border-l-0",
+        !full && "relative overflow-hidden transition-[width,opacity] duration-300 ease-out",
+        !full && mode ? "lg:w-[var(--canvas-w)]" : "lg:w-0 lg:border-l-0 lg:opacity-0 lg:pointer-events-none",
+        // 手机上画布铺满一屏（从卡片进来就是全屏工作区）；收起时滑出
+        !full && mode && "max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:border-l-0",
+        !full &&
+          !mode &&
+          "max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:border-l-0 max-lg:translate-x-full max-lg:opacity-0 max-lg:pointer-events-none max-lg:transition-transform",
         full && "fixed inset-0 z-50 w-full border-l-0 bg-paper",
       )}
       style={{ "--canvas-w": `${width}px` } as CSSProperties}

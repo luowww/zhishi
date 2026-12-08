@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 刷题向导（Step1~6）：同一张画布里逐步引导，不用弹窗。
  *
  * 纯展示组件：选项与当前步骤由 QuizCanvas 持有（要做 localStorage 持久化），
@@ -429,7 +429,7 @@ export function WizardView({
                   min={TIME_LIMIT_MIN}
                   max={TIME_LIMIT_MAX}
                   step={TIME_LIMIT_STEP}
-                  value={options.timeLimitSec}
+                  value={options.timeLimitSec || ""}
                   onChange={(event) =>
                     onChange({ timeLimitSec: Number(event.target.value) || 0 })
                   }
@@ -442,7 +442,7 @@ export function WizardView({
                     min={TIME_LIMIT_MIN}
                     max={TIME_LIMIT_MAX}
                     step={TIME_LIMIT_STEP}
-                    value={options.timeLimitSec}
+                    value={options.timeLimitSec || ""}
                     onChange={(event) => {
                       const value = Number(event.target.value)
                       if (!Number.isFinite(value)) return
@@ -700,3 +700,4 @@ function SummaryChip({ children }: { children: ReactNode }) {
     </span>
   )
 }
+

@@ -1035,6 +1035,25 @@ class StudyPlanService:
         start = max(before) + 1 if before else None
         end = min(after) - 1 if after else None
         if start is None and end is None:
+            # 整本书都没有题目溯源（常见于扫描版/整卷）：按章节顺序均分 PDF 页，
+            # 至少给这一章一段可出题的原文，别让「章节没有页码」把整章卡死。
+            try:
+                from ..core.storage import storage
+
+                total_pages = len(storage.list_pages(plan.document_id))
+                if total_pages > 0:
+                    span = max(1, -(-total_pages // max(1, len(ids))))
+                    start = pos * span + 1
+                    end = min(total_pages, start + span - 1)
+                    logger.info(
+                        "关卡学习：整本书无题目页码，按章节均分推断 %s~%s（doc=%s）",
+                        start,
+                        end,
+                        plan.document_id,
+                    )
+            except Exception as exc:  # noqa: BLE001 - 推断失败按原逻辑放弃
+                logger.info("关卡学习：按章节均分页码失败 doc=%s: %s", plan.document_id, exc)
+        if start is None and end is None:
             return []
         if start is None:
             start = max(1, int(end) - 7)

@@ -319,10 +319,23 @@ export function mergeSessionSummaries(
       finished_at: session.finished_at,
     })
   }
-  return [...byId.values()].sort((a, b) => {
+  const sorted = [...byId.values()].sort((a, b) => {
     const at = a.started_at || ""
     const bt = b.started_at || ""
     return bt.localeCompare(at)
+  })
+  // 旧数据里同一场练习可能被重复创建成多条；landing 只展示一条，避免「最近刷题」重复。
+  const seen = new Set<string>()
+  return sorted.filter((session) => {
+    const key = [
+      session.title || "",
+      session.document_id || "",
+      session.total_questions ?? "",
+      session.answered_count ?? "",
+    ].join("|")
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
   })
 }
 

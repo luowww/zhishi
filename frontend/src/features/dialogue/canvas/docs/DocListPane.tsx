@@ -131,7 +131,6 @@ export function DocListPane({ docs, demo, importing, onOpen, onImport }: Props) 
                   )}
                   aria-hidden="true"
                 >
-                  <span className="line-clamp-3 break-all opacity-80">{doc.name}</span>
                   <span>{coverLabel(doc)}</span>
                 </span>
 

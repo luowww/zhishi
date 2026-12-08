@@ -14,6 +14,8 @@ import type { QuizSessionSummary } from "@/types"
  */
 export function QuizPracticePage() {
   const navigate = useNavigate()
+  // 嵌在 Tina 画布 iframe 里时，标题/按钮由画布外壳负责，页面自己不再重复一套
+  const embedded = typeof window !== "undefined" && window.self !== window.top
   const [sessions, setSessions] = useState<QuizSessionSummary[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -48,12 +50,14 @@ export function QuizPracticePage() {
 
   return (
     <AppShell maxWidth={720}>
-      <PageHeader title="刷题" subtitle="接着上次的进度继续，或回看历史会话">
-        <Button variant="secondary" size="md" onClick={() => navigate("/quiz")}>
-          去资料
-          <ArrowRight className="w-4 h-4" />
-        </Button>
-      </PageHeader>
+      {!embedded ? (
+        <PageHeader title="刷题" subtitle="接着上次的进度继续，或回看历史会话">
+          <Button variant="secondary" size="md" onClick={() => navigate("/quiz")}>
+            去资料
+            <ArrowRight className="w-4 h-4" />
+          </Button>
+        </PageHeader>
+      ) : null}
 
       <QuizSessionPicker
         sessions={sessions}
@@ -68,3 +72,4 @@ export function QuizPracticePage() {
     </AppShell>
   )
 }
+

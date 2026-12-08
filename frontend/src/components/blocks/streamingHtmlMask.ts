@@ -20,7 +20,10 @@ export function maskStreamingHtml(text: string): {
     drawing = true
     // 去掉开始的 ```html，保留后面已经生成的内容
     const body = block.replace(/^```html\b[^\n]*\n?/i, "")
-    if (body.trim()) streamingHtml = body
+    // 只渲染到最后一个完整标签，避免半截属性/引号把外层脚本吞掉
+    const cut = body.lastIndexOf(">")
+    const safe = cut >= 0 ? body.slice(0, cut + 1) : ""
+    if (safe.trim()) streamingHtml = safe
     return "\n"
   })
   return { text: out, drawing, streamingHtml }

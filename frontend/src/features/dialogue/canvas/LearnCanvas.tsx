@@ -22,6 +22,7 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  Network,
   Play,
   Sparkles,
   TriangleAlert,
@@ -138,6 +139,12 @@ export function LearnCanvas({
         return
       }
       planRunRef.current += 1
+      // 记住当前资料：画布顶部「知识图谱」tab 打开时也会直接选这本书
+      try {
+        localStorage.setItem("zhishi.tina.graphDocId", doc.id)
+      } catch {
+        /* localStorage 不可用时只影响图谱默认选中 */
+      }
       setActiveDoc(doc)
       setView("chapters")
       setActiveChapter(null)
@@ -254,18 +261,38 @@ export function LearnCanvas({
 
   const beginChapter = useCallback(
     (chapter: LearnChapter, chapterIndex: number) => {
-      if (!activeDoc) return
+      if (!activeDoc) {
+        onToast("还没选资料，先点一本资料再开始学习", "info")
+        return
+      }
       planRunRef.current += 1
+      onToast(`开始学习：${chapter.title}`, "success")
       setActiveChapter(chapter)
       setActiveChapterIndex(chapterIndex)
       setView("outline")
       setPassedLevels(readChapterProgress(activeDoc.id, chapter.id))
       setActiveLevelIndex(null)
       setQuizLevelIndex(null)
+      // 用户常常已经滚到底部点「开始学习」；新视图的标题在顶部，不滚上去会像没反应
+      requestAnimationFrame(() => {
+        const body = document.querySelector("[data-canvas-body]")
+        if (body instanceof HTMLElement) body.scrollTo({ top: 0, behavior: "smooth" })
+      })
       void loadPlan(activeDoc, chapter)
     },
-    [activeDoc, loadPlan],
+    [activeDoc, loadPlan, onToast],
   )
+
+  /** 把当前资料带到知识图谱画布（GraphCanvas 会从 localStorage 读取初始资料） */
+  const openKnowledgeGraph = useCallback(() => {
+    if (!activeDoc) return
+    try {
+      localStorage.setItem("zhishi.tina.graphDocId", activeDoc.id)
+    } catch {
+      /* localStorage 不可用就只切画布 */
+    }
+    onOpenMode?.("graph")
+  }, [activeDoc, onOpenMode])
 
   const backToChapters = useCallback(() => {
     planRunRef.current += 1
@@ -417,7 +444,18 @@ export function LearnCanvas({
             >
               ← 学习
             </button>
-            {maximizeButton}
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={openKnowledgeGraph}
+                title="查看这本书的知识图谱"
+                className="inline-flex items-center gap-1 rounded-full border border-sea/30 bg-sea-subtle px-2.5 py-1 text-caption text-sea transition-colors hover:border-sea/50"
+              >
+                <Network className="h-3.5 w-3.5" />
+                知识图谱
+              </button>
+              {maximizeButton}
+            </div>
           </div>
 
           <div className="mb-4 flex items-start gap-3">

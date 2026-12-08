@@ -553,7 +553,15 @@ function DocPicker(props: {
 }
 
 export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
-  const [selectedDocId, setSelectedDocId] = useState<string>(() => props.initialDocId ?? "")
+  const [selectedDocId, setSelectedDocId] = useState<string>(() => {
+    if (props.initialDocId) return props.initialDocId
+    // 学习画布「知识图谱」按钮会把当前资料写到这里，图谱打开时直接选中它
+    try {
+      return localStorage.getItem("zhishi.tina.graphDocId") ?? ""
+    } catch {
+      return ""
+    }
+  })
   const [graphData, setGraphData] = useState<GraphData | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")

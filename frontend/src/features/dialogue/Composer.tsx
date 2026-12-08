@@ -35,6 +35,10 @@ export type ComposerProps = {
   onSend: (text: string, attachmentIds: string[]) => void
   /** 资料上传成功：壳层刷新画布资料列表 */
   onDocsChanged: () => void
+  /** 打开资料书架（上传成功后提示用户去查看） */
+  onOpenDocs?: () => void
+  /** 资料上传成功/已存在：壳层可自动打开资料画布 */
+  onUploaded?: (name: string) => void
   /** 正在等 Tina 回话：输入框可继续打字，但不能发送 */
   busy?: boolean
   /** 预填文本（从别的页面「问 Tina」带过来，只填不发） */
@@ -46,6 +50,8 @@ export type ComposerProps = {
 export function Composer({
   onSend,
   onDocsChanged,
+  onOpenDocs,
+  onUploaded,
   busy = false,
   initialText = "",
   placeholder = "和 Tina 说点什么…（Enter 发送，Shift + Enter 换行）",
@@ -54,6 +60,7 @@ export function Composer({
   const [input, setInput] = useState(initialText)
   const [docUpload, setDocUpload] = useState<{ name: string } | null>(null)
   const [docError, setDocError] = useState<string | null>(null)
+  const [docNotice, setDocNotice] = useState<{ name: string; duplicate: boolean } | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const docInputRef = useRef<HTMLInputElement>(null)
   const attachments = useImageAttachments()
@@ -91,13 +98,20 @@ export function Composer({
     if (!file) return
     setDocUpload({ name: file.name })
     setDocError(null)
+    setDocNotice(null)
     try {
       const res = (await kbApi.upload(file)) as { status?: string; file_name?: string } | null
+      const fileName = res?.file_name || file.name
       if (res?.status === "duplicate") {
-        toast.info(`《${res.file_name || file.name}》已经上传过，跳过`)
-      } else {
-        toast.success(`已上传《${res?.file_name || file.name}》，后台解析中`, { duration: 5000 })
+        setDocNotice({ name: fileName, duplicate: true })
+        toast.info(`《${fileName}》已经上传过，书架里已有这本`)
         onDocsChanged()
+        onUploaded?.(fileName)
+      } else {
+        setDocNotice({ name: fileName, duplicate: false })
+        toast.success(`已上传《${fileName}》，后台解析中`, { duration: 5000 })
+        onDocsChanged()
+        onUploaded?.(fileName)
       }
     } catch (err) {
       const message = toReadableError(err, "资料上传失败")
@@ -123,6 +137,32 @@ export function Composer({
             <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-paper-2">
               <div className="h-full w-1/3 rounded-full bg-sea animate-bar-runner" />
             </div>
+          </div>
+        )}
+        {docNotice && !docUpload && (
+          <div className="mb-2 flex items-center gap-2 rounded-xl border border-success/25 bg-success-soft px-3 py-2 text-caption text-ink-secondary animate-msg-in">
+            <span className="min-w-0 flex-1">
+              {docNotice.duplicate
+                ? `《${docNotice.name}》已在书架里`
+                : `《${docNotice.name}》已上传，后台解析中，会自动出现在书架`}
+            </span>
+            {onOpenDocs && (
+              <button
+                type="button"
+                onClick={onOpenDocs}
+                className="shrink-0 rounded-full border border-success/30 bg-paper px-2 py-0.5 text-[11px] font-medium text-ink transition-colors hover:border-success/60"
+              >
+                查看资料
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setDocNotice(null)}
+              aria-label="关闭上传结果提示"
+              className="shrink-0 rounded p-0.5 text-ink-tertiary transition-colors hover:bg-paper-2 hover:text-ink"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
         )}
         {docError && !docUpload && (

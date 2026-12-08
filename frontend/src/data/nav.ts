@@ -1,4 +1,4 @@
-import type { NavGroup } from "@/types"
+﻿import type { NavGroup } from "@/types"
 import {
   Home,
   MessageSquare,
@@ -43,7 +43,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { label: "知识图谱", to: "/study/graph", icon: Network },
       { label: "任务", to: "/tasks", icon: ListChecks },
-      { label: "英语卷子", to: "/english/papers", icon: Languages },
+      { label: "试卷", to: "/exam-papers", icon: Languages },
       { label: "进度", to: "/analytics", icon: BarChart3 },
     ],
   },
@@ -73,3 +73,4 @@ export const userInfo = {
   avatar: "啊",
   streak: 5,
 }
+

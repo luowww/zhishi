@@ -1297,7 +1297,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
                 {/* 有过 Tina 追问的节点：直接长出带正文的对话子节点，不点也能看到回复 */}
                 {graph.nodes.map((node) => {
                   const messages = threads[node.id] ?? []
-                  if (messages.length === 0) return null
+                  if (messages.length === 0 || (panelOpen && selectedNodeId === node.id)) return null
                   const latest = [...messages]
                     .reverse()
                     .find((message) => message.role === "tina" && !message.pending && message.text)
@@ -1324,7 +1324,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
                         setSelectedNodeId(node.id)
                         setPanelOpen(true)
                       }}
-                      style={{ cursor: "pointer" }}
+                      style={{ cursor: "pointer", outline: "none" }}
                       className="group"
                     >
                       <path
@@ -1505,6 +1505,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
     </div>
   )
 }
+
 
 
 

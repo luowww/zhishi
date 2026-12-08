@@ -291,7 +291,7 @@ export function TinaCanvasPanel({
       )}
 
       {/* 画布主体：只挂载当前 mode，切换重放淡入 */}
-      <div data-canvas-body className="scroll-thin min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
+      <div data-canvas-body className={`scroll-thin min-h-0 flex-1 overflow-y-auto ${readerFocus ? "p-0" : "p-3 sm:p-4"}`}>
         <div className="mx-auto w-full max-w-[1000px]">
           {docsAreDemo && (
             <div className="mb-2.5 rounded-lg border border-line-soft bg-paper-2/70 px-3 py-1.5 text-[11px] text-ink-tertiary">

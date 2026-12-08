@@ -214,7 +214,7 @@ export const LocalPreviewPane = forwardRef<LocalPreviewHandle, Props>(function L
   }
 
   return (
-    <div className="min-w-0">
+    <div className="min-w-0 px-3 py-2">
       {askOpen &&
         createPortal(
           <div className="fixed inset-0 z-[80] flex items-center justify-center bg-ink/25 p-4 backdrop-blur-[2px]">

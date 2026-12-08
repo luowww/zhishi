@@ -259,7 +259,7 @@ export const DocPageReader = forwardRef<DocPageReaderHandle, Props>(function Doc
 
   return (
     <div className="min-w-0">
-      <div className="sticky top-0 z-10 mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-line-soft bg-paper/95 py-2 backdrop-blur">
+      <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 border-b border-line-soft bg-paper px-3 py-2">
         <button
           type="button"
           onClick={onBack}

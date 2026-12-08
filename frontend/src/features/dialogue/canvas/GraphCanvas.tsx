@@ -271,7 +271,8 @@ async function requestTinaReply(
   // 1) 契约：AskTina 返回 void，壳层负责把问答写进对话区。
   //    若壳层升级成返回 Promise<string>，气泡直接复用同一份回复（优先路径）。
   try {
-    const maybe: unknown = onAskTina(question)
+    // 图谱浮窗里提问只取回复，不执行 jump/docs 等副作用，避免画布被切走
+    const maybe: unknown = onAskTina(question, { silent: true })
     if (isThenable(maybe)) {
       const value = await withTimeout(Promise.resolve(maybe), ASK_TIMEOUT_MS)
       if (typeof value === "string" && value.trim()) {
@@ -1295,5 +1296,6 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
     </div>
   )
 }
+
 
 

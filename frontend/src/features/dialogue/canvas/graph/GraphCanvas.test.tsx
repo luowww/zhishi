@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+﻿import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 
 import { chatApi, kbApi } from "@/lib/api"
@@ -84,7 +84,7 @@ describe("GraphCanvas", () => {
     })
     // 点「和 Tina 一起展开」会立即自动问一次
     expect(onAskTina).toHaveBeenCalledTimes(1)
-    expect(onAskTina).toHaveBeenCalledWith(expect.stringContaining("Flutter 核心组件"))
+    expect(onAskTina).toHaveBeenCalledWith(expect.stringContaining("Flutter 核心组件"), { silent: true })
     expect(chatApi.send).not.toHaveBeenCalled()
   })
 
@@ -124,3 +124,4 @@ describe("GraphCanvas", () => {
     )
   })
 })
+

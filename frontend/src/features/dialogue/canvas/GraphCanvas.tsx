@@ -44,6 +44,7 @@ import { MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
 
 import {
   buildGraphLayout,
+  computeBounds,
   fitToViewport,
   worldToScreen,
   zoomAt,
@@ -237,6 +238,20 @@ function demoChapters(docId: string, docName: string): GraphChapterInput[] {
     { id: "demo-ch-2", title: `${docName} · 重点`, keyPoints: ["重点一", "重点二", "典型例子"] },
     { id: "demo-ch-3", title: `${docName} · 应用`, keyPoints: ["实践方法", "常见误区", "复习清单"] },
   ]
+}
+
+function tinaCardLines(messages: AskMsg[]): string[] {
+  const latest = [...messages]
+    .reverse()
+    .find((message) => message.role === "tina" && !message.pending && message.text)
+  const pending = messages.some((message) => message.pending)
+  const raw = latest?.text || (pending ? "Tina 正在想…" : "（暂无回复）")
+  const clean = stripMoodMarkup(raw).replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim()
+  return wrapSvgText(clean, 18, 4)
+}
+
+function tinaCardHeight(messages: AskMsg[]): number {
+  return 26 + tinaCardLines(messages).length * 14 + 8
 }
 
 function wrapSvgText(text: string, charsPerLine: number, maxLines: number): string[] {
@@ -734,8 +749,26 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
 
   const graph = useMemo<GraphLayout | null>(() => {
     if (!graphData || graphData.chapters.length === 0) return null
-    return buildGraphLayout({ title: graphData.title, chapters: graphData.chapters })
-  }, [graphData])
+    const base = buildGraphLayout({ title: graphData.title, chapters: graphData.chapters })
+    let offset = 0
+    const shiftBy = new Map<string, number>()
+    const nodes = base.nodes.map((node) => {
+      shiftBy.set(node.id, offset)
+      const shifted = { ...node, y: node.y + offset }
+      const messages = threads[node.id] ?? []
+      if (messages.length > 0) {
+        // 子节点正文卡片比节点高时，把后面的父节点整体向下推，避免父子节点/卡片互相压住
+        offset += Math.max(0, tinaCardHeight(messages) - node.h + 12)
+      }
+      return shifted
+    })
+    const edges = base.edges.map((edge) => ({
+      ...edge,
+      y1: edge.y1 + (shiftBy.get(edge.from) ?? 0),
+      y2: edge.y2 + (shiftBy.get(edge.to) ?? 0),
+    }))
+    return { nodes, edges, bounds: computeBounds(nodes) }
+  }, [graphData, threads])
 
   const graphBounds = useMemo(() => {
     if (!graph) return null
@@ -1298,15 +1331,10 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
                 {graph.nodes.map((node) => {
                   const messages = threads[node.id] ?? []
                   if (messages.length === 0 || (panelOpen && selectedNodeId === node.id)) return null
-                  const latest = [...messages]
-                    .reverse()
-                    .find((message) => message.role === "tina" && !message.pending && message.text)
-                  const pending = messages.some((message) => message.pending)
-                  const raw = latest?.text || (pending ? "Tina 正在想…" : "（暂无回复）")
-                  const clean = stripMoodMarkup(raw).replace(/[*_`#>]/g, "").replace(/\s+/g, " ").trim()
-                  const lines = wrapSvgText(clean, 18, 4)
+                  const lines = tinaCardLines(messages)
+                  const clean = lines.join("")
                   const w = 220
-                  const h = 26 + lines.length * 14 + 8
+                  const h = tinaCardHeight(messages)
                   const gap = 26
                   const bx = node.x + node.w + gap
                   const by = node.y + node.h / 2 - h / 2

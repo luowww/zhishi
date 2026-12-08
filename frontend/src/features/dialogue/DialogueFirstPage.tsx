@@ -37,7 +37,7 @@ import { useTinaChat } from "./useTinaChat"
 import type { TinaChatMessage } from "./useTinaChat"
 import { useTinaDocs } from "./useTinaDocs"
 import { greetingFor , stripMoodMarkup } from "./utils"
-import type { AskTina, CanvasMode, DocsCanvasHandle, ReaderCommand } from "./canvas/types"
+import type { AskTina, CanvasMode, DocsCanvasHandle, ReaderCommand, ReadingContext } from "./canvas/types"
 
 const CANVAS_WIDTH_KEY = "zhishi.tina.canvasWidth"
 const DEFAULT_CANVAS_WIDTH = 440
@@ -234,6 +234,8 @@ export function DialogueFirstPage() {
   const [canvasWidth, setCanvasWidth] = useState(readCanvasWidth)
   const [pendingCommands, setPendingCommands] = useState<ReaderCommand[]>([])
   const [importAsk, setImportAsk] = useState<{ name?: string } | null>(null)
+  const [previewFile, setPreviewFile] = useState<File | null>(null)
+  const readingContextRef = useRef<ReadingContext | null>(null)
 
   // 从知识图谱等页面「问 Tina」带过来的问题：只预填，不自动发
   const [initialDraft] = useState(() => new URLSearchParams(window.location.search).get("draft") ?? "")
@@ -380,7 +382,7 @@ export function DialogueFirstPage() {
   )
 
   const sendAndHandle = useCallback(
-    (text: string, attachmentIds: string[] = [], silent = false) => {
+    (text: string, attachmentIds: string[] = [], silent = false, displayText?: string) => {
       if (busy) {
         handleToast("Tina 正在回上一条，稍等一下再问", "info")
         return
@@ -389,21 +391,46 @@ export function DialogueFirstPage() {
         const raw = await send(text, attachmentIds, {
           // 气泡里不显示指令原文，指令单独处理
           transformReply: (reply) => parseReplyCommands(reply).text,
+          displayText,
         })
         if (!raw || silent) return
         runReplyCommands(raw)
       })()
     },
-    [busy, displayTextFor, handleToast, runReplyCommands, send],
+    [busy, handleToast, runReplyCommands, send],
   )
 
   const handleComposerSend = useCallback(
     (text: string, attachmentIds: string[]) => {
       autoFollowRef.current = true
-      sendAndHandle(text, attachmentIds)
+      const ctx = readingContextRef.current
+      if (!ctx) {
+        sendAndHandle(text, attachmentIds)
+        return
+      }
+      // 左侧 Tina 也要知道「用户正在读哪本书/哪一页」，但气泡里只显示用户的问题
+      const pageText = (ctx.text || "").slice(0, 12000)
+      const content = `【阅读上下文】资料《${ctx.docName}》第 ${ctx.page} / ${ctx.total} 页。${
+        pageText ? `\n当前页正文：\n${pageText}\n` : ""
+      }\n我的问题：${text}`
+      sendAndHandle(content, attachmentIds, false, text)
     },
     [sendAndHandle],
   )
+
+  const handlePreviewFile = useCallback(
+    (file: File) => {
+      setPreviewFile(file)
+      changeMode("docs")
+    },
+    [changeMode],
+  )
+
+  const handlePreviewConsumed = useCallback(() => setPreviewFile(null), [])
+
+  const handleReadingContext = useCallback((ctx: ReadingContext | null) => {
+    readingContextRef.current = ctx
+  }, [])
 
   /**
    * 画布 → 壳层：追加用户消息 + 调 chatApi + 追加回复。
@@ -544,6 +571,7 @@ export function DialogueFirstPage() {
               autoFollowRef.current = true
               changeMode("docs")
             }}
+            onPreviewFile={handlePreviewFile}
             busy={busy}
             initialText={initialDraft}
           />
@@ -564,6 +592,10 @@ export function DialogueFirstPage() {
           onWidthChange={updateCanvasWidth}
           onAskTina={handleAskFromCanvas}
           onToast={handleToast}
+          previewFile={previewFile}
+          onPreviewConsumed={handlePreviewConsumed}
+          onReadingContext={handleReadingContext}
+          onDocsChanged={() => void refreshDocs()}
         />
       </div>
 

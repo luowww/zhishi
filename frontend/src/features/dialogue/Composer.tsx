@@ -39,6 +39,8 @@ export type ComposerProps = {
   onOpenDocs?: () => void
   /** 资料上传成功/已存在：壳层可自动打开资料画布 */
   onUploaded?: (name: string) => void
+  /** 选中资料文件：先打开预览，不直接入库 */
+  onPreviewFile?: (file: File) => void
   /** 正在等 Tina 回话：输入框可继续打字，但不能发送 */
   busy?: boolean
   /** 预填文本（从别的页面「问 Tina」带过来，只填不发） */
@@ -52,6 +54,7 @@ export function Composer({
   onDocsChanged,
   onOpenDocs,
   onUploaded,
+  onPreviewFile,
   busy = false,
   initialText = "",
   placeholder = "和 Tina 说点什么…（Enter 发送，Shift + Enter 换行）",
@@ -96,6 +99,13 @@ export function Composer({
   const handleDocFiles = async (files: FileList | null) => {
     const file = files?.[0]
     if (!file) return
+    // 用户只是想读一读：先本地预览，确认后再入库
+    if (onPreviewFile) {
+      onPreviewFile(file)
+      toast.info(`已打开《${file.name}》预览，确认后再加入资料库`, { duration: 3500 })
+      if (docInputRef.current) docInputRef.current.value = ""
+      return
+    }
     setDocUpload({ name: file.name })
     setDocError(null)
     setDocNotice(null)

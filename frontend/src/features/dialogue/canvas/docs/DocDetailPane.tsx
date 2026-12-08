@@ -139,7 +139,7 @@ export function DocDetailPane({
             )}
           </div>
           <div className="mt-2 text-small leading-relaxed text-ink-secondary">
-            先在画布里伴读一段，Tina 会带着「当前段」讲解；要做题、收错题再往右走。
+            点「伴读资料」按页阅读，左侧 Tina 会带着当前页讲解；要做题、收错题再往右走。
           </div>
         </div>
       </div>
@@ -232,7 +232,7 @@ export function DocDetailPane({
                 <div className="text-caption leading-relaxed text-ink-soft">
                   还没有学习记录。
                   <br />
-                  点「伴读资料」先读一段，或去学习工作台建关卡。
+                  点「伴读资料」开始按页阅读，或去学习工作台建关卡。
                 </div>
               )}
             </StatCard>

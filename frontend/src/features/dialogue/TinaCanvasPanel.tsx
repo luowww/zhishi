@@ -40,6 +40,11 @@ export type TinaCanvasPanelProps = {
   onWidthChange: (width: number) => void
   onAskTina: AskTina
   onToast: CanvasCommonProps["onToast"]
+  /** 输入框选中的待预览文件（先预览，确认后再入库） */
+  previewFile?: File | null
+  onPreviewConsumed?: () => void
+  onReadingContext?: CanvasCommonProps["onReadingContext"]
+  onDocsChanged?: () => void
 }
 
 /** 画布内容骨架屏：只在资料首刷时出现，避免画布置于「空数据」状态闪一下 */
@@ -71,6 +76,10 @@ export function TinaCanvasPanel({
   onWidthChange,
   onAskTina,
   onToast,
+  previewFile,
+  onPreviewConsumed,
+  onReadingContext,
+  onDocsChanged,
 }: TinaCanvasPanelProps) {
   // 拖拽期间挂 window 监听；组件卸载时兜底移除，避免切页后残留
   const dragCleanupRef = useRef<(() => void) | null>(null)
@@ -166,6 +175,10 @@ export function TinaCanvasPanel({
     onMaximize: onFullChange,
     onToast,
     onOpenMode: onModeChange,
+    previewFile,
+    onPreviewConsumed,
+    onReadingContext,
+    onDocsChanged,
   }
 
   const renderCanvas = () => {

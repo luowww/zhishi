@@ -72,6 +72,21 @@ export function AppShell({ children, maxWidth = 1180, noPadding = false }: AppSh
     }
   }, [logout, navigate])
 
+  // 被 Tina 画布/其它页面用 iframe 内嵌时，旧页面不要再套一层 Sidebar/Topbar
+  const embedded = typeof window !== "undefined" && window.self !== window.top
+  if (embedded) {
+    return (
+      <div className="h-dvh w-full overflow-y-auto scroll-thin bg-paper p-3">
+        <div
+          className={cn("mx-auto w-full animate-page-in", noPadding && "h-full")}
+          style={maxWidth ? { maxWidth } : undefined}
+        >
+          {children}
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="relative flex h-dvh overflow-hidden bg-paper">
       {/* 平板端：侧边栏抽屉遮罩 */}

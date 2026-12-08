@@ -31,6 +31,15 @@ export type DocChapter = {
 /** 画布向 Tina 发消息（壳层负责追加消息、调 chatApi、处理回复） */
 export type AskTina = (text: string, opts?: { silent?: boolean }) => void
 
+/** 当前阅读上下文（左侧 Tina 提问时带上，用于搜关键词/高亮/跳页） */
+export type ReadingContext = {
+  docId?: string
+  docName: string
+  page: number
+  total: number
+  text: string
+}
+
 /** 画布通用 props */
 export type CanvasCommonProps = {
   docs: DocLite[]
@@ -42,6 +51,14 @@ export type CanvasCommonProps = {
   onToast: (message: string, kind?: "info" | "success" | "error") => void
   /** 画布内跳去别的 mode（例如学习 → 刷题） */
   onOpenMode?: (mode: CanvasMode) => void
+  /** 待预览的本地文件（上传资料先预览，确认后才入库） */
+  previewFile?: File | null
+  /** 预览结束（导入/关闭）后通知壳层清掉 pending file */
+  onPreviewConsumed?: () => void
+  /** 阅读页变化：壳层用它把上下文带进左侧 Tina 提问 */
+  onReadingContext?: (context: ReadingContext | null) => void
+  /** 资料导入成功：壳层刷新资料列表 */
+  onDocsChanged?: () => void
 }
 
 /** 壳层 → 伴读画布的控制指令（Tina 回复里解析出来） */

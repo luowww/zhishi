@@ -1,4 +1,4 @@
-﻿import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import * as pdfjsLib from "pdfjs-dist"
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url"
 import "pdfjs-dist/web/pdf_viewer.css"
@@ -8,12 +8,19 @@ import { cn } from "@/lib/utils"
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl
 
 type Props = {
-  docId: string
+  /** 已入库文档 id（与 fileUrl 二选一） */
+  docId?: string
+  /** 本地预览：object URL（上传前阅读用） */
+  fileUrl?: string
   className?: string
   /** 打开时滚到第几页（1 基） */
   initialPage?: number
   /** 当前页变化（用于进度保存 / 页码显示） */
   onPageChange?: (page: number) => void
+  /** 当前页文字（给左侧 Tina 做阅读上下文） */
+  onPageText?: (page: number, text: string) => void
+  /** 受控跳页（Tina 回复 [[jump:N]] 时用） */
+  page?: number
 }
 
 /** 每页之间的间距（渲染前先铺占位，避免滚动条乱跳） */
@@ -30,7 +37,7 @@ const PAGE_GAP = 16
  * 懒加载：先按第一页尺寸铺占位，IntersectionObserver 进入视口才真正渲染，
  * 800 页的书也不会一次把内存吃光。
  */
-export function PdfReader({ docId, className, initialPage, onPageChange }: Props) {
+export function PdfReader({ docId, fileUrl, className, initialPage, onPageChange, onPageText, page }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const pdfRef = useRef<pdfjsLib.PDFDocumentProxy | null>(null)
   const [pageCount, setPageCount] = useState(0)
@@ -45,7 +52,8 @@ export function PdfReader({ docId, className, initialPage, onPageChange }: Props
   const renderedRef = useRef<Set<number>>(new Set())
   const renderingRef = useRef<Set<number>>(new Set())
 
-  const pageStorageKey = `zhishi.pdf.page.${docId}`
+  const storageId = docId || fileUrl || "local-preview"
+  const pageStorageKey = `zhishi.pdf.page.${storageId}`
 
   // 进度记忆：打开时回到上次那页
   useEffect(() => {
@@ -65,7 +73,7 @@ export function PdfReader({ docId, className, initialPage, onPageChange }: Props
     }, 600)
     // 只在换文档时恢复
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [docId])
+  }, [storageId])
 
   // 1) 加载文档
   useEffect(() => {
@@ -75,7 +83,7 @@ export function PdfReader({ docId, className, initialPage, onPageChange }: Props
     renderedRef.current.clear()
     renderingRef.current.clear()
 
-    const url = `${getApiBase()}/api/v1/kb/documents/${encodeURIComponent(docId)}/file`
+    const url = fileUrl || `${getApiBase()}/api/v1/kb/documents/${encodeURIComponent(docId || "")}/file`
     const task = pdfjsLib.getDocument({ url, withCredentials: true })
     task.promise.then(
       async (pdf) => {
@@ -106,7 +114,7 @@ export function PdfReader({ docId, className, initialPage, onPageChange }: Props
       void pdfRef.current?.destroy()
       pdfRef.current = null
     }
-  }, [docId])
+  }, [docId, fileUrl])
 
   // 2) 懒渲染 + 记录当前页
   useEffect(() => {
@@ -226,6 +234,28 @@ export function PdfReader({ docId, className, initialPage, onPageChange }: Props
     setZoomEpoch((n) => n + 1)
   }
 
+  // 当前页文字：等文本层渲染完再交给阅读上下文（Tina 左侧提问用）
+  useEffect(() => {
+    if (!onPageText) return
+    const timer = window.setTimeout(() => {
+      const layer = containerRef.current?.querySelector<HTMLElement>(
+        `[data-pdf-text-layer][data-page="${currentPage}"]`,
+      )
+      onPageText(currentPage, layer?.textContent || "")
+    }, 350)
+    return () => window.clearTimeout(timer)
+  }, [currentPage, onPageText])
+
+  // 受控跳页（例如 Tina 说「跳到第 3 页」）
+  useEffect(() => {
+    if (!page || page === currentPage || pageCount === 0) return
+    const el = containerRef.current?.querySelector<HTMLElement>(
+      `[data-page-placeholder="${page}"]`,
+    )
+    el?.scrollIntoView({ block: "start" })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, pageCount])
+
   if (error) {
     return (
       <div className={cn("p-6 text-small text-danger", className)}>
@@ -238,7 +268,7 @@ export function PdfReader({ docId, className, initialPage, onPageChange }: Props
   const placeholderHeight = Math.max(400, pageHeight)
 
   return (
-    <div className={cn("relative", className)} data-tip-doc={docId}>
+    <div className={cn("relative", className)} data-tip-doc={docId || undefined}>
       {/* 顶部工具条：页码 + 跳转 */}
       <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-line-light bg-paper/95 px-3 py-1.5 backdrop-blur">
         <span className="text-caption text-ink-tertiary">

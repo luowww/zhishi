@@ -165,8 +165,6 @@ export function TinaCanvasPanel({
     )
   }
 
-  const meta = CANVAS_MODE_META[mode]
-  const ModeIcon = meta.icon
   // 打开资料阅读/预览时，收起「资料 + 模式 tabs」这组高标题头，
   // 只保留 DocsCanvas 自己的「返回 + 页码 + 上一页/下一页」条
   const readerFocus = mode === "docs" && (docsSubview === "reader" || docsSubview === "preview")
@@ -234,23 +232,45 @@ export function TinaCanvasPanel({
         </div>
       )}
 
-      {/* 画布头：标题 + 放大/收起；下面一行切换模式（阅读/预览时收起） */}
+      {/* 画布头：模式 tab 靠最右，选中的 tab 展开显示标题，其余只留图标 */}
       {!readerFocus && (
-      <div className="flex shrink-0 flex-col gap-2 border-b border-line-soft bg-paper/80 px-3 py-2.5">
-        <div className="flex items-center gap-2">
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-sea-subtle text-sea">
-            <ModeIcon className="h-4 w-4" strokeWidth={2} />
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-card-title font-semibold text-ink-primary">{meta.title}</div>
-            <div className="truncate text-caption text-ink-tertiary">{meta.desc}</div>
+        <div className="flex shrink-0 items-center justify-end gap-1.5 border-b border-line-soft bg-paper/80 px-2.5 py-2">
+          <div
+            className="ml-auto flex items-center gap-1 overflow-x-auto scroll-thin"
+            role="tablist"
+            aria-label="画布模式"
+          >
+            {MODE_ORDER.map((item) => {
+              const itemMeta = CANVAS_MODE_META[item]
+              const Icon = itemMeta.icon
+              const active = item === mode
+              return (
+                <button
+                  key={item}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => onModeChange(item)}
+                  title={itemMeta.title}
+                  className={cn(
+                    "inline-flex h-8 shrink-0 items-center justify-center rounded-full transition-all duration-200",
+                    active
+                      ? "gap-1.5 bg-sea px-3 text-paper shadow-sm"
+                      : "w-8 text-ink-tertiary hover:bg-surface-soft hover:text-ink",
+                  )}
+                >
+                  <Icon className="h-3.5 w-3.5" strokeWidth={2} />
+                  {active ? <span className="text-[11px] font-medium">{itemMeta.title}</span> : null}
+                </button>
+              )
+            })}
           </div>
           <button
             type="button"
             onClick={() => onFullChange(!full)}
             title={full ? "还原画布" : "放大到整页"}
             aria-label={full ? "还原画布" : "放大到整页"}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-tertiary transition-colors hover:bg-surface-soft hover:text-ink-primary"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-tertiary transition-colors hover:bg-surface-soft hover:text-ink-primary"
           >
             {full ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
           </button>
@@ -259,41 +279,12 @@ export function TinaCanvasPanel({
             onClick={() => onModeChange(null)}
             title="收起画布"
             aria-label="收起画布"
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-tertiary transition-colors hover:bg-surface-soft hover:text-ink-primary"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-tertiary transition-colors hover:bg-surface-soft hover:text-ink-primary"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
-
-        <div className="flex items-center gap-1 overflow-x-auto scroll-thin pb-0.5" role="tablist" aria-label="画布模式">
-          {MODE_ORDER.map((item) => {
-            const itemMeta = CANVAS_MODE_META[item]
-            const Icon = itemMeta.icon
-            const active = item === mode
-            return (
-              <button
-                key={item}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => onModeChange(item)}
-                title={itemMeta.title}
-                className={cn(
-                  "inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] transition-colors",
-                  active
-                    ? "border-sea/40 bg-sea-subtle text-sea"
-                    : "border-line-soft bg-surface text-ink-soft hover:border-sea/30 hover:text-ink",
-                )}
-              >
-                <Icon className="h-3.5 w-3.5" strokeWidth={2} />
-                {itemMeta.title}
-              </button>
-            )
-          })}
-        </div>
-      </div>
       )}
-
       {/* 画布主体：只挂载当前 mode，切换重放淡入 */}
       <div data-canvas-body className={`scroll-thin min-h-0 flex-1 overflow-y-auto ${readerFocus ? "p-0" : "p-3 sm:p-4"}`}>
         <div className="mx-auto w-full max-w-[1000px]">
@@ -320,3 +311,5 @@ export function TinaCanvasPanel({
     </aside>
   )
 }
+
+

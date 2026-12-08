@@ -57,7 +57,13 @@ export function QuizPracticePage() {
             <ArrowRight className="w-4 h-4" />
           </Button>
         </PageHeader>
-      ) : null}
+      ) : (
+        <div className="mb-2 flex justify-end">
+          <Button size="md" onClick={() => navigate("/quiz")}>
+            + 新刷题
+          </Button>
+        </div>
+      )}
 
       <QuizSessionPicker
         sessions={sessions}

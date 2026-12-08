@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react"
+﻿import { render } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 
 import { QuizCanvas } from "../QuizCanvas"
@@ -17,11 +17,8 @@ function common(over: Partial<Parameters<typeof QuizCanvas>[0]> = {}) {
 }
 
 describe("QuizCanvas", () => {
-  it("画布只内嵌旧的继续/历史刷题页，不再渲染第二套标题", () => {
-    render(<QuizCanvas {...common()} />)
-    const frame = screen.getByTitle("刷题") as HTMLIFrameElement
-    expect(frame.tagName).toBe("IFRAME")
-    expect(frame.getAttribute("src")).toBe("/study/practice")
-    expect(screen.queryByRole("button", { name: "新刷题" })).toBeNull()
+  it("刷题画布使用原生 landing/wizard/run 流程，不再内嵌整页 iframe", () => {
+    const { container } = render(<QuizCanvas {...common()} />)
+    expect(container.querySelector("iframe")).toBeNull()
   })
 })

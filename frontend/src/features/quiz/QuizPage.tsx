@@ -355,6 +355,25 @@ export function QuizPage() {
 
   const currentQuestion = session?.questions[currentIndex]
 
+  // 嵌入 Tina 工作台时：把当前题目交给左侧 Tina，旧「辅导」面板已隐藏
+  useEffect(() => {
+    if (!embedded) return
+    const context =
+      session && currentQuestion
+        ? {
+            sessionId: session.id,
+            index: currentIndex + 1,
+            total: session.total_questions,
+            questionType: currentQuestion.question_type,
+            stem: currentQuestion.stem,
+            options: (currentQuestion.options || [])
+              .map((option) => `${option.key}. ${option.text}`)
+              .join("\n"),
+          }
+        : null
+    window.parent.postMessage({ type: "zhishi:quiz-context", context }, window.location.origin)
+  }, [currentIndex, currentQuestion, embedded, session])
+
   useEffect(() => {
     if (phase !== "quiz" || !currentQuestion || lastResult) {
       return

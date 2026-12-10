@@ -114,6 +114,20 @@ def health() -> dict:
     }
 
 
+# 注意：真后端的 SPA catch-all 注册在 /health 之前，单纯 append 一个
+# @app.get("/health") 会被 catch-all 抢先命中并返回 404。用中间件在路由匹配前
+# 直接回健康检查，保证 Android 启动探测一定能通。
+from fastapi import Request
+from fastapi.responses import JSONResponse
+
+
+@app.middleware("http")
+async def android_health_middleware(request: Request, call_next):
+    if request.url.path == "/health":
+        return JSONResponse(health())
+    return await call_next(request)
+
+
 def start_server() -> None:
     """在后台线程里起 uvicorn（Android 主线程不能被阻塞）。"""
     import uvicorn

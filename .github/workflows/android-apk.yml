@@ -79,6 +79,31 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: 固定应用名称与启动图标
+        working-directory: frontend
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("android/app/src/main/res/values/strings.xml")
+          path.parent.mkdir(parents=True, exist_ok=True)
+          text = path.read_text(encoding="utf-8") if path.exists() else "<resources></resources>"
+          import re
+          for key, value in {
+              "app_name": "竹渐",
+              "title_activity_main": "竹渐",
+              "package_name": "com.zhishi.app",
+              "custom_url_scheme": "com.zhishi.app",
+          }.items():
+              pattern = rf'<string name="{key}">.*?</string>'
+              replacement = f'<string name="{key}">{value}</string>'
+              if re.search(pattern, text):
+                  text = re.sub(pattern, replacement, text)
+              else:
+                  text = text.replace("</resources>", f"  {replacement}\n</resources>")
+          path.write_text(text, encoding="utf-8")
+          print(path.read_text(encoding="utf-8"))
+          PY
+
       - name: 生成应用图标与启动图
         working-directory: frontend
         run: |

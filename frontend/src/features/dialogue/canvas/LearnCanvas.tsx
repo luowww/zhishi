@@ -67,6 +67,21 @@ function sleep(ms: number): Promise<void> {
   })
 }
 
+/**
+ * 编排轮询的三个时间点。
+ *
+ * 后端 `create` 只负责排后台任务就返回 generating，真正出关卡要「补题 + 编排」两次打模型，
+ * 实测 130s 上下且波动很大。原来写死 90s 硬截止，于是编排明明还在跑，页面已经降级成
+ * 「生成超时」，而且降级后不再轮询 —— 后端稍后就绪也不会回填（BUG-08）。
+ *
+ * 这里改成：终止态（ready/failed）自己会结束循环，硬上限只用来防后端挂死；
+ * 超过软上限不降级，只把提示换成「耗时较长」。
+ */
+const PLAN_POLL_FIRST_MS = 1_600
+const PLAN_POLL_MAX_MS = 5_000
+const PLAN_POLL_SOFT_WARN_MS = 60_000
+const PLAN_POLL_HARD_LIMIT_MS = 480_000
+
 export function LearnCanvas({
   docs,
   docsAreDemo,
@@ -92,6 +107,12 @@ export function LearnCanvas({
   const [levels, setLevels] = useState<LearnLevel[]>([])
   const [planPhase, setPlanPhase] = useState<PlanPhase>("idle")
   const [planWarning, setPlanWarning] = useState("")
+  /** 编排超过软上限：提示从「正在安排」换成「耗时较长」，但不降级 */
+  const [planSlow, setPlanSlow] = useState(false)
+  /** 降级是否只因「等太久」而非真失败：此时同章计划可复用，按钮是「获取最新进度」 */
+  const [planFallbackReusable, setPlanFallbackReusable] = useState(false)
+  /** 编排已等待秒数：只让用户看到「还在动」，否则两分钟没反应会被当成卡死 */
+  const [planElapsed, setPlanElapsed] = useState(0)
   const [planNotice, setPlanNotice] = useState<PlanSourceNotice | null>(null)
   const [passedLevels, setPassedLevels] = useState<number[]>([])
 
@@ -184,6 +205,8 @@ export function LearnCanvas({
     const run = ++planRunRef.current
     setPlanPhase("loading")
     setPlanWarning("")
+    setPlanSlow(false)
+    setPlanFallbackReusable(false)
     setPlanNotice(null)
     setLevels(levelsFromKeyPoints(chapter))
     setActiveLevelIndex(null)
@@ -195,8 +218,9 @@ export function LearnCanvas({
       return
     }
 
-    const fallback = (reason: string) => {
+    const fallback = (reason: string, reusable = false) => {
       if (run !== planRunRef.current) return
+      setPlanFallbackReusable(reusable)
       setPlanPhase("fallback")
       setPlanWarning(reason)
     }
@@ -209,6 +233,7 @@ export function LearnCanvas({
         setLevels(levelsFromPlan(plan))
         setPlanPhase("ready")
         setPlanWarning("")
+        setPlanSlow(false)
         setPlanNotice(planSourceNotice(plan.model))
         return true
       }
@@ -235,10 +260,18 @@ export function LearnCanvas({
     }
 
     const planId = plan.id
-    const deadline = Date.now() + 90_000
-    while (Date.now() < deadline) {
-      await sleep(1600)
+    const startedAt = Date.now()
+    let delay = PLAN_POLL_FIRST_MS
+    let slowNotified = false
+    while (Date.now() - startedAt < PLAN_POLL_HARD_LIMIT_MS) {
+      await sleep(delay)
+      // 先密后疏：前几秒反应快，后期一分钟两次就够，别把后端打满
+      delay = Math.min(Math.round(delay * 1.4), PLAN_POLL_MAX_MS)
       if (run !== planRunRef.current) return
+      if (!slowNotified && Date.now() - startedAt > PLAN_POLL_SOFT_WARN_MS) {
+        slowNotified = true
+        setPlanSlow(true)
+      }
       try {
         const latest = await studyPlanApi.get(planId)
         if (run !== planRunRef.current) return
@@ -254,10 +287,17 @@ export function LearnCanvas({
           return
         }
       } catch {
-        /* 单次轮询失败继续等，超时再降级 */
+        /* 单次轮询失败继续等，硬上限再降级 */
       }
     }
-    fallback("学习计划生成超时，先按章节知识点列关卡；可以稍后重试。")
+    // 走到这里 = 后端 8 分钟还没给出终止态。计划仍在后台排队，同章复用还在，
+    // 点一下「获取最新进度」就能接上，不需要重排。
+    const waited = Math.round((Date.now() - startedAt) / 1000)
+    fallback(
+      `学习计划还在后台编排（已等 ${waited} 秒），先按章节知识点列关卡；` +
+        "点「获取最新进度」可以接上，不用重排。",
+      true,
+    )
   }, [])
 
   const beginChapter = useCallback(
@@ -285,6 +325,19 @@ export function LearnCanvas({
   )
 
   // 编排完成/降级后才切到关卡页；期间目录卡片显示“正在编排”动画
+  useEffect(() => {
+    if (planPhase !== "loading") {
+      setPlanElapsed(0)
+      return
+    }
+    const started = Date.now()
+    setPlanElapsed(0)
+    const timer = window.setInterval(() => {
+      setPlanElapsed(Math.round((Date.now() - started) / 1000))
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [planPhase])
+
   useEffect(() => {
     if (!orchestratingChapterId) return
     if (planPhase === "ready" || planPhase === "fallback") {
@@ -569,7 +622,7 @@ export function LearnCanvas({
                         {orchestratingChapterId === chapter.id ? (
                           <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-sea">
                             <Loader2 className="h-3 w-3 animate-spin" strokeWidth={2} />
-                            正在编排学习内容…
+                            正在编排学习内容…{planElapsed > 0 ? `（已 ${planElapsed} 秒）` : ""}
                           </span>
                         ) : null}
                       </span>
@@ -658,7 +711,9 @@ export function LearnCanvas({
           {planPhase === "loading" && (
             <div className="mb-3 flex items-center gap-2 rounded-lg border border-line-soft bg-paper-2/60 px-3 py-2 text-caption text-ink-tertiary">
               <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
-              Tina 正在安排本章关卡，先按目录知识点列出来…
+              {planSlow
+                ? "本章知识点较多，Tina 还在编排；可以先去别的章节，回来会接着取进度…"
+                : "Tina 正在安排本章关卡，先按目录知识点列出来…"}
             </div>
           )}
 
@@ -671,7 +726,7 @@ export function LearnCanvas({
                 </p>
               </div>
               <Button variant="secondary" size="sm" className="mt-2" onClick={retryPlan}>
-                重新排一次
+                {planFallbackReusable ? "获取最新进度" : "重新排一次"}
               </Button>
             </div>
           )}

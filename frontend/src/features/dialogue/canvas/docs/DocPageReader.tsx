@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from "react"
-import { ArrowLeft, ChevronLeft, ChevronRight, Copy, Loader2 } from "lucide-react"
+import { ArrowLeft, ChevronLeft, ChevronRight, Copy, Loader2, Maximize2, Minimize2 } from "lucide-react"
 
 import { MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
 import { PdfReader } from "@/components/blocks/PdfReader"
@@ -28,6 +28,9 @@ type Props = {
   onBack: () => void
   onToast: (message: string, kind?: "info" | "success" | "error") => void
   onReadingContext?: (context: ReadingContext | null) => void
+  /** 画布是否已铺满整个 Tina 页面（与其他画布共用壳层同一个 full 状态） */
+  full?: boolean
+  onMaximize?: (full: boolean) => void
 }
 
 function errText(error: unknown): string {
@@ -57,7 +60,7 @@ function escapeRegExp(text: string): string {
  * 用户也可以自己滚着读；滚动时页码自动跟着当前页走。
  */
 export const DocPageReader = forwardRef<DocPageReaderHandle, Props>(function DocPageReader(
-  { doc, onBack, onToast, onReadingContext },
+  { doc, onBack, onToast, onReadingContext, full = false, onMaximize },
   ref,
 ) {
   const [meta, setMeta] = useState<DocumentContentMeta | null>(null)
@@ -72,6 +75,14 @@ export const DocPageReader = forwardRef<DocPageReaderHandle, Props>(function Doc
   const [highlightWord, setHighlightWord] = useState("")
   const [pdfZoom, setPdfZoom] = useState(1)
   const listRef = useRef<HTMLDivElement | null>(null)
+
+  // 离开阅读页时还原画布：和刷题画布一致，否则点「资料」返回后整页还铺着、
+  // 用户找不到左侧 Tina。壳层的 onMaximize 可能是内联函数，只读 ref 免得把状态还原掉。
+  const onMaximizeRef = useRef(onMaximize)
+  useEffect(() => {
+    onMaximizeRef.current = onMaximize
+  }, [onMaximize])
+  useEffect(() => () => onMaximizeRef.current?.(false), [])
 
   const pdfMode = isPdfMode(meta)
   const docxMode = isDocxMode(meta)
@@ -327,6 +338,17 @@ export const DocPageReader = forwardRef<DocPageReaderHandle, Props>(function Doc
             下一页
             <ChevronRight className="h-3.5 w-3.5" />
           </button>
+          {onMaximize && (
+            <button
+              type="button"
+              onClick={() => onMaximize(!full)}
+              title={full ? "还原画布" : "放大到整页"}
+              aria-label={full ? "还原画布" : "放大到整页"}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-line-soft text-ink-soft transition-colors hover:border-sea/40"
+            >
+              {full ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+            </button>
+          )}
         </div>
       </div>
 

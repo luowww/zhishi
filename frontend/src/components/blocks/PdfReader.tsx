@@ -33,6 +33,14 @@ type Props = {
 const PAGE_GAP = 16
 
 /**
+ * 单页 canvas 的像素上限（宽 × 高 × dpr²）。
+ *
+ * iOS Safari 对单张 canvas 有 ~16.7M 像素的硬限制，超了不报错、直接画不出来；
+ * 放大到 200% 时正好踩线，所以留 16M 余量并自动降到 1x。
+ */
+const MAX_CANVAS_PIXELS = 16_000_000
+
+/**
  * PDF 原件阅读器（pdf.js）。
  *
  * 为什么不用 `<iframe src=".../file">`：浏览器内置阅读器是**独立文档**，
@@ -55,6 +63,8 @@ export function PdfReader({ docId, fileUrl, className, initialPage, onPageChange
   const [zoom, setZoom] = useState(zoomProp ?? 1)
   /** zoom 变化时用它重挂页列表（否则已画的 canvas 不会按新尺寸重画） */
   const [zoomEpoch, setZoomEpoch] = useState(0)
+  /** 上一次生效的缩放：外部 props 与内置按钮共用，避免重复抬 epoch */
+  const zoomRef = useRef(zoomProp ?? 1)
   const renderedRef = useRef<Set<number>>(new Set())
   const renderingRef = useRef<Set<number>>(new Set())
 
@@ -124,9 +134,17 @@ export function PdfReader({ docId, fileUrl, className, initialPage, onPageChange
   }, [docId, fileUrl])
 
   // 2) 懒渲染 + 记录当前页
+  //
+  // 依赖必须带 zoomEpoch：缩放时页列表按 `key={zoomEpoch}` 重挂成**全新节点**，
+  // 只盯着 pageCount 的话 observer 还在观察已经被移除的旧节点，新节点没人观察 →
+  // 一页都不画，整页白屏（BUG-09，实测 175% 时 5 页里 4 页是 300×150 的空画布）。
+  // 顺带在这里清渲染标记：新节点就是新的 canvas，旧的「已渲染」记录必须作废。
   useEffect(() => {
     const root = containerRef.current
     if (!root || !pageCount) return
+
+    renderedRef.current.clear()
+    renderingRef.current.clear()
 
     const observer = new IntersectionObserver(
       (entries) => {
@@ -148,7 +166,7 @@ export function PdfReader({ docId, fileUrl, className, initialPage, onPageChange
     return () => observer.disconnect()
     // renderPage 用 ref 里的 pdf，不随渲染变化
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pageCount])
+  }, [pageCount, zoomEpoch])
 
   useEffect(() => {
     onPageChange?.(currentPage)
@@ -179,7 +197,10 @@ export function PdfReader({ docId, fileUrl, className, initialPage, onPageChange
       const textLayerDiv = placeholder.querySelector<HTMLElement>("[data-pdf-text-layer]")
       if (!canvas || !textLayerDiv) return
 
-      const dpr = Math.min(window.devicePixelRatio || 1, 2)
+      // 放大到 200% 时一页 canvas 可以到 1600×4200 CSS 像素，再乘 dpr=2 就是 54MB 位图，
+      // Safari / 低内存 WebView 会直接放弃绘制（表现为整页空白）。超过像素上限就退回 1x。
+      let dpr = Math.min(window.devicePixelRatio || 1, 2)
+      if (viewport.width * viewport.height * dpr * dpr > MAX_CANVAS_PIXELS) dpr = 1
       canvas.width = Math.floor(viewport.width * dpr)
       canvas.height = Math.floor(viewport.height * dpr)
       canvas.style.width = `${Math.floor(viewport.width)}px`
@@ -219,18 +240,21 @@ export function PdfReader({ docId, fileUrl, className, initialPage, onPageChange
     el?.scrollIntoView({ block: "start", behavior: "smooth" })
   }
 
-  // 外部工具条控制缩放
+  // 外部工具条控制缩放。
+  // 必须和内置按钮走同一条路（setZoom + 抬 zoomEpoch）：
+  // 原来只 setZoom，页列表不重挂，已画的 canvas 停留在旧位图上（BUG-09 的另一半）。
   useEffect(() => {
     if (zoomProp == null) return
     const clamped = Math.min(2, Math.max(0.5, Math.round(zoomProp * 100) / 100))
+    if (clamped === zoomRef.current) return
+    zoomRef.current = clamped
     setZoom(clamped)
+    setZoomEpoch((n) => n + 1)
   }, [zoomProp])
 
-  // 3) zoom 变了：清渲染标记、重挂列表、滚回当前页
+  // 3) zoom 变了：重挂列表后滚回当前页（渲染标记与重新 observe 在懒渲染那段里做）
   useEffect(() => {
     if (zoomEpoch === 0) return
-    renderedRef.current.clear()
-    renderingRef.current.clear()
     window.setTimeout(() => {
       containerRef.current
         ?.querySelector<HTMLElement>(`[data-page-placeholder="${currentPage}"]`)
@@ -244,6 +268,7 @@ export function PdfReader({ docId, fileUrl, className, initialPage, onPageChange
   const changeZoom = (next: number) => {
     const clamped = Math.min(2, Math.max(0.5, Math.round(next * 100) / 100))
     if (clamped === zoom) return
+    zoomRef.current = clamped
     setZoom(clamped)
     setZoomEpoch((n) => n + 1)
   }

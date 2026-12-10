@@ -59,6 +59,8 @@ export const DocsCanvas = forwardRef<DocsCanvasHandle, CanvasCommonProps>(functi
     docs,
     docsAreDemo,
     onToast,
+    full,
+    onMaximize,
     previewFile,
     onPreviewConsumed,
     onReadingContext,
@@ -317,6 +319,8 @@ export const DocsCanvas = forwardRef<DocsCanvasHandle, CanvasCommonProps>(functi
             onBack={() => setView("detail")}
             onToast={onToast}
             onReadingContext={onReadingContext}
+            full={full}
+            onMaximize={onMaximize}
           />
         )
       ) : view === "detail" && activeDoc ? (

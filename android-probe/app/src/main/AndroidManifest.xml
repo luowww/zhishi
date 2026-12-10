@@ -4,8 +4,10 @@
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application
-        android:label="知拾探测"
+        android:label="@string/app_name"
         android:theme="@style/Theme.AppCompat.Light.NoActionBar"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:usesCleartextTraffic="true">
         <!-- usesCleartextTraffic：WebView 要加载 http://127.0.0.1:17777（本地回环），
              Android 9+ 默认禁止明文，不开会白屏 -->

@@ -36,6 +36,9 @@ ZHIXU_PUBLIC_PATHS = (
     "/api/v1/auth/zhixu/login",
     "/api/v1/auth/zhixu/register",
     "/api/v1/auth/zhixu/send-code",
+    # 注册页必须先问「要哪种人机校验」再去取挑战（BUG-20261210-01）
+    "/api/v1/auth/zhixu/register-policy",
+    "/api/v1/auth/zhixu/register-captcha",
 )
 
 
@@ -288,7 +291,10 @@ async def zhixu_login(
 
 @router.post("/zhixu/register")
 async def zhixu_register(body: auth_schemas.ZhixuRegisterIn):
-    """注册 zhixu 账号（注册完前端再调 /zhixu/login）。"""
+    """注册 zhixu 账号（注册完前端再调 /zhixu/login）。
+
+    人机校验凭据按 ``register-policy`` 的 provider 透传，客户端不自行推断。
+    """
     client = _zhixu_client()
     email = (body.email or "").strip()
     try:
@@ -297,10 +303,47 @@ async def zhixu_register(body: auth_schemas.ZhixuRegisterIn):
             body.password,
             (body.verification_code or "").strip(),
             confirmed_adult=bool(body.confirmed_adult),
+            agreed_terms=body.agreed_terms is not False,
+            agreed_privacy=body.agreed_privacy is not False,
+            captcha_token=body.captcha_token,
+            captcha_id=body.captcha_id,
+            captcha_answer=body.captcha_answer,
         )
     except ZhixuError as exc:
         raise _as_app_error(exc) from exc
     return {"ok": True, "email": email, "user": data}
+
+
+@router.get("/zhixu/register-policy")
+async def zhixu_register_policy():
+    """注册策略（免鉴权）：密码强度、域名限制、**人机校验 provider**。
+
+    客户端不缓存：provider 随时可能在云端切换（turnstile ↔ image），
+    且 site_key 会变；注册页每次进入都重新取一次。
+    """
+    client = _zhixu_client()
+    try:
+        data = await client.request("GET", "/auth/register-policy")
+    except ZhixuError as exc:
+        raise _as_app_error(exc) from exc
+    return data
+
+
+@router.get("/zhixu/register-captcha")
+async def zhixu_register_captcha(scene: str = "register"):
+    """图形验证码（免鉴权，仅 ``REGISTER_CAPTCHA_PROVIDER=image`` 时可用）。
+
+    返回里含 data URL 图片与 ``captcha_id``；**答案不下发**，由用户看图输入，
+    注册时以 ``captcha_id + captcha_answer`` 回传。
+    """
+    client = _zhixu_client()
+    try:
+        data = await client.request(
+            "GET", "/auth/register-captcha", params={"scene": scene or "register"}
+        )
+    except ZhixuError as exc:
+        raise _as_app_error(exc) from exc
+    return data
 
 
 @router.post("/zhixu/send-code")

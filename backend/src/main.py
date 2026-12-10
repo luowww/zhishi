@@ -154,6 +154,10 @@ _PUBLIC_API = {
     "/api/v1/auth/zhixu/login",
     "/api/v1/auth/zhixu/register",
     "/api/v1/auth/zhixu/send-code",
+    # 注册页要先问「用哪种人机校验」再取挑战（BUG-20261210-01）；
+    # 与 api/auth.py 的 ZHIXU_PUBLIC_PATHS 保持同步
+    "/api/v1/auth/zhixu/register-policy",
+    "/api/v1/auth/zhixu/register-captcha",
     "/api/v1/pwa-reset",
 }
 

@@ -218,6 +218,9 @@ class ZhixuClient:
         confirmed_adult: bool = True,
         agreed_terms: bool = True,
         agreed_privacy: bool = True,
+        captcha_token: str | None = None,
+        captcha_id: str | None = None,
+        captcha_answer: str | None = None,
     ) -> dict:
         """POST {base}/api/v1/auth/register（JSON）。
 
@@ -227,6 +230,11 @@ class ZhixuClient:
         ``confirmed_adult`` **不是**可选的：zhixu 在注册第一步就校验
         ``confirmed_adult is True``，否则 422 ``ADULT_CONFIRM_REQUIRED``
         （协议 V1.6 §1.3「未勾选不能完成注册」，没有降级分支）。
+
+        人机校验（BUG-20261210-01）：云端 ``register-policy`` 决定 provider。
+        - ``turnstile`` → 传 ``captcha_token``；
+        - ``image`` → 传 ``captcha_id`` + ``captcha_answer``。
+        空串一律不放进 payload（云端按「字段存在但为空」会判无效）。
         """
         payload: dict = {
             "email": (email or "").strip(),
@@ -239,6 +247,14 @@ class ZhixuClient:
             payload["agreed_terms"] = True
         if agreed_privacy:
             payload["agreed_privacy"] = True
+        for key, value in (
+            ("captcha_token", captcha_token),
+            ("captcha_id", captcha_id),
+            ("captcha_answer", captcha_answer),
+        ):
+            text = (value or "").strip()
+            if text:
+                payload[key] = text
         return await self.request("POST", "/auth/register", json=payload)
 
     async def send_verification(self, email: str) -> dict:

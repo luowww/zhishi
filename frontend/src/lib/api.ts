@@ -179,6 +179,31 @@ export interface ZhixuRegisterResult {
   [key: string]: unknown
 }
 
+/** GET /api/v1/auth/zhixu/register-policy（云端下发） */
+export interface ZhixuRegisterPolicy {
+  /** 人机校验：provider 决定客户端渲染哪种控件（turnstile / image） */
+  captcha?: {
+    enabled?: boolean
+    provider?: string
+    site_key?: string | null
+    [key: string]: unknown
+  } | null
+  invite_code_required?: boolean
+  blocked_email_domains?: string[]
+  [key: string]: unknown
+}
+
+/** GET /api/v1/auth/zhixu/register-captcha（仅 image provider） */
+export interface ZhixuRegisterCaptcha {
+  /** 图形码 data URL（答案不下发） */
+  image?: string
+  image_data_url?: string
+  captcha_id?: string
+  /** 过期秒数（云端可能不给，走默认） */
+  expires_in?: number
+  [key: string]: unknown
+}
+
 /** GET /api/v1/sync/status */
 export interface ZhixuSyncStatus {
   /** 待推送（outbox 里没发出去的）条数 */
@@ -259,8 +284,27 @@ export const authApi = {
     confirmed_adult: boolean
     agreed_terms?: boolean
     agreed_privacy?: boolean
+    /** turnstile provider 的 widget token */
+    captcha_token?: string
+    /** image provider 的图形码 id + 用户输入 */
+    captcha_id?: string
+    captcha_answer?: string
   }) {
     return request<ZhixuRegisterResult>("POST", "/api/v1/auth/zhixu/register", data)
+  },
+  /**
+   * 注册策略：云端决定要不要人机校验、用哪种（BUG-20261210-01）。
+   * 不缓存——provider 与 site_key 都可能随时被云端换掉。
+   */
+  zhixuRegisterPolicy() {
+    return request<ZhixuRegisterPolicy>("GET", "/api/v1/auth/zhixu/register-policy")
+  },
+  /** 取图形验证码（仅 provider=image 时可用），返回图 + captcha_id */
+  zhixuRegisterCaptcha(scene: string = "register") {
+    return request<ZhixuRegisterCaptcha>(
+      "GET",
+      `/api/v1/auth/zhixu/register-captcha?scene=${encodeURIComponent(scene)}`,
+    )
   },
   /** 发邮箱验证码 */
   zhixuSendCode(data: { email: string }) {

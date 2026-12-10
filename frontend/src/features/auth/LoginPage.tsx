@@ -7,6 +7,7 @@ import { humanizeError } from "@/lib/errors"
 import { BRAND_CONFIG } from "@/lib/brand"
 import { useAuth } from "@/context/AuthContext"
 import { AppLogo } from "@/components/layout/AppLogo"
+import { hasFullWidthChars, PasswordField } from "./PasswordField"
 import {
   AUTH_BUTTON_CLASS,
   AUTH_INPUT_CLASS,
@@ -54,6 +55,9 @@ export function LoginPage() {
     const mail = email.trim()
     if (!mail || !password) return setError("请输入邮箱和密码")
     if (!EMAIL_RE.test(mail)) return setError("邮箱格式不对")
+    if (hasFullWidthChars(password)) {
+      return setError("密码里含全角符号，已切换明文显示，请改成半角后重试")
+    }
     setBusy(true)
     try {
       // 后端把云端 token 存本地并建立本地会话，登录后 refreshAuth 即可进入应用
@@ -102,16 +106,7 @@ export function LoginPage() {
             placeholder="邮箱"
             className={AUTH_INPUT_CLASS}
           />
-          <input
-            type="password"
-            name="password"
-            autoComplete="current-password"
-            enterKeyHint="go"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="密码"
-            className={AUTH_INPUT_CLASS}
-          />
+          <PasswordField value={password} onChange={setPassword} placeholder="密码" />
 
           {error && (
             <div

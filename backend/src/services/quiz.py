@@ -1569,7 +1569,7 @@ class QuizService:
             .all()
         )
         image_base = document_image_base(session.document_id)
-        correct = wrong = unknown = 0
+        correct = wrong = unknown = partial = 0
         items = []
         for a, gq in rows:
             if a.status == "correct":
@@ -1578,7 +1578,11 @@ class QuizService:
                 wrong += 1
             elif a.status == "unknown":
                 unknown += 1
-            if a.status in ("wrong", "unknown"):
+            elif a.status == "partial":
+                # 上次漏了这支：partial 既不计数也不进错题汇总，
+                # 页面出现「正确 2 + 错误 5 + 我不会 0 = 7」而实际作答 9 条的矛盾。
+                partial += 1
+            if a.status in ("wrong", "unknown", "partial"):
                 items.append({
                     "question_id": gq.id,
                     "stem": absolutize_image_refs(gq.stem or "", image_base),
@@ -1595,6 +1599,9 @@ class QuizService:
             .all()
         )
         total_time = sum(int(t[0] or 0) for t in time_rows)
+        # 三类之和必须能与总题数对账：未作答 = 总题数 - 已作答，
+        # 否则用户看到「7/10」却找不到剩下 3 题去哪了。
+        answered = correct + wrong + unknown + partial
         return {
             "session_id": session.id,
             "status": session.status,
@@ -1602,6 +1609,9 @@ class QuizService:
             "correct_count": correct,
             "wrong_count": wrong,
             "unknown_count": unknown,
+            "partial_count": partial,
+            "answered_count": answered,
+            "unanswered_count": max(total - answered, 0),
             "total_time_spent_seconds": total_time,
             "items": items,
         }

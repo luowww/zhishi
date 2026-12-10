@@ -25,7 +25,10 @@ function genStatusBadge(doc: KnowledgeDoc, hasQuestions?: boolean) {
   if (doc.question_gen_status === "processing") {
     return <Badge variant="warning" size="sm">出题中</Badge>
   }
-  if (hasQuestions) {
+  // 有题目：附近已有统计（资料页/分组页会传 stats），或出题任务已成功完成。
+  // 学习画布不传 stats，只看 question_gen_status 的话会落到「未出题」——
+  // 实际题库里有题、资料页也写「可刷题」，两处自相矛盾（BUG-13）。
+  if (hasQuestions || doc.question_gen_status === "completed") {
     return <Badge variant="success" size="sm">可刷题</Badge>
   }
   if (doc.question_gen_status === "failed") {

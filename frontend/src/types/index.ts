@@ -563,6 +563,12 @@ export interface QuizResults {
   correct_count: number
   wrong_count: number
   unknown_count: number
+  /** 部分正确（AI 判题给出 partial）：视频/填空类答案常有 */
+  partial_count?: number
+  /** 已作答 = correct + wrong + unknown + partial */
+  answered_count?: number
+  /** 未作答 = total_questions - answered_count */
+  unanswered_count?: number
   items: QuizReviewItem[]
 }
 

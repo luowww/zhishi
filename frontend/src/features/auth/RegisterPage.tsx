@@ -8,6 +8,7 @@ import { humanizeError } from "@/lib/errors"
 import { BRAND_CONFIG } from "@/lib/brand"
 import { useAuth } from "@/context/AuthContext"
 import { AppLogo } from "@/components/layout/AppLogo"
+import { hasFullWidthChars, PasswordField } from "./PasswordField"
 import {
   AUTH_BUTTON_CLASS,
   AUTH_INPUT_CLASS,
@@ -82,6 +83,10 @@ export function RegisterPage() {
     }
     if (!EMAIL_RE.test(mail)) return setError("邮箱格式不对")
     if (password.length < 6) return setError("密码至少 6 位")
+    // 全角符号在密码里与半角不等价，注册时存进去、之后自己都复现不出来
+    if (hasFullWidthChars(password)) {
+      return setError("密码里含全角符号，已切换明文显示，请改成半角后重试")
+    }
     if (password !== confirm) return setError("两次输入的密码不一致")
     // 服务端会以 422 ADULT_CONFIRM_REQUIRED 拒绝，前端先拦一次，省一次请求
     if (!adult) return setError("请先确认已年满 18 周岁")
@@ -187,25 +192,21 @@ export function RegisterPage() {
             </button>
           </div>
 
-          <input
-            type="password"
+          <PasswordField
+            value={password}
+            onChange={setPassword}
+            placeholder="密码"
             name="password"
             autoComplete="new-password"
             enterKeyHint="next"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="密码"
-            className={AUTH_INPUT_CLASS}
           />
-          <input
-            type="password"
+          <PasswordField
+            value={confirm}
+            onChange={setConfirm}
+            placeholder="确认密码"
             name="confirm-password"
             autoComplete="new-password"
             enterKeyHint="go"
-            value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
-            placeholder="确认密码"
-            className={AUTH_INPUT_CLASS}
           />
 
           <label className="flex items-start gap-2.5 text-small text-ink-soft leading-relaxed cursor-pointer pt-0.5">

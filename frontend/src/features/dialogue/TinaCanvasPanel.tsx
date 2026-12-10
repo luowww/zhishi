@@ -205,7 +205,10 @@ export function TinaCanvasPanel({
         // 非全屏时才是贴边的侧栏（relative + 可拖宽度）；全屏必须去掉这两个，
         // 否则 relative / lg:w-[var] 会盖过 fixed/w-full（实测全屏只有 760px 宽）
         !full && "animate-canvas-expand relative overflow-hidden transition-[width,opacity] duration-300 ease-out",
-        !full && mode ? "lg:w-[var(--canvas-w)]" : "lg:w-0 lg:border-l-0 lg:opacity-0 lg:pointer-events-none",
+        // 三个分支必须互斥：全屏时**不能**再挂 lg:w-*，否则 lg:w-0 会盖过 w-full，
+        // 画布宽度算成 0（勾「不需要 Tina 辅导」→ 自动全屏 → 题目全挤成一条竖线）。
+        !full && mode && "lg:w-[var(--canvas-w)]",
+        !full && !mode && "lg:w-0 lg:border-l-0 lg:opacity-0 lg:pointer-events-none",
         // 手机上画布铺满一屏（从卡片进来就是全屏工作区）；收起时滑出
         !full && mode && "max-lg:fixed max-lg:inset-0 max-lg:z-50 max-lg:border-l-0",
         !full &&

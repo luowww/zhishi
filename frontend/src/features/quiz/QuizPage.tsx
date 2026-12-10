@@ -153,6 +153,8 @@ export function QuizPage() {
     correct: number
     wrong: number
     unknown: number
+    partial: number
+    unanswered: number
     totalTime?: number
   } | null>(null)
   const [questionListData, setQuestionListData] = useState<QuestionListResult | null>(null)
@@ -526,6 +528,8 @@ export function QuizPage() {
         correct: Number(res.correct_count) || 0,
         wrong: Number(res.wrong_count) || 0,
         unknown: Number(res.unknown_count) || 0,
+        partial: Number(res.partial_count) || 0,
+        unanswered: Number(res.unanswered_count) || 0,
         totalTime: Number(res.total_time_spent_seconds) || 0,
       })
       const items = (res.items || []) as QuizReviewItem[]
@@ -1326,8 +1330,10 @@ export function QuizPage() {
             {resultsSummary && (
               <div className="flex items-center justify-center gap-6 text-body text-ink-secondary flex-wrap">
                 <span>正确 {resultsSummary.correct}</span>
+                {resultsSummary.partial > 0 && <span>部分正确 {resultsSummary.partial}</span>}
                 <span>错误 {resultsSummary.wrong}</span>
                 <span>我不会 {resultsSummary.unknown}</span>
+                {resultsSummary.unanswered > 0 && <span>未作答 {resultsSummary.unanswered}</span>}
                 {resultsSummary.totalTime != null && resultsSummary.totalTime > 0 && (
                   <span>本次用时 {formatDuration(resultsSummary.totalTime)}</span>
                 )}

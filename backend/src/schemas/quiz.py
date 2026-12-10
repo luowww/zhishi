@@ -141,6 +141,11 @@ class QuizResults(BaseModel):
     correct_count: int = 0
     wrong_count: int = 0
     unknown_count: int = 0
+    # 部分正确：AI 判题给出 partial 的题（视频/填空常见）。
+    # 不单独列出会让「正确+错误+我不会」永远小于总题数。
+    partial_count: int = 0
+    answered_count: int = 0
+    unanswered_count: int = 0
     total_time_spent_seconds: int = 0
     items: list[QuizReviewItem] = []
 

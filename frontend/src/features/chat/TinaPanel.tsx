@@ -42,6 +42,7 @@ import { QuizRunnerPanel } from "@/features/chat/QuizRunnerPanel"
 import { createSmoothStream } from "@/features/chat/smoothStream"
 import { cn } from "@/lib/utils"
 import { humanizeError } from "@/lib/errors"
+import { isSyncSuspended, reportSyncFailure, reportSyncSuccess } from "@/lib/syncFailure"
 import { GLITCH_THINK, isGlitchCmd, playTinaGlitch } from "@/features/chat/tinaGlitch"
 import { parseTinaBursts, TINA_MOODS, type TinaMood } from "@/features/chat/tinaBursts"
 import { TinaFacePanel } from "@/features/chat/TinaFacePanel"
@@ -517,9 +518,13 @@ export function TinaPanel({
   useEffect(() => {
     const refresh = async () => {
       if (!activeSessionId || streamingRef.current) return
+      // 云端没有同步接口时别每 20 秒撞一次（整场会话都不再发，手动重试才解除）
+      if (isSyncSuspended()) return
       try {
         await authApi.zhixuPull(["chat_sessions", "chat_messages"])
-      } catch {
+        reportSyncSuccess()
+      } catch (err) {
+        reportSyncFailure(err)
         return
       }
       // 拉取期间用户可能刚开始发消息，别把正在生成的对话刷掉

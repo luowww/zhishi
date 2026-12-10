@@ -57,6 +57,7 @@ import { ChapterMindMap } from "@/components/blocks/ChapterMindMap"
 import { QuestionGenJobsBanner } from "./QuestionGenJobsBanner"
 import { QuizStartDialog } from "./QuizStartDialog"
 import { questionsApi, quizApi, analyticsApi, kbApi, getThumbnailUrl, studyPlanApi, authApi } from "@/lib/api"
+import { isSyncSuspended, reportSyncFailure } from "@/lib/syncFailure"
 import { onPageSynced, usePageSync } from "@/hooks/usePageSync"
 import { accuracyPercent, formatAccuracy, splitTagLabels } from "@/lib/utils"
 import { useKbDocuments } from "@/hooks/useKbDocuments"
@@ -189,8 +190,11 @@ export function QuizDocDetailPage() {
   // 向量体积大，不放进登录全量 pull；换设备后第一次打开这本书才补一次。
   useEffect(() => {
     if (!docId) return
-    void authApi.zhixuPullVectors(docId).catch(() => {
-      // 未登录 zhixu / 服务器不可达：静默跳过，不影响本地检索
+    // 云端没有同步接口时直接跳过（否则每打开一本书都留一条失败请求）
+    if (isSyncSuspended()) return
+    void authApi.zhixuPullVectors(docId).catch((err) => {
+      // 未登录 zhixu 是正常状态，不会走到这里；走到这里要让用户知道同步没通
+      reportSyncFailure(err)
     })
   }, [docId])
 

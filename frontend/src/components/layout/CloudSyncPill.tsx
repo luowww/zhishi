@@ -35,13 +35,19 @@ export function CloudSyncPill({
 }) {
   const navigate = useNavigate()
   const { user, logout } = useAuth()
-  const { zhixu, syncStatus, syncing, lastError, state, lastSyncLabel, triggerSync } =
+  const { zhixu, syncStatus, syncing, lastError, failure, state, lastSyncLabel, retrySync } =
     useSyncStatus()
   const [open, setOpen] = useState(false)
 
   const pending = syncStatus?.pending ?? 0
+  /** 云端没有同步接口 ≠ 同步失败：它不会自愈，说清楚「只在本机」比一个红点有用 */
+  const unsupported = failure?.kind === "unsupported"
   const pillText =
-    state === "pending" && pending > 0 ? `待同步 ${pending} 条` : STATE_LABEL[state]
+    unsupported
+      ? "仅本机可用"
+      : state === "pending" && pending > 0
+        ? `待同步 ${pending} 条`
+        : STATE_LABEL[state]
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -126,9 +132,14 @@ export function CloudSyncPill({
         </div>
 
         {lastError && (
-          <p className="text-[11px] leading-relaxed text-danger bg-danger-soft/75 border border-danger/25 rounded-xs px-2.5 py-1.5">
-            {lastError}
-          </p>
+          <div className="text-[11px] leading-relaxed text-danger bg-danger-soft/75 border border-danger/25 rounded-xs px-2.5 py-1.5 space-y-1">
+            <p className="font-medium">{lastError}</p>
+            <p className="text-danger/80">
+              {unsupported
+                ? `本机已积累 ${pending} 条变更，云端补齐接口前不会上传；本地功能一切照常。`
+                : "本地数据不受影响，恢复后会继续同步。"}
+            </p>
+          </div>
         )}
 
         <div className="flex items-center gap-2">
@@ -138,14 +149,14 @@ export function CloudSyncPill({
             size="sm"
             className="flex-1"
             disabled={syncing || !zhixu?.logged_in}
-            onClick={() => void triggerSync()}
+            onClick={() => void retrySync()}
           >
             {syncing ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={2} />
             ) : (
               <RefreshCw className="w-3.5 h-3.5" strokeWidth={2} />
             )}
-            {syncing ? "同步中…" : "立即同步"}
+            {syncing ? "同步中…" : lastError ? "重试同步" : "立即同步"}
           </Button>
           <Button
             type="button"

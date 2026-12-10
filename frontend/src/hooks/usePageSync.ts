@@ -15,6 +15,7 @@
 import { useEffect, useRef } from "react"
 
 import { authApi } from "@/lib/api"
+import { isSyncSuspended, reportSyncFailure, reportSyncSuccess } from "@/lib/syncFailure"
 
 /** 同一组表 30 秒内只拉一次 */
 const THROTTLE_MS = 30_000
@@ -58,6 +59,9 @@ export function usePageSync(tables: string[]) {
 
   useEffect(() => {
     if (inFlight.current) return
+    // 云端端点已被判定不存在（404）：别再发，整场会话都别发
+    // —— 否则每次切页面都留一条 502，用户还什么提示都看不到
+    if (isSyncSuspended()) return
     const last = lastPullAt.get(key) ?? 0
     if (Date.now() - last < THROTTLE_MS) return
 
@@ -71,6 +75,8 @@ export function usePageSync(tables: string[]) {
           if (cancelled) return
           lastPullAt.set(key, Date.now())
           const pulled = res?.pulled ?? 0
+          // 拉到东西 = 链路通了；顺手清掉之前的「同步异常」红点
+          reportSyncSuccess()
           // 只有真的拉到新数据才通知页面刷新，避免无谓重渲染
           if (pulled > 0) {
             window.dispatchEvent(
@@ -79,8 +85,11 @@ export function usePageSync(tables: string[]) {
           }
         })
       })
-      .catch(() => {
-        // 未登录 zhixu / 服务器不可达：静默跳过，不影响本地功能
+      .catch((err) => {
+        // 未登录 zhixu 是正常状态（后端返回 200 + reason），不会走到这里；
+        // 走到这里的是真失败，必须让用户看见，不能静默吞掉。
+        lastPullAt.set(key, Date.now())
+        reportSyncFailure(err)
       })
       .finally(() => {
         inFlight.current = false

@@ -14,6 +14,7 @@ import { useSyncStatus } from "@/context/SyncStatusContext"
 import { authApi, getStoredApiBase, profileApi, systemApi, tasksApi, uploadsApi, type LlmSettings, type MineruSettings, type ZhixuStatus, type ZhixuSyncStatus } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { humanizeError } from "@/lib/errors"
+import { MSG_UNSUPPORTED, reportSyncFailure, resumeSyncEndpoint } from "@/lib/syncFailure"
 import { EMPHASIS_PRESETS, applyEmphasisColor, getEmphasisColor } from "@/lib/emphasis"
 
 export function SettingsPage() {
@@ -21,7 +22,7 @@ export function SettingsPage() {
   const location = useLocation()
   const { theme, setTheme, resolvedTheme } = useTheme()
   const isDark = resolvedTheme === "dark"
-  const { refresh: refreshGlobalSync, reportSyncError } = useSyncStatus()
+  const { refresh: refreshGlobalSync, reportSyncError, failure } = useSyncStatus()
   const [advancedOpen, setAdvancedOpen] = useState(false)
 
   useEffect(() => {
@@ -96,6 +97,8 @@ export function SettingsPage() {
   const runSync = async () => {
     if (syncing) return
     setSyncing(true)
+    // 手动点「立即同步」= 允许再试一次，先解除上次 404 带来的熔断
+    resumeSyncEndpoint()
     try {
       const res = await authApi.zhixuSync()
       const pushed = res.push?.pushed ?? res.pushed ?? 0
@@ -114,12 +117,21 @@ export function SettingsPage() {
       await loadSyncInfo()
       void refreshGlobalSync()
     } catch (err) {
+      // 页面自己弹 toast（带重新登录等动作），所以让 Provider 静默记账即可：
+      // 红点与故障原因仍要显示，只是不重复弹第二次。
+      const failure = reportSyncFailure(err, { silent: true })
       const h = humanizeError(err, { context: "sync" })
-      reportSyncError(h.message)
-      if (h.action?.to) {
+      // 云端缺接口时 humanize 只会给「服务处理异常」，这里换成能看懂的原因
+      const message = failure.kind === "unsupported" ? MSG_UNSUPPORTED : h.message
+      reportSyncError(message)
+      if (failure.kind === "unsupported") {
+        toast.error(message, {
+          description: "云端补齐同步接口后会自动恢复；本地功能不受影响",
+        })
+      } else if (h.action?.to) {
         const dest = h.action.to
         const isRelogin = h.action.kind === "relogin"
-        toast.error(h.message, {
+        toast.error(message, {
           action: {
             label: h.action.label,
             onClick: () => {
@@ -132,7 +144,7 @@ export function SettingsPage() {
           },
         })
       } else {
-        toast.error(h.message)
+        toast.error(message)
       }
     } finally {
       setSyncing(false)
@@ -808,9 +820,11 @@ export function SettingsPage() {
               icon={RefreshCw}
               title="待同步"
               desc={
-                syncStatus
-                  ? `${syncStatus.pending} 条等待上传`
-                  : "同步状态不可用"
+                failure
+                  ? `${failure.message}（本地 ${syncStatus?.pending ?? 0} 条待上传）`
+                  : syncStatus
+                    ? `${syncStatus.pending} 条等待上传`
+                    : "同步状态不可用"
               }
               control={
                 <Button
@@ -824,7 +838,7 @@ export function SettingsPage() {
                   ) : (
                     <RefreshCw className="w-3.5 h-3.5" strokeWidth={2} />
                   )}
-                  {syncing ? "同步中…" : "立即同步"}
+                  {syncing ? "同步中…" : failure ? "重试同步" : "立即同步"}
                 </Button>
               }
             />

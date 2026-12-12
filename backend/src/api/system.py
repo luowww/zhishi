@@ -939,9 +939,10 @@ def _local_plugin_db_paths() -> list[tuple[str, "Path"]]:
                 out.append((user_dir.name, db_path))
     except OSError:
         pass
-    anon = config.database_path
-    if anon is not None and Path(anon).is_file():
-        out.append(("__anonymous__", Path(anon)))
+    if not config.remote_only:
+        anon = config.database_path
+        if anon is not None and Path(anon).is_file():
+            out.append(("__anonymous__", Path(anon)))
     return out
 
 

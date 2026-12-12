@@ -47,6 +47,21 @@ def test_sparse_threshold_is_ratio_based():
     assert parser_module.detect_sparse_text(_pages(500, 500, 500, 61))[0] is False
 
 
+# ---------------------------------------------------------------- 文本层乱码
+
+
+def test_garbled_text_detected_for_broken_font_encoding():
+    bad = "!#$%&'()*+,-./0123456789:;<=>?@ABC!\"?E年全真试题答案" * 30
+    ok, reason = parser_module.detect_garbled_text([bad])
+    assert ok is True
+    assert "乱码" in reason
+
+
+def test_garbled_text_ignores_normal_chinese_and_english():
+    good = "这是一段正常的中文资料，包含标点符号和 English words，用于学习。" * 30
+    assert parser_module.detect_garbled_text([good])[0] is False
+
+
 # ---------------------------------------------------------------- 解析路由
 
 

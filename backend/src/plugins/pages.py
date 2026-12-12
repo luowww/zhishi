@@ -254,7 +254,7 @@ _ALLOWED_STAT_SOURCE_KEYS = frozenset({"route", "method", "params"})
 #: 动态列表额外允许的属性（与静态 list 的 items/ordered 互斥）。
 _ALLOWED_DYNAMIC_LIST_KEYS = frozenset({"type", "source", "empty", "item"})
 #: item 映射只允许这三个人类可读的槽位，值是被渲染记录的字段名。
-_ALLOWED_ITEM_KEYS = frozenset({"title", "subtitle", "badge", "dict"})
+_ALLOWED_ITEM_KEYS = frozenset({"title", "subtitle", "badge", "dict", "audio"})
 
 #: player 字幕 cue 的允许字段：start / end（秒，必填）+ text（可选）。
 _ALLOWED_PLAYER_CUE_KEYS = frozenset({"start", "end", "text"})
@@ -611,7 +611,7 @@ def _validate_item_mapping(value: Any, path: str) -> dict:
             f"item 映射不支持属性 {sorted(unknown, key=str)}（允许：{sorted(_ALLOWED_ITEM_KEYS)}）",
         )
     cleaned: dict[str, Any] = {}
-    for key in ("title", "subtitle", "badge"):
+    for key in ("title", "subtitle", "badge", "audio"):
         if key in value:
             cleaned[key] = _validate_source_field_path(value[key], f"{path}.{key}")
     if "dict" in value:
@@ -619,7 +619,7 @@ def _validate_item_mapping(value: Any, path: str) -> dict:
             _fail(path + ".dict", "必须是布尔值")
         cleaned["dict"] = value["dict"]
     if not cleaned or set(cleaned) == {"dict"}:
-        _fail(path, "至少声明 title / subtitle / badge 之一")
+        _fail(path, "至少声明 title / subtitle / badge / audio 之一")
     return cleaned
 
 
@@ -1511,6 +1511,7 @@ def build_page(
     *,
     title: Any = None,
     icon: Any = None,
+    nav: Any = None,
 ) -> dict:
     """校验并序列化一个页面声明；非法时抛 ``AppError(PLUGIN_PAGE_INVALID)``。"""
     if not isinstance(name, str) or not PAGE_NAME_RE.match(name):
@@ -1582,7 +1583,19 @@ def build_page(
             _fail("icon", "必须是小写字母/数字/连字符，最长 40")
         clean_icon = icon
 
-    payload = {"name": name, "title": page_title, "icon": clean_icon, "layout": cleaned_layout}
+    clean_nav = "plugins"
+    if nav is not None:
+        if not isinstance(nav, str) or nav not in {"plugins", "main", "learning"}:
+            _fail("nav", "页面分组只能是 plugins / main / learning")
+        clean_nav = nav
+
+    payload = {
+        "name": name,
+        "title": page_title,
+        "icon": clean_icon,
+        "nav": clean_nav,
+        "layout": cleaned_layout,
+    }
     text = json.dumps(payload, ensure_ascii=False)
     if len(text.encode("utf-8")) > MAX_PAGE_BYTES:
         _fail("layout", f"页面序列化后超过 {MAX_PAGE_BYTES} 字节上限")

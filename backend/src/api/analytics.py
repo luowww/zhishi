@@ -60,6 +60,9 @@ def save_tip(body: ai_schemas.NoteTipCreate, db: Session = Depends(get_db)):
         content=body.content,
         tags=body.tags,
     )
+    from ..services.cloud_note import push_note
+
+    push_note(db, note.id)
     return note_service.note_to_item(db, note)
 
 

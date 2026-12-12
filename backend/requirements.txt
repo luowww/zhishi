@@ -39,3 +39,10 @@ fastembed>=0.4.0  # ONNX 嵌入（无 torch），模型 BAAI/bge-small-zh-v1.5
 # 0.7.4 起：ToolCalls 是原子单位（不再产生孤儿 tool_calls）、reasoning_content
 # 默认回传、框架不再管上下文长度（裁剪归应用层，见 core/llm.py 的说明）
 tina-python==0.7.4
+
+# 本地 ASR（SenseVoice 听力转写；模型在 desktop 安装包 resources/asr/sensevoice）
+sherpa-onnx==2.0.4
+soundfile==0.14.0
+
+# FSRS 间隔重复调度（纯 Python）
+fsrs==6.3.4

@@ -36,6 +36,8 @@ class ExamPaper(Base):
     status: Mapped[str] = mapped_column(String(20), default="ready")
     # JSON: [{part_index, kind, title, material_id, question_ids, page_start, page_end}]
     layout_json: Mapped[str] = mapped_column(Text, default="[]")
+    # JSON: {"26": "I", "27": "B", ...}，独立答案来源（答案文件/粘贴），不塞进原卷文件
+    answer_key_json: Mapped[str | None] = mapped_column(Text)
     imported_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now)
     deleted: Mapped[bool] = mapped_column(Integer, default=0)

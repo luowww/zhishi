@@ -8,17 +8,14 @@ import json
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, File, Form, UploadFile
 
-from ..core.database import get_db
+from ..core.database import SessionLocal
 from ..core.errors import AppError
-from ..core.storage import storage
-from ..models import DocumentImage
 from ..schemas import parse as parse_schemas
 from ..services.kb import kb_service
 from ..services.mineru import mineru_service
-from ..utils import escape_ordered_list_numbers, image_file_name, rewrite_image_refs
+from ..utils import escape_ordered_list_numbers
 
 logger = logging.getLogger(__name__)
 
@@ -52,13 +49,43 @@ async def preview(file: UploadFile = File(...)):
     )
 
 
+def _ingest_md_sync(
+    *,
+    filename: str,
+    md_text: str,
+    images_map: dict[str, bytes] | None,
+    collection_id: Optional[str],
+) -> parse_schemas.DocParseImportResult:
+    """在工作线程内独立开 Session 执行同步入库，避免跨线程复用请求级 Session。"""
+    db = SessionLocal()
+    try:
+        doc = kb_service.ingest_md_text(
+            db,
+            filename=filename,
+            md_text=md_text,
+            images_map=images_map,
+            collection_id=collection_id,
+        )
+        return parse_schemas.DocParseImportResult(
+            message="导入成功",
+            status="ok",
+            document_id=doc.id,
+            id=doc.id,
+            file_name=doc.display_name,
+            collection_id=doc.collection_id,
+            segment_status=doc.segment_status,
+            indexing_status=doc.indexing_status,
+        )
+    finally:
+        db.close()
+
+
 @router.post("/import-md", response_model=parse_schemas.DocParseImportResult)
 async def import_markdown(
     markdown: str = Form(...),
     filename: str = Form(...),
     collection_id: Optional[str] = Form(None),
     images: Optional[str] = Form(None),
-    db: Session = Depends(get_db),
 ):
     """导入已解析的 markdown（图片 base64 落图床 + 改写引用 + 入库）。"""
     img_map: dict[str, bytes] = {}
@@ -75,37 +102,15 @@ async def import_markdown(
         except Exception as e:
             raise AppError(f"images 参数解析失败: {e}")
 
-    md_text = markdown
-    # 图片落图床 + 改写引用 + 注册
-    for idx, (name, data) in enumerate(img_map.items(), 1):
-        ext = name.rsplit(".", 1)[-1] if "." in name else "png"
-        new_name = image_file_name(filename.rsplit(".", 1)[0], 0, idx, ext)
-        # 先建文档（用临时 id 落图），再正式入库
-        # 简化：用 hash 作为 doc_id 的占位，见 ingest
-        md_text = md_text.replace(name, f"images/{new_name}")
-        md_text = md_text.replace(f"images/images/{new_name}", f"images/{new_name}")
+    # 转义有序列表编号（避免渲染成列表）；图片落图床与引用改写统一由 ingest_md_text 单次完成
+    md_text = escape_ordered_list_numbers(markdown)
 
-    # 转义有序列表编号（避免渲染成列表）
-    md_text = escape_ordered_list_numbers(md_text)
-
-    # 借道 ingest 入库（md 文本 + 图片）；落图床/分段/向量化都是阻塞活儿，丢线程池
-    doc = await asyncio.to_thread(
-        kb_service.ingest_md_text,
-        db,
+    return await asyncio.to_thread(
+        _ingest_md_sync,
         filename=filename,
         md_text=md_text,
         images_map=img_map,
         collection_id=collection_id,
-    )
-    return parse_schemas.DocParseImportResult(
-        message="导入成功",
-        status="ok",
-        document_id=doc.id,
-        id=doc.id,
-        file_name=doc.display_name,
-        collection_id=doc.collection_id,
-        segment_status=doc.segment_status,
-        indexing_status=doc.indexing_status,
     )
 
 
@@ -113,7 +118,6 @@ async def import_markdown(
 async def import_zip(
     file: UploadFile = File(...),
     collection_id: Optional[str] = Form(None),
-    db: Session = Depends(get_db),
 ):
     """导入 md.zip 压缩包。"""
     content = await file.read()
@@ -121,21 +125,10 @@ async def import_zip(
 
     # 解包 + 入库同样是阻塞活儿，全部丢线程池
     md_text, zip_images = await asyncio.to_thread(parser.parse_zip_markdown, content)
-    doc = await asyncio.to_thread(
-        kb_service.ingest_md_text,
-        db,
+    return await asyncio.to_thread(
+        _ingest_md_sync,
         filename=file.filename or "document.zip",
         md_text=md_text,
         images_map=zip_images,
         collection_id=collection_id,
-    )
-    return parse_schemas.DocParseImportResult(
-        message="导入成功",
-        status="ok",
-        document_id=doc.id,
-        id=doc.id,
-        file_name=doc.display_name,
-        collection_id=doc.collection_id,
-        segment_status=doc.segment_status,
-        indexing_status=doc.indexing_status,
     )

@@ -13,6 +13,7 @@ from __future__ import annotations
 import csv
 import json
 import logging
+import re
 import zipfile
 import io
 from pathlib import Path
@@ -258,6 +259,34 @@ def detect_sparse_text(pages: list[str]) -> tuple[bool, str]:
     return False, ""
 
 
+#: 异常乱码判定：大量符号、极少正常字母/中文，说明 PDF 字体没有 ToUnicode 映射
+GARBLED_MIN_CHARS = 400
+GARBLED_SYMBOL_RATIO = 0.22
+GARBLED_LETTER_RATIO = 0.35
+GARBLED_CJK_RATIO = 0.25
+_GARBLED_SYMBOLS = set("!$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
+
+
+def detect_garbled_text(pages: list[str]) -> tuple[bool, str]:
+    """识别「文本层是乱码」的 PDF（字体编码缺失时 PyMuPDF 会提一堆 !$%& 符号）。
+
+    这类 PDF 文本量正常，``detect_sparse_text`` 抓不到，但直接入库会让 RAG/目录/问答
+    全部读到乱码；命中后应走 OCR。
+    """
+    sample = re.sub(r"\s+", "", "\n".join(pages or []))[:8000]
+    if len(sample) < GARBLED_MIN_CHARS:
+        return False, ""
+    symbols = sum(1 for ch in sample if ch in _GARBLED_SYMBOLS)
+    letters = sum(1 for ch in sample if ch.isalpha())
+    cjk = sum(1 for ch in sample if "\u4e00" <= ch <= "\u9fff")
+    symbol_ratio = symbols / len(sample)
+    letter_ratio = letters / len(sample)
+    cjk_ratio = cjk / len(sample)
+    if symbol_ratio >= GARBLED_SYMBOL_RATIO and letter_ratio < GARBLED_LETTER_RATIO and cjk_ratio < GARBLED_CJK_RATIO:
+        return True, f"文本层疑似乱码（{symbols}/{len(sample)} 为异常符号，字体编码可能缺失）"
+    return False, ""
+
+
 def _font_is_math(basefont: str) -> bool:
     name = (basefont or "").lower()
     return any(marker in name for marker in _MATH_FONT_MARKERS)
@@ -314,6 +343,10 @@ def inspect_pdf(content: bytes) -> PdfInspection:
             sparse, sparse_reason = False, ""
         else:
             needs, reason = _detect_needs_mineru(doc)
+            garbled, garbled_reason = detect_garbled_text(pages)
+            if garbled:
+                needs = True
+                reason = f"{reason}；{garbled_reason}" if reason else garbled_reason
             sparse, sparse_reason = detect_sparse_text(pages)
     finally:
         doc.close()

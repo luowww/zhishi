@@ -1,4 +1,4 @@
-"""全局配置（模块级单例）。
+﻿"""全局配置（模块级单例）。
 
 从 backend/config.yml 加载基础配置，并提供解析后的路径等便捷属性。
 模块导入时即创建唯一的 config 实例，全程序复用。
@@ -21,6 +21,8 @@ _DEFAULTS = {
     "storage_dir": "./storage",
     "image_base_dir": "./storage/images",
     "database_url": "sqlite:///./data/zhishi.db",
+    # 远程账号分支：禁用匿名本地库，未登录时不读写 data/zhishi.db
+    "remote_only": False,
     "max_concurrency": 1,
     "question_gen_max_concurrency": 3,
     "question_gen_max_pages": 30,
@@ -134,6 +136,14 @@ class Config:
         if key:
             return self.user_storage_dir(key) / "images"
         return self._resolve(self._data["image_base_dir"])
+
+    @property
+    def remote_only(self) -> bool:
+        """只使用远程账号库：不打开、不迁移、不清理匿名 data/zhishi.db。"""
+        env = os.environ.get("ZHISHI_REMOTE_ONLY", "").strip().lower()
+        if env:
+            return env not in {"0", "false", "no", "off"}
+        return bool(self._data.get("remote_only", False))
 
     @property
     def database_url(self) -> str:
@@ -425,3 +435,4 @@ class Config:
 
 
 config = Config()
+

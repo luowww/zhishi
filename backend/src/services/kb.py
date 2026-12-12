@@ -11,6 +11,7 @@ import json
 import logging
 import re
 import shutil
+import time
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -536,6 +537,8 @@ def _background_parse(
 
     # 新的一轮解析开始：清掉上一轮可能残留的取消标记
     _clear_cancel(doc_id)
+    t_start = time.monotonic()
+    print(f"[parse] start doc={doc_id} bytes={len(content)}", flush=True)
 
     # 重活先在无 Session 下做：扫描 PDF 的 MinerU 可能长达数十分钟
     pre_mineru: dict | None = None
@@ -552,6 +555,10 @@ def _background_parse(
                 return
             use_mineru, parse_method, reason, _insp = _resolve_pdf_parse(
                 content, force_scanned=force_scanned
+            )
+            print(
+                f"[parse] policy doc={doc_id} mineru={use_mineru} method={parse_method} reason={reason} elapsed={time.monotonic()-t_start:.2f}s",
+                flush=True,
             )
             if use_mineru:
                 try:
@@ -570,6 +577,10 @@ def _background_parse(
                         should_cancel=lambda: _parse_cancelled(doc_id),
                     )
                     pre_reason = reason
+                    print(
+                        f"[parse] mineru_done doc={doc_id} elapsed={time.monotonic()-t_start:.2f}s pages={len((pre_mineru or {}).get('pages') or [])}",
+                        flush=True,
+                    )
                 except ParseCancelled:
                     logger.info("解析被取消（文档已删除）doc=%s", doc_id)
                     shutil.rmtree(str(ocr_cache_dir), ignore_errors=True)
@@ -584,6 +595,7 @@ def _background_parse(
             doc = db.query(Document).filter(Document.id == doc_id).first()
             if doc:
                 doc.indexing_status = "failed"
+                doc.parse_reason = f"解析失败：{str(e)[:450]}"
                 doc.updated_at = datetime.now(timezone.utc)
                 db.commit()
         except Exception:
@@ -626,7 +638,12 @@ def _background_parse(
             doc.is_scanned_pdf = True
             doc.parse_reason = pre_reason
         else:
+            t_ingest = time.monotonic()
             kb._parse_and_ingest(db, doc, content, force_scanned=force_scanned)
+            print(
+                f"[parse] ingest_done doc={doc_id} ingest={time.monotonic()-t_ingest:.2f}s total={time.monotonic()-t_start:.2f}s",
+                flush=True,
+            )
         # PDF 字节用完立刻放：46.9 MB 的 content 如果一直持有到函数结束，
         # 平板上白白占着内存（实测解析后 PSS 多 189 MB）。
         del content
@@ -636,6 +653,7 @@ def _background_parse(
         doc.indexing_status = "completed"
         doc.pdf_page_count = len(storage.list_pages(doc_id))
         kb.segment_document(db, doc)
+        print(f"[parse] segment_done doc={doc_id} total={time.monotonic()-t_start:.2f}s", flush=True)
         doc.segment_status = "completed"
         doc.updated_at = datetime.now(timezone.utc)
         db.commit()
@@ -695,7 +713,7 @@ def _background_parse(
                     loop.close()
             except Exception as se:
                 logger.warning("推送向量失败 doc=%s: %s", doc_id, se)
-        logger.info("后台解析完成 doc=%s", doc_id)
+        print(f"[parse] complete doc={doc_id} total={time.monotonic()-t_start:.2f}s", flush=True)
         try:
             from .task import evaluate
             evaluate(db)
@@ -919,6 +937,10 @@ _FK_TO_DOCUMENTS_FALLBACK: tuple[tuple[str, str], ...] = (
     ("tutor_sessions", "document_id"),
     ("user_notes", "document_id"),
     ("user_question_refs", "document_id"),
+    # 试卷是主程序独立表，模型里没有声明真实外键；显式列入，否则删资料后
+    # exam_papers 会留下孤儿行，试卷列表还能看到、再点删除就直接 500。
+    ("exam_papers", "document_id"),
+    ("exam_attempts", "document_id"),
 )
 
 
@@ -1710,8 +1732,10 @@ class KnowledgeBaseService:
             .all()
         )
         col_names = {c.id: c.name for c in db.query(KBCollection).all()}
-        return [
-            {
+        result = []
+        for d in rows:
+            progress = read_ocr_progress(d.id) if d.indexing_status == "processing" else None
+            result.append({
                 "id": d.id,
                 "name": d.display_name,
                 "file_type": d.file_type or "txt",
@@ -1724,10 +1748,12 @@ class KnowledgeBaseService:
                 "collection_id": d.collection_id,
                 "collection_name": col_names.get(d.collection_id),
                 "zone": d.zone,
+                "ocr_status": "processing" if d.indexing_status == "processing" and d.is_scanned_pdf else None,
+                "ocr_current_page": progress[0] if progress else None,
+                "ocr_total_pages": progress[1] if progress else None,
                 "updated_at": d.updated_at,
-            }
-            for d in rows
-        ]
+            })
+        return result
 
     def get_document(self, db: Session, doc_id: str) -> Document:
         doc = db.get(Document, doc_id)
@@ -1739,6 +1765,26 @@ class KnowledgeBaseService:
         """删除资料及其全部关联：分段/图片、题库引用、刷题会话、伴学、Tip、学习路径、文件与向量。"""
         local = db.query(Document).filter(Document.id == doc_id).first()
         if local is None:
+            # 本地已无文档时，先清掉可能残留的试卷孤儿行（旧版本删资料没清）。
+            try:
+                from ..models.english_paper import ExamAttempt, ExamPaper
+
+                orphan_papers = (
+                    db.query(ExamPaper).filter(ExamPaper.document_id == doc_id).delete(
+                        synchronize_session=False
+                    )
+                )
+                db.query(ExamAttempt).filter(ExamAttempt.document_id == doc_id).delete(
+                    synchronize_session=False
+                )
+                if orphan_papers:
+                    db.commit()
+                    storage.delete_document(doc_id)
+                    storage.delete_thumbnail(doc_id)
+                    return
+            except Exception:  # noqa: BLE001 - 清理失败仍走云端删除
+                db.rollback()
+                logger.warning("清理试卷孤儿行失败 doc=%s", doc_id, exc_info=True)
             # 读侧走远端后，很多资料本地根本没有副本（云端专属）。
             # 这时只需要删云端，别再抛「文档不存在」。
             try:

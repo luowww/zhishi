@@ -188,6 +188,26 @@ def reset_stats() -> None:
             _STATS[key] = 0
 
 
+def document_status(document_id: str) -> dict:
+    """给资料列表展示「识别待补」状态；不读数据库，只反映进程内队列。"""
+    doc_id = str(document_id or "").strip()
+    if not doc_id:
+        return {}
+    with _STATE_LOCK:
+        retry = _RETRY.get(doc_id)
+        if retry:
+            return {
+                "status": "pending",
+                "attempts": int(retry.get("attempts") or 0),
+                "reason": str(retry.get("reason") or "网络不好，已进入待补队列"),
+            }
+        if doc_id in _INFLIGHT or doc_id in _QUEUED or doc_id in _PICKED:
+            return {"status": "pending", "attempts": 0, "reason": "识别进行中"}
+        if doc_id in _DONE:
+            return {"status": "done", "attempts": 0, "reason": ""}
+    return {}
+
+
 def stats() -> dict:
     """流水线运行状态（status 接口 / 排障用；不返回文档内容）。"""
     with _STATE_LOCK:
@@ -768,6 +788,7 @@ def _process_document(
 
     kind = classification["kind"]
     kind_id = str(kind["kind_id"])
+    _save_material_kind(doc_id, kind_id, str(kind.get("title") or ""))
     dispatch = _handler_for(kind_id)
     if dispatch is None:
         # 类型可以只声明不处理（纯领域表用途），不算错误；释放认领，
@@ -913,6 +934,7 @@ def classify(text: str, *, meta: dict, kinds: list[dict], deadline: float) -> di
     - LLM 抛异常/超时 → ``error`` + warning，不抛给调用方（资料照常入库）；
     - 低置信（< ``CONFIDENCE_THRESHOLD``）或置信度非法（NaN/Infinity/bool）→ ``unmatched``。
     """
+    # 不做规则兜底：网络/模型失败必须显式失败并进入待补重试，而不是猜成试卷。
     prompt = build_classify_prompt(text, meta=meta, kinds=kinds)
     timeout = _remaining(deadline)
     if timeout <= 0:
@@ -921,7 +943,7 @@ def classify(text: str, *, meta: dict, kinds: list[dict], deadline: float) -> di
             "matched": False,
             "kind_id": "",
             "confidence": 0.0,
-            "reason": "处理总预算已用完",
+            "reason": "网络不好，识别服务未响应，已进入待补队列",
             "status": "error",
             "error": "timeout",
         }
@@ -937,7 +959,7 @@ def classify(text: str, *, meta: dict, kinds: list[dict], deadline: float) -> di
             "matched": False,
             "kind_id": "",
             "confidence": 0.0,
-            "reason": f"分类超时：{exc}",
+            "reason": "网络不好，识别服务超时，已进入待补队列",
             "status": "error",
             "error": "timeout",
         }
@@ -947,11 +969,12 @@ def classify(text: str, *, meta: dict, kinds: list[dict], deadline: float) -> di
             "matched": False,
             "kind_id": "",
             "confidence": 0.0,
-            "reason": f"分类失败：{type(exc).__name__}: {exc}",
+            "reason": "网络不好，识别服务异常，已进入待补队列",
             "status": "error",
             "error": str(exc),
         }
-    return parse_classification(raw, kinds)
+    parsed = parse_classification(raw, kinds)
+    return parsed
 
 
 def build_classify_prompt(text: str, *, meta: dict, kinds: list[dict]) -> str:
@@ -1329,7 +1352,12 @@ class MaterialContext:
 
     # ---- LLM ----
 
-    def llm(self, prompt: Any, timeout: float = DEFAULT_LLM_TIMEOUT) -> str:
+    def llm(
+        self,
+        prompt: Any,
+        timeout: float = DEFAULT_LLM_TIMEOUT,
+        max_prompt_chars: int | None = None,
+    ) -> str:
         """调用宿主 LLM（同步返回文本），受信任门 / 配额 / 并发 / 总预算约束。"""
         self._ensure_active("调用 ctx.llm")
         self.check_account()
@@ -1346,14 +1374,17 @@ class MaterialContext:
                 status_code=400,
                 code="PLUGIN_MATERIAL_INVALID",
             )
-        if len(text) > MAX_LLM_PROMPT_CHARS:
+        # 注意：这是插件的默认保护，不应偷偷截断主程序自己的结构化抽取。
+        # 主程序（如试卷抽取）可以显式传 max_prompt_chars=0 表示不截断。
+        cap = MAX_LLM_PROMPT_CHARS if max_prompt_chars is None else int(max_prompt_chars)
+        if cap and len(text) > cap:
             original = len(text)
-            text = text[:MAX_LLM_PROMPT_CHARS]
+            text = text[:cap]
             _bump("llm_prompt_truncated")
             _plugin_log(
                 self.plugin_id,
                 "warning",
-                f"ctx.llm prompt 超长（{original} 字）已截断到 {MAX_LLM_PROMPT_CHARS} 字；"
+                f"ctx.llm prompt 超长（{original} 字）已截断到 {cap} 字；"
                 "长资料建议用 ctx.text_for_prompt()/ctx.text_chunks() 分段处理",
             )
         try:
@@ -1612,6 +1643,28 @@ def _handler_for(kind_id: str) -> Optional[dict]:
     from ..plugins.registry import plugin_registry
 
     return plugin_registry.material_handler_for(kind_id)
+
+
+def _save_material_kind(doc_id: str, kind_id: str, kind_title: str) -> None:
+    """分类命中后把资料类型写回 Document，供资料页展示和点击分流。"""
+    from datetime import datetime, timezone
+
+    from ..core.database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        doc = db.query(Document).filter(Document.id == doc_id).first()
+        if doc is None:
+            return
+        doc.material_kind = (kind_id or "").strip()[:40] or None
+        doc.material_kind_title = (kind_title or "").strip()[:100] or None
+        doc.material_classified_at = datetime.now(timezone.utc)
+        db.commit()
+    except Exception:  # noqa: BLE001 - 类型落库失败不影响分类/处理主流程
+        logger.warning("资料类型写回失败 doc=%s kind=%s", doc_id, kind_id, exc_info=True)
+        db.rollback()
+    finally:
+        db.close()
 
 
 def _load_document(doc_id: str) -> Optional[dict]:

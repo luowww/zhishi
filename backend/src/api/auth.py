@@ -10,7 +10,9 @@
 from __future__ import annotations
 
 import asyncio
+import secrets
 import threading
+from datetime import datetime, timezone
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -39,6 +41,7 @@ ZHIXU_PUBLIC_PATHS = (
     # 注册页必须先问「要哪种人机校验」再去取挑战（BUG-20261210-01）
     "/api/v1/auth/zhixu/register-policy",
     "/api/v1/auth/zhixu/register-captcha",
+    "/api/v1/auth/zhixu/device-session",
 )
 
 
@@ -80,10 +83,20 @@ def _client_key(request: Request, username: str) -> str:
 @router.get("/status")
 def status(request: Request, db: Session = Depends(get_db)):
     user = getattr(request.state, "user", None)
+    nickname = None
+    if user is not None:
+        try:
+            from ..models.goal import UserProfile
+
+            row = db.query(UserProfile).first()
+            nickname = row.nickname if row else None
+        except Exception:  # noqa: BLE001
+            nickname = None
     return {
         "configured": auth_service.is_configured(db),
         "authenticated": user is not None,
         "username": getattr(user, "username", None),
+        "nickname": nickname,
     }
 
 
@@ -135,6 +148,32 @@ def logout(
     auth_service.delete_session(db, request.cookies.get(auth_service.SESSION_COOKIE))
     _clear_session_cookie(response)
     return {"ok": True}
+
+
+@router.get("/me/points")
+def me_points(db: Session = Depends(get_db)):
+    """云端积分账户代理；前端用于显示余额和最近消耗。"""
+    from ..services.cloud_read import _get_absolute
+
+    data = _get_absolute(db, "/api/v1/points/me")
+    if not isinstance(data, dict):
+        raise AppError("积分信息暂不可用，请检查云端登录", status_code=502, code="POINTS_UNAVAILABLE")
+    return data
+
+
+@router.get("/me/storage")
+def me_storage(db: Session = Depends(get_db)):
+    """云端存储用量代理：默认套餐 5GB。"""
+    import os
+
+    from ..services.cloud_read import _get_absolute
+
+    data = _get_absolute(db, "/api/v1/auth/users/me/quota")
+    if not isinstance(data, dict):
+        raise AppError("存储用量暂不可用，请检查云端登录", status_code=502, code="STORAGE_UNAVAILABLE")
+    used = int(data.get("storage_used_bytes") or 0)
+    limit = int(os.environ.get("ZHISHI_USER_STORAGE_LIMIT_BYTES") or 5 * 1024 * 1024 * 1024)
+    return {"used_bytes": used, "limit_bytes": limit, "plan_name": data.get("plan_name")}
 
 
 @router.get("/me")
@@ -230,39 +269,65 @@ async def zhixu_login(
     if not token:
         raise AppError("zhixu 未返回 access_token，请检查服务器地址是否正确", status_code=502)
 
-    # LLM 网关凭据：首次登录 zhixu 给 api_key 明文，之后只给 api_key_prefix（api_key=null）。
-    # save_account 会先切换至目标账号库，并对空值保留目标账号旧值。
-    payload = data or {}
-    gateway_key = str(payload.get("api_key") or "").strip()
-    gateway_base = str(payload.get("llm_base_url") or "").strip()
+    # LLM 网关凭据：使用短效 key（3~7 分钟随机 TTL，绑定设备），不再回退本地 tina.env。
+    gateway_key = ""
+    gateway_base = ""
+
+    remote_user_id = ""
+    try:
+        me = await client.me(token)
+        if isinstance(me, dict):
+            remote_user_id = str(me.get("id") or me.get("user_id") or "").strip()
+    except Exception:  # noqa: BLE001 - 拿不到 id 时不影响登录，本次不做旧数据重置
+        logger.warning("登录后读取 zhixu 用户 id 失败，跳过本地账号身份校验", exc_info=True)
 
     saved_account = zhixu_accounts.save_account(
         db,
         email=username,
         access_token=token,
         base_url=client.base_url,
-        api_key=gateway_key,
-        llm_base_url=gateway_base,
+        remote_user_id=remote_user_id,
     )
 
-    # 切库之后再检查目标账号库是否已有网关 key，避免切库前误读旧账号/匿名库的 api_key。
-    if not gateway_key and not (saved_account.api_key or "").strip():
+    # 登录后立即申请一把短效 key，并交给后台线程续期。
+    try:
+        from ..core.user_context import account_key_for_email
+        from ..services.sync import device_id as _device_id
+        from ..services.gateway_key_refresher import start_refresher
+
+        device_id = _device_id()
+        issued = await client.issue_gateway_key(token, device_id, last_timestamp="0")
+        gateway_key = str((issued or {}).get("api_key") or "").strip()
+        gateway_base = str((issued or {}).get("llm_base_url") or "").strip()
+        expires_at = None
+        issued_at = None
         try:
-            created = await client.create_api_key(token, name="zhishi 客户端")
-            new_key = str((created or {}).get("api_key") or "").strip()
-            if new_key:
-                gateway_key = new_key
-                saved_account = zhixu_accounts.save_account(
-                    db,
-                    email=username,
-                    access_token=token,
-                    base_url=client.base_url,
-                    api_key=gateway_key,
-                    llm_base_url=gateway_base,
-                )
-                logger.info("已为本设备新建 LLM 网关 key")
-        except Exception:  # noqa: BLE001 - 建 key 失败不影响登录
-            logger.warning("新建 LLM 网关 key 失败", exc_info=True)
+            raw_exp = str((issued or {}).get("expires_at") or "").strip()
+            if raw_exp:
+                expires_at = datetime.fromisoformat(raw_exp).astimezone(timezone.utc).replace(tzinfo=None)
+            raw_issued = str((issued or {}).get("issued_at") or "").strip()
+            if raw_issued:
+                issued_at = datetime.fromisoformat(raw_issued).astimezone(timezone.utc).replace(tzinfo=None)
+        except ValueError:
+            pass
+        zhixu_accounts.set_gateway_credentials(
+            db,
+            email=username,
+            api_key=gateway_key,
+            llm_base_url=gateway_base,
+            expires_at=expires_at,
+            issued_at=issued_at,
+        )
+        start_refresher(
+            account_key_for_email(username),
+            token,
+            client.base_url,
+            device_id,
+            expires_at,
+        )
+        logger.info("已签发短效 LLM 网关 key，过期时间 %s", expires_at)
+    except Exception:  # noqa: BLE001 - 网关不可用时不伪造本地 key，登录本身仍成功
+        logger.warning("申请短效 LLM 网关 key 失败（无本地兜底）", exc_info=True)
     # 重新登录成功：清掉「被踢下线」标记
     try:
         from ..services.zhixu_auth import clear_revoked
@@ -286,6 +351,36 @@ async def zhixu_login(
         "base_url": client.base_url,
         # 网关是否就绪（前端可以据此提示「已使用云端模型/OCR」）
         "gateway": bool(saved_account.api_key or gateway_key or saved_account.llm_base_url or gateway_base),
+    }
+
+
+@router.post("/zhixu/device-session")
+async def zhixu_device_session(
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    """桌面端启动时用已持久化的云端凭据恢复本地登录态，避免每次启动都重新登录。"""
+    account = zhixu_accounts.get_account(db)
+    if account is None or not (account.access_token or "").strip():
+        raise HTTPException(status_code=401, detail="没有可恢复的账号登录态")
+
+    from ..models import AuthUser
+
+    user = (
+        db.query(AuthUser)
+        .filter(AuthUser.username == account.email)
+        .first()
+    )
+    if user is None:
+        user = _ensure_local_user(db, account.email, secrets.token_urlsafe(24))
+    token = auth_service.create_session(db, user)
+    _set_session_cookie(response, request, token)
+    return {
+        "ok": True,
+        "username": user.username,
+        "email": account.email,
+        "restored": True,
     }
 
 

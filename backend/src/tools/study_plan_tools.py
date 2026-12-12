@@ -477,6 +477,8 @@ def build_study_plan_tools(
                     label: 概念名（不超过 12 字，写概念不写问句）
                     why: 学生一般卡在哪（不超过 20 字，可省略）
                 question_ids: 本关要做的题目 id 数组，题数按档位要求，只能来自候选池
+                subpoints: 可选的小点数组，每项 {title, detail, question_ids}；
+                    每个 question_id 只挂一个小点，所有题目都要分配到小点
         """
         # 记一笔「调用过」：区分「模型压根没调这个工具」和「调了但内容不合格」，
         # 两种情况的提醒话术完全不同（见 services/study_plan.py 的 _REMIND_SUBMIT）
@@ -523,6 +525,49 @@ def build_study_plan_tools(
                     continue
                 used.add(qid)
                 ids.append(qid)
+            # 小点：每关再拆细，题目挂到具体小点；模型不写时后端会从 points 推导。
+            level_ids = set(ids)
+            raw_subpoints = raw.get("subpoints")
+            if isinstance(raw_subpoints, str):
+                try:
+                    raw_subpoints = json.loads(raw_subpoints)
+                except (TypeError, ValueError):
+                    raw_subpoints = []
+            if not isinstance(raw_subpoints, list):
+                raw_subpoints = []
+            subpoints: list[dict] = []
+            for raw_sp in raw_subpoints:
+                if not isinstance(raw_sp, dict):
+                    continue
+                stitle = _plain(str(raw_sp.get("title") or ""))
+                if not stitle:
+                    continue
+                sp_raw_ids = raw_sp.get("question_ids")
+                if isinstance(sp_raw_ids, str):
+                    sp_raw_ids = _TOKEN_SPLIT.split(sp_raw_ids)
+                if not isinstance(sp_raw_ids, list):
+                    sp_raw_ids = []
+                sp_ids: list[str] = []
+                for item in sp_raw_ids:
+                    qid = _plain(str(item or ""))
+                    if not qid or qid not in by_id:
+                        continue
+                    if qid not in level_ids:
+                        if qid in used:
+                            continue
+                        used.add(qid)
+                        ids.append(qid)
+                        level_ids.add(qid)
+                    if qid not in sp_ids:
+                        sp_ids.append(qid)
+                subpoints.append({
+                    "title": stitle[:80],
+                    "detail": _plain(str(raw_sp.get("detail") or ""))[:400],
+                    "question_ids": sp_ids,
+                })
+            if not ids:
+                continue
+
             points = raw.get("points")
             if isinstance(points, str):
                 points = [points]
@@ -550,6 +595,7 @@ def build_study_plan_tools(
                 "tip": _plain(str(raw.get("tip") or ""))[:60],
                 "doubts": doubts,
                 "question_ids": ids,
+                "subpoints": subpoints,
             }
             if any(details):
                 entry["details"] = details

@@ -344,12 +344,21 @@ def fetch_thumbnail(db: Session, doc_id: str) -> bytes | None:
         return None
 
 
-def _note_to_local(db: Session, n: dict) -> dict:
+def _note_to_local(
+    db: Session,
+    n: dict,
+    *,
+    local_notes: dict[str, Any] | None = None,
+    doc_names: dict[str, str] | None = None,
+) -> dict:
     """云端笔记 → NoteItem；云端旧模型缺字段时用本地副本补齐。"""
     from .note import _note_out, note_service
 
     note_id = str(n.get("id") or "")
-    local = note_service.get_note(db, note_id) if note_id else None
+    if local_notes is not None:
+        local = local_notes.get(note_id)
+    else:
+        local = note_service.get_note(db, note_id) if note_id else None
     # _note_out 是模块级函数（不是 NoteService 的方法），第二个参数是
     # document_id → 书名 的映射，这里传当前这条的映射即可。
     local_data = (
@@ -365,10 +374,13 @@ def _note_to_local(db: Session, n: dict) -> dict:
     document_id = n.get("document_id") if "document_id" in n else local_data.get("document_id")
     document_name = n.get("document_name") or local_data.get("document_name")
     if document_id and not document_name:
-        from ..models import Document
+        if doc_names is not None:
+            document_name = doc_names.get(document_id)
+        else:
+            from ..models import Document
 
-        doc = db.get(Document, document_id)
-        document_name = doc.display_name if doc else None
+            doc = db.get(Document, document_id)
+            document_name = doc.display_name if doc else None
     return {
         "id": note_id,
         "title": n.get("title") if "title" in n else local_data.get("title"),
@@ -395,7 +407,31 @@ def list_notes(db: Session, *, limit: int = 200) -> dict | None:
     items = data if isinstance(data, list) else (data.get("notes") or [])
     if not isinstance(items, list):
         return None
-    notes = [_note_to_local(db, n) for n in items if isinstance(n, dict) and n.get("id")]
+    raw_notes = [n for n in items if isinstance(n, dict) and n.get("id")]
+    note_ids = [str(n["id"]) for n in raw_notes]
+    local_notes: dict[str, Any] = {}
+    if note_ids:
+        from ..models import UserNote
+
+        rows = db.query(UserNote).filter(UserNote.id.in_(note_ids)).all()
+        local_notes = {r.id: r for r in rows}
+
+    doc_ids: set[str] = set()
+    for n in raw_notes:
+        did = n.get("document_id") if "document_id" in n else getattr(local_notes.get(str(n["id"])), "document_id", None)
+        if did and not n.get("document_name"):
+            doc_ids.add(str(did))
+    doc_names: dict[str, str] = {}
+    if doc_ids:
+        from ..models import Document
+
+        doc_rows = db.query(Document.id, Document.display_name).filter(Document.id.in_(doc_ids)).all()
+        doc_names = {r.id: r.display_name for r in doc_rows}
+
+    notes = [
+        _note_to_local(db, n, local_notes=local_notes, doc_names=doc_names)
+        for n in raw_notes
+    ]
     total = len(notes)
     if limit and limit > 0:
         notes = notes[:limit]

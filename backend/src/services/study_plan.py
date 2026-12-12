@@ -437,6 +437,55 @@ def normalize_agent_levels(
         tip = str(raw.get("tip") or "").strip() or (
             f"看完要点点「我记住了」，开始第 {len(out) + 1} 关的 {len(ids)} 道题。"
         )
+        # 小点：每关再拆成更细的 1~4 个点，题目挂到具体小点。
+        # 旧计划没有 subpoints 时，用 points 生成标题，并把题目按顺序轮转分配，
+        # 保证前端仍能把「小点 → 题目 → 勾」串起来。
+        raw_subpoints = raw.get("subpoints")
+        if not isinstance(raw_subpoints, list):
+            raw_subpoints = []
+        subpoints: list[dict] = []
+        assigned: set[str] = set()
+        for raw_sp in raw_subpoints:
+            if not isinstance(raw_sp, dict):
+                continue
+            sp_title = str(raw_sp.get("title") or "").strip()
+            if not sp_title:
+                continue
+            sp_ids: list[str] = []
+            for item in raw_sp.get("question_ids") or []:
+                qid = str(item or "").strip()
+                if qid and qid in ids and qid not in assigned:
+                    assigned.add(qid)
+                    sp_ids.append(qid)
+            subpoints.append({
+                "title": sp_title[:80],
+                "detail": str(raw_sp.get("detail") or "").strip()[:400],
+                "question_ids": sp_ids,
+            })
+        if not subpoints:
+            source_points = points or ["本关要点"]
+            source_details = list(details or []) + [""] * len(source_points)
+            subpoints = [
+                {
+                    "title": source_points[i][:80],
+                    "detail": (source_details[i] if i < len(source_details) else "")[:400],
+                    "question_ids": [],
+                }
+                for i in range(len(source_points))
+            ]
+            for i, qid in enumerate(ids):
+                subpoints[i % len(subpoints)]["question_ids"].append(qid)
+        else:
+            # 没挂到小点的题，补到最后一个有题的小点，避免丢失。
+            loose = [qid for qid in ids if qid not in assigned]
+            if loose:
+                target = next((sp for sp in reversed(subpoints) if sp["question_ids"]), None)
+                if target is None:
+                    target = subpoints[-1]
+                target["question_ids"].extend(loose)
+            if not points:
+                points = [sp["title"] for sp in subpoints][:6]
+                details = normalize_point_details([sp["detail"] for sp in subpoints], len(points))
         knowledge_point = {
             "title": title[:40],
             "points": points,
@@ -450,6 +499,7 @@ def normalize_agent_levels(
             "index": len(out),
             "knowledge_point": knowledge_point,
             "question_ids": ids,
+            "subpoints": subpoints,
         })
         if len(out) >= max_levels:
             break
@@ -1626,6 +1676,9 @@ class StudyPlanService:
             return None
         if latest.status not in REUSABLE_STATUSES:
             return None
+        # 旧规则版/只补关键点的计划不再复用：它们不是模型编排的结果。
+        if str(getattr(latest, "model", "") or "") in {"rule-based", "llm-keypoints"}:
+            return None
         progress = db.get(ChapterStudyPlanProgress, latest.id)
         if progress is not None and (progress.status or "") == "completed":
             return None
@@ -1666,17 +1719,19 @@ class StudyPlanService:
             if plan is None:
                 return
             try:
-                # 规则版先跑一遍：它顺带负责「题目太少就补题」，同时作为兜底
-                fallback, build_error = await self._build_levels(db, plan)
                 title, key_points = self._load_chapter(
                     db, plan.document_id, plan.chapter_id
                 )
+                # 只走模型编排。没有规则版兜底：模型没排成就明确失败，让用户重试，
+                # 不再用题目标签拼一份看起来能用、实际上质量很差的关卡。
                 levels = await self._agent_levels(db, plan, title, key_points)
-                if levels:
-                    mode = "agent-selection"
-                else:
-                    levels, used_llm = await self._enrich_levels(db, plan, fallback)
-                    mode = "llm-keypoints" if used_llm else "rule-based"
+                mode = "agent-selection"
+                if not levels:
+                    plan.status = "failed"
+                    plan.phase = None
+                    plan.error = "模型没有提交可用的关卡编排，请点「重新排一次」重试"
+                    db.commit()
+                    return
             except Exception as exc:  # 生成失败要留下原因，前端好提示
                 logger.warning("关卡学习：编排失败 plan=%s: %s", plan_id, exc)
                 plan.status = "failed"

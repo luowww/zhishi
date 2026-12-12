@@ -108,6 +108,85 @@ async def upload(
     )
 
 
+def _attach_material_kinds(db: Session, result: dict) -> dict:
+    """云端资料列表补上本地已识别的资料分类（云端老版本没有 material_kind 字段）。"""
+    docs = [d for d in (result.get("documents") or []) if isinstance(d, dict)]
+    ids = [str(d.get("id") or "") for d in docs if d.get("id")]
+    if not ids:
+        return result
+    kind_map: dict[str, tuple[str, str | None]] = {}
+    try:
+        for doc_id, kind, title in (
+            db.query(Document.id, Document.material_kind, Document.material_kind_title)
+            .filter(Document.id.in_(ids))
+            .all()
+        ):
+            if kind:
+                kind_map[str(doc_id)] = (str(kind), title)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from ..models.english_paper import ExamPaper
+
+        exam_ids = {
+            str(row[0])
+            for row in db.query(ExamPaper.document_id)
+            .filter(ExamPaper.document_id.in_(ids), ExamPaper.deleted == 0)
+            .all()
+        }
+    except Exception:  # noqa: BLE001
+        exam_ids = set()
+    for d in docs:
+        if d.get("material_kind"):
+            continue
+        doc_id = str(d.get("id") or "")
+        kind = kind_map.get(doc_id)
+        if kind:
+            d["material_kind"], d["material_kind_title"] = kind[0], kind[1]
+        elif doc_id in exam_ids:
+            d["material_kind"], d["material_kind_title"] = "exam_paper", "试卷"
+
+    # 本地刚上传、还没同步到云端的资料也必须出现在列表里（否则用户会觉得资料丢了）
+    cloud_ids = {str(d.get("id") or "") for d in docs}
+    try:
+        local_docs = db.query(Document).order_by(Document.created_at.desc()).all()
+    except Exception:  # noqa: BLE001
+        local_docs = []
+    for doc in local_docs:
+        if doc.id in cloud_ids or (doc.global_document_id and doc.global_document_id in cloud_ids):
+            continue
+        try:
+            tags = json.loads(doc.tags) if doc.tags else []
+        except Exception:  # noqa: BLE001
+            tags = []
+        from ..services.kb import read_ocr_progress
+        progress = read_ocr_progress(doc.id) if doc.indexing_status == "processing" else None
+        docs.append({
+            "id": doc.id,
+            "name": doc.display_name,
+            "ocr_status": "processing" if doc.indexing_status == "processing" and doc.is_scanned_pdf else None,
+            "ocr_current_page": progress[0] if progress else None,
+            "ocr_total_pages": progress[1] if progress else None,
+            "type": doc.file_type or "txt",
+            "tags": tags,
+            "status": doc.indexing_status,
+            "segment_status": doc.segment_status,
+            "question_gen_status": doc.question_gen_status,
+            "zone": doc.zone,
+            "collection_id": doc.collection_id,
+            "group_id": doc.group_id,
+            "material_kind": doc.material_kind,
+            "material_kind_title": doc.material_kind_title,
+            "created_at": doc.created_at.isoformat() if doc.created_at else None,
+            "updated_at": doc.updated_at.isoformat() if doc.updated_at else None,
+            "local_pending": True,
+        })
+    result["documents"] = docs
+    if isinstance(result.get("total"), int):
+        result["total"] = max(result["total"], len(docs))
+    return result
+
+
 @router.get("/documents")
 def list_documents(
     page: int = 1,
@@ -131,7 +210,7 @@ def list_documents(
         zone=zone,
     )
     if cloud is not None:
-        return cloud
+        return _attach_material_kinds(db, cloud)
 
     data = kb_service.list_documents(
         db,
@@ -143,6 +222,23 @@ def list_documents(
         zone=zone,
     )
     docs = []
+    doc_ids = [d.id for d in data["documents"]]
+    exam_doc_ids: set[str] = set()
+    if doc_ids:
+        try:
+            from ..models.english_paper import ExamPaper
+
+            exam_doc_ids = {
+                row[0]
+                for row in db.query(ExamPaper.document_id)
+                .filter(ExamPaper.document_id.in_(doc_ids), ExamPaper.deleted == 0)
+                .all()
+            }
+        except Exception:  # noqa: BLE001 - 分类展示失败不影响资料列表
+            exam_doc_ids = set()
+    from ..services.kb import read_ocr_progress
+    from ..services import material_pipeline
+
     for d in data["documents"]:
         tags = json.loads(d.tags) if d.tags else []
         if d.indexing_status == "processing" and (d.is_scanned_pdf or (d.file_type or "").lower() == "pdf"):
@@ -151,15 +247,24 @@ def list_documents(
             ocr_status = "completed"
         else:
             ocr_status = None
+        material_kind = d.material_kind or ("exam_paper" if d.id in exam_doc_ids else None)
+        material_kind_title = d.material_kind_title or ("试卷" if material_kind == "exam_paper" else None)
+        pipeline_state = material_pipeline.document_status(d.id) if not material_kind else {}
         docs.append(kb_schemas.KnowledgeDoc(
             id=d.id,
             name=d.display_name,
             type=d.file_type or "txt",
             tags=tags,
+            material_kind=material_kind,
+            material_kind_title=material_kind_title,
+            material_kind_status=pipeline_state.get("status"),
+            material_kind_error=pipeline_state.get("reason"),
             status=d.indexing_status,
             segment_status=d.segment_status,
             question_gen_status=d.question_gen_status,
             ocr_status=ocr_status,
+            ocr_current_page=(lambda p: p[0] if p else None)(read_ocr_progress(d.id) if ocr_status == "processing" else None),
+            ocr_total_pages=(lambda p: p[1] if p else None)(read_ocr_progress(d.id) if ocr_status == "processing" else None),
             parse_reason=d.parse_reason,
             pdf_page_count=d.pdf_page_count,
             zone=d.zone,
@@ -620,15 +725,21 @@ def _learning_path_out(doc_id: str, rec: DocumentLearningPath | None) -> kb_sche
 
 @router.get("/documents/{doc_id}/learning-path", response_model=kb_schemas.LearningPathResult)
 def get_learning_path(doc_id: str, db: Session = Depends(get_db)):
-    # 读侧走远端：目录以云端 document_tocs 为准
+    # 优先返回本地已生成目录：章节 id 是生成学习计划/题目溯源时使用的 canonical id。
+    # 云端 document_tocs 的 id 是另一套；如果先返回云端，画布拿云端 id 去建计划，
+    # 后端按本地目录找不到页码，就会报「这一章找不到对应页码」。
+    kb_service.get_document(db, doc_id)
+    rec = db.query(DocumentLearningPath).filter_by(document_id=doc_id).first()
+    local = _learning_path_out(doc_id, rec)
+    if str(getattr(local, "status", "") or "") == "generated" and getattr(local, "chapters", None):
+        return local
+
     from ..services import cloud_read
 
     cloud = cloud_read.get_learning_path(db, doc_id)
     if cloud is not None:
         return cloud
-    kb_service.get_document(db, doc_id)
-    rec = db.query(DocumentLearningPath).filter_by(document_id=doc_id).first()
-    return _learning_path_out(doc_id, rec)
+    return local
 
 
 @router.post("/documents/{doc_id}/learning-path", response_model=kb_schemas.LearningPathResult)

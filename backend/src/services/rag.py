@@ -933,10 +933,16 @@ class OnnxVectorStore:
 
     def _connect(self) -> sqlite3.Connection:
         """延迟建库建表（模块导入时不碰文件系统）。"""
-        if self._conn is not None:
+        expected = Path(config.storage_dir) / "vectors.db"
+        if self._conn is not None and self._db_path == expected:
             return self._conn
-        if self._db_path is None:
-            self._db_path = Path(config.storage_dir) / "vectors.db"
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+            self._conn = None
+        self._db_path = expected
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(self._db_path), check_same_thread=False)
         conn.execute("PRAGMA journal_mode=WAL")
@@ -961,6 +967,7 @@ class OnnxVectorStore:
                 except Exception:  # noqa: BLE001
                     pass
                 self._conn = None
+            self._db_path = None
 
     @property
     def dimension(self) -> int:

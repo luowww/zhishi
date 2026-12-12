@@ -11,9 +11,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from ..core.database import get_db
+from ..core.storage import storage
 from ..models import Document, ExamPaper, GlobalQuestion, QuestionMaterial, QuestionProvenance, QuizAnswer
 from ..services.english_paper import save_exam_attempt
 from ..services.quiz import quiz_service
+from ..services.exam_answer_key import _section_start, import_answer_key, parse_answer_text, parse_numbered_statements
 
 router = APIRouter(prefix="/api/v1/exam-papers", tags=["exam-papers"])
 
@@ -178,8 +180,152 @@ def get_exam_paper(document_id: str, db: Session = Depends(get_db)):
     }
 
 
+class AnswerImportIn(BaseModel):
+    text: str = ""
+    apply: bool = True
+
+
+@router.post("/{document_id}/repair-stems")
+def repair_exam_stems(document_id: str, db: Session = Depends(get_db)):
+    """用原卷 parsed.md 补全被抽取截断的题干（尤其是段落匹配题）。"""
+    _owned_document(db, document_id)
+    paper = db.query(ExamPaper).filter(ExamPaper.document_id == document_id).first()
+    if paper is None:
+        raise HTTPException(status_code=404, detail="这份资料还不是试卷")
+    source = parse_numbered_statements(storage.read_parsed(document_id) or "")
+    layout = json.loads(paper.layout_json or "[]")
+    repaired = []
+    for section in layout:
+        # 只修复段落匹配题；听力等 section 的原卷题干是「选项行」，不能用同样规则覆盖。
+        if "section b" not in str(section.get("title") or "").lower():
+            continue
+        qids = section.get("question_ids") or []
+        questions = db.query(GlobalQuestion).filter(GlobalQuestion.id.in_(qids)).all() if qids else []
+        by_id = {q.id: q for q in questions}
+        ordered = [by_id[qid] for qid in qids if qid in by_id]
+        start = _section_start(section, ordered)
+        if start is None:
+            continue
+        for index, question in enumerate(ordered):
+            number = str(start + index)
+            complete = source.get(number, "").strip()
+            if complete and len(complete) > len(str(question.stem or "").strip()):
+                repaired.append({"number": int(number), "before": question.stem, "after": complete})
+                question.stem = complete
+    if repaired:
+        db.commit()
+    return {"ok": True, "repaired": len(repaired), "items": repaired}
+
+
+@router.get("/{document_id}/answers")
+def get_exam_answers(document_id: str, db: Session = Depends(get_db)):
+    _owned_document(db, document_id)
+    paper = db.query(ExamPaper).filter(ExamPaper.document_id == document_id).first()
+    if paper is None:
+        raise HTTPException(status_code=404, detail="这份资料还不是试卷")
+    key = json.loads(paper.answer_key_json or "{}") if paper.answer_key_json else {}
+    return {"ok": True, "answer_key": key, "count": len(key)}
+
+
+@router.post("/{document_id}/answers")
+def set_exam_answers(
+    document_id: str,
+    body: AnswerImportIn,
+    db: Session = Depends(get_db),
+):
+    _owned_document(db, document_id)
+    paper = db.query(ExamPaper).filter(ExamPaper.document_id == document_id).first()
+    if paper is None:
+        raise HTTPException(status_code=404, detail="这份资料还不是试卷")
+    if not str(body.text or "").strip():
+        raise HTTPException(status_code=400, detail="答案文本为空")
+    result = import_answer_key(db, paper=paper, text=body.text, apply=bool(body.apply))
+    return {"ok": True, **result}
+
+
 class ExamSubmitIn(BaseModel):
     answers: dict[str, str] = Field(default_factory=dict)
+
+
+def _norm_answer(value: str | None) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    # 26A / A) / A. 统一取首个选项字母
+    import re
+
+    match = re.match(r"^(?:\d+\s*)?([A-O])(?:\b|[).:：、])", text, re.IGNORECASE)
+    if match:
+        return match.group(1).upper()
+    return " ".join(text.split()).casefold()
+
+
+@router.post("/{document_id}/sections/{part_index}/submit")
+def submit_exam_section(
+    document_id: str,
+    part_index: int,
+    body: ExamSubmitIn,
+    db: Session = Depends(get_db),
+):
+    """单独给一个大题判分，不要求整卷做完，也不写整卷考试历史。"""
+    _owned_document(db, document_id)
+    paper = db.query(ExamPaper).filter(ExamPaper.document_id == document_id).first()
+    if paper is None:
+        raise HTTPException(status_code=404, detail="这份资料还不是试卷")
+    layout = json.loads(paper.layout_json or "[]")
+    section = next(
+        (item for item in layout if int(item.get("part_index", -1)) == int(part_index)),
+        None,
+    )
+    if section is None:
+        raise HTTPException(status_code=404, detail="试卷没有这个部分")
+    qids = [str(qid) for qid in (section.get("question_ids") or [])]
+    questions = {
+        q.id: q
+        for q in db.query(GlobalQuestion).filter(GlobalQuestion.id.in_(qids)).all()
+    } if qids else {}
+    correct = wrong = unknown = unanswered = 0
+    details = []
+    section_questions = [questions[qid] for qid in qids if qid in questions]
+    start = _section_start(section, section_questions)
+    for index, qid in enumerate(qids):
+        question = questions.get(qid)
+        if question is None:
+            continue
+        raw = str(body.answers.get(qid, "") or "").strip()
+        expected = _norm_answer(question.answer)
+        if not raw:
+            status = "unanswered"
+            unanswered += 1
+        elif not expected:
+            status = "unknown"
+            unknown += 1
+        elif _norm_answer(raw) == expected:
+            status = "correct"
+            correct += 1
+        else:
+            status = "wrong"
+            wrong += 1
+        details.append({
+            "question_id": qid,
+            "number": (start + index) if start is not None else index + 1,
+            "status": status,
+            "user_answer": raw,
+            "expected_answer": expected,
+        })
+    total = len(qids)
+    score = round(correct / total * 100) if total else 0
+    return {
+        "part_index": part_index,
+        "title": section.get("title") or "",
+        "total": total,
+        "correct": correct,
+        "wrong": wrong,
+        "unknown": unknown,
+        "unanswered": unanswered,
+        "score": score,
+        "details": details,
+    }
 
 
 @router.post("/{document_id}/submit")

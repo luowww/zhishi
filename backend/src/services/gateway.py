@@ -20,8 +20,10 @@ zhixu 上线网关后，用户**不用再自己配 DeepSeek key / MinerU token**
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 import os
 import re
+import time
 from typing import Optional
 
 import httpx
@@ -48,7 +50,7 @@ OCR_PATH = "/ocr"
 OCR_MAX_BYTES = 200 * 1024 * 1024
 OCR_DAILY_PAGES = 500
 
-_OCR_TIMEOUT = 1800.0  # 一本扫描书可能要几十分钟
+_OCR_TIMEOUT = float(os.environ.get("ZHISHI_OCR_TIMEOUT") or 300.0)  # 单段 OCR 上限；超时写失败原因，不无限挂起
 _OCR_CONNECT_TIMEOUT = 15.0
 
 
@@ -123,44 +125,22 @@ def gateway_credentials(db: Optional[Session] = None) -> Optional[tuple[str, str
     base = aligned_llm_base(account)
     if not key or not base:
         return None
+    expires = getattr(account, "api_key_expires_at", None)
+    if expires is not None:
+        try:
+            if expires <= datetime.utcnow():
+                return None
+        except TypeError:
+            pass
     return key, base
 
 
 def resolve_llm_config(db: Optional[Session] = None) -> tuple[str, str, str]:
-    """LLM 调用的 ``(api_key, base_url, model)``。
-
-    优先 zhixu 网关（登录了且拿到了 api_key / llm_base_url），否则 fallback
-    ``tina.env``（``LLM_API_KEY`` / ``BASE_URL`` / ``MODEL_NAME``）。
-
-    ``db`` 可以不传：``core/llm.py`` 那些调用点手上没有会话，传 None 时这里
-    自己开一个短会话读凭据。
-
-    **强制直连**：环境变量 ``ZHISHI_LLM_PROVIDER=tina_env``（或 config.yml
-    的 ``llm_provider``）时，一律走 tina.env，忽略网关凭据。排查「走网关
-    和直连行为不一致」时用它做 A/B 对比。
-    """
-    forced = (
-        os.environ.get("ZHISHI_LLM_PROVIDER", "").strip().lower()
-        or str(config._data.get("llm_provider", "") or "").strip().lower()
-    )
-    if forced == "tina_env":
-        data = tina_env.read_env()
-        return (
-            tina_env.llm_key(data),
-            str(data.get("BASE_URL") or "").strip(),
-            str(data.get("MODEL_NAME") or "").strip(),
-        )
-
+    """LLM 调用固定走 zhixu 网关；不再回退本地 tina.env key。"""
     creds = gateway_credentials(db)
     if creds is not None:
         return creds[0], creds[1], config.gateway_model
-
-    data = tina_env.read_env()
-    return (
-        tina_env.llm_key(data),
-        str(data.get("BASE_URL") or "").strip(),
-        str(data.get("MODEL_NAME") or "").strip(),
-    )
+    return "", "", ""
 
 
 def gateway_status(db: Optional[Session] = None) -> dict:
@@ -225,21 +205,53 @@ def _ocr_request(
     url = ocr_url(llm_base_url)
     timeout = httpx.Timeout(_OCR_TIMEOUT, connect=_OCR_CONNECT_TIMEOUT)
     headers = {"Authorization": f"Bearer {api_key}"}
+    try:
+        from .sync import device_id
+
+        headers["X-Device-Id"] = str(device_id())
+    except Exception:  # noqa: BLE001
+        pass
     name = (filename or "document.pdf").strip() or "document.pdf"
 
-    logger.info("网关 OCR 开始：%s（%.1fMB）", name, len(content) / (1024 * 1024))
+    logger.info(
+        "网关 OCR 开始：%s（%.1fMB，超时 %.0fs，url=%s）",
+        name,
+        len(content) / (1024 * 1024),
+        _OCR_TIMEOUT,
+        url,
+    )
+    started = time.monotonic()
+    import threading
+
+    client = _new_client(timeout)
+    # httpx 的 read timeout 是「两次收到数据之间」的超时，不是整次请求总时长；
+    # 网关偶发只回 keep-alive 时可能永远不结束。这里再挂一个总时长看门狗，
+    # 到点主动 close client，强制请求结束。
+    watchdog = threading.Timer(
+        max(5.0, _OCR_TIMEOUT + 5.0),
+        client.close,
+    )
+    watchdog.daemon = True
+    watchdog.start()
     try:
-        with _new_client(timeout) as client:
-            resp = client.post(
-                url,
-                headers=headers,
-                files={"file": (name, content, "application/pdf")},
-            )
+        resp = client.post(
+            url,
+            headers=headers,
+            files={"file": (name, content, "application/pdf")},
+        )
     except httpx.TimeoutException as exc:
-        raise AppError("网关 OCR 超时，请稍后重试或改用本地 MinerU", status_code=504) from exc
+        logger.warning("网关 OCR 超时：%s（%.1fs）", name, time.monotonic() - started)
+        raise AppError(
+            f"网关 OCR 超时（>{_OCR_TIMEOUT:g}s，已等 {time.monotonic() - started:.0f}s）",
+            status_code=504,
+        ) from exc
     except httpx.HTTPError as exc:
         raise AppError(f"无法连接网关 OCR（{url}）：{exc}", status_code=502) from exc
+    finally:
+        watchdog.cancel()
+        client.close()
 
+    logger.info("网关 OCR 返回：%s HTTP %s，耗时 %.1fs", name, resp.status_code, time.monotonic() - started)
     if resp.status_code >= 400:
         raise AppError(_error_detail(resp), status_code=resp.status_code)
 

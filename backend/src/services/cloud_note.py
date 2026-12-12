@@ -46,6 +46,7 @@ def update_note_cloud(db: Session, note_id: str, fields: dict) -> dict | None:
     先读云端当前值，合并本次修改，再按 id 覆盖导入。
     """
     try:
+        from datetime import datetime, timezone
         import httpx
 
         from ..core.config import config
@@ -63,11 +64,13 @@ def update_note_cloud(db: Session, note_id: str, fields: dict) -> dict | None:
         for key, value in (fields or {}).items():
             if value is not None:
                 merged[key] = value
+        now_iso = datetime.now(timezone.utc).isoformat()
         payload = {
             "id": note_id,
             "title": merged.get("title") or "",
             "content_md": merged.get("content_md") or "",
             "note_type": merged.get("note_type") or "manual",
+            "collection_id": merged.get("collection_id"),
             "document_id": merged.get("document_id"),
             "question_id": merged.get("question_id"),
             "folder": merged.get("folder"),
@@ -75,7 +78,7 @@ def update_note_cloud(db: Session, note_id: str, fields: dict) -> dict | None:
             "tags": merged.get("tags") or [],
             "page_number": merged.get("page_number"),
             "created_at": merged.get("created_at"),
-            "updated_at": merged.get("updated_at"),
+            "updated_at": now_iso,
         }
         with httpx.Client(timeout=30.0, follow_redirects=True) as client:
             resp = client.post(
@@ -86,7 +89,7 @@ def update_note_cloud(db: Session, note_id: str, fields: dict) -> dict | None:
         if resp.status_code >= 400:
             logger.info("云端笔记更新失败 HTTP %s", resp.status_code)
             return None
-        return {**merged, **{k: payload[k] for k in ("title", "content_md", "note_type")}}
+        return {**merged, **payload}
     except Exception:  # noqa: BLE001
         logger.warning("云端笔记更新异常 note=%s", note_id, exc_info=True)
         return None

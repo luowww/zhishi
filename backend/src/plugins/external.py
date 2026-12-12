@@ -844,7 +844,7 @@ def _server_official_healthy(pkg: "ExternalPlugin", record: dict) -> bool:
     if not expected:
         return False
     try:
-        actual = _sha256_tree(pkg.path, skip_data=True).lower()
+        actual = _sha256_tree(pkg.path, skip_data=True, skip_config=True).lower()
     except OSError:  # pragma: no cover - 读文件失败按不可信处理
         logger.warning("校验官方插件 %s 内容失败", pkg.plugin_id, exc_info=True)
         return False
@@ -976,7 +976,7 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _sha256_tree(root: Path, *, skip_data: bool = False) -> str:
+def _sha256_tree(root: Path, *, skip_data: bool = False, skip_config: bool = False) -> str:
     """算「包内容」的稳定摘要（预装没有 zip 文件，用它写台账 sha256）。
 
     按相对路径排序，逐个混入 ``相对路径 + \\0 + 文件字节 + \\0``；跳过
@@ -991,6 +991,9 @@ def _sha256_tree(root: Path, *, skip_data: bool = False) -> str:
         if "__pycache__" in rel_parts or path.name.endswith(".pyc"):
             continue
         if skip_data and rel_parts and rel_parts[0].lower() == DATA_DIR_NAME:
+            continue
+        if skip_config and rel_parts == (CONFIG_NAME,):
+            # 用户设置不属于插件代码；官方插件的 config.json 不能把自身降级为不可信。
             continue
         digest.update("/".join(rel_parts).encode("utf-8"))
         digest.update(b"\0")

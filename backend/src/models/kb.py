@@ -88,6 +88,10 @@ class Document(Base):
     # 为什么走 MinerU（OCR）解析：扫描件/策略/命中的检测信号；走 PyMuPDF 时为 NULL
     parse_reason: Mapped[str | None] = mapped_column(String(255))
     tags: Mapped[str | None] = mapped_column(Text)
+    # 资料类型（插件/主程序 material kind）：分类完成后落库，资料页据此显示分类并分流
+    material_kind: Mapped[str | None] = mapped_column(String(40), index=True)
+    material_kind_title: Mapped[str | None] = mapped_column(String(100))
+    material_classified_at: Mapped[datetime | None] = mapped_column(DateTime)
     indexing_status: Mapped[str] = mapped_column(String(20), default="pending")
     segment_status: Mapped[str] = mapped_column(String(20), default="not_started")
     question_gen_status: Mapped[str] = mapped_column(String(20), default="not_started")

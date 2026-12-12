@@ -15,6 +15,7 @@ import socket
 import subprocess
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import time
 import urllib.error
 import urllib.request
@@ -68,7 +69,16 @@ _CLOUD_PUT_RETRIES = 3
 
 #: 网关 OCR 单次请求的页数上限。zhixu 侧按整份 PDF 的页数扣当日额度，
 #: 整本发送会让「>500 页的书」永远失败，所以按这个粒度分页请求再合并。
-_GATEWAY_CHUNK_PAGES = 200
+_GATEWAY_CHUNK_PAGES = max(
+    1, min(100, int(os.environ.get("ZHISHI_OCR_CHUNK_PAGES") or 50))
+)
+
+# 进程级 OCR 并发闸门：多个资料同时上传时，限制真正打到网关的 OCR 请求数，
+# 避免 3 个资料 × 各自分片把网关/ MinerU 额度打爆；这里只排队，不丢任务。
+_OCR_GLOBAL_CONCURRENCY = max(
+    1, min(4, int(os.environ.get("ZHISHI_OCR_MAX_CONCURRENT") or 2))
+)
+_OCR_GLOBAL_SEM = threading.Semaphore(_OCR_GLOBAL_CONCURRENCY)
 
 
 def _pdf_page_count(content: bytes) -> int:
@@ -531,6 +541,16 @@ class MineruService:
                 ) from exc
             raise
 
+    @staticmethod
+    def _gateway_ocr_call(api_key: str, llm_base_url: str, data: bytes, filename: str) -> dict:
+        """所有资料共用同一个 OCR 并发闸门；同时上传时在这里排队。"""
+        from . import gateway as gateway_service
+
+        with _OCR_GLOBAL_SEM:
+            return gateway_service.ocr_via_gateway_sync(
+                api_key, llm_base_url, data, filename
+            )
+
     def _parse_pdf_via_gateway(
         self,
         content: bytes,
@@ -547,12 +567,15 @@ class MineruService:
         """
         from . import gateway as gateway_service
 
-        if not gateway_service.ocr_via_gateway_enabled():
-            logger.debug("扫描件不用云端 OCR（设置页开关已关闭）")
-            return None
+        enabled = gateway_service.ocr_via_gateway_enabled()
         creds = gateway_service.gateway_credentials()
+        print(
+            f"[parse] gateway enabled={enabled} creds={bool(creds)} pages_input={len(content)}",
+            flush=True,
+        )
+        if not enabled:
+            return None
         if creds is None:
-            logger.debug("扫描件不用云端 OCR（未登录 zhixu / 没有网关凭据）")
             return None
         api_key, llm_base_url = creds
 
@@ -565,42 +588,50 @@ class MineruService:
         except AppError:
             pages = 0
         if pages <= 0 or (pages <= _GATEWAY_CHUNK_PAGES and len(content) <= _CLOUD_MAX_BYTES):
-            return gateway_service.ocr_via_gateway_sync(
-                api_key, llm_base_url, content, filename
-            )
+            return self._gateway_ocr_call(api_key, llm_base_url, content, filename)
 
         # 用**惰性**生成器：一次只在内存里留一段 PDF。整本 600 页的书如果先把
         # 3 段全切出来，平板 Python 内存会直接 OOM（实测第 4 段请求 499、进程被杀）。
+        if progress is not None:
+            try:
+                progress(0, pages)
+            except Exception:  # noqa: BLE001
+                logger.debug("OCR 初始进度回调失败", exc_info=True)
         logger.info("网关 OCR 分页提交（共 %d 页，每段 ≤%d 页）", pages, _GATEWAY_CHUNK_PAGES)
         merged: list[dict] = []
         chunks_done = 0
         reused = 0
-        for start, end, data in _iter_split_pdf(
-            content, max_pages=_GATEWAY_CHUNK_PAGES, max_bytes=_CLOUD_MAX_BYTES
-        ):
-            # 分片边界检查取消：删了文档之后不能继续烧 OCR 额度
+        concurrency = max(1, min(4, int(os.environ.get("ZHISHI_OCR_CONCURRENCY") or 1)))
+
+        def process_chunk(start: int, end: int, data: bytes) -> tuple[list[dict], bool]:
             if should_cancel is not None and should_cancel():
                 raise ParseCancelled(f"解析已取消（已完成 {len(merged)} 页）")
-            # 断点续跑：这一段以前成功过就直接复用，不再花额度、不再等 2 分钟
             cached = _load_chunk_cache(cache_dir, start, end)
             if cached is not None:
-                page_mds = cached
+                return cached, True
+            try:
+                print(
+                    f"[parse] gateway_ocr_chunk {start}-{end} pages={end - start + 1} bytes={len(data)}",
+                    flush=True,
+                )
+                part = self._gateway_ocr_call(api_key, llm_base_url, data, filename)
+            except Exception as exc:  # noqa: BLE001
+                raise AppError(
+                    f"第 {start}–{end} 页云端 OCR 失败：{_friendly_error(exc)}"
+                ) from exc
+            page_mds = part.get("page_mds") or []
+            print(
+                f"[parse] gateway_ocr_chunk_done {start}-{end} pages={len(page_mds)}",
+                flush=True,
+            )
+            _save_chunk_cache(cache_dir, start, end, page_mds)
+            return page_mds, False
+
+        def collect(future, start: int, end: int) -> None:
+            nonlocal chunks_done, reused
+            page_mds, was_cached = future.result()
+            if was_cached:
                 reused += 1
-                logger.info("复用已完成的 OCR 分段 %d–%d（%d 页）", start, end, len(page_mds))
-            else:
-                try:
-                    part = gateway_service.ocr_via_gateway_sync(
-                        api_key, llm_base_url, data, filename
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    raise AppError(
-                        f"第 {start}–{end} 页云端 OCR 失败：{_friendly_error(exc)}"
-                    ) from exc
-                page_mds = part.get("page_mds") or []
-                _save_chunk_cache(cache_dir, start, end, page_mds)
-                del part
-            # 这一段已经发完/复用完毕，立刻放掉，别和下一段同时驻留
-            del data
             for pm in page_mds:
                 merged.append(
                     {
@@ -608,14 +639,32 @@ class MineruService:
                         "markdown": pm.get("markdown") or "",
                     }
                 )
-            del page_mds
             chunks_done += 1
-            logger.info("网关 OCR 进度：%d 页（第 %d–%d 页完成）", len(merged), start, end)
+            print(
+                f"[parse] gateway_ocr_progress pages={len(merged)}/{pages} chunk={start}-{end} cached={was_cached}",
+                flush=True,
+            )
             if progress is not None:
                 try:
                     progress(len(merged), pages)
-                except Exception:  # noqa: BLE001 - 进度写失败不能影响解析
+                except Exception:  # noqa: BLE001
                     logger.debug("OCR 进度回调失败", exc_info=True)
+
+        pending: list[tuple[int, int, object]] = []
+        with ThreadPoolExecutor(max_workers=concurrency) as pool:
+            for start, end, data in _iter_split_pdf(
+                content, max_pages=_GATEWAY_CHUNK_PAGES, max_bytes=_CLOUD_MAX_BYTES
+            ):
+                if should_cancel is not None and should_cancel():
+                    raise ParseCancelled(f"解析已取消（已完成 {len(merged)} 页）")
+                pending.append((start, end, pool.submit(process_chunk, start, end, data)))
+                if len(pending) >= concurrency:
+                    s, e, future = pending.pop(0)
+                    collect(future, s, e)
+            while pending:
+                s, e, future = pending.pop(0)
+                collect(future, s, e)
+
         logger.info(
             "网关 OCR 分段完成：%d 段（复用 %d 段），共 %d 页",
             chunks_done,

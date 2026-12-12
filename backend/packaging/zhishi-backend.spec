@@ -33,6 +33,8 @@ datas = [
 if FRONTEND_DIST.is_dir() and (FRONTEND_DIST / "index.html").is_file():
     datas.append((str(FRONTEND_DIST), "frontend_dist"))
 datas.append((str(BACKEND / "official_plugins"), "official_plugins"))
+# 内置插件目录里的 plugin.json 和词表 json 都是运行时资源
+datas.append((str(BACKEND / "src" / "plugins" / "builtin"), "src/plugins/builtin"))
 
 binaries = []
 
@@ -67,6 +69,20 @@ for _name in _EXTRA_DLLS:
         print(f"WARNING: 未找到 {_name}，打包后可能缺 DLL")
 
 hiddenimports = [
+    # 内置插件是 importlib 动态导入，PyInstaller 静态分析看不到；
+    # 不显式收集会出现「插件已启用但生命周期钩子未执行 / 插件未加载」。
+    "src.plugins.builtin",
+    "src.plugins.builtin.english",
+    "src.plugins.builtin.english.routes",
+    "src.plugins.builtin.english.tools",
+    "src.plugins.builtin.english.dict",
+    "src.plugins.builtin.english.listening",
+    "src.plugins.builtin.english.wordbook",
+    "src.plugins.builtin.english.wordbook.routes",
+    "src.plugins.builtin.english.wordbook.review_routes",
+    "src.plugins.builtin.english.wordbook.review_store",
+    "src.plugins.builtin.english.wordbook.store",
+    "src.plugins.builtin.english.wordbook.tools",
     "uvicorn.logging",
     "uvicorn.loops",
     "uvicorn.loops.auto",

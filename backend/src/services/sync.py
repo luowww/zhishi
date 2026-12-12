@@ -1043,6 +1043,7 @@ def _write_user_profile(db: Session, record: dict) -> int:
         row = UserProfile(user_id=uid)
         db.add(row)
     prev_status = (getattr(row, "onboarding_status", None) or "").strip()
+    prev_nickname = (getattr(row, "nickname", None) or "").strip()
     # 本地还是「出厂默认」时，无条件用云端覆盖。
     # 新设备登录时 user_profiles 是空的 → get_or_create_profile 建了 pending，
     # updated_at 是「刚刚」→ 走时间戳比较会被判定「本地更新」，
@@ -1057,6 +1058,11 @@ def _write_user_profile(db: Session, record: dict) -> int:
     # 引导状态**单调**（契约 §3.6.4）：completed 不能被另一台设备的
     # pending/in_progress 回退，否则用户在已完成引导的设备上又看一遍引导页。
     # 实测：平板 completed（王晨/在职）被笔记本 in_progress（小李）覆盖。
+    # 昵称同样不能被另一台设备的空值覆盖（实测云端王晨被 null 覆盖后，
+    # 默认 Tina 页会显示成“学习者”）。
+    if applied and prev_nickname and not (row.nickname or "").strip():
+        logger.info("pull：nickname 不回退（保留 %s）", prev_nickname)
+        row.nickname = prev_nickname
     if applied and prev_status == "completed" and (row.onboarding_status or "") != "completed":
         logger.info(
             "pull：onboarding_status 不回退（completed ← %s）", row.onboarding_status

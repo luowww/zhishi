@@ -9,6 +9,15 @@ electron_1.contextBridge.exposeInMainWorld("zhishi", {
         electron: process.versions.electron,
         chrome: process.versions.chrome,
     },
+    minimizeWindow: () => electron_1.ipcRenderer.invoke("zhishi:window-minimize"),
+    toggleMaximizeWindow: () => electron_1.ipcRenderer.invoke("zhishi:window-toggle-maximize"),
+    closeWindow: () => electron_1.ipcRenderer.invoke("zhishi:window-close"),
+    isWindowMaximized: () => electron_1.ipcRenderer.invoke("zhishi:window-is-maximized"),
+    onWindowMaximizedChange: (handler) => {
+        const listener = (_event, value) => handler(Boolean(value));
+        electron_1.ipcRenderer.on("zhishi:window-maximized-change", listener);
+        return () => electron_1.ipcRenderer.removeListener("zhishi:window-maximized-change", listener);
+    },
     getBackendLogs: () => electron_1.ipcRenderer.invoke("zhishi:get-backend-logs"),
     clearBackendLogs: () => electron_1.ipcRenderer.invoke("zhishi:clear-backend-logs"),
     openBackendLogFile: () => electron_1.ipcRenderer.invoke("zhishi:open-backend-log-file"),

@@ -56,7 +56,7 @@ from __future__ import annotations
 
 from src.core.errors import AppError
 
-from . import routes, store, tools
+from . import review_routes, routes, store, tools
 
 PLUGIN = {
     "id": "english_wordbook",
@@ -88,6 +88,10 @@ def register(api) -> None:
     for path, handler, methods in routes.build_routes(api):
         api.route(path, handler, methods=methods)
 
+    # ---- 1b. 内置词表翻卡：/decks、/review/next、/review/grade ----
+    for path, handler, methods in review_routes.build_routes(api):
+        api.route(path, handler, methods=methods)
+
     # ---- 2. 工具：必须早于 api.skill(tools=[...]) ----
     for tool_fn in tools.build_tools(api):
         api.tool(tool_fn)
@@ -99,108 +103,6 @@ def register(api) -> None:
     # **框架硬上限：每页最多 3 个动态组件、1 个 host 节点**，所以 wordbook 页放
     # 「总词数 + 待复习」两个 stat 和一个全量词表，今日新学/已掌握与「待复习词表」
     # 放在 review 页（3 个动态组件）。
-    api.page(
-        "wordbook",
-        {
-            "type": "split",
-            "ratio": 0.5,
-            "left": {
-                "type": "host",
-                "component": "tina.chat",
-                "props": {
-                    "compact": True,
-                    "title": "Tina · 生词本",
-                    "placeholder": "让我考考你，或者帮你记一个新词…",
-                    "context": {"from": "wordbook"},
-                },
-            },
-            "right": {
-                "type": "grid",
-                "columns": 1,
-                "children": [
-                    {"type": "heading", "text": "生词本", "level": 2},
-                    {
-                        "type": "text",
-                        "text": (
-                            "左边是 Tina。点下面的按钮，她会用复习会话挑一个词考你，"
-                            "并按你的回答更新下次复习时间；同一轮考过的词不会重复出现。\n"
-                            "生词保存需要登录：登录后写入插件数据并跨端同步；"
-                            "未登录时 Tina 会先提示你登录。\n"
-                            "已掌握的词默认毕业、不再自动出现；想重学让 Tina 用 "
-                            "english_wordbook_reopen。\n"
-                            "想看「今日新学 / 已掌握 / 待复习词表」，去下面的「背单词」页。"
-                            "统计与每日额度按 UTC 日界（北京时间早上 8 点换日）。"
-                        ),
-                    },
-                    {
-                        "type": "stat",
-                        "source": {"route": "/stats", "method": "GET"},
-                        "value_path": "total",
-                        "label": "总词数",
-                    },
-                    {
-                        "type": "stat",
-                        "source": {"route": "/stats", "method": "GET"},
-                        "value_path": "due_today",
-                        "label": "待复习",
-                    },
-                    {
-                        "type": "list",
-                        "source": {
-                            "route": "/words",
-                            "method": "GET",
-                            # 一次取 100 条（后端 MAX_PAGE_LIMIT=200）；渲染器最多显示
-                            # 100 条，并用 total_path 如实提示「共 N 条，已显示前 M 条」。
-                            "params": {"limit": "100"},
-                            "items_path": "words",
-                            "total_path": "total",
-                        },
-                        "empty": "还没有词，让 Tina 帮你加一个吧",
-                        "item": {
-                            "title": "word",
-                            "subtitle": "meaning",
-                            "badge": "phonetic",
-                            "dict": True,
-                        },
-                    },
-                    {
-                        "type": "button",
-                        "label": "考考我今天该复习的单词",
-                        "action": {
-                            "type": "host",
-                            "component": "tina.chat",
-                            "method": "send",
-                            "args": {
-                                "text": "考考我今天该复习的单词",
-                                "context": {"from": "wordbook"},
-                            },
-                        },
-                    },
-                    {
-                        "type": "button",
-                        "label": "帮我添加一个单词",
-                        "action": {
-                            "type": "host",
-                            "component": "tina.chat",
-                            "method": "send",
-                            "args": {
-                                "text": "帮我添加一个单词",
-                                "context": {"from": "wordbook"},
-                            },
-                        },
-                    },
-                    {
-                        "type": "link",
-                        "label": "去「背单词」页（今日新学 / 已掌握）",
-                        "href": "/plugins/english/page/review",
-                    },
-                ],
-            },
-        },
-        title="生词本",
-        icon="book",
-    )
-
     api.page(
         "review",
         {
@@ -303,6 +205,7 @@ def register(api) -> None:
         },
         title="背单词",
         icon="repeat",
+        nav="learning",
     )
 
     # ---- 4. 提示词片段：仅在 chat 的 system 追加规则 ----

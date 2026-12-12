@@ -1675,7 +1675,7 @@ class PluginRegistry:
                     # C2 页面 / 扩展槽（P3）：只给摘要，完整组件树走
                     # GET /api/v1/plugins-ui/pages/{plugin_id}/{page_name}
                     "pages": [
-                        {"name": page["name"], "title": page["title"], "icon": page.get("icon")}
+                        {"name": page["name"], "title": page["title"], "icon": page.get("icon"), "nav": page.get("nav", "plugins")}
                         for page in (self._visible_pages(plugin_id, api) if api else [])
                     ],
                     "extensions": sorted(api.extension_slots) if api else [],
@@ -1729,7 +1729,7 @@ class PluginRegistry:
                     "depends": list(pkg.manifest.get("depends") or []),
                     "platforms": list(pkg.manifest.get("platforms") or []),
                     "pages": [
-                        {"name": page["name"], "title": page["title"], "icon": page.get("icon")}
+                        {"name": page["name"], "title": page["title"], "icon": page.get("icon"), "nav": page.get("nav", "plugins")}
                         for page in (self._visible_pages(plugin_id, api) if api else [])
                     ],
                     "extensions": sorted(api.extension_slots) if api else [],

@@ -362,6 +362,36 @@ def test_save_account_for_another_email_switches_again(users):
     assert _note_count() == 1
 
 
+def test_same_email_new_remote_account_resets_local_data(users):
+    """同一邮箱注销后重新注册（远程 id 变化）→ 新账号不能继承旧本地数据。"""
+    with _request_db() as db:
+        save_account(
+            db,
+            email=users["email_a"],
+            access_token="tok-old",
+            base_url="http://zhixu.test",
+            remote_user_id="remote-1001",
+        )
+    _add_note("old-note", "旧账号数据")
+    assert _note_count() == 1
+
+    with _request_db() as db:
+        save_account(
+            db,
+            email=users["email_a"],
+            access_token="tok-new",
+            base_url="http://zhixu.test",
+            remote_user_id="remote-2002",
+        )
+
+    assert current_user_key() == users["a"]
+    assert _note_count() == 0, "新远程账号不应看到旧本地账号的数据"
+    backups = list(config.users_root.glob(f"{users['a']}.bak-remote-*"))
+    assert backups, "旧本地数据应被备份而不是直接删掉"
+    with SessionLocal() as db:
+        assert get_account(db).access_token == "tok-new"
+
+
 # ---- 7. active_user.json：重启后回到同一个库 ----
 
 

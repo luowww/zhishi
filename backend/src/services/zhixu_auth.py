@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime, timezone
 from typing import Optional
@@ -41,6 +42,65 @@ from ..models import ZhixuAccount
 logger = logging.getLogger(__name__)
 
 LOCAL_USER_ID = 1
+
+
+REMOTE_ACCOUNT_MARKER = ".remote-account.json"
+
+
+def _marker_path(key: str):
+    return config.user_dir(key) / REMOTE_ACCOUNT_MARKER
+
+
+def _reset_if_remote_account_changed(key: str, remote_user_id: str) -> None:
+    """同一个邮箱注销后重新注册时，远程账号 id 会变。
+
+    本地数据目录目前按邮箱哈希命名，不能直接让新账号复用旧账号的数据。
+    检测到 id 变化就把旧目录整体挪到备份目录，新账号从空库开始。
+    """
+    if not remote_user_id:
+        return
+    marker = _marker_path(key)
+    previous = ""
+    try:
+        if marker.is_file():
+            raw = json.loads(marker.read_text(encoding="utf-8"))
+            previous = str(raw.get("remote_user_id") or "").strip()
+    except (OSError, ValueError):
+        previous = ""
+    if previous and previous != remote_user_id:
+        if current_user_key() == key:
+            switch_user(None, persist=False)
+        user_dir = config.user_dir(key)
+        if user_dir.exists():
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            backup = user_dir.with_name(f"{user_dir.name}.bak-remote-{stamp}")
+            try:
+                user_dir.rename(backup)
+                logger.warning(
+                    "远程账号 id 变化（%s -> %s），旧本地数据已备份到 %s，新账号使用空库",
+                    previous,
+                    remote_user_id,
+                    backup,
+                )
+            except OSError:
+                logger.warning("远程账号 id 变化，但旧本地目录备份失败：%s", user_dir, exc_info=True)
+
+
+def _write_remote_marker(key: str, remote_user_id: str, email: str) -> None:
+    if not remote_user_id:
+        return
+    path = _marker_path(key)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(
+                {"remote_user_id": remote_user_id, "email": email},
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+    except OSError:
+        logger.warning("写入远程账号标记失败：%s", path, exc_info=True)
 
 
 def _utcnow_naive() -> datetime:
@@ -160,6 +220,7 @@ def save_account(
     access_token: str,
     base_url: str,
     user_id: int = LOCAL_USER_ID,
+    remote_user_id: Optional[str] = None,
     api_key: Optional[str] = None,
     llm_base_url: Optional[str] = None,
 ) -> ZhixuAccount:
@@ -177,14 +238,18 @@ def save_account(
     不会看到空数据。
     """
     key = account_key_for_email(email)
+    remote_id = str(remote_user_id or "").strip()
+    _reset_if_remote_account_changed(key, remote_id)
     switch_user(key)
 
-    try:
-        adopted = adopt_anonymous_data()
-        if adopted.get("adopted"):
-            logger.warning("首次登录：已把匿名数据搬进账号库 %s", key)
-    except Exception:  # noqa: BLE001 - 搬家失败不该挡住登录
-        logger.warning("匿名数据迁移失败（不影响登录）", exc_info=True)
+    # 远程账号分支不读取/迁移匿名库；旧单用户数据不能混进账号库。
+    if not config.remote_only:
+        try:
+            adopted = adopt_anonymous_data()
+            if adopted.get("adopted"):
+                logger.warning("首次登录：已把匿名数据搬进账号库 %s", key)
+        except Exception:  # noqa: BLE001 - 搬家失败不该挡住登录
+            logger.warning("匿名数据迁移失败（不影响登录）", exc_info=True)
 
     account = _upsert_account(
         db,
@@ -219,7 +284,28 @@ def save_account(
         current_user_key(),
         "已启用" if account.api_key and account.llm_base_url else "未启用",
     )
+    _write_remote_marker(key, remote_id, email)
     return account
+
+
+def set_gateway_credentials(
+    db: Session,
+    *,
+    email: str,
+    api_key: str,
+    llm_base_url: str,
+    expires_at: Optional[datetime] = None,
+    issued_at: Optional[datetime] = None,
+) -> None:
+    """更新短效网关 key（登录/后台续期共用；不改 access_token）。"""
+    account = db.query(ZhixuAccount).filter(ZhixuAccount.email == email).first()
+    if account is None:
+        return
+    account.api_key = api_key or None
+    account.llm_base_url = llm_base_url or None
+    account.api_key_expires_at = expires_at
+    account.api_key_issued_at = issued_at
+    db.commit()
 
 
 def _engine_of(db: Session):

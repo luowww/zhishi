@@ -1,4 +1,4 @@
-"use strict";
+﻿"use strict";
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
     if (k2 === undefined) k2 = k;
     var desc = Object.getOwnPropertyDescriptor(m, k);
@@ -261,14 +261,33 @@ function stopBackendIfStarted() {
     backendProcess = null;
     weStartedBackend = false;
 }
+function brandLogoDataUrl() {
+    const candidates = [
+        path.join(process.resourcesPath || "", "logo.png"),
+        path.join(__dirname, "..", "build", "logo.png"),
+        path.join(repoRoot(), "frontend", "public", "logo.png"),
+        path.join(repoRoot(), "resources", "logo.png"),
+    ];
+    for (const file of candidates) {
+        try {
+            if (!file || !fs.existsSync(file))
+                continue;
+            return `data:image/png;base64,${fs.readFileSync(file).toString("base64")}`;
+        }
+        catch {
+            /* ignore */
+        }
+    }
+    return "";
+}
 function createSplash() {
     const win = new electron_1.BrowserWindow({
         width: 420,
-        height: 220,
+        height: 240,
         resizable: false,
         frame: false,
         autoHideMenuBar: true,
-        backgroundColor: "#1A2E2D",
+        backgroundColor: "#FAF7F0",
         icon: iconPath(),
         show: true,
         webPreferences: {
@@ -277,15 +296,33 @@ function createSplash() {
             sandbox: true,
         },
     });
+    const logo = brandLogoDataUrl();
     const html = `<!doctype html><html><head><meta charset="utf-8">
 <style>
+  *{box-sizing:border-box}
   body{margin:0;height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;
-  font-family:Segoe UI,system-ui,sans-serif;background:#1A2E2D;color:#F3EFE6}
-  h1{font-size:22px;margin:0 0 8px;font-weight:600;letter-spacing:.04em}
-  p{margin:0;opacity:.72;font-size:13px}
+  font-family:"Segoe UI","Microsoft YaHei",system-ui,sans-serif;background:#FAF7F0;color:#22302D;letter-spacing:.01em}
+  .brand{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+  .logo{width:42px;height:42px;border-radius:10px;object-fit:cover;box-shadow:0 6px 18px rgba(34,48,45,.08)}
+  .fallback{width:42px;height:42px;border-radius:10px;background:#2F6F68;color:#F7F2E8;display:flex;
+  align-items:center;justify-content:center;font-weight:700;font-size:17px}
+  h1{font-size:22px;margin:0;font-weight:650;letter-spacing:.04em}
+  .en{font-size:9px;color:#8B9892;letter-spacing:.26em;margin-top:2px}
+  p{margin:0;color:#8B9892;font-size:12.5px}
+  .bar{width:168px;height:2px;border-radius:99px;background:#E8E1D4;margin-top:20px;overflow:hidden;position:relative}
+  .bar::after{content:"";position:absolute;left:-45%;top:0;bottom:0;width:45%;border-radius:99px;
+  background:linear-gradient(90deg,transparent,#2F6F68,transparent);animation:load 1.25s ease-in-out infinite}
+  @keyframes load{to{left:105%}}
 </style></head><body>
-  <h1>知拾</h1>
-  <p>正在启动本地服务…</p>
+  <div class="brand">
+    ${logo ? `<img class="logo" src="${logo}" alt="" />` : `<div class="fallback">竹</div>`}
+    <div>
+      <h1>竹渐</h1>
+      <div class="en">ZHUJIAN</div>
+    </div>
+  </div>
+  <p>正在准备你的工作台…</p>
+  <div class="bar"></div>
 </body></html>`;
     win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
     return win;
@@ -300,7 +337,7 @@ async function ensureBackendReady(splash) {
         if (!splash.isDestroyed()) {
             await electron_1.dialog.showMessageBox(splash, {
                 type: "error",
-                title: "知拾",
+                title: "竹渐",
                 message: "无法启动本机后端",
                 detail: started.detail + (logLines.length ? `\n\n最近日志：\n${logLines.slice(-20).join("\n")}` : ""),
             });
@@ -311,7 +348,7 @@ async function ensureBackendReady(splash) {
     if (!ok && !splash.isDestroyed()) {
         await electron_1.dialog.showMessageBox(splash, {
             type: "error",
-            title: "知拾",
+            title: "竹渐",
             message: "后端启动超时",
             detail: `已尝试启动：\n${started.detail}\n日志：${logFilePath || "(无)"}\n\n` +
                 `最近输出：\n${logLines.slice(-40).join("\n") || "(暂无)"}`,
@@ -320,6 +357,22 @@ async function ensureBackendReady(splash) {
     return ok;
 }
 function registerIpc() {
+    electron_1.ipcMain.handle("zhishi:window-minimize", () => {
+        mainWindow?.minimize();
+    });
+    electron_1.ipcMain.handle("zhishi:window-toggle-maximize", () => {
+        if (!mainWindow)
+            return false;
+        if (mainWindow.isMaximized())
+            mainWindow.unmaximize();
+        else
+            mainWindow.maximize();
+        return mainWindow.isMaximized();
+    });
+    electron_1.ipcMain.handle("zhishi:window-close", () => {
+        mainWindow?.close();
+    });
+    electron_1.ipcMain.handle("zhishi:window-is-maximized", () => Boolean(mainWindow?.isMaximized()));
     electron_1.ipcMain.handle("zhishi:get-backend-logs", () => ({
         lines: [...logLines],
         logFile: logFilePath,
@@ -353,11 +406,13 @@ async function createWindow() {
         height: 960,
         minWidth: 900,
         minHeight: 600,
+        frame: false,
         autoHideMenuBar: true,
         backgroundColor: "#F3EFE6",
         icon: iconPath(),
         show: false,
         webPreferences: {
+            partition: "persist:zhishi",
             preload: path.join(__dirname, "preload.js"),
             contextIsolation: true,
             nodeIntegration: false,
@@ -371,8 +426,32 @@ async function createWindow() {
         return { action: "deny" };
     });
     const target = DEV ? DEV_SERVER_URL : `${BACKEND_URL}/`;
+    const sendMaximized = () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send("zhishi:window-maximized-change", mainWindow.isMaximized());
+        }
+    };
+    mainWindow.on("maximize", sendMaximized);
+    mainWindow.on("unmaximize", sendMaximized);
     await mainWindow.loadURL(target);
     mainWindow.show();
+    if (DEV) {
+        // 开发模式：F5 / Ctrl+R 重载渲染进程；Ctrl+Shift+I 开关 DevTools
+        mainWindow.webContents.on("before-input-event", (event, input) => {
+            if (input.type !== "keyDown")
+                return;
+            const key = String(input.key || "").toLowerCase();
+            if (key === "f5" || (input.control && key === "r")) {
+                event.preventDefault();
+                mainWindow?.reload();
+            }
+            else if (input.control && input.shift && key === "i") {
+                event.preventDefault();
+                mainWindow?.webContents.toggleDevTools();
+            }
+        });
+
+    }
     if (!splash.isDestroyed())
         splash.close();
     mainWindow.on("closed", () => {
@@ -411,3 +490,5 @@ electron_1.app.on("window-all-closed", () => {
 electron_1.app.on("before-quit", () => {
     stopBackendIfStarted();
 });
+
+

@@ -272,6 +272,8 @@ def test_zhixu_login_upserts_single_row(api, db, monkeypatch):
     tokens = iter(["tok-1", "tok-2"])
 
     def handler(request: httpx.Request) -> httpx.Response:
+        if "users/me" in str(request.url):
+            return httpx.Response(200, json={"id": 7})
         # 登录只回 access_token（api_key=null）→ 客户端会主动建一把网关 key
         if "api-keys" in str(request.url):
             return httpx.Response(

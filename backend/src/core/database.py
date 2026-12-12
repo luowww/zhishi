@@ -53,7 +53,7 @@ from pathlib import Path
 from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
-from sqlalchemy.pool import NullPool
+from sqlalchemy.pool import NullPool, StaticPool
 from sqlalchemy.schema import CreateIndex
 
 from . import user_context
@@ -68,6 +68,11 @@ class Base(DeclarativeBase):
 
 _database_url = config.database_url
 _is_sqlite = _database_url.startswith("sqlite")
+
+#: 远程账号分支：未登录时用一个进程内空库占位，绝不打开发/迁移 data/zhishi.db。
+#: 登录后 current_engine() 会切到 data/users/<account_key>/zhishi.db。
+_REMOTE_ONLY = bool(config.remote_only)
+_default_url = "sqlite://" if (_REMOTE_ONLY and _is_sqlite) else _database_url
 
 _engine_kwargs: dict = {"echo": False}
 if _is_sqlite:
@@ -104,7 +109,12 @@ def _create_engine(url: str) -> Engine:
                 Path(db_path).expanduser().parent.mkdir(parents=True, exist_ok=True)
         except Exception:  # noqa: BLE001 - 建目录失败让后面的连接报原错
             pass
-    eng = create_engine(url, **_engine_kwargs)
+    kwargs = dict(_engine_kwargs)
+    if _is_sqlite and url in {"sqlite://", "sqlite:///:memory:"}:
+        # 内存库要跨 Session 保留表结构；默认 NullPool 每次连接都是新空库
+        kwargs["poolclass"] = StaticPool
+        kwargs["connect_args"] = {"check_same_thread": False}
+    eng = create_engine(url, **kwargs)
     if _is_sqlite:
         event.listen(eng, "connect", _set_sqlite_pragma)
     return eng
@@ -115,7 +125,7 @@ def _create_engine(url: str) -> Engine:
 _lock = threading.RLock()
 
 #: 匿名库的 engine（模块级 ``engine`` 永远指向它，兼容老代码）
-_default_engine = _create_engine(_database_url)
+_default_engine = _create_engine(_default_url)
 engine = _default_engine
 
 #: account_key → engine（None = 匿名库）
@@ -147,7 +157,7 @@ def current_engine() -> Engine:
 
 def _url_for_key(key: str | None) -> str:
     if key is None:
-        return _database_url
+        return _default_url
     return f"sqlite:///{(config.user_dir(key) / 'zhishi.db').as_posix()}"
 
 

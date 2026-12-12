@@ -845,6 +845,7 @@ class PluginAPI:
         *,
         title: Optional[str] = None,
         icon: Optional[str] = None,
+        nav: Optional[str] = None,
     ) -> None:
         """声明一个页面，前端路由 ``/plugins/<plugin_id>/page/<name>`` 渲染。
 
@@ -875,7 +876,9 @@ class PluginAPI:
         self.require(UI_PAGE_PERMISSION)
         from . import pages as pages_module
 
-        page = pages_module.build_page(self.plugin_id, name, layout, title=title, icon=icon)
+        page = pages_module.build_page(
+            self.plugin_id, name, layout, title=title, icon=icon, nav=nav
+        )
         if pages_module.layout_uses_host(page["layout"]):
             # 第一道门：权限（manifest 漏声明 host_ui → 403，插件加载失败，文档已显著说明）
             self.require(HOST_UI_PERMISSION)

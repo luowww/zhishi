@@ -183,7 +183,7 @@ def register(api) -> None:
     # 试卷是主程序通用类型；英语插件只托管听力材料。
     for path, handler, methods in listening.build_routes(api):
         api.route(path, handler, methods=methods)
-    api.page("listening", listening.page_layout(), title="听力")
+    api.page("listening", listening.page_layout(), title="听力", icon="headphones", nav="learning")
 
     # 生词本是英语插件的一部分，不再是独立官方插件。
     register_wordbook(_WordbookProxy(api))

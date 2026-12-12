@@ -84,7 +84,33 @@ def build_routes(api) -> list[tuple[str, Callable, tuple[str, ...]]]:
             return _error(exc)
         return {"ok": True, **data}
 
+    def add_word_route(body: dict) -> dict:
+        """从阅读/对话的词条浮窗把单词加入生词本（POST /words/add）。"""
+        payload = body if isinstance(body, dict) else {}
+        word = str(payload.get("word") or "").strip()
+        meaning = str(payload.get("meaning") or "").strip()
+        if not word or not meaning:
+            return {"ok": False, "error": "word 和 meaning 必填"}
+        try:
+            card, existed = store.add_word(
+                api,
+                word,
+                meaning,
+                phonetic=str(payload.get("phonetic") or ""),
+                example=str(payload.get("example") or ""),
+            )
+        except AppError as exc:
+            return _error(exc)
+        return {
+            "ok": True,
+            "existed": existed,
+            "word": card.get("word", word),
+            "meaning": card.get("meaning", meaning),
+            "phonetic": card.get("phonetic", ""),
+        }
+
     return [
         ("/words", list_words, ("GET",)),
+        ("/words/add", add_word_route, ("POST",)),
         ("/stats", get_stats, ("GET",)),
     ]

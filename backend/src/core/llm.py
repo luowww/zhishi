@@ -323,11 +323,25 @@ class _GatewayStreamGuard:
         return lead + [chunk]
 
 
-class _GatewayBaseAPI(_GatewayStreamGuard, BaseAPI):
+class _GatewayDeviceHeader:
+    """网关短效 key 绑定设备：每次请求带 X-Device-Id。"""
+
+    def _prepare_headers(self) -> dict:
+        headers = super()._prepare_headers()  # type: ignore[misc]
+        try:
+            from ..services.sync import device_id
+
+            headers["X-Device-Id"] = str(device_id())
+        except Exception:  # noqa: BLE001 - 缺设备 id 时让服务端 401，不静默改 key
+            pass
+        return headers
+
+
+class _GatewayBaseAPI(_GatewayDeviceHeader, _GatewayStreamGuard, BaseAPI):
     """走网关时的 BaseAPI（多一层流式 tool_calls 兜底）。"""
 
 
-class _GatewayMultimodalAPI(_GatewayStreamGuard, BaseMultimodalAPI):
+class _GatewayMultimodalAPI(_GatewayDeviceHeader, _GatewayStreamGuard, BaseMultimodalAPI):
     """走网关时的 BaseMultimodalAPI（同上）。"""
 
 
@@ -366,6 +380,8 @@ def create_llm(
         logger.warning("解析 LLM 配置失败，回退 tina.env", exc_info=True)
         api_key, base_url, gw_model = "", "", ""
 
+    if not api_key or not base_url:
+        raise RuntimeError("未登录或短效网关 Key 未就绪：LLM 不可用（不再回退本地 tina.env）")
     if api_key and base_url:
         kwargs["api_key"] = api_key
         kwargs["base_url"] = base_url

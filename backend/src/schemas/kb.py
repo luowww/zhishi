@@ -40,6 +40,11 @@ class KnowledgeDoc(BaseModel):
     name: str
     type: str = "txt"
     tags: list[str] = []
+    material_kind: Optional[str] = None
+    material_kind_title: Optional[str] = None
+    # 资料类型识别的进程内状态：pending=待补队列 / done；error 用于展示网络原因
+    material_kind_status: Optional[str] = None
+    material_kind_error: Optional[str] = None
     status: str = "pending"
     segment_status: Optional[str] = None
     question_gen_status: Optional[str] = None

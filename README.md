@@ -33,12 +33,11 @@ bash install.sh
 
 脚本会：创建 `.venv` → 在 `backend/` 里 `pip install`（tina-python 从 PyPI 安装）→ `frontend` 里 `npm ci` → 若还没有 `backend/tina.env` 则从 example 复制一份。
 
-然后编辑 `backend/tina.env`，把 `LLM_API_KEY` 换成你的 DeepSeek 密钥：
+然后启动程序并登录 zhixu 账号；客户端会自动领取短效网关 Key，不再需要在 `tina.env` 配置 `LLM_API_KEY`：
 
 ```
-LLM_API_KEY=sk-your-key-here
-BASE_URL=https://api.deepseek.com/chat/completions
-MODEL_NAME=deepseek-v4-flash
+# 短效 Key 由 zhixu 网关自动下发并续期
+# 本地 tina.env 的 LLM_API_KEY 不再作为回退
 ```
 
 没有有效密钥时后端仍能启动，但对话、出题、任务 Agent 不可用。
@@ -192,7 +191,7 @@ cd android && ./gradlew assembleDebug
 后端是否已在 **7777** 监听（不是旧文档里的 8765）。
 
 **对话报密钥错误**  
-检查 `backend/tina.env` 里的 `LLM_API_KEY`。
+检查是否已登录 zhixu；短效网关 Key 是否在设置页显示为「使用云端网关」。
 
 **第一次检索很慢 / Hugging Face 失败**  
 嵌入模型会下载到用户目录的 Hugging Face 缓存。需能访问 `huggingface.co`，或事先配好镜像。

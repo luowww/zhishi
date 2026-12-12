@@ -729,46 +729,16 @@ export function SettingsPage() {
           <div className="space-y-4">
             {llm.provider === "gateway" ? (
               <p className="text-small text-ink-soft rounded-xl border border-line-light bg-paper-2/70 px-4 py-3">
-                已登录 {llm.gateway_email || "云端账号"}：对话、出题、编排默认走云端网关（
+                已登录 {llm.gateway_email || "云端账号"}：对话、出题、编排走云端网关（
                 <span className="font-mono text-ink">{llm.model_name || "deepseek-flash"}</span>
-                ），无需自配 API Key。下方仅作<b>本地备用配置</b>——云端网关不可用时启用。
+                ）的短效 Key，客户端会自动续期。
+                本地备用 Key 已停用，不再作为网关失败时的回退。
               </p>
-            ) : null}
-            <div>
-              <label className="text-small font-medium text-ink">API Key</label>
-              <p className="mt-0.5 text-caption text-ink-soft">
-                {llm.provider === "gateway"
-                  ? llm.local_key_set
-                    ? "已配置备用 key。填一个可以换掉它。"
-                    : "还没配置备用 key（网关不可用时会没有模型可用）。"
-                  : llm.api_key_set
-                    ? `已配置（${llm.api_key}）。重新填一个可以换 key。`
-                    : "还没配置。Tina 的对话、出题、编排都要用它。"}
+            ) : (
+              <p className="text-small text-warning rounded-xl border border-warning/25 bg-warning-soft px-4 py-3">
+                未登录云端，或短效网关 Key 未就绪：AI 功能暂不可用。请先登录云端账号。
               </p>
-              <Input
-                type="password"
-                className="mt-2"
-                placeholder={llm.provider === "gateway" ? "可选：sk-..." : "sk-..."}
-                value={llmKeyInput}
-                onChange={(e) => setLlmKeyInput(e.target.value)}
-              />
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Field label="接口地址">
-                <Input
-                  placeholder="https://api.deepseek.com"
-                  value={llmBase}
-                  onChange={(e) => setLlmBase(e.target.value)}
-                />
-              </Field>
-              <Field label="模型名">
-                <Input
-                  placeholder="deepseek-chat"
-                  value={llmModel}
-                  onChange={(e) => setLlmModel(e.target.value)}
-                />
-              </Field>
-            </div>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-caption text-ink-disabled break-all">
                 {llm.provider === "gateway"

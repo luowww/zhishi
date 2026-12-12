@@ -146,6 +146,22 @@ def logout(
     db: Session = Depends(get_db),
 ):
     auth_service.delete_session(db, request.cookies.get(auth_service.SESSION_COOKIE))
+    # 真正退出：删掉本地所有会话，并清空云端账号凭据、切回匿名库、停止 key 续期线程。
+    try:
+        from ..core.user_context import account_key_for_email
+        from ..models import AuthSession
+        from ..services import zhixu_auth
+        from ..services.gateway_key_refresher import stop_refresher
+
+        account = zhixu_auth.get_account(db)
+        if account is not None:
+            stop_refresher(account_key_for_email(account.email))
+        db.query(AuthSession).delete(synchronize_session=False)
+        db.commit()
+        zhixu_auth.clear_account(db)
+    except Exception:  # noqa: BLE001 - 清凭据失败也不能把会话留下
+        logger.warning("退出登录清理云端凭据失败", exc_info=True)
+        db.rollback()
     _clear_session_cookie(response)
     return {"ok": True}
 
@@ -256,6 +272,31 @@ async def zhixu_login(
     locked = auth_service.login_locked(key)
     if locked > 0:
         raise HTTPException(status_code=429, detail=f"尝试过于频繁，请 {locked} 秒后再试")
+
+    # 单进程当前账号是全局状态：已有其他账号会话时禁止直接登录切库。
+    # 同一账号可重登；换账号必须先退出登录（logout 会清凭据并切回匿名库）。
+    try:
+        from ..models import AuthSession, AuthUser
+
+        active_usernames = {
+            row[0]
+            for row in (
+                db.query(AuthUser.username)
+                .join(AuthSession, AuthSession.user_id == AuthUser.id)
+                .filter(AuthSession.expires_at > datetime.utcnow())
+                .all()
+            )
+            if row[0]
+        }
+        if active_usernames and username not in active_usernames:
+            raise HTTPException(
+                status_code=409,
+                detail="当前设备已有账号在使用，请先退出登录再切换账号",
+            )
+    except HTTPException:
+        raise
+    except Exception:  # noqa: BLE001 - 计数失败时不让登录流程崩
+        logger.warning("检查当前账号会话失败", exc_info=True)
 
     client = _zhixu_client()
     try:

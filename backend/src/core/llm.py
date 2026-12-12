@@ -21,6 +21,7 @@ from typing import AsyncGenerator, Optional
 
 from tina.agent import Agent, MultimodalAgent, Tools
 from tina.llm import BaseAPI, BaseMultimodalAPI, FilesAPI
+from .errors import AppError
 
 try:
     from tina import KeywordActions
@@ -381,7 +382,11 @@ def create_llm(
         api_key, base_url, gw_model = "", "", ""
 
     if not api_key or not base_url:
-        raise RuntimeError("未登录或短效网关 Key 未就绪：LLM 不可用（不再回退本地 tina.env）")
+        raise AppError(
+            "未登录或短效网关 Key 未就绪：AI 功能暂不可用，请重新登录云端账号",
+            status_code=503,
+            code="LLM_NOT_READY",
+        )
     if api_key and base_url:
         kwargs["api_key"] = api_key
         kwargs["base_url"] = base_url

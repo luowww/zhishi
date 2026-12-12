@@ -874,7 +874,24 @@ def adopt_anonymous_data(*, force: bool = False) -> dict:
         _sqlite_copy(src_path, backup_path)
     _sqlite_copy(src_path, dst_path)
     copied = _copy_storage_into_user(key)
-    cleared = _clear_content(_default_engine)
+    # 存储复制不完整时绝不清理匿名源：宁可留一份重复数据，也不能让源文件凭空消失。
+    try:
+        source_items = {
+            item.name
+            for item in config.device_storage_dir.iterdir()
+            if item.name not in _STORAGE_SKIP
+        } if config.device_storage_dir.is_dir() else set()
+    except OSError:
+        source_items = set()
+    if source_items - set(copied):
+        logger.warning(
+            "匿名 storage 复制不完整（已复制 %s，源 %s），跳过清理匿名库",
+            copied,
+            sorted(source_items),
+        )
+        cleared = 0
+    else:
+        cleared = _clear_content(_default_engine)
     # 复制过来的是老结构：再跑一遍建表/补列，保证跟当前 ORM 一致
     _init_engine(target)
     logger.warning(

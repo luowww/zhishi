@@ -1179,6 +1179,22 @@ class ChatService:
             else:
                 user_content = ""
         if not kickoff:
+            # 先确认网关凭据可用，再写用户消息；否则会留下「有提问没回复」的脏历史。
+            try:
+                from .gateway import gateway_credentials
+
+                if gateway_credentials(db) is None:
+                    from ..core.errors import AppError
+
+                    raise AppError(
+                        "未登录或短效网关 Key 未就绪：AI 功能暂不可用，请重新登录云端账号",
+                        status_code=503,
+                        code="LLM_NOT_READY",
+                    )
+            except AppError:
+                raise
+            except Exception:  # noqa: BLE001 - 检查失败交给后续 LLM 层报错
+                pass
             if not user_content:
                 user_content = " "
             # 学习关卡：把「第几关 / 哪道题 / 卡在哪」附在这条用户消息前面

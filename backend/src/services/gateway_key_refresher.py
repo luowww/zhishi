@@ -20,6 +20,7 @@ from ..core.config import config
 logger = logging.getLogger(__name__)
 
 _threads: dict[str, tuple[threading.Thread, str]] = {}
+_stopped: set[str] = set()
 _lock = threading.Lock()
 
 
@@ -74,6 +75,8 @@ def _write_key(db_path, payload: dict) -> None:
 
 
 def _run(account_key: str, access_token: str, base_url: str, device_id: str, initial_expiry: datetime | None) -> None:
+    if account_key in _stopped:
+        return
     db_path = config.user_dir(account_key) / "zhishi.db"
     expiry = initial_expiry or _read_expiry(db_path)
     last_timestamp = str(int(time.time())) if expiry else "0"
@@ -130,6 +133,7 @@ def start_refresher(
     if not account_key or not access_token or not base_url or not device_id:
         return
     with _lock:
+        _stopped.discard(account_key)
         existing = _threads.get(account_key)
         # 同一 token 才复用；重新登录会换 token，旧线程的 token 已失效，必须换新线程
         if existing and existing[0].is_alive() and existing[1] == access_token:
@@ -142,3 +146,12 @@ def start_refresher(
         )
         _threads[account_key] = (thread, access_token)
         thread.start()
+
+
+def stop_refresher(account_key: str) -> None:
+    """退出登录时停止该账号的续期线程。"""
+    if not account_key:
+        return
+    with _lock:
+        _stopped.add(account_key)
+        _threads.pop(account_key, None)

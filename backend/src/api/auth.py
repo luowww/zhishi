@@ -41,7 +41,6 @@ ZHIXU_PUBLIC_PATHS = (
     # 注册页必须先问「要哪种人机校验」再去取挑战（BUG-20261210-01）
     "/api/v1/auth/zhixu/register-policy",
     "/api/v1/auth/zhixu/register-captcha",
-    "/api/v1/auth/zhixu/device-session",
 )
 
 
@@ -402,9 +401,17 @@ async def zhixu_device_session(
     db: Session = Depends(get_db),
 ):
     """桌面端启动时用已持久化的云端凭据恢复本地登录态，避免每次启动都重新登录。"""
+    # 只允许已持有有效本地会话的客户端恢复，禁止把持久化云凭据当成免密登录。
+    session_user = auth_service.resolve_session(
+        db, request.cookies.get(auth_service.SESSION_COOKIE)
+    )
+    if session_user is None:
+        raise HTTPException(status_code=401, detail="需要先登录")
     account = zhixu_accounts.get_account(db)
     if account is None or not (account.access_token or "").strip():
         raise HTTPException(status_code=401, detail="没有可恢复的账号登录态")
+    if session_user.username != account.email:
+        raise HTTPException(status_code=403, detail="会话账号与云端账号不一致")
 
     from ..models import AuthUser
 

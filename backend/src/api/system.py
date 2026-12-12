@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import re
+from pathlib import Path
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, Request
@@ -16,6 +18,17 @@ from ..core.errors import AppError
 from ..services.mineru import mineru_service
 
 router = APIRouter(prefix="/api/v1/system", tags=["system"])
+
+_PLUGIN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+def _safe_plugin_id(raw: str) -> str:
+    """插件 ID 只允许单段安全字符；目录穿越/绝对路径/空 id 一律拒绝。"""
+    plugin_id = str(raw or "").strip()
+    if not plugin_id or plugin_id in {".", ".."} or not _PLUGIN_ID_RE.fullmatch(plugin_id):
+        raise AppError("非法插件 ID", status_code=400, code="INVALID_PLUGIN_ID")
+    return plugin_id
+
 
 # ---- 提示词浏览 ----
 #
@@ -414,6 +427,7 @@ def _finish_plugin_install(result: dict, *, source: str) -> tuple[dict, dict, di
 
 
 def _sweep_plugin_leftovers(plugin_id: str) -> list[str]:
+    plugin_id = _safe_plugin_id(plugin_id)
     """清理期间若有残留线程重建了 ``plugins/<id>``，最后再扫掉（F10-1）。
 
     正常路径下 ``api.close()`` 已让 ``api.data_dir`` 拒绝写入；这里兜的是插件
@@ -433,8 +447,9 @@ def _sweep_plugin_leftovers(plugin_id: str) -> list[str]:
         pass
     removed: list[str] = []
     for root in roots:
-        target = root / "plugins" / plugin_id
-        if not target.is_dir():
+        plugins_root = (root / "plugins").resolve()
+        target = (plugins_root / plugin_id).resolve()
+        if target.parent != plugins_root or not target.is_dir():
             continue
         try:
             shutil.rmtree(target)
@@ -989,6 +1004,7 @@ def _purge_account_dbs(plugin_id: str, *, skip_path: str | None) -> dict:
 
 
 def _purge_plugin_local_data(plugin_id: str) -> dict:
+    plugin_id = _safe_plugin_id(plugin_id)
     """卸载插件时连带删除数据（设计 §12.6 / P0-1 / P1-3）。
 
     语义（按优先级）：
@@ -1106,8 +1122,9 @@ def _purge_plugin_local_data(plugin_id: str) -> dict:
         pass
     roots.append(Path(config.device_storage_dir))
     for root in roots:
-        target = root / "plugins" / plugin_id
-        if target.parent.name != "plugins":
+        plugins_root = (root / "plugins").resolve()
+        target = (plugins_root / plugin_id).resolve()
+        if target.parent != plugins_root:
             continue
         if not target.is_dir():
             continue
@@ -1166,7 +1183,7 @@ def delete_plugin(plugin_id: str) -> dict:
     from ..plugins.builtin import BUILTIN_PLUGINS
     from ..plugins.registry import plugin_registry
 
-    plugin_id = str(plugin_id or "").strip()
+    plugin_id = _safe_plugin_id(plugin_id)
     if plugin_id in BUILTIN_PLUGINS:
         raise AppError(f"{plugin_id} 是内置插件，不能卸载；要停用请用 PATCH /plugins/{plugin_id}")
     # 预装官方插件（backend/official_plugins → 首次启动预装）只能停用不能卸载：

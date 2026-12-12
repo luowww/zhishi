@@ -20,6 +20,7 @@ zhixu 上线网关后，用户**不用再自己配 DeepSeek key / MinerU token**
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 import os
 import re
 import time
@@ -124,44 +125,22 @@ def gateway_credentials(db: Optional[Session] = None) -> Optional[tuple[str, str
     base = aligned_llm_base(account)
     if not key or not base:
         return None
+    expires = getattr(account, "api_key_expires_at", None)
+    if expires is not None:
+        try:
+            if expires <= datetime.utcnow():
+                return None
+        except TypeError:
+            pass
     return key, base
 
 
 def resolve_llm_config(db: Optional[Session] = None) -> tuple[str, str, str]:
-    """LLM 调用的 ``(api_key, base_url, model)``。
-
-    优先 zhixu 网关（登录了且拿到了 api_key / llm_base_url），否则 fallback
-    ``tina.env``（``LLM_API_KEY`` / ``BASE_URL`` / ``MODEL_NAME``）。
-
-    ``db`` 可以不传：``core/llm.py`` 那些调用点手上没有会话，传 None 时这里
-    自己开一个短会话读凭据。
-
-    **强制直连**：环境变量 ``ZHISHI_LLM_PROVIDER=tina_env``（或 config.yml
-    的 ``llm_provider``）时，一律走 tina.env，忽略网关凭据。排查「走网关
-    和直连行为不一致」时用它做 A/B 对比。
-    """
-    forced = (
-        os.environ.get("ZHISHI_LLM_PROVIDER", "").strip().lower()
-        or str(config._data.get("llm_provider", "") or "").strip().lower()
-    )
-    if forced == "tina_env":
-        data = tina_env.read_env()
-        return (
-            tina_env.llm_key(data),
-            str(data.get("BASE_URL") or "").strip(),
-            str(data.get("MODEL_NAME") or "").strip(),
-        )
-
+    """LLM 调用固定走 zhixu 网关；不再回退本地 tina.env key。"""
     creds = gateway_credentials(db)
     if creds is not None:
         return creds[0], creds[1], config.gateway_model
-
-    data = tina_env.read_env()
-    return (
-        tina_env.llm_key(data),
-        str(data.get("BASE_URL") or "").strip(),
-        str(data.get("MODEL_NAME") or "").strip(),
-    )
+    return "", "", ""
 
 
 def gateway_status(db: Optional[Session] = None) -> dict:
@@ -226,6 +205,12 @@ def _ocr_request(
     url = ocr_url(llm_base_url)
     timeout = httpx.Timeout(_OCR_TIMEOUT, connect=_OCR_CONNECT_TIMEOUT)
     headers = {"Authorization": f"Bearer {api_key}"}
+    try:
+        from .sync import device_id
+
+        headers["X-Device-Id"] = str(device_id())
+    except Exception:  # noqa: BLE001
+        pass
     name = (filename or "document.pdf").strip() or "document.pdf"
 
     logger.info(

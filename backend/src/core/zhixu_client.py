@@ -258,6 +258,26 @@ class ZhixuClient:
         """GET {base}/api/v1/auth/users/me（Bearer token）。"""
         return await self.request("GET", "/auth/users/me", token=token)
 
+    async def issue_gateway_key(
+        self,
+        access_token: str,
+        device_id: str,
+        last_timestamp: str = "",
+    ) -> dict:
+        """申请短效 LLM 网关 key（TTL 随机 3~7 分钟，绑定设备）。"""
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "X-Device-Id": self._ascii_header(device_id),
+        }
+        if last_timestamp:
+            headers["X-Key-Timestamp"] = self._ascii_header(last_timestamp)
+        return await self.request(
+            "POST",
+            "/auth/gateway-key",
+            headers=headers,
+            json={},
+        )
+
     async def create_api_key(self, access_token: str, name: str = "") -> dict:
         """``POST /api/v1/api-keys``：给当前用户新建一把 LLM 网关 key。
 

@@ -11,8 +11,9 @@
 #   然后把 desktop/zhishi-backend/ 整个目录拷进 release/win-unpacked/
 
 appId: com.zhishi.app
-productName: Zhishi
+productName: 竹渐
 copyright: Copyright © 2026 知拾
+artifactName: Zhishi-Setup-${version}.${ext}
 
 directories:
   output: release
@@ -37,6 +38,7 @@ extraResources:
 
 win:
   icon: build/icon.ico
+  executableName: Zhishi
   target:
     # dir = 免安装版（release/win-unpacked，开发调试用）
     # nsis = 安装包（release/Zhishi Setup x.y.z.exe，发给别人用）

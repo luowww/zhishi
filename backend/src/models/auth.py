@@ -77,6 +77,9 @@ class ZhixuAccount(Base):
     # 网关凭据（老库没有这两列，core/database._sync_sqlite_schema 会自动 ALTER 补上）
     api_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
     llm_base_url: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # 短效网关 key：到期前由后台线程自动续；过期后 LLM 不可用（不再回退本地 tina.env）
+    api_key_expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    api_key_issued_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow_naive)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=_utcnow_naive, onupdate=_utcnow_naive

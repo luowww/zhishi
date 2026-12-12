@@ -288,6 +288,26 @@ def save_account(
     return account
 
 
+def set_gateway_credentials(
+    db: Session,
+    *,
+    email: str,
+    api_key: str,
+    llm_base_url: str,
+    expires_at: Optional[datetime] = None,
+    issued_at: Optional[datetime] = None,
+) -> None:
+    """更新短效网关 key（登录/后台续期共用；不改 access_token）。"""
+    account = db.query(ZhixuAccount).filter(ZhixuAccount.email == email).first()
+    if account is None:
+        return
+    account.api_key = api_key or None
+    account.llm_base_url = llm_base_url or None
+    account.api_key_expires_at = expires_at
+    account.api_key_issued_at = issued_at
+    db.commit()
+
+
 def _engine_of(db: Session):
     """会话当前绑的 engine（会话对象可能是延迟绑定的代理）。"""
     try:

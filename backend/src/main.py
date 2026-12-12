@@ -439,6 +439,30 @@ def _on_startup() -> None:
         logger.exception("恢复账号库失败")
     config.ensure_dirs()  # 当前账号的 storage 目录
 
+    # 恢复短效 LLM 网关 key 的后台续期线程（重启后不能等用户重新登录）
+    try:
+        from .core.database import current_user_key
+        from .services import zhixu_auth
+        from .services.gateway_key_refresher import start_refresher
+        from .services.sync import device_id as _device_id
+
+        account_key = current_user_key()
+        refresh_db = SessionLocal()
+        try:
+            account = zhixu_auth.get_account(refresh_db)
+        finally:
+            refresh_db.close()
+        if account_key and account is not None and (account.access_token or "").strip():
+            start_refresher(
+                account_key,
+                account.access_token,
+                account.base_url,
+                _device_id(),
+                getattr(account, "api_key_expires_at", None),
+            )
+    except Exception:  # noqa: BLE001 - 续期线程失败不阻断启动
+        logger.warning("启动短效网关 key 续期线程失败", exc_info=True)
+
     # 旧数据迁移：英语插件卷子 → 主程序 exam_papers；生词本 → english 插件
     try:
         from .models import PluginData, PluginDataOutbox

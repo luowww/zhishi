@@ -143,11 +143,6 @@ export function TinaCanvasPanel({
     dragCleanupRef.current = cleanup
   }
 
-  // 切走/重新打开画布时，阅读子状态复位：否则 docsSubview 可能停在 reader/preview，
-  // 下次进 docs 时会误把整个画布头（含模式 tab）隐藏掉。
-  useEffect(() => {
-    setDocsSubview("list")
-  }, [mode])
 
   // ── 收起：图标栏（桌面）；手机上完全收起（画布从卡片/侧栏再打开） ──
   if (!mode) {

@@ -1,7 +1,5 @@
 /**
- * 试卷 OCR 文本的展示清洗。
  *
- * MinerU/OCR 会把完形填空的“空”识别成 `\_1\_`、`\_2\_`；
  * 试卷里更自然的写法是 `(1) ______`。这里只处理展示，不改题库原文。
  */
 export function formatPaperText(text?: string | null): string {
@@ -9,8 +7,6 @@ export function formatPaperText(text?: string | null): string {
     .replace(/\\_/g, "_")
     .replace(/_(\d{1,3})_/g, "($1) ______")
     .replace(/\r\n/g, "\n")
-    // 清理 OCR 粘在材料开头的上一题选项，例如 D. become...
-    .replace(/^[ \t]*[A-D][.、)]\s+[^\n]*(?:\n|$)/, "")
     // Markdown 小标题不要以 ## 原文裸露
     .replace(/(^|\n)[ \t]*#{1,6}[ \t]*/g, "$1")
 }

@@ -14,6 +14,7 @@ import { speakText, stopSpeaking } from "@/lib/speech"
 import { lookupDict, peekDict, type EnglishDictEntry } from "@/lib/englishDict"
 import { useEnglishDictAvailable } from "@/lib/dictAvailability"
 import { WordDeckButton } from "./WordDeckButton"
+import { getLookupDelayMs } from "@/lib/readingPrefs"
 
 /**
  * 给一段已经渲染好的 Markdown 内容加「单词悬停查词」。
@@ -28,7 +29,6 @@ import { WordDeckButton } from "./WordDeckButton"
 
 const TIP_WIDTH = 240
 const CLOSE_DELAY_MS = 220
-const OPEN_DELAY_MS = 120
 
 type Anchor = { left: number; top: number; width: number; height: number }
 type Hover = { word: string; anchor: Anchor }
@@ -174,7 +174,7 @@ export const DictHover = memo(function DictHover({
       if (!target || !word || word === hover?.word) return
       cancelClose()
       if (timer.current !== null) window.clearTimeout(timer.current)
-      timer.current = window.setTimeout(() => open(word, target), OPEN_DELAY_MS)
+      timer.current = window.setTimeout(() => open(word, target), getLookupDelayMs())
     },
     [cancelClose, dictAvailable, hover?.word, open],
   )

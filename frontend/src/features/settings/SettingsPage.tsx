@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils"
 import { humanizeError } from "@/lib/errors"
 import { MSG_UNSUPPORTED, reportSyncFailure, resumeSyncEndpoint } from "@/lib/syncFailure"
 import { EMPHASIS_PRESETS, applyEmphasisColor, getEmphasisColor } from "@/lib/emphasis"
+import { getLookupDelayMs, setLookupDelayMs } from "@/lib/readingPrefs"
 
 export function SettingsPage() {
   const navigate = useNavigate()
@@ -52,6 +53,7 @@ export function SettingsPage() {
 
   /** 关键词强调色（纯前端偏好，存 localStorage） */
   const [emphasisColor, setEmphasisColor] = useState(() => getEmphasisColor())
+  const [lookupDelay, setLookupDelay] = useState(() => getLookupDelayMs())
   const { server, setNickname, logout } = useAuth()
   const apiBase = getStoredApiBase()
 
@@ -526,6 +528,28 @@ export function SettingsPage() {
               <strong style={{ color: "var(--emphasis-color)" }}>单调有界</strong>{" "}
               两个条件缺一不可
             </p>
+          </div>
+
+          <div className="mt-5 pt-5 border-t border-line-light">
+            <p className="text-[14px] font-medium text-ink">伴读查词响应</p>
+            <p className="mt-0.5 text-caption text-ink-soft">
+              鼠标停在英文词上多久后弹出释义；默认 200ms，设大一点可减少误触。
+            </p>
+            <div className="mt-3 flex items-center gap-3">
+              <input
+                type="range"
+                min={50}
+                max={1000}
+                step={50}
+                value={lookupDelay}
+                onChange={(event) => {
+                  const next = setLookupDelayMs(Number(event.target.value))
+                  setLookupDelay(next)
+                }}
+                className="w-full accent-sea"
+              />
+              <span className="w-14 shrink-0 text-right text-caption tabular-nums text-ink-soft">{lookupDelay}ms</span>
+            </div>
           </div>
         </SettingsSection>
 

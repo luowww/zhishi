@@ -24,7 +24,7 @@ import {
 } from "@/components/ui/dialog"
 import { useKbDocuments } from "@/hooks/useKbDocuments"
 import { usePageSync, onPageSynced } from "@/hooks/usePageSync"
-import { kbApi, questionsApi, quizApi } from "@/lib/api"
+import { kbApi, questionsApi, quizApi, storageApi } from "@/lib/api"
 import { toast } from "sonner"
 import { QuizBookCard, type BookCardStats } from "./QuizBookCard"
 import { QuizGroupCard } from "./QuizGroupCard"
@@ -52,6 +52,7 @@ export function QuizBookListPage() {
   const [papers, setPapers] = useState<ExamPaperSummary[]>([])
   const [papersLoading, setPapersLoading] = useState(false)
   const [examDocIds, setExamDocIds] = useState<Set<string>>(new Set())
+  const [cloudStates, setCloudStates] = useState<Record<string, "local" | "cloud_only" | "synced" | "paused">>({})
   const {
     collections,
     selectedCollectionId,
@@ -166,6 +167,20 @@ export function QuizBookListPage() {
       setCreating(false)
     }
   }
+
+  useEffect(() => {
+    let cancelled = false
+    storageApi
+      .items()
+      .then((res) => {
+        if (cancelled) return
+        setCloudStates(Object.fromEntries((res.items ?? []).map((item) => [item.id, item.state])))
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   // 资料接口某些设备/旧数据不带 material_kind；试卷列表兜底，避免试卷混在资料里。
   useEffect(() => {
@@ -524,15 +539,20 @@ export function QuizBookListPage() {
             {groups.map((g) => (
               <QuizGroupCard key={g.id} group={g} onClick={() => navigate(`/quiz/group/${g.id}`)} />
             ))}
-            {studyDocs.map((doc) => (
+            {studyDocs.map((doc) => {
+              const isScanning =
+                (doc.ocr_status === "processing" || doc.is_scanned_pdf) &&
+                doc.status !== "indexed"
+              return (
+              <div key={doc.id} className="group relative">
               <QuizBookCard
-                key={doc.id}
                 doc={
                   processingIds.has(doc.id)
                     ? { ...doc, question_gen_status: "processing" }
                     : doc
                 }
                 stats={statsMap[doc.id] ?? null}
+                cloudState={cloudStates[doc.id]}
                 onClick={() =>
                   navigate(
                     doc.material_kind === "exam_paper"
@@ -552,7 +572,17 @@ export function QuizBookListPage() {
                   setDeleteTarget({ id: doc.id, name: doc.name })
                 }}
               />
-            ))}
+              {isScanning ? (
+                <div
+                  role="tooltip"
+                  className="pointer-events-none invisible absolute bottom-full left-1/2 z-30 mb-2 w-64 -translate-x-1/2 rounded-lg border border-sea/20 bg-paper px-3 py-2 text-[11px] leading-5 text-ink-secondary opacity-0 shadow-lg transition-opacity duration-150 group-hover:visible group-hover:opacity-100"
+                >
+                  检测到这是扫描件，正在 OCR 识别并转成可检索文本；页数多时需要几分钟，完成后即可伴读。
+                </div>
+              ) : null}
+              </div>
+              )
+            })}
           </div>
         </div>
       )}

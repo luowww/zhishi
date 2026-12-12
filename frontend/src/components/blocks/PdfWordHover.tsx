@@ -6,13 +6,13 @@ import { lookupDict, peekDict, type EnglishDictEntry } from "@/lib/englishDict"
 import { useEnglishDictAvailable } from "@/lib/dictAvailability"
 import { speakText, stopSpeaking } from "@/lib/speech"
 import { WordDeckButton } from "./WordDeckButton"
+import { getLookupDelayMs } from "@/lib/readingPrefs"
 
 type Anchor = { left: number; top: number; width: number; height: number }
 type Hover = { word: string; fallback?: string; anchor: Anchor }
 type Found = { word: string; fallback: string; anchor: Anchor }
 
 const TIP_WIDTH = 240
-const OPEN_DELAY_MS = 150
 const CLOSE_DELAY_MS = 220
 
 function wordAtPoint(event: MouseEvent): Found | null {
@@ -201,8 +201,10 @@ export function PdfWordHover({ children }: { children: ReactNode }) {
       const found = wordAtPoint(event.nativeEvent)
       if (!found) return
       if (found.word === hover?.word) return
+      // 每次移动都重新计时：必须停在同一单词上 200ms（可配置）才弹卡，
+      // 不能在指针划过单词的瞬间立刻响应。
       if (openTimer.current !== null) window.clearTimeout(openTimer.current)
-      openTimer.current = window.setTimeout(() => open(found), OPEN_DELAY_MS)
+      openTimer.current = window.setTimeout(() => open(found), getLookupDelayMs())
     },
     [dictAvailable, hide, hover?.word, open],
   )
@@ -229,7 +231,7 @@ export function PdfWordHover({ children }: { children: ReactNode }) {
             ref={tipRef}
             role="tooltip"
             style={tipPos ?? { left: -9999, top: -9999, visibility: "hidden" }}
-            className="fixed z-[60] w-[240px] rounded-lg border border-line-soft bg-paper px-2.5 py-2 shadow-lg"
+            className="fixed z-[60] w-[280px] max-h-[320px] overflow-y-auto rounded-lg border border-line-soft bg-paper px-2.5 py-2 shadow-lg"
             onMouseEnter={() => {
               if (closeTimer.current !== null) window.clearTimeout(closeTimer.current)
             }}
@@ -259,7 +261,7 @@ export function PdfWordHover({ children }: { children: ReactNode }) {
               ) : null}
               {loading ? <Loader2 className="h-3 w-3 animate-spin text-ink-tertiary" /> : null}
             </div>
-            <div className="mt-1 text-caption leading-5 text-ink-soft">
+            <div className="mt-1 max-h-[240px] overflow-y-auto pr-1 text-caption leading-5 text-ink-soft">
               {meanings.length
                 ? meanings.join("；")
                 : loading

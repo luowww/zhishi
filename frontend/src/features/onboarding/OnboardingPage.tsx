@@ -4,7 +4,7 @@ import { ArrowRight, ArrowUp, Loader2, Plus, UploadCloud } from "lucide-react"
 import { AppLogo } from "@/components/layout/AppLogo"
 import { BRAND_CONFIG } from "@/lib/brand"
 import { useAuth } from "@/context/AuthContext"
-import { kbApi, chatApi, onboardingApi, profileApi, type OnboardingUiItem } from "@/lib/api"
+import { authApi, kbApi, chatApi, onboardingApi, profileApi, type OnboardingUiItem } from "@/lib/api"
 import { notifyCompletedTasks } from "@/lib/taskNotify"
 import { cn } from "@/lib/utils"
 import { isPlainEnterSubmit, syncTextareaHeight } from "@/lib/sanitizeHtml"
@@ -218,14 +218,19 @@ export function OnboardingPage() {
   // 云端或本地已经完成引导就立刻回工作台，不能重复走一遍。
   useEffect(() => {
     let cancelled = false
-    profileApi
-      .get()
-      .then((profile) => {
-        if (!cancelled && profile.onboarding_status === "completed") {
+    const check = async () => {
+      // 引导状态以云端最终返回为准：先等这一次 pull 完成，再判断一次。
+      await authApi.zhixuPull(["user_profiles", "goals"]).catch(() => null)
+      try {
+        const profile = await profileApi.get()
+        if (!cancelled && (profile.onboarding_status === "completed" || profile.has_goal)) {
           navigate("/", { replace: true })
         }
-      })
-      .catch(() => {})
+      } catch {
+        // 拉取失败时保留引导页，不根据旧状态提前跳转。
+      }
+    }
+    void check()
     return () => {
       cancelled = true
     }

@@ -58,6 +58,7 @@ export interface KnowledgeDoc {
   ocr_current_page?: number
   ocr_total_pages?: number
   parse_reason?: string | null
+  is_scanned_pdf?: boolean
   pdf_page_count?: number
   warning?: string
   questionCount?: number

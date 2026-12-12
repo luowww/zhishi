@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { Link, useNavigate } from "react-router-dom"
-import { ArrowLeft, FileText, Loader2, Trash2, Upload, X } from "lucide-react"
+import { ArrowLeft, FileText, FileUp, Loader2, Trash2, Upload, X } from "lucide-react"
 import { AppShell } from "@/components/layout/AppShell"
 import { PageHeader } from "@/components/blocks/PageHeader"
 import { Badge } from "@/components/ui/badge"
@@ -19,6 +19,7 @@ import {
 import { kbApi, request } from "@/lib/api"
 import { examPaperApi, type ExamPaperDetail, type ExamPaperSummary } from "./examPaperApi"
 import { formatPaperText, parseInlineOptions } from "./paperText"
+import { AnswerImportDialog } from "./AnswerImportDialog"
 
 type ListeningUnit = {
   paper_id: string
@@ -193,6 +194,8 @@ export function ExamPaperOverviewPage({ documentId }: { documentId: string }) {
   const [error, setError] = useState<string | null>(null)
   const [listening, setListening] = useState<Record<string, ListeningUnit>>({})
   const [uploadingListening, setUploadingListening] = useState<string | null>(null)
+  const [answerImportOpen, setAnswerImportOpen] = useState(false)
+  const [answerCount, setAnswerCount] = useState(0)
   const listeningInputRef = useRef<HTMLInputElement | null>(null)
   const listeningSectionRef = useRef<string | null>(null)
 
@@ -300,6 +303,10 @@ export function ExamPaperOverviewPage({ documentId }: { documentId: string }) {
             >
               查看试卷
             </Button>
+            <Button variant="secondary" size="sm" onClick={() => setAnswerImportOpen(true)}>
+              <FileUp className="h-3.5 w-3.5" />
+              导入答案{answerCount ? `（${answerCount}）` : ""}
+            </Button>
             <DeletePaperButton
               documentId={paper.document_id}
               onDeleted={() => navigate("/quiz?tab=papers", { replace: true })}
@@ -400,6 +407,22 @@ export function ExamPaperOverviewPage({ documentId }: { documentId: string }) {
           </div>
         </>
       )}
+
+      <AnswerImportDialog
+        open={answerImportOpen}
+        onOpenChange={setAnswerImportOpen}
+        documentId={documentId}
+        onImported={() => {
+          examPaperApi
+            .answers(documentId)
+            .then((answer) => setAnswerCount(answer.count || 0))
+            .catch(() => {})
+          examPaperApi
+            .get(documentId)
+            .then((next) => setPaper(next))
+            .catch(() => {})
+        }}
+      />
     </AppShell>
   )
 }

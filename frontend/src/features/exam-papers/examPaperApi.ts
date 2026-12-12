@@ -52,6 +52,38 @@ export const examPaperApi = {
   get(documentId: string) {
     return request<ExamPaperDetail>("GET", `/api/v1/exam-papers/${encodeURIComponent(documentId)}`)
   },
+  answers(documentId: string) {
+    return request<{ ok: boolean; answer_key: Record<string, string>; count: number }>(
+      "GET",
+      `/api/v1/exam-papers/${encodeURIComponent(documentId)}/answers`,
+    )
+  },
+  importAnswers(documentId: string, text: string, apply = true) {
+    return request<{
+      ok: boolean
+      parsed: number
+      applied: number
+      matched_numbers: string[]
+      unmatched_numbers: string[]
+      missing_sections: string[]
+      answer_key: Record<string, string>
+    }>("POST", `/api/v1/exam-papers/${encodeURIComponent(documentId)}/answers`, { text, apply })
+  },
+  gradeSection(documentId: string, partIndex: number, answers: Record<string, string>) {
+    return request<{
+      part_index: number
+      title: string
+      total: number
+      correct: number
+      wrong: number
+      unknown: number
+      unanswered: number
+      score: number
+      details: { question_id: string; number: number; status: string; user_answer: string; expected_answer: string }[]
+    }>("POST", `/api/v1/exam-papers/${encodeURIComponent(documentId)}/sections/${partIndex}/submit`, {
+      answers,
+    })
+  },
   submit(documentId: string, answers: Record<string, string>) {
     return request<{
       total: number

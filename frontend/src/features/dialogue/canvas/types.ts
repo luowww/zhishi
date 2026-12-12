@@ -20,6 +20,11 @@ export type DocLite = {
   questionCount?: number
   wordCount?: number
   updatedAt?: string
+  /** 是否为扫描件 PDF（需要 OCR 转成可检索文本） */
+  isScannedPdf?: boolean
+  /** processing / completed 等 OCR 状态 */
+  ocrStatus?: string
+  parseReason?: string
 }
 
 /** 章节 / 目录（来自 /kb/documents/{id}/learning-path） */

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react"
-import { FileText, RotateCw, Trash2 } from "lucide-react"
+import { Cloud, CloudOff, FileText, RotateCw, Trash2 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { getThumbnailUrl } from "@/lib/api"
 import { cn } from "@/lib/utils"
@@ -19,6 +19,7 @@ type QuizBookCardProps = {
   onClick?: () => void
   onDelete?: (e: React.MouseEvent) => void
   onReparse?: (e: React.MouseEvent) => void
+  cloudState?: "local" | "cloud_only" | "synced" | "paused"
 }
 
 function genStatusBadge(doc: KnowledgeDoc, hasQuestions?: boolean, processing?: boolean) {
@@ -101,7 +102,7 @@ function CardAction({
   )
 }
 
-export function QuizBookCard({ doc, stats, onClick, onDelete, onReparse }: QuizBookCardProps) {
+export function QuizBookCard({ doc, stats, onClick, onDelete, onReparse, cloudState }: QuizBookCardProps) {
   const [imgError, setImgError] = useState(false)
 
   const coverUrl = getThumbnailUrl(doc.id)
@@ -201,8 +202,11 @@ export function QuizBookCard({ doc, stats, onClick, onDelete, onReparse }: QuizB
 
       {/* 底部信息 */}
       <div className="p-3 space-y-1.5">
-        <div className="text-small font-medium text-ink-primary line-clamp-1 leading-tight">
-          {doc.name}
+        <div className="flex items-center gap-1.5 text-small font-medium text-ink-primary leading-tight">
+          <span className="line-clamp-1 min-w-0">{doc.name}</span>
+          {cloudState === "synced" ? <Cloud className="h-3.5 w-3.5 shrink-0 text-sea" aria-label="已上云且本机有" /> : null}
+          {cloudState === "cloud_only" ? <Cloud className="h-3.5 w-3.5 shrink-0 text-ink-disabled" aria-label="仅云端，点击资料下载" /> : null}
+          {cloudState === "paused" ? <CloudOff className="h-3.5 w-3.5 shrink-0 text-ink-tertiary" aria-label="云端副本保留，已暂停同步" /> : null}
         </div>
         {!doc.material_kind && doc.material_kind_status === "pending" ? (
           <p className="text-caption leading-4 text-warning">

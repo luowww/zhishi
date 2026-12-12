@@ -57,6 +57,30 @@ type DoneState = {
   error: string | null
 }
 
+type SavedQuizCanvasState = {
+  phase: "paperRun"
+  paperDocId: string
+  paperTimeLimit: number
+  paperWithTina: boolean
+}
+
+function readQuizCanvasState(): SavedQuizCanvasState | null {
+  try {
+    const raw = sessionStorage.getItem("zhishi.canvas.quiz.state")
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<SavedQuizCanvasState>
+    if (parsed.phase !== "paperRun" || !parsed.paperDocId) return null
+    return {
+      phase: "paperRun",
+      paperDocId: String(parsed.paperDocId),
+      paperTimeLimit: Number(parsed.paperTimeLimit) || 0,
+      paperWithTina: parsed.paperWithTina !== false,
+    }
+  } catch {
+    return null
+  }
+}
+
 export function QuizCanvas({
   docs,
   docsAreDemo,
@@ -64,16 +88,18 @@ export function QuizCanvas({
   onMaximize,
   onToast,
   onOpenMode,
+  onReadingContext,
 }: CanvasCommonProps) {
   const [storage] = useState(() => getBrowserStorage())
   const [initialWizard] = useState(() => readWizardState(storage))
   const [initialLastRun] = useState(() => readLastRun(storage))
   const lastRunRef = useRef<StoredLastRun | null>(initialLastRun)
 
-  const [phase, setPhase] = useState<Phase>("landing")
-  const [paperDocId, setPaperDocId] = useState<string | null>(null)
-  const [paperTimeLimit, setPaperTimeLimit] = useState(0)
-  const [paperWithTina, setPaperWithTina] = useState(true)
+  const [savedQuizCanvas] = useState(() => readQuizCanvasState())
+  const [phase, setPhase] = useState<Phase>(savedQuizCanvas ? "paperRun" : "landing")
+  const [paperDocId, setPaperDocId] = useState<string | null>(savedQuizCanvas?.paperDocId ?? null)
+  const [paperTimeLimit, setPaperTimeLimit] = useState(savedQuizCanvas?.paperTimeLimit ?? 0)
+  const [paperWithTina, setPaperWithTina] = useState(savedQuizCanvas?.paperWithTina ?? true)
   const [wizardStep, setWizardStep] = useState(initialWizard.step)
   const [options, setOptions] = useState<WizardOptions>(initialWizard.options)
   const [starting, setStarting] = useState(false)
@@ -82,6 +108,21 @@ export function QuizCanvas({
   const [session, setSession] = useState<QuizSession | null>(null)
   const [resumeAt, setResumeAt] = useState(0)
   const [runNoAgent, setRunNoAgent] = useState(false)
+
+  useEffect(() => {
+    try {
+      if (phase === "paperRun" && paperDocId) {
+        sessionStorage.setItem(
+          "zhishi.canvas.quiz.state",
+          JSON.stringify({ phase, paperDocId, paperTimeLimit, paperWithTina }),
+        )
+      } else if (phase === "landing") {
+        sessionStorage.removeItem("zhishi.canvas.quiz.state")
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [paperDocId, paperTimeLimit, paperWithTina, phase])
 
   const [doneState, setDoneState] = useState<DoneState | null>(null)
   const [landingData, setLandingData] = useState<LandingData>({
@@ -612,6 +653,7 @@ export function QuizCanvas({
           documentId={paperDocId}
           timeLimitMin={paperTimeLimit}
           withTina={paperWithTina}
+          onContextChange={onReadingContext}
           onExit={() => {
             restoreMaximize()
             setPhase("paper")

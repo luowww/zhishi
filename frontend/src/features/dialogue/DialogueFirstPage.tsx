@@ -14,7 +14,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { BookMarked, MessageSquareText, PanelLeftClose, PanelLeftOpen, Plus, Sparkles } from "lucide-react"
+import { BookMarked, MessageSquareText, PanelLeftClose, PanelLeftOpen, Plus, Quote, Sparkles, X } from "lucide-react"
 import { toast } from "sonner"
 
 import { AppShell } from "@/components/layout/AppShell"
@@ -34,6 +34,7 @@ import { Composer } from "./Composer"
 import { QuickCards } from "./QuickCards"
 import { isCanvasMode } from "./canvasModes"
 import { TinaCanvasPanel } from "./TinaCanvasPanel"
+import { TinaFacePanel } from "@/features/chat/TinaFacePanel"
 import { parseReplyCommands } from "./commands"
 import { useTinaChat } from "./useTinaChat"
 import type { TinaChatMessage } from "./useTinaChat"
@@ -245,6 +246,14 @@ export function DialogueFirstPage() {
   } = useTinaChat()
   const [historyOpen, setHistoryOpen] = useState(false)
   const [topbarActionsSlot, setTopbarActionsSlot] = useState<HTMLElement | null>(null)
+  const tinaFaceOn = useMemo(
+    () =>
+      messages.reduce((on, message) => {
+        if (message.role === "user" && message.text.trim() === "/tina") return !on
+        return on
+      }, false),
+    [messages],
+  )
   const [historySessions, setHistorySessions] = useState<TinaSessionItem[]>([])
 
   useEffect(() => {
@@ -275,6 +284,12 @@ export function DialogueFirstPage() {
     const params = new URLSearchParams(window.location.search)
     const raw = params.get("canvas") ?? params.get("demo")
     if (isCanvasMode(raw)) return raw
+    try {
+      const saved = sessionStorage.getItem("zhishi.tina.canvasMode")
+      if (saved && saved !== "null" && isCanvasMode(saved)) return saved
+    } catch {
+      /* ignore */
+    }
     return null
   })
   const [full, setFull] = useState(false)
@@ -284,6 +299,7 @@ export function DialogueFirstPage() {
   const [importAsk, setImportAsk] = useState<{ name?: string } | null>(null)
   const [previewFile, setPreviewFile] = useState<File | null>(null)
   const readingContextRef = useRef<ReadingContext | null>(null)
+  const lastSentReadingKeyRef = useRef("")
   const [reading, setReading] = useState<ReadingContext | null>(null)
   const [quizContext, setQuizContext] = useState<{
     index: number
@@ -295,6 +311,8 @@ export function DialogueFirstPage() {
 
   // 从知识图谱等页面「问 Tina」带过来的问题：只预填，不自动发
   const [initialDraft] = useState(() => new URLSearchParams(window.location.search).get("draft") ?? "")
+  const [selectionQuote, setSelectionQuote] = useState("")
+  const [selectionPopup, setSelectionPopup] = useState<{ text: string; x: number; y: number } | null>(null)
 
   const modeRef = useRef<CanvasMode | null>(mode)
   const docsRef = useRef<DocsCanvasHandle | null>(null)
@@ -502,29 +520,79 @@ export function DialogueFirstPage() {
     [busy, handleToast, runReplyCommands, send],
   )
 
+  useEffect(() => {
+    const onMouseUp = () => {
+      window.setTimeout(() => {
+        const sel = window.getSelection()
+        if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+          setSelectionPopup(null)
+          return
+        }
+        const text = sel.toString().replace(/\s+/g, " ").trim()
+        if (!text) {
+          setSelectionPopup(null)
+          return
+        }
+        const anchorNode = sel.anchorNode
+        const element =
+          anchorNode instanceof Element ? anchorNode : anchorNode?.parentElement ?? null
+        const inChat = element?.closest('[data-quote-scope="chat"]')
+        const inPdf = element?.closest("[data-pdf-text-layer]")
+        if (!inChat && !inPdf) {
+          setSelectionPopup(null)
+          return
+        }
+        const rect = sel.getRangeAt(0).getBoundingClientRect()
+        setSelectionPopup({
+          text: text.slice(0, 1000),
+          x: Math.min(window.innerWidth - 90, Math.max(90, rect.left + rect.width / 2)),
+          y: Math.max(10, rect.top - 6),
+        })
+      }, 0)
+    }
+    document.addEventListener("mouseup", onMouseUp)
+    return () => document.removeEventListener("mouseup", onMouseUp)
+  }, [])
+
+  const applySelectionQuote = () => {
+    if (!selectionPopup) return
+    setSelectionQuote(selectionPopup.text)
+    setSelectionPopup(null)
+    window.getSelection()?.removeAllRanges()
+  }
+
   const handleComposerSend = useCallback(
     (text: string, attachmentIds: string[]) => {
       autoFollowRef.current = true
+      const quotePrefix = selectionQuote ? `【引用】${selectionQuote}\n\n` : ""
       const ctx = readingContextRef.current
       if (!ctx) {
         if (quizContext) {
-          const content = `【刷题上下文】第 ${quizContext.index} / ${quizContext.total} 题（${quizContext.questionType}）\n题干：${quizContext.stem}${
+          const content = `${quotePrefix}【刷题上下文】第 ${quizContext.index} / ${quizContext.total} 题（${quizContext.questionType}）\n题干：${quizContext.stem}${
             quizContext.options ? `\n选项：\n${quizContext.options}` : ""
           }\n我的问题：${text}`
           sendAndHandle(content, attachmentIds, false, text)
+          setSelectionQuote("")
           return
         }
-        sendAndHandle(text, attachmentIds)
+        sendAndHandle(quotePrefix + text, attachmentIds)
+        setSelectionQuote("")
         return
       }
       // 左侧 Tina 也要知道「用户正在读哪本书/哪一页」，但气泡里只显示用户的问题
       const pageText = (ctx.text || "").slice(0, 12000)
-      const content = `【阅读上下文】资料《${ctx.docName}》第 ${ctx.page} / ${ctx.total} 页。${
-        pageText ? `\n当前页正文：\n${pageText}\n` : ""
-      }\n我的问题：${text}`
+      const contextKey = `${ctx.docId || ""}|${ctx.page}|${ctx.total}|${pageText}`
+      const includeContext = contextKey !== lastSentReadingKeyRef.current || messages.length === 0
+      const content = includeContext
+        ? `${quotePrefix}【阅读上下文】资料《${ctx.docName}》第 ${ctx.page} / ${ctx.total} 页。${
+            pageText ? `\n当前页正文：\n${pageText}\n` : ""
+          }\n我的问题：${text}`
+        : `${quotePrefix}${text}`
+      if (includeContext) lastSentReadingKeyRef.current = contextKey
       sendAndHandle(content, attachmentIds, false, text)
+      setSelectionQuote("")
     },
-    [quizContext, sendAndHandle],
+    [messages.length, quizContext, selectionQuote, sendAndHandle],
   )
 
   const handlePreviewFile = useCallback(
@@ -690,6 +758,12 @@ export function DialogueFirstPage() {
                     />
                   </header>
 
+                  {tinaFaceOn ? (
+                    <div className="mt-3 rounded-2xl border border-line-light bg-paper-2/45 px-4 py-2">
+                      <TinaFacePanel mood="NORMAL" speaking={false} />
+                    </div>
+                  ) : null}
+
                   <QuickCards onOpen={changeMode} className="mt-5" />
 
                   {lastConversation && messages.length === 0 ? (
@@ -735,7 +809,7 @@ export function DialogueFirstPage() {
 
               {hasMessages ? (
                 // 对话态：消息贴底（mt-auto），新消息从下方顶上来
-                <div className="space-y-4">
+                <div className="space-y-4" data-quote-scope="chat">
                   {messages.map((message) => (
                     <MessageRow key={message.id} message={message} onWidgetResolved={handleWidgetResolved} />
                   ))}
@@ -751,6 +825,27 @@ export function DialogueFirstPage() {
             </div>
           </div>
 
+          {selectionQuote ? (
+            <div className="px-4 sm:px-8">
+              <div className="mx-auto mb-1 flex w-full max-w-[860px] items-center gap-2 text-caption text-ink-secondary">
+                <div className="group relative inline-flex max-w-[min(100%,560px)] items-center gap-2 rounded-lg border border-sea/25 bg-sea-subtle/60 px-2.5 py-1.5">
+                  <div className="pointer-events-none invisible absolute bottom-full left-0 z-40 mb-1.5 max-h-56 w-max max-w-[min(560px,80vw)] overflow-y-auto whitespace-pre-wrap rounded-lg border border-sea/20 bg-paper px-3 py-2 text-caption leading-5 text-ink-secondary opacity-0 shadow-lg transition-opacity group-hover:visible group-hover:opacity-100">
+                    {selectionQuote}
+                  </div>
+                  <Quote className="h-3.5 w-3.5 shrink-0 text-sea" />
+                  <span className="min-w-0 max-w-[440px] truncate">{selectionQuote}</span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectionQuote("")}
+                    className="shrink-0 rounded-full p-0.5 text-ink-tertiary hover:bg-paper hover:text-ink"
+                    aria-label="取消引用"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : null}
           <Composer
             onSend={handleComposerSend}
             onDocsChanged={() => void refreshDocs()}
@@ -796,6 +891,21 @@ export function DialogueFirstPage() {
           onConfirm={confirmImport}
         />
       )}
+      {selectionPopup
+        ? createPortal(
+            <button
+              type="button"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={applySelectionQuote}
+              style={{ left: selectionPopup.x, top: selectionPopup.y }}
+              className="fixed z-[80] flex -translate-x-1/2 -translate-y-full items-center gap-1 rounded-full border border-sea/30 bg-paper px-2.5 py-1.5 text-caption text-sea shadow-lg hover:bg-sea-subtle"
+            >
+              <Quote className="h-3.5 w-3.5" />
+              引用
+            </button>,
+            document.body,
+          )
+        : null}
     </AppShell>
   )
 }

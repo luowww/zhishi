@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { Cloud, CloudOff, Coins, Loader2, LogOut, RefreshCw, Settings } from "lucide-react"
+import { Cloud, CloudOff, Coins, HardDrive, Loader2, LogOut, RefreshCw, Settings } from "lucide-react"
 import { useAuth } from "@/context/AuthContext"
 import { authApi } from "@/lib/api"
 import { useSyncStatus, type CloudSyncVisualState } from "@/context/SyncStatusContext"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { StorageDialog } from "./StorageDialog"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
@@ -13,6 +14,15 @@ const DOT_CLASS: Record<CloudSyncVisualState, string> = {
   pending: "bg-warning",
   error: "bg-danger",
   offline: "bg-ink-disabled",
+}
+
+function formatStorage(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B"
+  const gb = bytes / 1024 ** 3
+  if (gb >= 1) return `${gb.toFixed(1)} GB`
+  const mb = bytes / 1024 ** 2
+  if (mb >= 1) return `${Math.round(mb)} MB`
+  return `${Math.round(bytes / 1024)} KB`
 }
 
 const STATE_LABEL: Record<CloudSyncVisualState, string> = {
@@ -35,12 +45,14 @@ export function CloudSyncPill({
   onNavigate?: () => void
 }) {
   const navigate = useNavigate()
-  const { user, logout } = useAuth()
+  const { user, logout, nicknameReady } = useAuth()
   const { zhixu, syncStatus, syncing, lastError, failure, state, lastSyncLabel, retrySync } =
     useSyncStatus()
   const [open, setOpen] = useState(false)
+  const [storageOpen, setStorageOpen] = useState(false)
   const [points, setPoints] = useState<{ balance: number; available: number; frozen_amount: number; display_balance: number; currency: string; recent_7d_daily_avg_spend?: number } | null>(null)
   const [pointsError, setPointsError] = useState("")
+  const [storage, setStorage] = useState<{ used_bytes: number; limit_bytes: number; plan_name?: string | null } | null>(null)
 
   useEffect(() => {
     if (!open || !zhixu?.logged_in) return
@@ -54,6 +66,12 @@ export function CloudSyncPill({
       .catch((err: unknown) => {
         if (!cancelled) setPointsError(err instanceof Error ? err.message : "积分信息不可用")
       })
+    void authApi
+      .storage()
+      .then((data) => {
+        if (!cancelled) setStorage(data)
+      })
+      .catch(() => {})
     return () => {
       cancelled = true
     }
@@ -70,19 +88,20 @@ export function CloudSyncPill({
         : STATE_LABEL[state]
 
   return (
+    <>
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
           type="button"
           aria-label={`云同步状态：${pillText}`}
-          title={`${user?.nickname || "学习者"} · ${pillText}`}
+          title={`${nicknameReady ? user?.nickname || "学习者" : user?.email || "账号"} · ${pillText}`}
           className={cn(
             "group flex min-h-11 min-w-11 items-center gap-3 rounded-xl text-left transition-fine focus-ring min-w-0",
             collapsed ? "md:w-11 md:justify-center md:px-0 flex-1 px-2 py-1.5" : "flex-1 px-2 py-1.5",
           )}
         >
           <div className="relative flex size-9 shrink-0 items-center justify-center rounded-full border-2 border-surface bg-primary-soft text-small font-bold text-primary">
-            {(user?.nickname || user?.email || "?").charAt(0)}
+            {(nicknameReady ? user?.nickname || user?.email || "?" : user?.email || "?").charAt(0)}
             <span
               data-sync-dot={collapsed ? state : undefined}
               className={cn(
@@ -95,7 +114,7 @@ export function CloudSyncPill({
           </div>
           <div className={cn("min-w-0 flex-1", collapsed && "md:hidden")}>
             <div className="text-small font-bold text-ink leading-tight truncate-1">
-              {user?.nickname || "学习者"}
+              {nicknameReady ? user?.nickname || "学习者" : user?.email || "账号"}
             </div>
             <div className="inline-flex items-center gap-1.5 text-micro text-ink-disabled leading-tight mt-0.5">
               <span
@@ -165,6 +184,33 @@ export function CloudSyncPill({
             </div>
           ) : null}
           {pointsError ? <div className="text-[11px] text-danger">{pointsError}</div> : null}
+          <div className="border-t border-line-light pt-1">
+            <button
+              type="button"
+              className="flex w-full items-center justify-between gap-2 text-left hover:text-sea"
+              onClick={() => {
+                setOpen(false)
+                setStorageOpen(true)
+              }}
+              title="管理云存储"
+            >
+              <span className="inline-flex items-center gap-1 text-ink-soft">
+                <HardDrive className="h-3 w-3" />
+                存储空间
+              </span>
+              <span className="text-ink tabular-nums">
+                {storage ? `${formatStorage(storage.used_bytes)} / ${formatStorage(storage.limit_bytes)}` : "—"}
+              </span>
+            </button>
+            {storage ? (
+              <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-line-light">
+                <div
+                  className="h-full rounded-full bg-sea"
+                  style={{ width: `${Math.min(100, (storage.used_bytes / Math.max(1, storage.limit_bytes)) * 100)}%` }}
+                />
+              </div>
+            ) : null}
+          </div>
         </div>
 
         {lastError && (
@@ -225,5 +271,7 @@ export function CloudSyncPill({
         </Button>
       </PopoverContent>
     </Popover>
+    <StorageDialog open={storageOpen} onOpenChange={setStorageOpen} />
+    </>
   )
 }

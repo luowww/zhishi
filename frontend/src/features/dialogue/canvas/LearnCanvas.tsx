@@ -84,6 +84,17 @@ const PLAN_POLL_MAX_MS = 5_000
 const PLAN_POLL_SOFT_WARN_MS = 60_000
 const PLAN_POLL_HARD_LIMIT_MS = 480_000
 
+const LEARN_STATE_KEY = "zhishi.canvas.learn.state"
+
+function readLearnState(): { docId?: string; view?: string } | null {
+  try {
+    const raw = sessionStorage.getItem(LEARN_STATE_KEY)
+    return raw ? (JSON.parse(raw) as { docId?: string; view?: string }) : null
+  } catch {
+    return null
+  }
+}
+
 export function LearnCanvas({
   docs,
   docsAreDemo,
@@ -127,6 +138,8 @@ export function LearnCanvas({
   /** 点某个小点测它自己的题；null 表示测整关 */
   const [quizSubpointIndex, setQuizSubpointIndex] = useState<number | null>(null)
 
+  const savedLearnStateRef = useRef(readLearnState())
+  const restoredLearnStateRef = useRef(false)
   const chaptersRequestRef = useRef(0)
   const planRunRef = useRef(0)
   const appliedActiveDocRef = useRef<string | null>(null)
@@ -202,6 +215,10 @@ export function LearnCanvas({
         onToast("当前是演示资料，接上后端并上传资料后才能学习", "info")
         return
       }
+      if (doc.status === "processing" || doc.ocrStatus === "processing") {
+        onToast("这本资料还在解析中，完成后才能看目录；先等它解析完", "info")
+        return
+      }
       planRunRef.current += 1
       // 记住当前资料：画布顶部「知识图谱」tab 打开时也会直接选这本书
       try {
@@ -237,6 +254,32 @@ export function LearnCanvas({
     if (activeDoc?.id === activeDocId) return
     openDoc(target)
   }, [activeDoc?.id, activeDocId, openDoc, sortedDocs])
+
+  useEffect(() => {
+    if (restoredLearnStateRef.current) return
+    const saved = savedLearnStateRef.current
+    if (!saved?.docId || saved.view !== "chapters") {
+      restoredLearnStateRef.current = true
+      return
+    }
+    const doc = sortedDocs.find((item) => item.id === saved.docId)
+    if (!doc) return
+    restoredLearnStateRef.current = true
+    if (doc.status === "processing" || doc.ocrStatus === "processing") return
+    openDoc(doc)
+  }, [openDoc, sortedDocs])
+
+  useEffect(() => {
+    try {
+      if (view === "chapters" && activeDoc) {
+        sessionStorage.setItem(LEARN_STATE_KEY, JSON.stringify({ docId: activeDoc.id, view: "chapters" }))
+      } else if (view === "docs") {
+        sessionStorage.removeItem(LEARN_STATE_KEY)
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [activeDoc, view])
 
   // 资料页轻量轮询后台编排；离开资料页就停，回来时重新拉。
   useEffect(() => {
@@ -1085,12 +1128,19 @@ function LearnDocCard({
   onOpen: (doc: DocLite) => void
   runningPlans?: StudyPlanListItem[]
 }) {
+  const processing = doc.status === "processing" || doc.ocrStatus === "processing"
+  const processingLabel = "解析中…"
   return (
     <div className="min-w-0">
       <button
         type="button"
         onClick={() => onOpen(doc)}
-        className="group flex w-full items-start gap-3 rounded-xl border border-line-soft bg-surface p-3.5 text-left shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+        className={cn(
+          "group flex w-full items-start gap-3 rounded-xl border border-line-soft bg-surface p-3.5 text-left shadow-xs transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
+          processing
+            ? "cursor-progress opacity-75 saturate-50"
+            : "hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-md",
+        )}
       >
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
           <FileText className="h-5 w-5" strokeWidth={2} />
@@ -1103,10 +1153,14 @@ function LearnDocCard({
             <span className="rounded-[3px] border border-line-light px-1.5 py-0.5 text-[10px] uppercase tracking-wide">
               {doc.type?.toUpperCase() || "DOC"}
             </span>
-            <span>{hasDocProgress(doc.id) ? "有学习进度" : "还没开始学习"}</span>
+            <span>{processing ? processingLabel : hasDocProgress(doc.id) ? "有学习进度" : "还没开始学习"}</span>
           </div>
         </div>
-        <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-ink-disabled transition-colors group-hover:text-primary" strokeWidth={2} />
+        {processing ? (
+          <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-sea" strokeWidth={2} />
+        ) : (
+          <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-ink-disabled transition-colors group-hover:text-primary" strokeWidth={2} />
+        )}
       </button>
 
       {runningPlans.length > 0 ? (

@@ -140,6 +140,7 @@ export interface AuthStatus {
   configured: boolean
   authenticated: boolean
   username?: string | null
+  nickname?: string | null
 }
 
 /** 会话失效事件：AuthContext 监听后跳登录页 */
@@ -271,6 +272,12 @@ export const authApi = {
       recent_7d_daily_avg_spend?: number
       as_of?: string
     }>("GET", "/api/v1/auth/me/points")
+  },
+  storage() {
+    return request<{ used_bytes: number; limit_bytes: number; plan_name?: string | null }>(
+      "GET",
+      "/api/v1/auth/me/storage",
+    )
   },
 
   // ─── 云端账号（zhixu）───────────────────────────────────
@@ -3093,5 +3100,43 @@ export const studyPlanApi = {
     return request<
       { level_index: number; doubt_id: string } & import("@/types").StudyPlanDoubtEntry
     >("POST", `/api/v1/study-plans/${encodeURIComponent(planId)}/doubts`, data)
+  },
+}
+
+
+export type StorageItem = {
+  id: string
+  name: string
+  file_type?: string | null
+  local_bytes: number
+  cloud_bytes: number
+  local_cached: boolean
+  cloud_cached: boolean
+  paused: boolean
+  state: "local" | "cloud_only" | "synced" | "paused"
+}
+
+export const storageApi = {
+  items() {
+    return request<{ items: StorageItem[] }>("GET", "/api/v1/storage/items")
+  },
+  upload(docId: string) {
+    return request<{ ok: boolean; item: StorageItem }>(
+      "POST",
+      `/api/v1/storage/items/${encodeURIComponent(docId)}/upload`,
+    )
+  },
+  download(docId: string) {
+    return request<{ ok: boolean; item: StorageItem }>(
+      "POST",
+      `/api/v1/storage/items/${encodeURIComponent(docId)}/download`,
+    )
+  },
+  pause(docId: string, paused: boolean) {
+    return request<{ ok: boolean; item: StorageItem }>(
+      "POST",
+      `/api/v1/storage/items/${encodeURIComponent(docId)}/pause`,
+      { paused },
+    )
   },
 }

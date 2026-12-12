@@ -60,6 +60,15 @@ function escapeRegExp(text: string): string {
  * 解析稿把所有页连续铺在一个滚动流里，上方保留「上一页/下一页/页码」，
  * 用户也可以自己滚着读；滚动时页码自动跟着当前页走。
  */
+function readSavedPage(docId: string): number {
+  try {
+    const value = Number(sessionStorage.getItem(`zhishi.canvas.reader.page.${docId}`))
+    return Number.isFinite(value) && value > 0 ? value : 1
+  } catch {
+    return 1
+  }
+}
+
 export const DocPageReader = forwardRef<DocPageReaderHandle, Props>(function DocPageReader(
   { doc, onBack, onToast, onReadingContext, full = false, onMaximize },
   ref,
@@ -67,7 +76,7 @@ export const DocPageReader = forwardRef<DocPageReaderHandle, Props>(function Doc
   const [meta, setMeta] = useState<DocumentContentMeta | null>(null)
   const [pages, setPages] = useState<DocumentPage[]>([])
   const [contents, setContents] = useState<Record<number, string>>({})
-  const [page, setPage] = useState(1)
+  const [page, setPage] = useState(() => readSavedPage(doc.id))
   const [pdfPageText, setPdfPageText] = useState("")
   const [pdfTotal, setPdfTotal] = useState(0)
   const [docxText, setDocxText] = useState("")
@@ -95,10 +104,19 @@ export const DocPageReader = forwardRef<DocPageReaderHandle, Props>(function Doc
   const pageNo = Math.min(Math.max(1, page), total)
 
   useEffect(() => {
+    if (loading) return
+    try {
+      sessionStorage.setItem(`zhishi.canvas.reader.page.${doc.id}`, String(page))
+    } catch {
+      /* ignore */
+    }
+  }, [doc.id, loading, page])
+
+  useEffect(() => {
     let cancelled = false
     setLoading(true)
     setError(null)
-    setPage(1)
+    setPage(readSavedPage(doc.id))
     setContents({})
     setPages([])
     setPdfPageText("")

@@ -70,6 +70,10 @@ export function EnglishReviewPage() {
   const [newMeaning, setNewMeaning] = useState("")
   const [newPhonetic, setNewPhonetic] = useState("")
   const [addBusy, setAddBusy] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [dailyGoal, setDailyGoal] = useState(10)
+  const [newLimit, setNewLimit] = useState(20)
+  const [settingsBusy, setSettingsBusy] = useState(false)
   const gradingRef = useRef(false)
 
   const selected = useMemo(
@@ -89,6 +93,43 @@ export function EnglishReviewPage() {
       setLoading(false)
     }
   }, [])
+
+  const loadSettings = useCallback(async () => {
+    try {
+      const res = await request<{ goal: number; new_limit: number }>(
+        "GET",
+        "/api/v1/plugins/english/review/settings",
+      )
+      setDailyGoal(res.goal)
+      setNewLimit(res.new_limit)
+    } catch {
+      // 设置接口不可用时保留默认值，不阻塞背单词
+    }
+  }, [])
+
+  useEffect(() => {
+    void loadSettings()
+  }, [loadSettings])
+
+  const saveSettings = async () => {
+    if (settingsBusy) return
+    setSettingsBusy(true)
+    try {
+      const res = await request<{ goal: number; new_limit: number }>(
+        "POST",
+        "/api/v1/plugins/english/review/settings",
+        { goal: dailyGoal, new_limit: newLimit },
+      )
+      setDailyGoal(res.goal)
+      setNewLimit(res.new_limit)
+      setSettingsOpen(false)
+      if (selectedId) await loadNext(selectedId)
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "保存设置失败")
+    } finally {
+      setSettingsBusy(false)
+    }
+  }
 
   const createDeck = async () => {
     const title = newTitle.trim()
@@ -274,9 +315,13 @@ export function EnglishReviewPage() {
             })
           )}
         </div>
-        <div className="border-t border-line-light px-4 py-2.5 text-caption text-ink-tertiary">
-          每天最多学 20 个新词
-        </div>
+        <button
+          type="button"
+          onClick={() => setSettingsOpen(true)}
+          className="border-t border-line-light px-4 py-2.5 text-left text-caption text-ink-tertiary transition-colors hover:bg-paper-2 hover:text-sea"
+        >
+          每天最多学 {newLimit} 个新词
+        </button>
       </aside>
 
       {/* 右：单词卡 */}
@@ -474,6 +519,45 @@ export function EnglishReviewPage() {
             </Button>
             <Button onClick={() => void addWord()} disabled={addBusy || !newWord.trim()}>
               {addBusy ? "添加中…" : "添加"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={settingsOpen} onOpenChange={(open) => !settingsBusy && setSettingsOpen(open)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>单词本设置</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <label className="block text-caption text-ink-soft">
+              每日新词上限（0–50）
+              <input
+                type="number"
+                min={0}
+                max={50}
+                value={newLimit}
+                onChange={(event) => setNewLimit(Math.max(0, Math.min(50, Number(event.target.value) || 0)))}
+                className="mt-1 w-full rounded-lg border border-line bg-paper px-3 py-2 text-small text-ink outline-none focus:border-sea"
+              />
+            </label>
+            <label className="block text-caption text-ink-soft">
+              每日复习目标（1–100）
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={dailyGoal}
+                onChange={(event) => setDailyGoal(Math.max(1, Math.min(100, Number(event.target.value) || 1)))}
+                className="mt-1 w-full rounded-lg border border-line bg-paper px-3 py-2 text-small text-ink outline-none focus:border-sea"
+              />
+            </label>
+            <p className="text-[11px] leading-4 text-ink-tertiary">此设置按设备保存，不会覆盖其他设备的节奏。</p>
+          </div>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setSettingsOpen(false)} disabled={settingsBusy}>取消</Button>
+            <Button onClick={() => void saveSettings()} disabled={settingsBusy}>
+              {settingsBusy ? "保存中…" : "保存设置"}
             </Button>
           </DialogFooter>
         </DialogContent>

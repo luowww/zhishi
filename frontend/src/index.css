@@ -341,6 +341,27 @@
     color: var(--ink);
   }
 
+  /*
+   * PDF 文本层：正文由 canvas 绘制，textLayer 里的字本身必须是透明的。
+   * 全局 ::selection 会把选中文字改成 ink 色，导致文字层和 canvas 叠出重影；
+   * 这里只保留选区背景，文字永远透明。
+   */
+  [data-pdf-text-layer],
+  [data-pdf-text-layer] span {
+    color: transparent;
+  }
+  /* 覆盖 pdf.js 自带的 .textLayer ::selection 蓝色规则；必须带 !important */
+  [data-pdf-text-layer]::selection,
+  [data-pdf-text-layer] *::selection,
+  [data-pdf-text-layer] ::selection,
+  .textLayer::selection,
+  .textLayer *::selection,
+  .textLayer ::selection {
+    color: transparent !important;
+    background: rgba(42, 122, 112, 0.26) !important;
+    background: color-mix(in srgb, var(--sea) 26%, transparent) !important;
+  }
+
   /* 触屏设备（iPhone / iPad）全局输入框字号护栏：防止 iOS WKWebView/Safari 聚焦自动放大页面 */
   @media (pointer: coarse) {
     input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),

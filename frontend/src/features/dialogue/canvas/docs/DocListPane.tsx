@@ -117,9 +117,16 @@ export function DocListPane({ docs, demo, importing, onOpen, onImport }: Props) 
         <div className="grid gap-2 [grid-template-columns:repeat(auto-fill,minmax(240px,1fr))]">
           {filtered.map((doc) => {
             const status = docStatusMeta(doc.status)
+            const isScanning =
+              ["processing", "pending", "importing", "ocr", "splitting"].includes(
+                String(doc.status || "").toLowerCase(),
+              ) &&
+              (doc.isScannedPdf ||
+                String(doc.ocrStatus || "").toLowerCase() === "processing" ||
+                /扫描|OCR/i.test(String(doc.parseReason || "")))
             return (
+              <div key={doc.id} className="group relative">
               <button
-                key={doc.id}
                 type="button"
                 onClick={() => onOpen(doc)}
                 className="group flex w-full items-stretch gap-3 rounded-xl border border-line-soft bg-paper p-3 text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-sea/50 hover:shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sea/30"
@@ -159,6 +166,15 @@ export function DocListPane({ docs, demo, importing, onOpen, onImport }: Props) 
                   </span>
                 </span>
               </button>
+              {isScanning ? (
+                <div
+                  role="tooltip"
+                  className="pointer-events-none invisible absolute left-1/2 top-full z-30 mt-1.5 w-64 -translate-x-1/2 rounded-lg border border-sea/20 bg-paper px-3 py-2 text-[11px] leading-5 text-ink-secondary opacity-0 shadow-lg transition-opacity duration-150 group-hover:visible group-hover:opacity-100"
+                >
+                  检测到这是扫描件，正在 OCR 识别并转成可检索文本；页数多时需要几分钟，完成后即可伴读。
+                </div>
+              ) : null}
+              </div>
             )
           })}
         </div>

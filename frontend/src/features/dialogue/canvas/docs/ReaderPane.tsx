@@ -89,6 +89,7 @@ export function ReaderPane({
 }: Props) {
   const contentRef = useRef<HTMLDivElement | null>(null)
   const [selection, setSelection] = useState("")
+  const [quoted, setQuoted] = useState("")
   const [composer, setComposer] = useState<{ excerpt: string; note: string } | null>(null)
   const [saving, setSaving] = useState(false)
   const [draft, setDraft] = useState("")
@@ -181,12 +182,14 @@ export function ReaderPane({
   const ask = useCallback(
     (question: string, selected?: string) => {
       if (!segment) return
-      const trimmed = selected?.trim()
+      const trimmed = (selected || quoted || "").trim()
       onAskTina(question.trim() || "请讲讲这一段。", trimmed ? trimmed : undefined)
       setDraft("")
+      setQuoted("")
+      setSelection("")
       setLastAsked(true)
     },
-    [onAskTina, segment],
+    [onAskTina, quoted, segment],
   )
 
   const goPrev = () => onIndexChange(Math.max(0, Math.min(index, total - 1) - 1))
@@ -319,7 +322,18 @@ export function ReaderPane({
 
       {selection && !composer && (
         <div className="animate-msg-in mt-2 flex flex-wrap items-center gap-1.5 rounded-xl border border-sea/25 bg-sea-subtle px-2.5 py-2">
-          <Quote className="h-4 w-4 shrink-0 text-sea" />
+          <button
+            type="button"
+            title="引用到提问"
+            aria-label="引用到提问"
+            onClick={() => {
+              setQuoted(selection)
+              setSelection("")
+            }}
+            className="shrink-0 rounded-md p-0.5 text-sea transition-colors hover:bg-sea/10"
+          >
+            <Quote className="h-4 w-4" />
+          </button>
           <div className="min-w-0 flex-1 truncate text-caption text-ink-secondary">
             已选中 {selection.length} 字：{snippetOf(selection, 36)}
           </div>
@@ -351,6 +365,22 @@ export function ReaderPane({
           </div>
         </div>
       )}
+
+      {quoted ? (
+        <div className="mt-2 flex items-start gap-2 rounded-lg border-l-2 border-sea/40 bg-sea-subtle/40 px-3 py-2">
+          <span className="min-w-0 flex-1 whitespace-pre-wrap text-caption italic leading-5 text-sea">
+            “{snippetOf(quoted, 180)}”
+          </span>
+          <button
+            type="button"
+            onClick={() => setQuoted("")}
+            className="shrink-0 rounded-full p-0.5 text-ink-tertiary hover:bg-paper hover:text-ink"
+            aria-label="取消引用"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ) : null}
 
       {composer && (
         <div className="mt-2 rounded-xl border border-line-soft bg-surface p-3">

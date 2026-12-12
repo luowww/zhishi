@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { createPortal } from "react-dom"
 import { BookPlus, Loader2, Pause, Volume2 } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { getLookupDelayMs } from "@/lib/readingPrefs"
 import { speakText, stopSpeaking } from "@/lib/speech"
 import { lookupDict, peekDict, type EnglishDictEntry } from "@/lib/englishDict"
 import { addWordToDeck } from "@/lib/englishWordbook"
@@ -204,7 +205,7 @@ export const EnglishText = memo(function EnglishText({
       cancelClose()
       if (timer.current !== null) window.clearTimeout(timer.current)
       // 手一划而过不查词：停在这个词上 120ms 才发请求
-      timer.current = window.setTimeout(() => open(word, target), 120)
+      timer.current = window.setTimeout(() => open(word, target), getLookupDelayMs())
     },
     [cancelClose, hover?.word, open],
   )
@@ -260,11 +261,6 @@ export const EnglishText = memo(function EnglishText({
     setPlaying(false)
   }, [dictAvailable])
 
-  // 词典不可用：退化成纯文本，不挂 hover/点击
-  if (!dictAvailable) {
-    return <span className={className}>{text}</span>
-  }
-
   const showEntry = entry && hover && entry.word === hover.word ? entry : null
   const meanings = showEntry?.meanings ?? []
 
@@ -284,6 +280,11 @@ export const EnglishText = memo(function EnglishText({
     }
     setWordSaved(true)
   }, [addingWord, meanings, showEntry])
+
+  // 字典不可用：退化成纯文本；必须在所有 Hook 之后返回，避免 Hook 顺序变化。
+  if (!dictAvailable) {
+    return <span className={className}>{text}</span>
+  }
 
   const tooltip =
     hover && typeof document !== "undefined"

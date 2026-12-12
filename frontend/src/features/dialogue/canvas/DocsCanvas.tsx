@@ -31,6 +31,16 @@ import {
 export type DocsCanvasProps = CanvasCommonProps
 
 type View = "list" | "detail" | "reader" | "preview"
+const DOCS_STATE_KEY = "zhishi.canvas.docs.state"
+
+function readDocsState(): { docId?: string; view?: View } | null {
+  try {
+    const raw = sessionStorage.getItem(DOCS_STATE_KEY)
+    return raw ? (JSON.parse(raw) as { docId?: string; view?: View }) : null
+  } catch {
+    return null
+  }
+}
 
 function errText(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error)
@@ -71,6 +81,8 @@ export const DocsCanvas = forwardRef<DocsCanvasHandle, CanvasCommonProps>(functi
 
   const [view, setView] = useState<View>("list")
   const [activeDoc, setActiveDoc] = useState<DocLite | null>(null)
+  const savedDocsStateRef = useRef(readDocsState())
+  const restoredDocsStateRef = useRef(false)
   const [importedDocs, setImportedDocs] = useState<DocLite[]>([])
   const [importing, setImporting] = useState(false)
   const [preview, setPreview] = useState<File | null>(null)
@@ -92,6 +104,8 @@ export const DocsCanvas = forwardRef<DocsCanvasHandle, CanvasCommonProps>(functi
     const seen = new Set(docs.map((doc) => doc.id))
     return [...docs, ...importedDocs.filter((doc) => !seen.has(doc.id))]
   }, [docs, importedDocs])
+
+
 
   // 壳层传进来的待预览文件（输入框上传）→ 直接进预览，不先入库
   useEffect(() => {
@@ -163,6 +177,34 @@ export const DocsCanvas = forwardRef<DocsCanvasHandle, CanvasCommonProps>(functi
     setView("reader")
   }, [])
 
+  // 恢复上次打开的资料/阅读页（切走画布再回来不丢状态）
+  useEffect(() => {
+    if (restoredDocsStateRef.current) return
+    const saved = savedDocsStateRef.current
+    if (!saved?.docId || (saved.view !== "detail" && saved.view !== "reader")) {
+      restoredDocsStateRef.current = true
+      return
+    }
+    const doc = mergedDocs.find((item) => item.id === saved.docId)
+    if (!doc) return
+    restoredDocsStateRef.current = true
+    setActiveDoc(doc)
+    setView(saved.view)
+    if (saved.view === "detail") void loadDetail(doc)
+  }, [loadDetail, mergedDocs])
+
+  useEffect(() => {
+    try {
+      if (activeDoc && (view === "detail" || view === "reader")) {
+        sessionStorage.setItem(DOCS_STATE_KEY, JSON.stringify({ docId: activeDoc.id, view }))
+      } else if (view === "list") {
+        sessionStorage.removeItem(DOCS_STATE_KEY)
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [activeDoc, view])
+
   const triggerImport = useCallback(() => {
     if (importing) return
     fileInputRef.current?.click()
@@ -188,6 +230,8 @@ export const DocsCanvas = forwardRef<DocsCanvasHandle, CanvasCommonProps>(functi
           file_name?: unknown
           status?: unknown
           warning?: unknown
+          ocr_processed?: unknown
+          ocr_status?: unknown
         }
         const id = payload.document_id == null ? "" : String(payload.document_id)
         const name = String(payload.file_name ?? file.name)
@@ -203,6 +247,8 @@ export const DocsCanvas = forwardRef<DocsCanvasHandle, CanvasCommonProps>(functi
             name,
             type: file.name.split(".").pop()?.toLowerCase(),
             status: String(payload.status ?? "processing"),
+            isScannedPdf: payload.ocr_processed === true || Boolean(payload.ocr_status),
+            ocrStatus: typeof payload.ocr_status === "string" ? payload.ocr_status : undefined,
           }
           setImportedDocs((prev) => (prev.some((item) => item.id === id) ? prev : [doc, ...prev]))
           onDocsChanged?.()

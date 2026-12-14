@@ -52,13 +52,23 @@ export function ChatPage() {
 
   return (
     <AppShell maxWidth={null} noPadding>
-      <TinaPanel
-        ref={panelRef}
-        initialSessionId={searchParams.get("session")?.trim() || null}
-        initialPrompt={searchParams.get("q")?.trim() || undefined}
-        onInitialPromptSent={handleInitialPromptSent}
-        onReady={() => setReady(true)}
-      />
+      <div className="relative h-full">
+        <button
+          type="button"
+          onClick={() => navigate("/")}
+          aria-label="返回今日"
+          className="absolute left-3 top-3 z-20 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-line-light bg-surface text-ink-soft transition-colors hover:bg-hover-soft hover:text-ink md:hidden"
+        >
+          ←
+        </button>
+        <TinaPanel
+          ref={panelRef}
+          initialSessionId={searchParams.get("session")?.trim() || null}
+          initialPrompt={searchParams.get("q")?.trim() || undefined}
+          onInitialPromptSent={handleInitialPromptSent}
+          onReady={() => setReady(true)}
+        />
+      </div>
     </AppShell>
   )
 }

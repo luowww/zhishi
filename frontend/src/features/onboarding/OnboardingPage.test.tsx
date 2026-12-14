@@ -4,6 +4,8 @@ import { MemoryRouter } from "react-router-dom"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
+  zhixuPull: vi.fn(),
+  getProfile: vi.fn(),
   putGoal: vi.fn(),
   putProfile: vi.fn(),
   setNickname: vi.fn(),
@@ -23,8 +25,9 @@ vi.mock("@/context/AuthContext", () => ({
 }))
 
 vi.mock("@/lib/api", () => ({
+  authApi: { zhixuPull: mocks.zhixuPull },
   tasksApi: { putGoal: mocks.putGoal },
-  profileApi: { put: mocks.putProfile },
+  profileApi: { get: mocks.getProfile, put: mocks.putProfile },
 }))
 
 import { OnboardingPage } from "./OnboardingPage"
@@ -32,6 +35,8 @@ import { OnboardingPage } from "./OnboardingPage"
 describe("OnboardingPage · 新版 1 屏极速冷启动（02.05.02）", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.zhixuPull.mockResolvedValue(null)
+    mocks.getProfile.mockResolvedValue({ has_goal: false, onboarding_status: "pending" })
     mocks.putGoal.mockResolvedValue({ ok: true })
     mocks.putProfile.mockResolvedValue({ ok: true })
   })
@@ -44,7 +49,7 @@ describe("OnboardingPage · 新版 1 屏极速冷启动（02.05.02）", () => {
       </MemoryRouter>,
     )
 
-    await user.click(screen.getByRole("button", { name: /考研数学二/ }))
+    await user.click(await screen.findByRole("button", { name: /考研数学二/ }))
     await user.click(screen.getByRole("button", { name: /进入工作台/ }))
 
     await waitFor(() => {
@@ -64,7 +69,7 @@ describe("OnboardingPage · 新版 1 屏极速冷启动（02.05.02）", () => {
       </MemoryRouter>,
     )
 
-    await user.click(screen.getByRole("button", { name: "跳过，直接开始" }))
+    await user.click(await screen.findByRole("button", { name: "跳过，直接开始" }))
 
     await waitFor(() => {
       expect(mocks.putGoal).not.toHaveBeenCalled()
@@ -73,5 +78,42 @@ describe("OnboardingPage · 新版 1 屏极速冷启动（02.05.02）", () => {
       )
       expect(mocks.navigate).toHaveBeenCalledWith("/", { replace: true })
     })
+  })
+
+  it.each([
+    { has_goal: true, onboarding_status: "pending" },
+    { has_goal: false, onboarding_status: "completed" },
+  ])("同步后已有目标或已完成引导时直接返回今日（%o）", async (profile) => {
+    let finishPull!: () => void
+    mocks.zhixuPull.mockReturnValueOnce(new Promise<void>((resolve) => { finishPull = resolve }))
+    mocks.getProfile.mockResolvedValueOnce(profile)
+    render(<MemoryRouter><OnboardingPage /></MemoryRouter>)
+
+    expect(mocks.zhixuPull).toHaveBeenCalledWith(["user_profiles", "goals"])
+    expect(mocks.getProfile).not.toHaveBeenCalled()
+    finishPull()
+    await waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith("/", { replace: true }))
+    expect(screen.queryByRole("button", { name: /进入工作台/ })).toBeNull()
+    expect(mocks.putGoal).not.toHaveBeenCalled()
+  })
+
+  it("显式 replay 时允许手动重走引导", () => {
+    mocks.getProfile.mockResolvedValue({ has_goal: true, onboarding_status: "completed" })
+    render(<MemoryRouter initialEntries={["/onboarding?replay=1"]}><OnboardingPage /></MemoryRouter>)
+
+    expect(screen.getByRole("button", { name: /进入工作台/ })).toBeInTheDocument()
+    expect(mocks.zhixuPull).not.toHaveBeenCalled()
+    expect(mocks.getProfile).not.toHaveBeenCalled()
+    expect(mocks.navigate).not.toHaveBeenCalled()
+  })
+
+  it("同步失败后仍读取本地档案，读取失败时允许继续引导", async () => {
+    mocks.zhixuPull.mockRejectedValueOnce(new Error("离线"))
+    mocks.getProfile.mockRejectedValueOnce(new Error("档案无法读取"))
+    render(<MemoryRouter><OnboardingPage /></MemoryRouter>)
+
+    expect(await screen.findByRole("button", { name: /进入工作台/ })).toBeInTheDocument()
+    expect(mocks.getProfile).toHaveBeenCalledOnce()
+    expect(mocks.navigate).not.toHaveBeenCalled()
   })
 })

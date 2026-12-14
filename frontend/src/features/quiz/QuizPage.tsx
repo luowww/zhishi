@@ -815,7 +815,7 @@ export function QuizPage() {
           title="题库页"
           subtitle="按知识库文档浏览题目，选中后开始练习，答题时可随时使用 AI 辅导"
         >
-          <Button variant="secondary" size="md" onClick={() => navigate("/quiz")}>
+          <Button variant="secondary" size="md" onClick={() => navigate("/library")}>
             返回资料
           </Button>
         </PageHeader>
@@ -823,11 +823,11 @@ export function QuizPage() {
         <div className="flex justify-end mb-1">
           <button
             type="button"
-            onClick={() => navigate("/quiz")}
+            onClick={() => navigate("/practice")}
             className="inline-flex items-center gap-1 text-small text-ink-soft hover:text-sea"
           >
             <ChevronLeft className="w-4 h-4" strokeWidth={2} />
-            返回资料
+            返回刷题
           </button>
         </div>
       )}
@@ -859,7 +859,7 @@ export function QuizPage() {
               icon={Brain}
               title="暂无知识库分区"
               description="请先在知识库上传学习区文档并等待分段完成"
-              primaryAction={{ label: "去资料", onClick: () => navigate("/quiz") }}
+              primaryAction={{ label: "去资料", onClick: () => navigate("/library") }}
             />
           ) : (
             <>
@@ -869,7 +869,7 @@ export function QuizPage() {
                   <AlertTitle>暂时无法开始练习</AlertTitle>
                   <AlertDescription className="text-ink-secondary">
                     {setupAlert}{" "}
-                    <Link to="/quiz" className="text-primary hover:underline">
+                    <Link to="/library" className="text-primary hover:underline">
                       前往资料查看文档状态
                     </Link>
                   </AlertDescription>
@@ -887,7 +887,7 @@ export function QuizPage() {
                   onDocumentSelect={handleDocumentSelect}
                   emptyTitle="该分区还没有文档"
                   emptyDescription="上传资料并完成分段后，可在此刷题练习"
-                  emptyAction={{ label: "去资料", onClick: () => navigate("/quiz") }}
+                  emptyAction={{ label: "去资料", onClick: () => navigate("/library") }}
                 />
 
                 <div className="flex flex-col min-h-0">

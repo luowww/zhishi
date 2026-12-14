@@ -33,10 +33,10 @@ export function BottomSheet({
         />
         <DialogPrimitive.Content
           className={cn(
-            "fixed inset-x-0 bottom-0 z-[90] flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-sheet border-t border-line-strong shadow-lg outline-none",
+            "fixed inset-x-0 bottom-0 z-[90] flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-sheet shadow-float outline-none",
             "pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-3",
             "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:slide-in-from-bottom-6 data-[state=closed]:slide-out-to-bottom-6 duration-200 motion-reduce:animate-none",
-            grouped ? "bg-ios-grouped" : "bg-surface",
+            grouped ? "bg-ios-grouped" : "bg-surface-elevated",
             className,
           )}
         >

@@ -3,7 +3,6 @@ import { useLocation } from "react-router-dom"
 
 import { Sidebar } from "./Sidebar"
 import { Topbar } from "./Topbar"
-import { StatusRail } from "./StatusRail"
 import { MobileTabBar } from "./MobileTabBar"
 import { TinaCompanionRail } from "./TinaCompanionRail"
 import { hasDedicatedAiStream } from "@/data/nav"
@@ -24,7 +23,7 @@ interface AppShellProps {
   hideMobileBar?: boolean
 }
 
-const IMMERSIVE_ROUTES = ["/quiz/session", "/onboarding", "/login", "/register", "/setup"]
+const IMMERSIVE_ROUTES = ["/quiz/session", "/companion", "/tina", "/chat", "/onboarding", "/login", "/register", "/setup"]
 
 /**
  * 竹渐双端自适应骨架（02.05.03 冻结标准）：
@@ -127,7 +126,6 @@ export function AppShell({
               {children}
             </div>
           </main>
-          <StatusRail />
         </div>
 
         {/* 单对话流铁律：在已有专属 AI 对话/辅导流的页面不叠加全局 Tina 侧栏 */}

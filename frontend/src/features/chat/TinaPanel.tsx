@@ -1169,7 +1169,7 @@ export function TinaPanel({
       },
       onOpenLibrary: () => {
         if (onOpenLibraryRef.current) onOpenLibraryRef.current()
-        else navigate("/quiz")
+        else navigate("/library")
       },
     }),
     [quizCanvas?.id, navigate],

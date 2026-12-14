@@ -145,6 +145,7 @@ export interface AuthStatus {
 
 /** 会话失效事件：AuthContext 监听后跳登录页 */
 export const UNAUTHORIZED_EVENT = "zhishi-unauthorized"
+export const CHAT_SESSION_DELETED_EVENT = "zhishi:chat-session-deleted"
 
 // ─── 云端账号（zhixu）─────────────────────────────────────
 // 前端只跟本地后端说话，本地后端再代理到 zhixu 服务器（见 docs/zhixu-sync-contract.md）。
@@ -812,8 +813,10 @@ export const chatApi = {
     return request<any>("GET", "/api/v1/chat/sessions")
   },
 
-  deleteSession(sessionId: string) {
-    return request<any>("DELETE", `/api/v1/chat/sessions/${sessionId}`)
+  async deleteSession(sessionId: string) {
+    const result = await request<any>("DELETE", `/api/v1/chat/sessions/${sessionId}`)
+    window.dispatchEvent(new CustomEvent(CHAT_SESSION_DELETED_EVENT, { detail: sessionId }))
+    return result
   },
 
   /** 刷题模式：把「当前在刷哪场会话/哪道题」告诉后端，题目信息会带进对话 */

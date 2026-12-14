@@ -82,7 +82,7 @@ export function StudyHistoryPage() {
           onClick={() =>
             data
               ? navigate(`/study/workspace/${encodeURIComponent(data.document_id)}`)
-              : navigate("/study")
+              : navigate("/library")
           }
         />
       </PageHeader>

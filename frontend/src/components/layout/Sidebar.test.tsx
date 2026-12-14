@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter } from "react-router-dom"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
   sidebarCollapsed: false,
@@ -59,6 +59,10 @@ describe("Sidebar · 方案 C 无框 5 主入口冻结规范（02.05.02 / 02.05.
     mocks.resolvedTheme = "light"
   })
 
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
   it("在侧栏头部内置 10px 圆角折叠按钮，点击触发 toggleSidebar", async () => {
     const user = userEvent.setup()
     renderSidebar("/")
@@ -67,6 +71,14 @@ describe("Sidebar · 方案 C 无框 5 主入口冻结规范（02.05.02 / 02.05.
     expect(collapseBtn.className).toContain("rounded-[10px]")
     await user.click(collapseBtn)
     expect(mocks.toggleSidebar).toHaveBeenCalledTimes(1)
+  })
+
+  it("Electron 由窗口标题栏提供侧栏折叠入口", () => {
+    vi.stubGlobal("zhishi", { isElectron: true })
+    renderSidebar()
+
+    expect(screen.queryByRole("button", { name: "折叠侧边栏" })).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "导入资料" })).toBeInTheDocument()
   })
 
   it("收敛为 6 个纯 2 字主入口（含插件），激活项标记 aria-current=page 且无阴影灰底", () => {

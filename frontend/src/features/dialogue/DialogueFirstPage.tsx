@@ -14,7 +14,8 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { BookMarked, MessageSquareText, PanelLeftClose, PanelLeftOpen, Plus, Quote, Sparkles, X } from "lucide-react"
+import { Link } from "react-router-dom"
+import { ArrowLeft, BookMarked, MessageSquareText, PanelLeftClose, PanelLeftOpen, Plus, Quote, Sparkles, X } from "lucide-react"
 import { toast } from "sonner"
 
 import { AppShell } from "@/components/layout/AppShell"
@@ -724,7 +725,16 @@ export function DialogueFirstPage() {
         {/* ── 左/中：对话区 ── */}
         <section className="relative flex min-w-0 flex-1 flex-col">
           {topbarActionsSlot ? createPortal(tinaActions, topbarActionsSlot) : null}
-          <div className="absolute left-3 top-3 z-20 md:hidden">{tinaActions}</div>
+          <div className="absolute left-3 top-3 z-20 flex items-center gap-1.5 md:hidden">
+            <Link
+              to="/"
+              aria-label="返回今日"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border border-line-light bg-surface text-ink-soft transition-colors hover:bg-hover-soft hover:text-ink"
+            >
+              <ArrowLeft className="h-4 w-4" strokeWidth={2} />
+            </Link>
+            {tinaActions}
+          </div>
           <div
             ref={scrollRef}
             className="scroll-thin min-h-0 flex-1 overflow-y-auto"

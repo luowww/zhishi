@@ -318,7 +318,7 @@ export function QuestionGenDocPage() {
             <Button
               variant="ghost"
               size="md"
-              onClick={() => navigate(documentId ? `/quiz/doc/${documentId}` : "/quiz")}
+              onClick={() => navigate(documentId ? `/quiz/doc/${documentId}` : "/library")}
             >
               <ArrowLeft className="h-4 w-4 mr-2" />
               返回资料

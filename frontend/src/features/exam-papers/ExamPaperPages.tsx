@@ -266,7 +266,7 @@ export function ExamPaperOverviewPage({ documentId }: { documentId: string }) {
   return (
     <AppShell maxWidth={900}>
       <Link
-        to="/quiz?tab=papers"
+        to="/library?tab=papers"
         className="mb-2 inline-flex items-center gap-1 text-caption text-ink-soft hover:text-sea"
       >
         <ArrowLeft className="h-3.5 w-3.5" strokeWidth={2} />
@@ -309,7 +309,7 @@ export function ExamPaperOverviewPage({ documentId }: { documentId: string }) {
             </Button>
             <DeletePaperButton
               documentId={paper.document_id}
-              onDeleted={() => navigate("/quiz?tab=papers", { replace: true })}
+              onDeleted={() => navigate("/library?tab=papers", { replace: true })}
             />
           </PageHeader>
 
@@ -542,7 +542,7 @@ export function ExamPaperDetailPage({ documentId }: { documentId: string }) {
           >
             <DeletePaperButton
               documentId={paper.document_id}
-              onDeleted={() => navigate("/quiz?tab=papers", { replace: true })}
+              onDeleted={() => navigate("/library?tab=papers", { replace: true })}
             />
           </PageHeader>
           <div className="mb-4 rounded-xl border border-line-soft bg-paper-2/40 p-4">

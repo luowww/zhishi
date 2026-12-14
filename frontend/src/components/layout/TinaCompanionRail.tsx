@@ -1,11 +1,16 @@
-import { useEffect, useRef, useState } from "react"
-import { ArrowUp, Camera, Plus, Sparkles, X } from "lucide-react"
+import { useEffect, useId, useRef, useState } from "react"
+import { useNavigate } from "react-router-dom"
+import { ArrowUp, Camera, History, Maximize2, Plus, Sparkles, Trash2, X } from "lucide-react"
+import { toast } from "sonner"
 import { ChatMessage as ChatMessageBlock } from "@/components/blocks/ChatMessage"
 import { AttachmentThumbnails, MessageImages } from "@/components/blocks/ImageAttachments"
 import { BottomSheet } from "@/components/ui/bottom-sheet"
 import { useUI } from "@/context/UIContext"
 import { useImageAttachments } from "@/hooks/useImageAttachments"
+import type { TinaSessionItem } from "@/features/chat/TinaHistorySidebar"
 import { useTinaChat } from "@/features/dialogue/useTinaChat"
+import { chatApi } from "@/lib/api"
+import { cn } from "@/lib/utils"
 import type { ChatMessage as ChatMessageType } from "@/types"
 
 const QUICK_PROMPTS = [
@@ -14,6 +19,9 @@ const QUICK_PROMPTS = [
   "整理今天最值得先攻克的薄弱点",
 ]
 
+const HEADER_ACTION_CLASS =
+  "flex size-11 shrink-0 items-center justify-center rounded-md text-ink-soft transition-colors focus-ring hover:bg-hover-soft hover:text-ink disabled:opacity-45 lg:size-7"
+
 function TinaRailBody({
   onClose,
   compactHeader = false,
@@ -21,6 +29,7 @@ function TinaRailBody({
   onClose: () => void
   compactHeader?: boolean
 }) {
+  const navigate = useNavigate()
   const {
     tinaContextLabel,
     tinaPendingPrompt,
@@ -28,20 +37,41 @@ function TinaRailBody({
     tinaCameraPending,
     consumeTinaCamera,
   } = useUI()
-  const { messages, busy, send, updateMessage, startNew } = useTinaChat()
+  const { messages, busy, sessionId, send, updateMessage, startNew, loadSession } = useTinaChat()
   const attachments = useImageAttachments()
   const [input, setInput] = useState("")
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [history, setHistory] = useState<TinaSessionItem[] | "loading" | "error">("loading")
+  const [sessionActionPending, setSessionActionPending] = useState(false)
+  const historyId = useId()
   const scrollRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const conversationLocked = busy || sessionActionPending || attachments.uploading
+
+  useEffect(() => {
+    if (!historyOpen) return
+    let cancelled = false
+    void chatApi.getSessions().then(
+      (response) => {
+        if (!cancelled) setHistory(response.sessions ?? response.data ?? [])
+      },
+      () => {
+        if (!cancelled) setHistory("error")
+      },
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [historyOpen])
 
   // 接收外部页面带入的问题（例如今日页居中输入框）并立即发送
   useEffect(() => {
-    if (!tinaPendingPrompt) return
+    if (!tinaPendingPrompt || conversationLocked) return
     const prompt = consumeTinaPrompt()
     if (prompt) {
       void send(prompt, [])
     }
-  }, [tinaPendingPrompt, consumeTinaPrompt, send])
+  }, [tinaPendingPrompt, conversationLocked, consumeTinaPrompt, send])
 
   // 移动端右下角圆形相机岛 / 桌面「拍题问 Tina」首次点击也能立即弹出选图器
   useEffect(() => {
@@ -57,21 +87,63 @@ function TinaRailBody({
   }, [messages])
 
   const readyIds = attachments.ids
-  const canSend = !busy && !attachments.uploading && (input.trim().length > 0 || readyIds.length > 0)
+  const canSend = !conversationLocked && (input.trim().length > 0 || readyIds.length > 0)
+
+  const resetDraft = () => {
+    setInput("")
+    attachments.clear()
+  }
+
+  const handleNewSession = () => {
+    startNew()
+    resetDraft()
+    setHistoryOpen(false)
+  }
+
+  const handleSelectSession = async (id: string) => {
+    setSessionActionPending(true)
+    try {
+      await loadSession(id)
+      resetDraft()
+      setHistoryOpen(false)
+    } catch {
+      toast.error("会话加载失败，请重试")
+    } finally {
+      setSessionActionPending(false)
+    }
+  }
+
+  const handleDeleteSession = async (id: string) => {
+    setSessionActionPending(true)
+    try {
+      await chatApi.deleteSession(id)
+      setHistory((current) => Array.isArray(current) ? current.filter((item) => item.id !== id) : current)
+      if (id === sessionId) {
+        startNew()
+        resetDraft()
+      }
+    } catch {
+      toast.error("会话删除失败，请重试")
+    } finally {
+      setSessionActionPending(false)
+    }
+  }
 
   const handleSubmit = () => {
     if (!canSend) return
     const text = input.trim()
     const ids = [...readyIds]
-    setInput("")
-    attachments.clear()
+    resetDraft()
     void send(text || "请帮我看看这张图里的解题步骤与卡点", ids)
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-surface">
-      {!compactHeader && (
-        <div className="flex h-[54px] shrink-0 items-center justify-between border-b border-line-light px-5">
+    <div className={cn("flex h-full min-h-0 flex-col", compactHeader ? "bg-transparent" : "bg-surface")}>
+      <div className={cn(
+        "flex shrink-0 items-center border-b border-line-light px-5",
+        compactHeader ? "justify-end" : "h-[54px] justify-between",
+      )}>
+        {!compactHeader && (
           <div className="flex min-w-0 items-center gap-2">
             <span className="text-[14.5px] font-semibold tracking-[-0.01em] text-ink">Tina</span>
             {tinaContextLabel && (
@@ -80,27 +152,102 @@ function TinaRailBody({
               </span>
             )}
           </div>
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={startNew}
-              title="新对话"
-              aria-label="新对话"
-              className="flex h-7 w-7 items-center justify-center rounded-md text-ink-soft transition-colors hover:bg-hover-soft hover:text-ink"
-            >
-              <Plus className="h-4 w-4" strokeWidth={1.8} />
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              title="收起 Tina（Ctrl+J）"
-              aria-label="收起 Tina"
-              className="flex h-7 w-7 items-center justify-center rounded-md text-ink-soft transition-colors hover:bg-hover-soft hover:text-ink"
-            >
-              <X className="h-4 w-4" strokeWidth={1.8} />
-            </button>
-          </div>
+        )}
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={handleNewSession}
+            disabled={conversationLocked}
+            title="新对话"
+            aria-label="新对话"
+            className={HEADER_ACTION_CLASS}
+          >
+            <Plus className="size-4" strokeWidth={1.8} />
+          </button>
+          <button
+            type="button"
+            title="历史会话"
+            aria-label="历史会话"
+            aria-expanded={historyOpen}
+            aria-controls={historyOpen ? historyId : undefined}
+            disabled={sessionActionPending}
+            onClick={() => {
+              if (!historyOpen) setHistory("loading")
+              setHistoryOpen(!historyOpen)
+            }}
+            className={cn(HEADER_ACTION_CLASS, historyOpen && "bg-hover-soft text-ink")}
+          >
+            <History className="size-4" strokeWidth={1.8} />
+          </button>
+          <button
+            type="button"
+            title="全屏工作台"
+            aria-label="全屏工作台"
+            onClick={() => {
+              onClose()
+              navigate("/tina")
+            }}
+            className={HEADER_ACTION_CLASS}
+          >
+            <Maximize2 className="size-4" strokeWidth={1.8} />
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            title={compactHeader ? "收起 Tina" : "收起 Tina（Ctrl+J）"}
+            aria-label="收起 Tina"
+            className={HEADER_ACTION_CLASS}
+          >
+            <X className="size-4" strokeWidth={1.8} />
+          </button>
         </div>
+      </div>
+
+      {historyOpen && (
+        <section
+          id={historyId}
+          aria-label="历史会话"
+          aria-busy={history === "loading" || sessionActionPending}
+          className="ios-scroll max-h-[35%] shrink-0 overflow-y-auto border-b border-line-light px-5"
+        >
+          {Array.isArray(history) && history.length > 0 ? (
+            <ul className="divide-y divide-line-light">
+              {history.map((item) => {
+                const title = item.title || "新对话"
+                return (
+                  <li key={item.id} className="flex items-center gap-1 py-0.5">
+                    <button
+                      type="button"
+                      aria-current={sessionId === item.id ? "true" : undefined}
+                      disabled={conversationLocked}
+                      onClick={() => void handleSelectSession(item.id)}
+                      className={cn(
+                        "min-h-11 min-w-0 flex-1 truncate rounded-sm px-2 text-left text-small text-ink-soft transition-colors focus-ring hover:bg-hover-soft disabled:opacity-45 lg:min-h-8",
+                        sessionId === item.id && "bg-hover-soft font-medium text-ink",
+                      )}
+                    >
+                      {title}
+                    </button>
+                    <button
+                      type="button"
+                      title="删除会话"
+                      aria-label={`删除会话：${title}`}
+                      disabled={conversationLocked}
+                      onClick={() => void handleDeleteSession(item.id)}
+                      className="flex size-11 shrink-0 items-center justify-center rounded-md text-ink-soft transition-colors focus-ring hover:bg-danger-soft hover:text-danger disabled:opacity-45 lg:size-7"
+                    >
+                      <Trash2 className="size-4" strokeWidth={1.8} />
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          ) : (
+            <p className="py-3 text-small text-ink-soft" role={history === "error" ? "alert" : "status"}>
+              {history === "loading" ? "正在加载历史会话…" : history === "error" ? "历史会话加载失败，请重新打开。" : "暂无历史会话"}
+            </p>
+          )}
+        </section>
       )}
 
       {/* 无气泡纯白正文流（Claude Desktop 风格） */}
@@ -119,8 +266,9 @@ function TinaRailBody({
                 <button
                   key={q}
                   type="button"
+                  disabled={conversationLocked}
                   onClick={() => void send(q, [])}
-                  className="block w-full rounded-xl border border-line-light bg-surface-subtle px-3.5 py-2.5 text-left text-[13px] text-ink transition-colors hover:bg-hover-soft"
+                  className="block min-h-11 w-full rounded-xl border border-line-light bg-surface-subtle px-3.5 py-2.5 text-left text-[13px] text-ink transition-colors hover:bg-hover-soft disabled:opacity-45 lg:min-h-0"
                 >
                   {q}
                 </button>
@@ -137,7 +285,7 @@ function TinaRailBody({
                       <MessageImages ids={m.attachments} className="justify-end" />
                     )}
                     {m.text && (
-                      <div className="whitespace-pre-wrap rounded-2xl bg-surface-subtle px-3.5 py-2 text-[13.5px] leading-relaxed text-ink">
+                      <div className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed text-ink">
                         {m.text}
                       </div>
                     )}
@@ -179,7 +327,7 @@ function TinaRailBody({
                       ),
                     },
                   }))
-                  if (followUp) void send(followUp, [])
+                  if (followUp && !conversationLocked) void send(followUp, [])
                 }}
               />
             )
@@ -210,18 +358,22 @@ function TinaRailBody({
             <AttachmentThumbnails items={attachments.items} onRemove={attachments.remove} />
           </div>
         )}
-        <div className="flex h-[46px] items-center gap-2 rounded-capsule border border-line-strong bg-surface-subtle pl-2.5 pr-2">
+        <div className={cn(
+          "flex h-[46px] items-center gap-1 rounded-capsule border border-line-strong px-0 lg:gap-2 lg:pl-2.5 lg:pr-2",
+          compactHeader ? "bg-surface-elevated" : "bg-surface",
+        )}>
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
             title="拍照或上传题目图片"
             aria-label="拍照或上传图片"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink-soft transition-colors hover:bg-hover-soft hover:text-ink"
+            className="flex size-11 shrink-0 items-center justify-center rounded-full text-ink-soft transition-colors hover:bg-hover-soft hover:text-ink lg:size-8"
           >
             <Camera className="h-[16px] w-[16px]" strokeWidth={1.75} />
           </button>
           <input
             value={input}
+            aria-label="给 Tina 发消息"
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -230,14 +382,14 @@ function TinaRailBody({
               }
             }}
             placeholder="继续追问当前步骤…"
-            className="min-w-0 flex-1 bg-transparent text-[13.5px] text-ink outline-none placeholder:text-ink-disabled"
+            className="h-full min-w-0 flex-1 bg-transparent text-[13.5px] text-ink outline-none placeholder:text-ink-disabled"
           />
           <button
             type="button"
             disabled={!canSend}
             onClick={handleSubmit}
             aria-label="发送给 Tina"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-action text-action-foreground transition-transform active:scale-95 disabled:opacity-40"
+            className="flex size-11 shrink-0 items-center justify-center rounded-full bg-action text-action-foreground transition-transform active:scale-95 disabled:opacity-40 lg:size-8"
           >
             <ArrowUp className="h-4 w-4" strokeWidth={2.2} />
           </button>
@@ -275,9 +427,9 @@ export function TinaCompanionRail() {
         onClose={() => setTinaOpen(false)}
         title="Tina 伴读"
         subtitle={tinaContextLabel || "随时追问当前资料或拍题解析"}
-        className="h-[78dvh]"
+        className="h-[78dvh] [&_button[aria-label=关闭]]:hidden"
       >
-        <div className="-mx-5 h-full">
+        <div data-testid="tina-companion-rail" className="-mx-5 h-full">
           <TinaRailBody onClose={() => setTinaOpen(false)} compactHeader />
         </div>
       </BottomSheet>

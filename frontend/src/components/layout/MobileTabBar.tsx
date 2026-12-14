@@ -73,7 +73,7 @@ export function MobileTabBar({ paperSurface = false }: { paperSurface?: boolean 
                 }}
                 aria-current={active ? "page" : undefined}
                 className={cn(
-                  "flex h-[46px] flex-1 flex-col items-center justify-center gap-0.5 rounded-full transition-all active:scale-95",
+                  "flex h-[46px] flex-1 flex-col items-center justify-center gap-0.5 rounded-full transition-[color,background-color,transform] duration-150 active:scale-[0.97]",
                   active ? "text-sea" : "text-ink-soft",
                 )}
                 style={{

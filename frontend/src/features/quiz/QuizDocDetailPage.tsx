@@ -453,7 +453,7 @@ export function QuizDocDetailPage() {
     try {
       await kbApi.deleteDocument(docId)
       toast.success("资料已删除")
-      navigate("/quiz", { replace: true })
+      navigate("/library", { replace: true })
     } catch (err: unknown) {
       setDeleteError(err instanceof Error ? err.message : "删除失败，请稍后重试")
     } finally {
@@ -531,9 +531,9 @@ export function QuizDocDetailPage() {
     return (
       <AppShell>
         <div className="max-w-4xl mx-auto py-10">
-          <Button variant="ghost" size="md" onClick={() => navigate("/quiz")}><ArrowLeft className="w-4 h-4" />返回资料</Button>
+          <Button variant="ghost" size="md" onClick={() => navigate("/library")}><ArrowLeft className="w-4 h-4" />返回资料</Button>
           <EmptyState icon={FileText} title="文档不存在" description="未找到该文档，可能已被删除"
-            primaryAction={{ label: "返回资料", onClick: () => navigate("/quiz") }} />
+            primaryAction={{ label: "返回资料", onClick: () => navigate("/library") }} />
         </div>
       </AppShell>
     )
@@ -553,7 +553,7 @@ export function QuizDocDetailPage() {
     <AppShell maxWidth={1100}>
       {/* 顶部导航 */}
       <div className="flex flex-wrap items-center gap-2 md:gap-3 mb-4 md:mb-6 short:mb-4">
-        <Button variant="ghost" size="md" onClick={() => navigate("/quiz")}>
+        <Button variant="ghost" size="md" onClick={() => navigate("/library")}>
           <ArrowLeft className="w-4 h-4" />返回
         </Button>
         {/* 手机：只留「阅读 / 查看题目」，「重新解析 / 导出 / 删除」收进 ⋯ */}

@@ -73,6 +73,9 @@ export function Sidebar() {
   const { resolvedTheme, setTheme } = useTheme()
   const navigate = useNavigate()
   const isDark = resolvedTheme === "dark"
+  const isElectron =
+    typeof window !== "undefined" &&
+    Boolean((window as unknown as { zhishi?: { isElectron?: boolean } }).zhishi?.isElectron)
   const [pluginNav, setPluginNav] = useState<PluginNavResult | null>(() => getCachedPluginNav())
 
   const handleNavClick = () => {
@@ -160,19 +163,21 @@ export function Sidebar() {
               <Plus className="h-[16px] w-[16px]" strokeWidth={1.85} />
             </button>
           )}
-          <button
-            type="button"
-            onClick={toggleSidebar}
-            aria-label={sidebarCollapsed ? "展开侧边栏" : "折叠侧边栏"}
-            title={sidebarCollapsed ? "展开侧边栏" : "折叠侧边栏"}
-            className="hidden h-7 w-7 items-center justify-center rounded-[10px] text-ink-soft transition-colors hover:bg-hover-soft hover:text-ink focus-visible:ring-2 focus-visible:ring-sea/35 md:flex"
-          >
-            {sidebarCollapsed ? (
-              <PanelLeftOpen className="h-[15.5px] w-[15.5px]" strokeWidth={1.75} />
-            ) : (
-              <PanelLeftClose className="h-[15.5px] w-[15.5px]" strokeWidth={1.75} />
-            )}
-          </button>
+          {!isElectron && (
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              aria-label={sidebarCollapsed ? "展开侧边栏" : "折叠侧边栏"}
+              title={sidebarCollapsed ? "展开侧边栏" : "折叠侧边栏"}
+              className="hidden h-7 w-7 items-center justify-center rounded-[10px] text-ink-soft transition-colors hover:bg-hover-soft hover:text-ink focus-visible:ring-2 focus-visible:ring-sea/35 md:flex"
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen className="h-[15.5px] w-[15.5px]" strokeWidth={1.75} />
+              ) : (
+                <PanelLeftClose className="h-[15.5px] w-[15.5px]" strokeWidth={1.75} />
+              )}
+            </button>
+          )}
         </div>
       </div>
 

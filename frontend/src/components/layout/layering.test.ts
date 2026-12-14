@@ -19,7 +19,7 @@ describe("层级：顶栏、移动端悬浮双岛与弹层/BottomSheet", () => {
   const bar = extractZ(topbarSrc, /<header[\s\S]*?z-\[(\d+)\]/, "Topbar")
   const tabBar = extractZ(mobileTabBarSrc, /<nav[\s\S]*?z-(?:\[(\d+)\]|(\d+))/, "MobileTabBar")
   const dialogOverlay = extractZ(dialogSrc, /fixed inset-0 z-(\d+)/, "DialogOverlay")
-  const dialogContent = extractZ(dialogSrc, /left-\[50%\] z-(\d+)/, "DialogContent")
+  const dialogContent = extractZ(dialogSrc, /(?:left-\[50%\]|left-1\/2) z-(\d+)/, "DialogContent")
   const sheet = extractZ(bottomSheetSrc, /fixed inset-0 z-\[(\d+)\]/, "BottomSheet")
 
   it("顶栏与移动端底部悬浮双岛必须低于模态弹层（否则遮罩盖不住）", () => {

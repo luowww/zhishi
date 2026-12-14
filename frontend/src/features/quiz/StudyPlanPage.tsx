@@ -596,7 +596,7 @@ export function StudyPlanPage() {
             title="找不到这份学习路径"
             description={error || "它可能已被删除，回目录重新点「学习这一章」试试。"}
             size="sm"
-            primaryAction={{ label: "回刷题首页", onClick: () => navigate("/quiz") }}
+            primaryAction={{ label: "返回资料", onClick: () => navigate("/library") }}
           />
         </Card>
       ) : plan.status === "failed" ? (

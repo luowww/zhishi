@@ -398,7 +398,7 @@ export function CompanionReadPage() {
         {!fullscreen && (
           <button
             type="button"
-            onClick={() => navigate(docId ? `/quiz/doc/${docId}` : "/quiz")}
+            onClick={() => navigate(docId ? `/quiz/doc/${docId}` : "/library")}
             className="w-9 h-9 rounded-md flex items-center justify-center text-ink-disabled hover:text-ink hover:bg-paper-2 transition-colors shrink-0"
             aria-label="返回资料"
           >

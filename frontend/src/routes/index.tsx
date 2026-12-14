@@ -3,6 +3,7 @@ import { Routes, Route, Navigate, useParams } from "react-router-dom"
 import { useAuth } from "@/context/AuthContext"
 import { isServerConfigured } from "@/lib/api"
 import { DashboardPage } from "@/features/dashboard/DashboardPage"
+import { TasksPage } from "@/features/tasks/TasksPage"
 import { OnboardingPage } from "@/features/onboarding/OnboardingPage"
 import { ChatPage } from "@/features/chat/ChatPage"
 import { NotesPage } from "@/features/notes/NotesPage"
@@ -105,7 +106,7 @@ function LegacyStudyPlanRedirect() {
   const { planId } = useParams<{ planId: string }>()
   return (
     <Navigate
-      to={planId ? `/study/chapter/${encodeURIComponent(planId)}` : "/study"}
+      to={planId ? `/study/chapter/${encodeURIComponent(planId)}` : "/library"}
       replace
     />
   )
@@ -145,7 +146,7 @@ export function AppRoutes() {
       <Route path="/knowledge" element={<Navigate to="/library" replace />} />
       <Route path="/knowledge/doc/:docId" element={<RequireServer><DocumentViewPage /></RequireServer>} />
       <Route path="/knowledge/upload" element={<RequireServer><UploadPage /></RequireServer>} />
-      <Route path="/tasks" element={<Navigate to="/" replace />} />
+      <Route path="/tasks" element={<RequireServer><TasksPage /></RequireServer>} />
       <Route path="/analytics" element={<RequireServer><LearningAnalyticsPage /></RequireServer>} />
       <Route path="/analytics/report" element={<RequireServer><LearningReportPage /></RequireServer>} />
       <Route path="/analytics/report/:reportId" element={<RequireServer><LearningReportPage /></RequireServer>} />
@@ -179,12 +180,12 @@ export function AppRoutes() {
       <Route path="/quiz/doc/:docId/questions" element={<RequireServer><QuizQuestionListPage /></RequireServer>} />
       <Route path="/quiz/question/:questionId" element={<RequireServer><QuizQuestionDetailPage /></RequireServer>} />
       <Route path="/quiz/session" element={<RequireServer><QuizPage /></RequireServer>} />
-        <Route path="/exam-papers" element={<Navigate to="/quiz?tab=papers" replace />} />
+        <Route path="/exam-papers" element={<Navigate to="/library?tab=papers" replace />} />
         <Route path="/exam-papers/:documentId" element={<RequireServer><ExamPaperOverviewPageRoute /></RequireServer>} />
         <Route path="/exam-papers/:documentId/paper" element={<RequireServer><ExamPaperDetailPageRoute /></RequireServer>} />
-      <Route path="/question-gen" element={<Navigate to="/quiz" replace />} />
+      <Route path="/question-gen" element={<Navigate to="/library" replace />} />
       <Route path="/question-gen/doc/:documentId" element={<RequireServer><QuestionGenDocPage /></RequireServer>} />
-      <Route path="/companion" element={<Navigate to="/quiz" replace />} />
+      <Route path="/companion" element={<Navigate to="/library" replace />} />
       <Route path="/companion/doc/:docId" element={<RequireServer><CompanionReadPage /></RequireServer>} />
       <Route path="/doc-parse" element={<RequireServer><DocParsePage /></RequireServer>} />
       <Route path="/settings/diagnostics" element={<Navigate to="/settings" replace />} />

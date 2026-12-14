@@ -13,20 +13,15 @@ vi.mock("@/hooks/useKeyboardInset", () => ({
 vi.mock("@/context/UIContext", () => ({
   useUI: () => ({
     sidebarCollapsed: false,
-    rightPanelOpen: false,
     mobileMenuOpen: false,
-    hasCustomRightPanel: false,
     tinaOpen: false,
     tinaContextLabel: null,
     tinaPendingPrompt: null,
     tinaCameraPending: false,
     toggleSidebar: vi.fn(),
     setSidebarCollapsed: vi.fn(),
-    toggleRightPanel: vi.fn(),
-    setRightPanelOpen: vi.fn(),
     setMobileMenuOpen: vi.fn(),
     toggleMobileMenu: vi.fn(),
-    registerRightPanel: () => () => {},
     toggleTina: vi.fn(),
     setTinaOpen: vi.fn(),
     setTinaContextLabel: vi.fn(),
@@ -53,7 +48,6 @@ vi.mock("@/lib/api", () => ({
 
 vi.mock("./Sidebar", () => ({ Sidebar: () => <aside data-testid="sidebar" /> }))
 vi.mock("./Topbar", () => ({ Topbar: () => <header data-testid="topbar" /> }))
-vi.mock("./StatusRail", () => ({ StatusRail: () => null }))
 vi.mock("./TinaCompanionRail", () => ({
   TinaCompanionRail: () => <aside data-testid="tina-companion-rail" />,
 }))
@@ -83,6 +77,12 @@ describe("AppShell · 双端无框壳层与移动端 iOS 26 悬浮导航", () =>
   it("沉浸式刷题路由自动隐藏底部导航，保留底部安全区", () => {
     renderShell("/quiz/session")
     expect(screen.queryByTestId("mobile-tab-bar")).toBeNull()
+  })
+
+  it("资料伴读隐藏移动底部导航和全局 Tina 伴读栏", () => {
+    renderShell("/companion/doc/demo")
+    expect(screen.queryByTestId("mobile-tab-bar")).not.toBeInTheDocument()
+    expect(screen.queryByTestId("tina-companion-rail")).not.toBeInTheDocument()
   })
 
   it("单对话流铁律：在 /tina 与 /quiz/session 页面不挂载全局 Tina 伴读栏", () => {

@@ -372,7 +372,7 @@ export function QuestionDetailBody({ questionId }: { questionId: string }) {
             {provenance.map((p, i) => (
               <Link
                 key={`${p.document_id || "unknown"}-${i}`}
-                to={p.document_id ? `/knowledge/doc/${p.document_id}` : "/quiz"}
+                to={p.document_id ? `/knowledge/doc/${p.document_id}` : "/library"}
                 className="flex items-center gap-2 rounded-lg border border-line-soft bg-paper px-3 py-2 hover:border-sea/40 transition-colors"
               >
                 <FileText className="w-4 h-4 text-ink-tertiary shrink-0" strokeWidth={2} />
@@ -419,7 +419,7 @@ export function QuizQuestionDetailPage() {
         <div className="flex-1 min-w-0 overflow-y-auto scroll-thin">
           <div className="p-4 md:p-6 max-w-[880px] mx-auto">
             <div className="flex flex-wrap items-center gap-2 mb-4">
-              <Button variant="ghost" size="sm" onClick={() => navigate("/quiz")}>
+              <Button variant="ghost" size="sm" onClick={() => navigate("/library")}>
                 <ArrowLeft className="w-4 h-4" strokeWidth={2} />
                 资料
               </Button>

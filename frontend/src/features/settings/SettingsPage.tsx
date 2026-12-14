@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { useTheme } from "next-themes"
-import { ChevronDown, ChevronRight, Loader2, Monitor, Moon, RefreshCw, Server, Sun, UserRound, Wifi, WifiOff } from "lucide-react"
+import { ChevronDown, ChevronRight, Coins, HardDrive, Loader2, Monitor, Moon, RefreshCw, Server, Sun, UserRound, Wifi, WifiOff } from "lucide-react"
 import { toast } from "sonner"
 import { AppShell } from "@/components/layout/AppShell"
+import { StorageDialog } from "@/components/layout/StorageDialog"
 import { PageHeader } from "@/components/blocks/PageHeader"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -79,6 +80,20 @@ export function SettingsPage() {
   const [zhixu, setZhixu] = useState<ZhixuStatus | null>(null)
   const [syncStatus, setSyncStatus] = useState<ZhixuSyncStatus | null>(null)
   const [syncing, setSyncing] = useState(false)
+  const [leavingAccount, setLeavingAccount] = useState(false)
+
+  const goToLogin = async () => {
+    if (leavingAccount) return
+    setLeavingAccount(true)
+    try {
+      await logout()
+      navigate("/login", { replace: true })
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "退出登录失败，请重试")
+    } finally {
+      setLeavingAccount(false)
+    }
+  }
 
   const loadSyncInfo = useCallback(async () => {
     // 后端可能还没接 zhixu（老版本/离线），失败就当「未配置」，别弹错误打扰用户
@@ -793,20 +808,21 @@ export function SettingsPage() {
                     : "后端暂不支持云端账号"
               }
               control={
-                !zhixu?.logged_in && zhixu?.configured ? (
+                zhixu?.logged_in || zhixu?.configured ? (
                   <Button
+                    type="button"
                     variant="secondary"
                     size="sm"
-                    onClick={async () => {
-                      await logout()
-                      navigate("/login", { replace: true })
-                    }}
+                    className="max-md:min-h-11 max-md:min-w-11"
+                    disabled={leavingAccount}
+                    onClick={() => void goToLogin()}
                   >
-                    去登录
+                    {zhixu.logged_in ? "退出登录" : "去登录"}
                   </Button>
                 ) : null
               }
             />
+            {zhixu?.logged_in && <CloudAccountRows key={zhixu.email} />}
             <Row
               icon={RefreshCw}
               title="上次同步"
@@ -827,6 +843,7 @@ export function SettingsPage() {
                 <Button
                   variant="secondary"
                   size="sm"
+                  className="max-md:min-h-11 max-md:min-w-11"
                   disabled={syncing || !zhixu?.logged_in}
                   onClick={() => void runSync()}
                 >
@@ -1168,6 +1185,88 @@ export function SettingsPage() {
   )
 }
 
+function CloudAccountRows() {
+  const [points, setPoints] = useState<number | null>()
+  const [storage, setStorage] = useState<Awaited<ReturnType<typeof authApi.storage>> | null>()
+  const [storageOpen, setStorageOpen] = useState(false)
+
+  const refreshStorage = useCallback(async () => {
+    try {
+      setStorage(await authApi.storage())
+    } catch {
+      setStorage(null)
+    }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    const loadPoints = async () => {
+      try {
+        const data = await authApi.points()
+        const raw = data.display_balance ?? data.available ?? data.balance
+        if (!cancelled) {
+          setPoints(typeof raw === "number" && Number.isFinite(raw) ? Math.round(raw) : null)
+        }
+      } catch {
+        if (!cancelled) setPoints(null)
+      }
+    }
+    const loadStorage = async () => {
+      try {
+        const data = await authApi.storage()
+        if (!cancelled) setStorage(data)
+      } catch {
+        if (!cancelled) setStorage(null)
+      }
+    }
+    void loadPoints()
+    void loadStorage()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  return (
+    <>
+      <Row
+        icon={Coins}
+        title="积分余额"
+        desc={points === undefined ? "加载中…" : points === null ? "积分信息不可用" : `${points.toLocaleString("zh-CN")} 积分`}
+        control={null}
+      />
+      <Row
+        icon={HardDrive}
+        title="云端存储空间"
+        desc={
+          storage
+            ? `${formatStorage(storage.used_bytes)} / ${formatStorage(storage.limit_bytes)}`
+            : storage === undefined ? "加载中…" : "存储信息不可用"
+        }
+        control={
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="max-md:min-h-11 max-md:min-w-11"
+            onClick={() => setStorageOpen(true)}
+          >
+            管理存储
+          </Button>
+        }
+      />
+      <StorageDialog open={storageOpen} onOpenChange={setStorageOpen} onChanged={refreshStorage} />
+    </>
+  )
+}
+
+function formatStorage(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B"
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${bytes} B`
+}
+
 function SettingsSection({
   id,
   title,
@@ -1245,9 +1344,9 @@ function Row({
       {Icon ? <Icon className="w-[18px] h-[18px] text-ink-disabled shrink-0" strokeWidth={1.9} /> : null}
       <div className="flex-1 min-w-0">
         <div className="text-[14px] text-ink font-medium">{title}</div>
-        <div className="text-caption text-ink-soft truncate mt-0.5">{desc}</div>
+        <div className="text-caption text-ink-soft truncate mt-0.5 tabular-nums">{desc}</div>
       </div>
-      <div className="shrink-0">{control}</div>
+      {control && <div className="shrink-0">{control}</div>}
     </>
   )
   if (onClick) {
@@ -1255,7 +1354,7 @@ function Row({
       <button
         type="button"
         onClick={onClick}
-        className="w-full flex items-center gap-3 py-3.5 text-left transition-fine rounded-xl px-2.5 -mx-2.5 focus-ring can-hover:hover:bg-paper-2"
+        className="w-full flex min-h-11 items-center gap-3 py-3.5 text-left transition-fine rounded-sm px-2.5 -mx-2.5 focus-ring can-hover:hover:bg-hover-soft"
       >
         {content}
       </button>

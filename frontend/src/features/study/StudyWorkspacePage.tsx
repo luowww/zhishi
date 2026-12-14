@@ -594,9 +594,9 @@ export function StudyWorkspacePage() {
           <div ref={coverPaneRef} className="flex h-full flex-col">
             <div className="shrink-0 border-b border-line-light px-4 py-3">
               <PageHeader title="学习">
-                <Button variant="ghost" size="sm" onClick={() => navigate("/study")}>
+                <Button variant="ghost" size="sm" onClick={() => navigate("/library")}>
                   <ChevronLeft className="w-4 h-4" />
-                  返回学习
+                  返回资料
                 </Button>
               </PageHeader>
             </div>
@@ -670,7 +670,7 @@ export function StudyWorkspacePage() {
                   variant="ghost"
                   size="sm"
                   className="md:hidden"
-                  onClick={() => navigate("/study")}
+                  onClick={() => navigate("/library")}
                 >
                   <ChevronLeft className="w-4 h-4" />
                   返回

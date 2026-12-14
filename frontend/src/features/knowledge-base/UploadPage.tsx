@@ -12,10 +12,8 @@ import {
   Package,
 } from "lucide-react"
 import { AppShell } from "@/components/layout/AppShell"
-import { RightPanel } from "@/components/layout/RightPanel"
 import { PageHeader } from "@/components/blocks/PageHeader"
 import { SectionHeader } from "@/components/blocks/SectionHeader"
-import { StatCard } from "@/components/ui/stat-card"
 import { EmptyState } from "@/components/ui/empty-state"
 import { TimelineStep } from "@/components/blocks/TimelineStep"
 import { cn } from "@/lib/utils"
@@ -513,7 +511,7 @@ export function UploadPage() {
   )
 
   const onImportDrop = useCallback(
-    (e: React.DragEvent<HTMLDivElement>) => {
+    (e: React.DragEvent<HTMLButtonElement>) => {
       e.preventDefault()
       setDragging(false)
       const file = e.dataTransfer.files?.[0]
@@ -547,6 +545,23 @@ export function UploadPage() {
     <AppShell maxWidth={1180}>
       <PageHeader title="上传到知识库" subtitle="把文档、图片或拍照资料交给 Tina 整理" />
 
+      <section aria-labelledby="upload-stats-title" className="mb-8 border-t border-line-light pt-4">
+        <h2 id="upload-stats-title" className="mb-3 text-[15px] font-semibold text-ink">上传统计</h2>
+        <dl className="grid grid-cols-4 gap-2 tabular-nums">
+          {[
+            { label: "总数", value: tasks.length },
+            { label: "处理中", value: processingCount },
+            { label: "完成", value: completedCount + duplicateCount },
+            { label: "失败", value: errorCount },
+          ].map(({ label, value }) => (
+            <div key={label}>
+              <dt className="text-caption text-ink-soft">{label}</dt>
+              <dd className="mt-0.5 text-[20px] font-semibold text-ink">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+
       {materialKinds.length > 0 && (
         <div className="mb-6 rounded-lg border border-line-soft bg-surface px-4 py-3 text-small text-ink-soft">
           <span className="font-medium text-ink-primary">插件资料类型</span>
@@ -579,7 +594,7 @@ export function UploadPage() {
             <div>
               <div className="text-small text-ink-tertiary mb-2">可选：加入资料组</div>
               <select
-                className="h-10 px-3 rounded-sm border border-line bg-surface text-body w-full sm:w-auto sm:min-w-[220px]"
+                className="h-11 px-3 rounded-sm border border-line bg-surface text-body w-full sm:h-10 sm:w-auto sm:min-w-[220px]"
                 value={selectedGroupId}
                 onChange={(e) => setSelectedGroupId(e.target.value)}
               >
@@ -596,7 +611,7 @@ export function UploadPage() {
       )}
 
       {/* 流程条 */}
-      <div className="bg-surface border border-line-light rounded-2xl shadow-card p-5 mb-8">
+      <div className="mb-8 border-y border-line-light py-5">
         <div className="flex items-center justify-between max-w-2xl mx-auto">
           {[
             { label: "上传", icon: UploadCloud, done: tasks.length > 0 },
@@ -643,30 +658,28 @@ export function UploadPage() {
         </div>
       </div>
 
-      {/* 上传方式卡片 + 导入卡片 */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 mb-8">
+      {/* 上传方式与书本包导入 */}
+      <div className="mb-8 divide-y divide-line-light">
         {uploadMethods.map((m) => (
           <button
             key={m.id}
             type="button"
+            aria-pressed={active === m.id}
             onClick={() => setActive(m.id)}
-            className={cn(
-              "text-left bg-surface border rounded-xl p-5 transition-all duration-160 focus-ring",
-              active === m.id
-                ? "border-primary/40 shadow-primary bg-card-elevated"
-                : "border-line-light shadow-card can-hover:hover:-translate-y-0.5 can-hover:hover:shadow-md can-hover:hover:border-primary/30"
-            )}
+            className="flex min-h-11 w-full items-center gap-3 rounded-sm px-2 py-2.5 text-left transition-colors focus-ring can-hover:hover:bg-hover-soft aria-pressed:bg-hover-soft"
           >
             <div
               className={cn(
-                "w-11 h-11 rounded-md flex items-center justify-center mb-3 transition-colors",
+                "flex size-9 shrink-0 items-center justify-center rounded-md transition-colors",
                 active === m.id ? "bg-primary text-primary-foreground" : "bg-primary-soft text-primary"
               )}
             >
               <m.icon className="w-5 h-5" strokeWidth={2} />
             </div>
-            <div className="text-card-title font-semibold text-ink-primary mb-1">{m.title}</div>
-            <div className="text-small text-ink-tertiary">{m.desc}</div>
+            <span className="min-w-0">
+              <span className="block text-[14px] font-medium text-ink">{m.title}</span>
+              <span className="block text-caption text-ink-soft">{m.desc}</span>
+            </span>
           </button>
         ))}
       </div>
@@ -675,7 +688,7 @@ export function UploadPage() {
       {importResult && (
         <div
           className={cn(
-            "mb-8 rounded-lg border px-4 py-3 text-body",
+            "mb-8 rounded-lg border px-4 py-3 text-body tabular-nums",
             importResult.status === "success"
               ? "border-success/30 bg-success-soft text-ink"
               : importResult.status === "duplicate"
@@ -729,56 +742,67 @@ export function UploadPage() {
       />
 
       {/* 拖拽上传区（第 4 个方式「导入书本包」复用这块，只是换成选 zip + 显示作业进度） */}
-      <div
+      <button
+        type="button"
+        aria-disabled={busy}
         onDragOver={(e) => {
           e.preventDefault()
-          setDragging(true)
+          if (!busy) setDragging(true)
         }}
         onDragLeave={() => setDragging(false)}
-        onDrop={isPackageMode ? onImportDrop : onDrop}
+        onDrop={(e) => {
+          if (busy) {
+            e.preventDefault()
+            setDragging(false)
+            return
+          }
+          if (isPackageMode) onImportDrop(e)
+          else onDrop(e)
+        }}
         onClick={() => {
           if (busy) return
           if (isPackageMode) importInputRef.current?.click()
           else fileInputRef.current?.click()
         }}
         className={cn(
-          "border-2 border-dashed rounded-2xl p-10 text-center transition-all duration-160 cursor-pointer",
+          "block w-full rounded-2xl border border-dashed p-10 text-center tabular-nums transition-colors focus-ring",
           dragging
             ? "border-primary bg-primary-soft/50 scale-[1.01]"
-            : "border-line bg-surface can-hover:hover:border-primary/40 can-hover:hover:bg-surface-soft/50"
+            : "border-line bg-surface",
+          busy ? "cursor-wait" : "can-hover:hover:border-primary/40 can-hover:hover:bg-surface-soft/50",
         )}
       >
         {busy ? (
-          <div className="flex flex-col items-center gap-3">
+          <span className="flex flex-col items-center gap-3">
             <Loader2 className="w-8 h-8 text-primary animate-spin" strokeWidth={2} />
-            <div className="text-card-title font-semibold text-ink-primary">{busyText}</div>
-          </div>
+            <span role="status" className="text-card-title font-semibold text-ink-primary">{busyText}</span>
+          </span>
         ) : (
           <>
-            <div className="w-16 h-16 rounded-xl bg-primary-soft text-primary flex items-center justify-center mx-auto mb-4">
+            <span className="w-16 h-16 rounded-xl bg-primary-soft text-primary flex items-center justify-center mx-auto mb-4">
               {isPackageMode ? (
                 <Package className="w-8 h-8" strokeWidth={2} />
               ) : (
                 <UploadCloud className="w-8 h-8" strokeWidth={2} />
               )}
-            </div>
-            <div className="text-card-title font-semibold text-ink-primary mb-1">
+            </span>
+            <span className="mb-1 block text-card-title font-semibold text-ink-primary">
               {isPackageMode
                 ? "拖拽书本包（.zip）到这里，或点击选择"
                 : "拖拽文件到这里，或点击选择文件"}
-            </div>
-            <div className="text-caption text-ink-tertiary">
+            </span>
+            <span className="block text-caption text-ink-tertiary">
               {isPackageMode
                 ? "书本包 = 分页 + 图片 + 题库；导入后可直接刷题，已导入过的会自动跳过"
                 : `支持 ${SUPPORTED_LABEL}${maxUploadSize ? ` · 单文件最大 ${maxUploadSize}` : ""}`}
-            </div>
+            </span>
           </>
         )}
-      </div>
+      </button>
 
       {/* PDF 强制 OCR 选项（导入书本包时不适用） */}
       {!isPackageMode && (
-        <label className="mt-3 flex items-center gap-2 text-small text-ink-soft cursor-pointer select-none">
+        <label className="mt-3 flex min-h-11 items-center gap-2 text-small text-ink-soft cursor-pointer select-none">
           <input
             type="checkbox"
             checked={forceOcr}
@@ -794,15 +818,16 @@ export function UploadPage() {
         <SectionHeader title="上传任务">
           {tasks.length > 0 && (
             <button
-              onClick={() => setTasks((prev) => prev.filter((t) => t.status === "uploading" || t.status === "indexing"))}
-              className="text-small text-ink-tertiary hover:text-ink-primary transition-colors"
+              type="button"
+              onClick={() => setTasks((prev) => prev.filter((t) => t.status === "uploading" || t.status === "ocr" || t.status === "indexing"))}
+              className="min-h-11 rounded-sm px-2 text-small text-ink-tertiary transition-colors focus-ring hover:text-ink-primary"
             >
               清空已完成
             </button>
           )}
         </SectionHeader>
         {tasks.length > 0 ? (
-          <div className="bg-surface border border-line-light rounded-2xl shadow-card p-5">
+          <div className="divide-y divide-line-light tabular-nums">
             {tasks.map((task, i) => (
               <TimelineStep
                 key={task.id}
@@ -841,38 +866,14 @@ export function UploadPage() {
             ))}
           </div>
         ) : (
-          <div className="bg-surface border border-line-light rounded-2xl shadow-card">
-            <EmptyState
-              icon={FileUp}
-              title="还没有上传任务"
-              description="选择上方的上传方式或拖拽文件开始上传"
-              size="md"
-            />
-          </div>
+          <EmptyState
+            icon={FileUp}
+            title="还没有上传任务"
+            description="选择上方的上传方式或拖拽文件开始上传"
+            size="md"
+          />
         )}
       </div>
-
-      {/* 右侧统计 */}
-      <RightPanel title="上传统计">
-        <div className="space-y-4">
-          <StatCard icon={FileText} label="总数" value={tasks.length} tone="neutral" />
-          <StatCard icon={Loader2} label="处理中" value={processingCount} tone="warning" />
-          <StatCard icon={CheckCircle2} label="完成" value={completedCount + duplicateCount} tone="success" />
-          <StatCard icon={XCircle} label="失败" value={errorCount} tone="warning" />
-
-          <div className="pt-4 border-t border-line-soft">
-            <div className="text-small text-ink-tertiary leading-relaxed">
-              上传后 Tina 会自动：
-              <ul className="mt-2 space-y-1.5">
-                <li>• 解析文档内容</li>
-                <li>• 生成 AI 摘要</li>
-                <li>• 智能打标签</li>
-                <li>• 建立知识关系</li>
-              </ul>
-            </div>
-          </div>
-        </div>
-      </RightPanel>
     </AppShell>
   )
 }

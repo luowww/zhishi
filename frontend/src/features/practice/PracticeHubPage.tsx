@@ -1,60 +1,132 @@
-import { useEffect, useMemo, useState } from "react"
-import { useNavigate, useSearchParams } from "react-router-dom"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { BookOpen, ChevronRight, FileText, Loader2, Play, RotateCcw, Sparkles } from "lucide-react"
 import { toast } from "sonner"
 import { AppShell } from "@/components/layout/AppShell"
-import { InsetGroup, InsetRow } from "@/components/blocks/InsetGroup"
-import { Switch } from "@/components/ui/switch"
+import { InsetGroup } from "@/components/blocks/InsetGroup"
+import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { examPaperApi } from "@/features/exam-papers/examPaperApi"
+import { planStage, planTitle } from "@/features/study/studyPlanDisplay"
+import type { StudyPlanListItem } from "@/features/study/types"
 import { useKbDocuments } from "@/hooks/useKbDocuments"
 import { analyticsApi, quizApi, studyPlanApi, trainingApi } from "@/lib/api"
 import { getBlankRedoPref, setBlankRedoPref } from "@/lib/blankRedo"
-import { formatAccuracy } from "@/lib/utils"
-import { planStage, planTitle } from "@/features/study/studyPlanDisplay"
-import type { StudyPlanListItem } from "@/features/study/types"
-import type { KnowledgeDoc, QuizSessionSummary, TagStatsResult } from "@/types"
+import { cn, formatAccuracy } from "@/lib/utils"
+import type { DocumentProgress, KnowledgeDoc, QuizSessionSummary, TagStatsResult } from "@/types"
 
-type PracticeTab = "start" | "errors" | "weak"
-
-const PRACTICE_TABS: Array<{ id: PracticeTab; label: string }> = [
+const PRACTICE_TABS = [
   { id: "start", label: "开始刷题" },
   { id: "errors", label: "错题本" },
   { id: "weak", label: "薄弱专项" },
-]
+] as const
+
+const MATERIAL_FILTERS = [
+  { id: "all", label: "全部" },
+  { id: "book", label: "讲义教材" },
+  { id: "paper", label: "真题试卷" },
+] as const
+
+const CONTINUE_PREVIEW_COUNT = 3
+// 会话摘要接口最多返回 100 场，未提供游标。
+const SESSION_HISTORY_LIMIT = 100
+const ROW_CLASS = "flex min-h-[54px] w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-hover-soft md:min-h-0 md:rounded-sm md:px-3"
+const LINK_ACTION = "hidden shrink-0 items-center gap-1 text-[12.5px] font-medium text-sea md:inline-flex"
+
+type PracticeTab = typeof PRACTICE_TABS[number]["id"]
+type MaterialFilter = typeof MATERIAL_FILTERS[number]["id"]
 
 function parseTab(raw: string | null): PracticeTab {
-  if (raw === "errors" || raw === "weak") return raw
-  return "start"
+  return raw === "errors" || raw === "weak" ? raw : "start"
 }
 
-/**
- * 新版「刷题」统一做题大厅（02.05.02 · 方案 1 纯 2 字闭环）：
- * - 开始刷题：按讲义/真题卷一键刷新题、续刷进行中场次与章节关卡
- * - 错题本：历史错题会话 + 空白二刷开关 + 一键错题复测
- * - 薄弱专项：按低正确率标签一键发起针对性训练
- *
- * 桌面端严格遵循 L2 无框发丝线铁律（divide-y divide-line-light，零大卡片盒）；
- * 移动端采用 Apple iOS 26 Grouped Inset 列表语法。
- */
+function sessionUrl(sessionId: string, blank = false) {
+  return `/quiz/session?session_id=${encodeURIComponent(sessionId)}${blank ? "&blank=1" : ""}`
+}
+
+function isWrongReview(session: QuizSessionSummary) {
+  // 旧会话没有保存筛选类型，已有的错题复测入口会写入标题。
+  return /错题.*(?:复测|二刷|重做|重练|重刷)/.test(session.title ?? "")
+}
+
+function FilterPills<T extends string>({
+  label, items, value, onChange,
+}: {
+  label: string
+  items: ReadonlyArray<{ id: T; label: string }>
+  value: T
+  onChange: (value: T) => void
+}) {
+  return (
+    <div role="group" aria-label={label} className="ios-scroll flex gap-1.5 overflow-x-auto pb-1">
+      {items.map((item) => (
+        <Button key={item.id} type="button" size="sm" aria-pressed={item.id === value}
+          variant={item.id === value ? "soft" : "ghost"}
+          className="min-h-[44px] min-w-[44px] md:min-h-0"
+          onClick={() => onChange(item.id)}>
+          {item.label}
+        </Button>
+      ))}
+    </div>
+  )
+}
+
+function PracticeRows({ children }: { children: ReactNode }) {
+  return (
+    <>
+      <InsetGroup className="md:hidden">{children}</InsetGroup>
+      <div className="hidden divide-y divide-line-light border-t border-line-light md:block">{children}</div>
+    </>
+  )
+}
+
+function RowLabel({ title, detail, icon }: { title: string; detail: string; icon?: ReactNode }) {
+  return (
+    <div className="flex min-w-0 items-center gap-3">
+      {icon && (
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-sea-subtle text-sea">
+          {icon}
+        </span>
+      )}
+      <div className="min-w-0">
+        <div className="truncate text-[15.5px] font-medium text-ink md:text-[14px]">{title}</div>
+        <div className="mt-0.5 truncate text-[12px] tabular-nums text-ink-disabled">{detail}</div>
+      </div>
+    </div>
+  )
+}
+
+/** 模板 B：刷题大厅，桌面使用发丝线列表，手机使用 InsetGroup。 */
 export function PracticeHubPage() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const tab = parseTab(searchParams.get("tab"))
 
-  const { documents, loadingCollections, refreshDocuments } = useKbDocuments({
-    preferZone: "study",
-  })
+  const {
+    collections, selectedCollectionId, setSelectedCollectionId,
+    documents, loadingCollections, loadingDocuments, refreshDocuments,
+  } = useKbDocuments({ preferZone: "study" })
 
   const [blankRedo, setBlankRedo] = useState(() => getBlankRedoPref())
   const [sessions, setSessions] = useState<QuizSessionSummary[]>([])
   const [plans, setPlans] = useState<StudyPlanListItem[]>([])
   const [tagStats, setTagStats] = useState<TagStatsResult | null>(null)
+  const [examDocIds, setExamDocIds] = useState<Set<string>>(new Set())
+  const [documentProgress, setDocumentProgress] = useState<Map<string, DocumentProgress>>(new Map())
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
   const [startingDocId, setStartingDocId] = useState<string | null>(null)
   const [startingWrong, setStartingWrong] = useState(false)
   const [startingTargeted, setStartingTargeted] = useState(false)
+  const [materialFilter, setMaterialFilter] = useState<MaterialFilter>("all")
+  const [showAllOngoing, setShowAllOngoing] = useState(false)
+  const [showAllHistory, setShowAllHistory] = useState(false)
+  const [wrongHistory, setWrongHistory] = useState<{
+    source: QuizSessionSummary[]
+    sessions: QuizSessionSummary[]
+    incomplete: boolean
+  } | null>(null)
 
   const setTab = (next: PracticeTab) => {
     const params = new URLSearchParams(searchParams)
@@ -63,66 +135,86 @@ export function PracticeHubPage() {
     setSearchParams(params, { replace: true })
   }
 
-  const sessionUrl = (sessionId: string, useBlank = blankRedo) =>
-    `/quiz/session?session_id=${encodeURIComponent(sessionId)}${useBlank ? "&blank=1" : ""}`
-
   useEffect(() => {
     let cancelled = false
     setLoading(true)
     setLoadError(null)
-    void refreshDocuments().catch(() => null)
-    Promise.all([
-      quizApi.listSessionHistory(40),
-      studyPlanApi.list().catch(() => ({ plans: [] as StudyPlanListItem[] })),
-      analyticsApi.getTagStats().catch(() => null),
-    ])
-      .then(([hist, planRes, tags]) => {
-        if (cancelled) return
-        setSessions(hist.sessions || [])
-        setPlans(planRes.plans || [])
-        setTagStats(tags)
+    quizApi.listSessionHistory(SESSION_HISTORY_LIMIT)
+      .then((res) => {
+        if (!cancelled) setSessions(res.sessions ?? [])
       })
       .catch((err: unknown) => {
-        if (cancelled) return
-        setLoadError(err instanceof Error ? err.message : "刷题记录加载失败")
+        if (!cancelled) setLoadError(err instanceof Error ? err.message : "刷题记录加载失败")
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
       })
+
+    void Promise.all([
+      studyPlanApi.list().catch(() => null),
+      analyticsApi.getTagStats().catch(() => null),
+      examPaperApi.list().catch(() => []),
+      analyticsApi.getStats().catch(() => null),
+    ]).then(([planRes, tags, exams, stats]) => {
+      if (cancelled) return
+      setPlans(planRes?.plans ?? [])
+      setTagStats(tags)
+      const papers = Array.isArray(exams) ? exams : exams.papers ?? []
+      setExamDocIds(new Set(papers.map((paper) => paper.document_id || paper.id)))
+      setDocumentProgress(new Map((stats?.document_progress ?? []).map((entry) => [entry.document_id, entry])))
+    })
     return () => {
       cancelled = true
     }
-  }, [reloadTick, refreshDocuments])
+  }, [reloadTick])
+
+  useEffect(() => {
+    if (tab !== "errors" || loading || wrongHistory?.source === sessions) return
+    let cancelled = false
+    const classify = async () => {
+      const answered = sessions.filter((session) => !isWrongReview(session) && session.answered_count > 0)
+      const wrongIds = new Set<string>()
+      let incomplete = false
+      // 摘要没有作答结果，只在进入错题本时分批查询有作答的会话。
+      for (let offset = 0; offset < answered.length && !cancelled; offset += 8) {
+        await Promise.all(answered.slice(offset, offset + 8).map(async (session) => {
+          try {
+            const result = await quizApi.getResults(session.id)
+            if (result.wrong_count > 0 || result.partial_count > 0 || result.unknown_count > 0) wrongIds.add(session.id)
+          } catch {
+            incomplete = true
+          }
+        }))
+      }
+      if (!cancelled) {
+        setWrongHistory({
+          source: sessions,
+          sessions: sessions.filter((session) => isWrongReview(session) || wrongIds.has(session.id)),
+          incomplete,
+        })
+      }
+    }
+    void classify()
+    return () => {
+      cancelled = true
+    }
+  }, [tab, loading, sessions, wrongHistory])
 
   const toggleBlankRedo = (next: boolean) => {
     setBlankRedo(next)
     setBlankRedoPref(next)
-    toast.success(
-      next
-        ? "已开启空白二刷：复测时默认隐藏历史耗时与辅导提示"
-        : "已关闭空白二刷：复测时正常展示历史辅导",
-    )
+    toast.success(next ? "已开启空白二刷" : "已关闭空白二刷")
   }
 
+  const isExamPaper = (doc: KnowledgeDoc) => doc.material_kind === "exam_paper" || examDocIds.has(doc.id)
+
   const startDocPractice = async (doc: KnowledgeDoc) => {
-    if (doc.material_kind === "exam_paper") {
-      navigate(`/exam-papers/${encodeURIComponent(doc.id)}`)
-      return
-    }
     if (startingDocId) return
     setStartingDocId(doc.id)
     try {
-      const res = await quizApi.createSession({
-        document_id: doc.id,
-        title: doc.name,
-        count: 10,
-      })
-      const sid = res?.session_id || res?.id || res?.session?.id
-      if (sid) {
-        navigate(sessionUrl(String(sid), false))
-      } else {
-        navigate(`/quiz/doc/${encodeURIComponent(doc.id)}`)
-      }
+      const res = await quizApi.createSession({ document_id: doc.id, title: doc.name, count: 10 })
+      const sid = res?.session_id ?? res?.id ?? res?.session?.id
+      navigate(sid ? sessionUrl(String(sid)) : `/quiz/doc/${encodeURIComponent(doc.id)}`)
     } catch {
       navigate(`/quiz/doc/${encodeURIComponent(doc.id)}`)
     } finally {
@@ -139,12 +231,9 @@ export function PracticeHubPage() {
         title: blankRedo ? "错题空白二刷" : "错题复测",
         count: 10,
       })
-      const sid = res?.session_id || res?.id || res?.session?.id
-      if (sid) {
-        navigate(sessionUrl(String(sid), blankRedo))
-      } else {
-        toast.info("目前没有待重做的历史错题，先选一份资料刷一组新题吧")
-      }
+      const sid = res?.session_id ?? res?.id ?? res?.session?.id
+      if (sid) navigate(sessionUrl(String(sid), blankRedo))
+      else toast.info("目前没有待重做的历史错题")
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "暂时没有可重做的错题记录")
     } finally {
@@ -152,526 +241,269 @@ export function PracticeHubPage() {
     }
   }
 
-  const startTargetedTraining = async () => {
+  const startTargetedTraining = async (tag?: string) => {
     if (startingTargeted) return
     setStartingTargeted(true)
     try {
-      const res = await trainingApi.startTargeted()
-      const sid = (res as { session_id?: string })?.session_id
-      navigate(sid ? `/training/targeted/${encodeURIComponent(sid)}` : "/training/targeted")
-    } catch {
-      navigate("/training/targeted")
+      if (tag !== undefined) {
+        const res = await quizApi.createSession({ tags: [tag], count: 10, title: `${tag}专项练习` })
+        const sid = res?.session_id ?? res?.id ?? res?.session?.id
+        if (!sid) throw new Error("未能创建该知识点的练习会话")
+        navigate(sessionUrl(String(sid)))
+      } else {
+        const res = await trainingApi.startTargeted()
+        const sid = res?.session?.id ?? (res as { session_id?: string })?.session_id
+        if (!sid) throw new Error("未能创建薄弱专项训练会话")
+        navigate(`/training/targeted/session/${encodeURIComponent(sid)}`)
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "启动薄弱专项训练失败")
+      navigate("/analytics")
     } finally {
       setStartingTargeted(false)
     }
   }
 
-  const activePlans = useMemo(
-    () =>
-      plans.filter((p) => {
-        const st = planStage(p)
-        return st !== "completed" && st !== "failed"
-      }),
-    [plans],
-  )
-
-  const ongoingSessions = useMemo(
-    () => sessions.filter((s) => s.status !== "completed"),
-    [sessions],
-  )
+  const ongoingSessions = sessions.filter((session) => session.status === "active")
+  const activePlans = plans.filter((plan) => {
+    const stage = planStage(plan)
+    return stage !== "completed" && stage !== "failed"
+  })
+  const ongoing = [
+    ...ongoingSessions.map((session) => ({
+      key: `session-${session.id}`,
+      title: session.title || "进行中测验",
+      detail: `${session.document_name || "综合题库"} · 已答 ${session.answered_count}/${session.total_questions} 题`,
+      href: sessionUrl(session.id),
+      action: "继续作答",
+    })),
+    ...activePlans.map((plan) => ({
+      key: `plan-${plan.id}`,
+      title: planTitle(plan),
+      detail: "章节闯关学习计划",
+      href: `/study/chapter/${encodeURIComponent(plan.id)}`,
+      action: "继续关卡",
+    })),
+  ]
 
   const weakTags = useMemo(() => {
-    const items = tagStats?.by_tag || []
-    return items
-      .map((t) => {
-        const total = t.correct_count + t.wrong_count + t.unknown_count
-        const acc = total > 0 ? t.correct_count / total : 1
-        return { tag: t.tag, total, wrong: t.wrong_count, accuracy: acc }
+    return (tagStats?.by_tag ?? [])
+      .map((item) => {
+        const total = item.correct_count + item.wrong_count + item.unknown_count
+        return { tag: item.tag, total, accuracy: total ? item.correct_count / total : 1 }
       })
-      .filter((t) => t.total > 0)
+      .filter((item) => item.accuracy < 1)
       .sort((a, b) => a.accuracy - b.accuracy)
       .slice(0, 10)
   }, [tagStats])
 
+  const visibleCollections = collections.filter((collection) => collection.zone !== "life")
+  const visibleDocuments = documents.filter((doc) =>
+    materialFilter === "all" || isExamPaper(doc) === (materialFilter === "paper"),
+  )
+
+  const renderHistoryRow = (session: QuizSessionSummary, review: boolean) => (
+    <Link key={session.id} to={sessionUrl(session.id, review && blankRedo)} className={ROW_CLASS}>
+      <RowLabel title={session.title || "练习会话"}
+        detail={`${session.document_name || "综合题库"} · 已答 ${session.answered_count}/${session.total_questions} 题`} />
+      <span className={LINK_ACTION}>{review ? (blankRedo ? "空白二刷" : "进入复测") : "查看练习"}</span>
+      <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-ink-disabled md:hidden" />
+    </Link>
+  )
+
   return (
     <AppShell maxWidth={920} mobileSurface="grouped">
-      {/* ================= 移动端原生 iOS 26 视图 (<md) ================= */}
-      <div className="space-y-4 md:hidden">
-        <div className="flex items-end justify-between px-1 pt-1">
-          <div>
-            <div className="text-[12.5px] font-medium text-ink-disabled">新题、真题与错题复测</div>
-            <h1 className="mt-0.5 text-[30px] font-bold leading-[1.15] tracking-[-0.028em] text-ink">
-              刷题
-            </h1>
-          </div>
-          {tab === "errors" && (
-            <button
-              type="button"
-              onClick={() => toggleBlankRedo(!blankRedo)}
-              className={
-                blankRedo
-                  ? "flex h-[34px] items-center gap-1.5 rounded-full border border-sea/25 bg-sea-subtle px-3 text-[12px] font-medium text-sea"
-                  : "flex h-[34px] items-center gap-1.5 rounded-full border border-line-light bg-ios-card px-3 text-[12px] font-medium text-ink-soft"
-              }
-            >
-              <span
-                className="h-1.5 w-1.5 rounded-full"
-                style={{ backgroundColor: blankRedo ? "var(--action-bg)" : "var(--ink-disabled)" }}
-              />
-              空白二刷
-            </button>
-          )}
-        </div>
-
-        {/* 移动端分段 Tab */}
-        <div className="ios-scroll flex items-center gap-1.5 overflow-x-auto pb-1">
-          {PRACTICE_TABS.map((item) => {
-            const on = tab === item.id
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                className={
-                  on
-                    ? "shrink-0 rounded-full bg-action px-3.5 py-1.5 text-[13px] font-medium text-action-foreground"
-                    : "shrink-0 rounded-full border border-line-light bg-ios-card px-3.5 py-1.5 text-[13px] font-medium text-ink-soft"
-                }
-              >
-                {item.label}
-              </button>
-            )
-          })}
-        </div>
-
-        {tab === "start" && (
-          <div className="space-y-4">
-            {activePlans.length > 0 && (
-              <InsetGroup title="继续章节关卡" rightHint={`${activePlans.length} 个`}>
-                {activePlans.slice(0, 3).map((plan) => (
-                  <InsetRow
-                    key={plan.id}
-                    title={planTitle(plan)}
-                    subtitle="继续上次进度"
-                    leading={
-                      <span className="flex h-9 w-9 items-center justify-center rounded-[11px] bg-sea-subtle text-sea">
-                        <BookOpen className="h-[17px] w-[17px]" strokeWidth={1.75} />
-                      </span>
-                    }
-                    onClick={() => navigate(`/study/chapter/${encodeURIComponent(plan.id)}`)}
-                  />
-                ))}
-              </InsetGroup>
-            )}
-
-            {loadingCollections ? (
-              <div className="space-y-2.5">
-                <Skeleton className="h-16 w-full rounded-[20px]" />
-                <Skeleton className="h-16 w-full rounded-[20px]" />
-              </div>
-            ) : documents.length === 0 ? (
-              <div className="rounded-[20px] border border-line-light bg-ios-card p-6 text-center">
-                <div className="text-[14.5px] font-medium text-ink">还没有可刷的资料</div>
-                <p className="mt-1 text-[12.5px] text-ink-disabled">
-                  先去「资料」导入讲义或真题卷，即可直接按书刷题。
-                </p>
-              </div>
-            ) : (
-              <InsetGroup title="按资料开始刷题" rightHint={`${documents.length} 份`}>
-                {documents.map((doc) => (
-                  <InsetRow
-                    key={doc.id}
-                    title={doc.name}
-                    subtitle={
-                      doc.material_kind === "exam_paper"
-                        ? "真题试卷 · 整卷或逐题练习"
-                        : doc.questionCount
-                          ? `已有 ${doc.questionCount} 道题 · 点击立即开刷`
-                          : "点击查看本书题集与出题"
-                    }
-                    leading={
-                      <span className="flex h-9 w-9 items-center justify-center rounded-[11px] bg-surface-subtle text-sea">
-                        <FileText className="h-[17px] w-[17px]" strokeWidth={1.7} />
-                      </span>
-                    }
-                    onClick={() => void startDocPractice(doc)}
-                  />
-                ))}
-              </InsetGroup>
-            )}
-          </div>
-        )}
-
-        {tab === "errors" && (
-          <div className="space-y-3">
-            <button
-              type="button"
-              disabled={startingWrong}
-              onClick={() => void startWrongRedo()}
-              className="flex h-[44px] w-full items-center justify-center gap-1.5 rounded-[14px] bg-action text-[14px] font-medium text-action-foreground active:scale-[0.98] disabled:opacity-50"
-            >
-              {startingWrong ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
-              {blankRedo ? "一键空白二刷错题" : "一键错题复测"}
-            </button>
-
-            {loading ? (
-              <Skeleton className="h-24 w-full rounded-[20px]" />
-            ) : sessions.length === 0 ? (
-              <div className="rounded-[20px] border border-line-light bg-ios-card p-6 text-center text-[13px] text-ink-disabled">
-                还没有历史刷题或错题记录。
-              </div>
-            ) : (
-              <InsetGroup title="历史错题与复测记录" rightHint={`${sessions.length} 场`}>
-                {sessions.map((s) => (
-                  <InsetRow
-                    key={s.id}
-                    title={s.title || "练习会话"}
-                    subtitle={`${s.document_name || "综合题库"} · ${s.answered_count ?? 0}/${s.total_questions ?? 0} 题`}
-                    onClick={() => navigate(sessionUrl(s.id, blankRedo))}
-                  />
-                ))}
-              </InsetGroup>
-            )}
-          </div>
-        )}
-
-        {tab === "weak" && (
-          <div className="space-y-3">
-            <button
-              type="button"
-              disabled={startingTargeted}
-              onClick={() => void startTargetedTraining()}
-              className="flex h-[44px] w-full items-center justify-center gap-1.5 rounded-[14px] bg-action text-[14px] font-medium text-action-foreground active:scale-[0.98] disabled:opacity-50"
-            >
-              {startingTargeted ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-              开始薄弱专项训练
-            </button>
-
-            {weakTags.length === 0 ? (
-              <div className="rounded-[20px] border border-line-light bg-ios-card p-6 text-center text-[13px] text-ink-disabled">
-                完成几道题后，这里会自动标出正确率偏低的薄弱考点。
-              </div>
-            ) : (
-              <InsetGroup title="待巩固薄弱考点" rightHint={`${weakTags.length} 项`}>
-                {weakTags.map((t) => (
-                  <InsetRow
-                    key={t.tag}
-                    title={t.tag}
-                    subtitle={`已作答 ${t.total} 题 · 正确率 ${formatAccuracy(t.accuracy)}`}
-                    onClick={() => void startTargetedTraining()}
-                  />
-                ))}
-              </InsetGroup>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* ================= 桌面端 L2 纯白发丝线视图 (md+) ================= */}
-      <div className="hidden py-4 md:block">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h1 className="text-[26px] font-semibold tracking-[-0.02em] text-ink">刷题</h1>
-            <p className="mt-1 text-[13px] text-ink-disabled">
-              按资料与真题刷新题，或在错题本与薄弱专项中复测验证真实掌握度。
-            </p>
-          </div>
-          <div className="flex items-center gap-2.5">
-            {tab === "errors" && (
-              <label className="flex h-[34px] cursor-pointer items-center gap-2 rounded-full border border-line-light bg-surface-subtle px-3.5 text-[12.5px] text-ink-soft">
-                <span>空白二刷</span>
-                <Switch checked={blankRedo} onCheckedChange={toggleBlankRedo} aria-label="空白二刷" />
-              </label>
-            )}
-            <button
-              type="button"
-              disabled={startingWrong}
-              onClick={() => void startWrongRedo()}
-              className="flex h-[34px] items-center gap-1.5 rounded-full bg-action px-4 text-[12.5px] font-medium text-action-foreground transition-transform active:scale-[0.97] disabled:opacity-50"
-            >
-              {startingWrong ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
-              {blankRedo ? "错题空白二刷" : "开始错题复测"}
-            </button>
-          </div>
-        </div>
-
-        {/* 顶部轻分段 Tab（Codex 风格） */}
-        <div className="mt-5 flex items-center gap-1 border-b border-line-light pb-3 text-[13px]">
-          {PRACTICE_TABS.map((item) => {
-            const on = tab === item.id
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                className={
-                  on
-                    ? "rounded-full bg-hover-soft px-3.5 py-1 font-medium text-ink"
-                    : "rounded-full px-3.5 py-1 text-ink-soft transition-colors hover:text-ink"
-                }
-              >
-                {item.label}
-              </button>
-            )
-          })}
+      <div className="space-y-4 py-1 md:space-y-5 md:py-4">
+        <h1 className="px-1 text-[30px] font-bold tracking-[-0.025em] text-ink md:px-0 md:text-[26px] md:font-semibold">刷题</h1>
+        <div className="border-line-light md:border-b md:pb-2">
+          <FilterPills label="刷题模式" items={PRACTICE_TABS} value={tab} onChange={setTab} />
         </div>
 
         {loadError && (
-          <div className="mt-4 flex items-center justify-between border-b border-danger/25 py-2.5 text-[13px] text-danger">
+          <div role="alert" className="flex items-center justify-between gap-2 border-b border-line-light text-[13px] text-danger">
             <span>{loadError}</span>
-            <button
-              type="button"
-              onClick={() => setReloadTick((n) => n + 1)}
-              className="rounded-full border border-line-light px-3 py-1 text-[12px] font-medium text-ink hover:bg-hover-soft"
-            >
-              重试
-            </button>
+            <Button type="button" variant="ghost" size="sm" className="min-h-[44px] min-w-[44px] md:min-h-0"
+              onClick={() => {
+                setReloadTick((n) => n + 1)
+                void refreshDocuments()
+              }}>重试</Button>
           </div>
         )}
 
-        {/* Tab 1: 开始刷题（刷新题 / 续刷 / 章节关卡） */}
         {tab === "start" && (
-          <div className="mt-5 space-y-8">
-            {(ongoingSessions.length > 0 || activePlans.length > 0) && (
-              <section>
-                <div className="mb-2 flex items-center justify-between text-[12px] text-ink-disabled">
-                  <span>继续上次练习</span>
-                  <span className="tabular-nums">
-                    {ongoingSessions.length + activePlans.length} 项进行中
-                  </span>
+          <div className="space-y-6 md:space-y-8">
+            {ongoing.length > 0 && (
+              <section className="space-y-2">
+                <div className="flex items-center justify-between px-1 md:px-0">
+                  <h2 className="text-[15px] font-semibold text-ink">继续上次练习</h2>
+                  <span className="text-[12px] tabular-nums text-ink-disabled">{ongoing.length} 项进行中</span>
                 </div>
-                <div className="divide-y divide-line-light border-t border-line-light">
-                  {ongoingSessions.slice(0, 3).map((s) => (
-                    <button
-                      key={s.id}
-                      type="button"
-                      onClick={() => navigate(sessionUrl(s.id, false))}
-                      className="group flex w-full items-center justify-between px-3 py-3 text-left transition-colors hover:bg-hover-soft/70"
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate text-[14px] font-medium text-ink">
-                          {s.title || "进行中测验"}
-                        </div>
-                        <div className="mt-0.5 truncate text-[12px] text-ink-disabled">
-                          {s.document_name || "综合题库"} · 已答 {s.answered_count ?? 0}/{s.total_questions ?? 0} 题
-                        </div>
-                      </div>
-                      <span className="ml-4 flex shrink-0 items-center gap-1 text-[12.5px] font-medium text-sea">
-                        <Play className="h-3.5 w-3.5" />
-                        继续作答
-                      </span>
-                    </button>
+                <PracticeRows>
+                  {(showAllOngoing ? ongoing : ongoing.slice(0, CONTINUE_PREVIEW_COUNT)).map((item) => (
+                    <Link key={item.key} to={item.href} className={ROW_CLASS}>
+                      <RowLabel title={item.title} detail={item.detail} icon={<BookOpen className="size-4" />} />
+                      <span className={LINK_ACTION}>{item.action}</span>
+                      <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-ink-disabled md:hidden" />
+                    </Link>
                   ))}
-                  {activePlans.slice(0, 3).map((plan) => (
-                    <button
-                      key={plan.id}
-                      type="button"
-                      onClick={() => navigate(`/study/chapter/${encodeURIComponent(plan.id)}`)}
-                      className="group flex w-full items-center justify-between px-3 py-3 text-left transition-colors hover:bg-hover-soft/70"
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate text-[14px] font-medium text-ink">{planTitle(plan)}</div>
-                        <div className="mt-0.5 truncate text-[12px] text-ink-disabled">
-                          章节闯关学习计划
-                        </div>
-                      </div>
-                      <span className="ml-4 flex shrink-0 items-center gap-1 text-[12.5px] font-medium text-sea">
-                        继续关卡
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      </span>
-                    </button>
-                  ))}
-                </div>
+                </PracticeRows>
+                {ongoing.length > CONTINUE_PREVIEW_COUNT && (
+                  <Button type="button" variant="ghost" size="sm" aria-expanded={showAllOngoing}
+                    className="min-h-[44px] font-medium text-sea md:min-h-0"
+                    onClick={() => setShowAllOngoing(!showAllOngoing)}>
+                    {showAllOngoing ? "收起进行中的练习" : "展开全部进行中的练习"}
+                  </Button>
+                )}
               </section>
             )}
 
-            <section>
-              <div className="mb-2 flex items-center justify-between text-[12px] text-ink-disabled">
-                <span>选择资料或真题卷刷新题</span>
-                <span className="tabular-nums">{documents.length} 份</span>
+            <section className="space-y-2">
+              <div className="flex items-center justify-between px-1 md:px-0">
+                <h2 className="text-[15px] font-semibold text-ink">按资料开始刷题</h2>
+                {!loadingCollections && !loadingDocuments && (
+                  <span className="text-[12px] tabular-nums text-ink-disabled">{visibleDocuments.length} 份</span>
+                )}
               </div>
-              {loadingCollections ? (
-                <div className="space-y-2.5 border-t border-line-light pt-3">
-                  <Skeleton className="h-14 w-full rounded-lg" />
-                  <Skeleton className="h-14 w-full rounded-lg" />
-                </div>
-              ) : documents.length === 0 ? (
-                <div className="border-t border-line-light py-12 text-center">
-                  <div className="text-[14.5px] font-medium text-ink">还没有导入讲义或真题卷</div>
-                  <p className="mt-1 text-[13px] text-ink-disabled">
-                    导入资料后即可直接在这里按讲义、章节或真题卷发起练习。
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => navigate("/knowledge/upload")}
-                    className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-full bg-action px-4 text-[13px] font-medium text-action-foreground"
-                  >
-                    去导入资料
-                  </button>
+              {visibleCollections.length > 1 && (
+                <FilterPills label="资料分区" items={visibleCollections.map((collection) => ({
+                  id: collection.id, label: collection.name,
+                }))} value={selectedCollectionId} onChange={setSelectedCollectionId} />
+              )}
+              <FilterPills label="资料类型" items={MATERIAL_FILTERS} value={materialFilter} onChange={setMaterialFilter} />
+
+              {loadingCollections || loadingDocuments ? (
+                <Skeleton className="h-14 w-full rounded-lg" />
+              ) : visibleDocuments.length === 0 ? (
+                <div className="border-t border-line-light px-1 py-5 text-[13.5px] text-ink-soft">
+                  {documents.length > 0 ? "当前分区没有此类资料" : "当前分区还没有导入讲义或真题试卷"}
+                  {documents.length === 0 && (
+                    <Button asChild variant="ghost" className="ml-2 min-h-[44px] text-sea md:min-h-0">
+                      <Link to="/knowledge/upload">去导入资料</Link>
+                    </Button>
+                  )}
                 </div>
               ) : (
-                <div className="divide-y divide-line-light border-t border-line-light">
-                  {documents.map((doc) => {
-                    const busy = startingDocId === doc.id
+                <PracticeRows>
+                  {visibleDocuments.map((doc) => {
+                    const paper = isExamPaper(doc)
+                    const progress = documentProgress.get(doc.id)
+                    const total = doc.questionCount ?? progress?.question_total
+                    const questionDetail = total === undefined
+                      ? null
+                      : progress
+                        ? [
+                            `已答 ${progress.answered_count}/${total} 题`,
+                            progress.wrong_count > 0 ? `错 ${progress.wrong_count}` : null,
+                            progress.unknown_count > 0 ? `不会 ${progress.unknown_count}` : null,
+                          ].filter(Boolean).join(" · ")
+                        : `题库 ${total} 题`
+                    const detail = paper
+                      ? ["真题试卷", questionDetail].filter(Boolean).join(" · ")
+                      : questionDetail ?? "查看本书题集或出题"
+                    const label = <RowLabel title={doc.name} detail={detail} icon={<FileText className="size-4" />} />
+                    if (paper) {
+                      return (
+                        <Link key={doc.id} to={`/exam-papers/${encodeURIComponent(doc.id)}`} className={ROW_CLASS}>
+                          {label}
+                          <span className={LINK_ACTION}>查看试卷</span>
+                          <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-ink-disabled md:hidden" />
+                        </Link>
+                      )
+                    }
                     return (
-                      <div
-                        key={doc.id}
-                        className="group flex items-center justify-between px-3 py-3 transition-colors hover:bg-hover-soft/70"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => void startDocPractice(doc)}
-                          className="flex min-w-0 flex-1 items-center gap-3.5 text-left"
-                        >
-                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line-light bg-surface-subtle text-sea">
-                            <FileText className="h-[16px] w-[16px]" strokeWidth={1.65} />
-                          </span>
-                          <div className="min-w-0">
-                            <div className="truncate text-[14px] font-medium text-ink">{doc.name}</div>
-                            <div className="mt-0.5 truncate text-[12px] text-ink-disabled">
-                              {doc.material_kind === "exam_paper"
-                                ? "真题试卷"
-                                : doc.questionCount
-                                  ? `题库 ${doc.questionCount} 题`
-                                  : "查看本书题目与出题"}
-                            </div>
-                          </div>
-                        </button>
-                        <div className="ml-4 flex shrink-0 items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => navigate(`/quiz/doc/${encodeURIComponent(doc.id)}`)}
-                            className="rounded-lg border border-line-light bg-surface px-2.5 py-1 text-[12px] text-ink-soft transition-colors hover:bg-hover-soft hover:text-ink"
-                          >
-                            选题
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void startDocPractice(doc)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-sea-subtle px-3 py-1 text-[12px] font-medium text-sea transition-colors hover:bg-sea/15 disabled:opacity-50"
-                          >
-                            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3 w-3" />}
+                      <div key={doc.id} className="flex items-center md:pr-2">
+                        <button type="button" disabled={startingDocId !== null} className={cn(ROW_CLASS, "disabled:opacity-60")}
+                          onClick={() => void startDocPractice(doc)}>
+                          {label}
+                          <span className={LINK_ACTION}>
+                            {startingDocId === doc.id ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
                             开始刷题
-                          </button>
-                        </div>
+                          </span>
+                          <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-ink-disabled md:hidden" />
+                        </button>
+                        <Button asChild variant="ghost" size="sm" className="hidden md:inline-flex">
+                          <Link to={`/quiz/doc/${encodeURIComponent(doc.id)}`}>选题<span className="sr-only"> · {doc.name}</span></Link>
+                        </Button>
                       </div>
                     )
                   })}
-                </div>
+                </PracticeRows>
               )}
             </section>
           </div>
         )}
 
-        {/* Tab 2: 错题本（含空白二刷） */}
         {tab === "errors" && (
-          <div className="mt-5">
-            <div className="mb-2 flex items-center justify-between text-[12px] text-ink-disabled">
-              <span>历史练习与错题场次</span>
-              <span>{blankRedo ? "空白二刷已开启：答题前隐藏历史提示" : "普通模式"}</span>
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" disabled={startingWrong} onClick={() => void startWrongRedo()}
+                className="min-h-[44px] md:min-h-0">
+                {startingWrong ? <Loader2 className="animate-spin" /> : <RotateCcw />}
+                {blankRedo ? "一键空白二刷错题" : "一键错题复测"}
+              </Button>
+              <Button type="button" variant={blankRedo ? "soft" : "ghost"} aria-pressed={blankRedo}
+                className="min-h-[44px] md:min-h-0" onClick={() => toggleBlankRedo(!blankRedo)}>
+                空白二刷
+              </Button>
             </div>
-            {loading ? (
-              <div className="space-y-2.5 border-t border-line-light pt-3">
-                <Skeleton className="h-14 w-full rounded-lg" />
-                <Skeleton className="h-14 w-full rounded-lg" />
-              </div>
-            ) : sessions.length === 0 ? (
-              <div className="border-t border-line-light py-12 text-center">
-                <div className="text-[14.5px] font-medium text-ink">还没有错题与复测记录</div>
-                <p className="mt-1 text-[13px] text-ink-disabled">
-                  切到「开始刷题」完成一组练习后，错题会自动汇集到这里。
-                </p>
-              </div>
-            ) : (
-              <div className="divide-y divide-line-light border-t border-line-light">
-                {sessions.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => navigate(sessionUrl(s.id, blankRedo))}
-                    className="group flex w-full items-center justify-between px-3 py-3 text-left transition-colors hover:bg-hover-soft/70"
-                  >
-                    <div className="min-w-0 flex-1 pr-4">
-                      <div className="truncate text-[14px] font-medium text-ink">
-                        {s.title || "练习会话"}
-                      </div>
-                      <div className="mt-0.5 truncate text-[12px] text-ink-disabled">
-                        {s.document_name || "综合题库"} · {s.status === "completed" ? "已完成" : "进行中"}
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-4 text-[12.5px]">
-                      <span className="font-mono tabular-nums text-ink-soft">
-                        {s.answered_count ?? 0}/{s.total_questions ?? 0} 题
-                      </span>
-                      <span className="flex items-center gap-1 font-medium text-sea">
-                        <Play className="h-3.5 w-3.5" />
-                        {blankRedo ? "空白二刷" : "进入复测"}
-                      </span>
-                    </div>
-                  </button>
-                ))}
-              </div>
+
+            <section className="space-y-2">
+              <h2 className="px-1 text-[15px] font-semibold text-ink md:px-0">错题场次与复测记录</h2>
+              {loading || wrongHistory?.source !== sessions ? (
+                <p role="status" className="px-1 py-3 text-[13px] text-ink-disabled">正在汇总错题记录…</p>
+              ) : (
+                <>
+                  {wrongHistory.sessions.length > 0 && (
+                    <PracticeRows>{wrongHistory.sessions.map((session) => renderHistoryRow(session, true))}</PracticeRows>
+                  )}
+                  {wrongHistory.incomplete ? (
+                    <p className="px-1 py-3 text-[13px] text-ink-soft">部分场次的结果无法读取，可在全部历史练习中查看。</p>
+                  ) : wrongHistory.sessions.length === 0 && !loadError && (
+                    <p className="px-1 py-3 text-[13px] text-ink-soft">暂无错题场次或复测记录。</p>
+                  )}
+                </>
+              )}
+            </section>
+            {sessions.length > 0 && (
+              <details open={showAllHistory} onToggle={(event) => setShowAllHistory(event.currentTarget.open)}
+                className="border-t border-line-light pt-1">
+                <summary className="min-h-[44px] cursor-pointer px-1 py-3 text-[13px] font-medium tabular-nums text-sea md:min-h-0">
+                  全部历史练习（{sessions.length} 场）
+                </summary>
+                {showAllHistory && (
+                  <PracticeRows>{sessions.map((session) => renderHistoryRow(session, false))}</PracticeRows>
+                )}
+              </details>
             )}
           </div>
         )}
 
-        {/* Tab 3: 薄弱专项 */}
         {tab === "weak" && (
-          <div className="mt-5">
-            <div className="mb-2 flex items-center justify-between text-[12px] text-ink-disabled">
-              <span>按知识点正确率排序的薄弱项</span>
-              <button
-                type="button"
-                disabled={startingTargeted}
-                onClick={() => void startTargetedTraining()}
-                className="inline-flex items-center gap-1 font-medium text-sea hover:underline disabled:opacity-50"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                开启跨书定向专项训练
-              </button>
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1 md:px-0">
+              <h2 className="text-[15px] font-semibold text-ink">待巩固薄弱考点</h2>
+              <Button type="button" variant="soft" disabled={startingTargeted} className="min-h-[44px] md:min-h-0"
+                onClick={() => void startTargetedTraining()}>
+                {startingTargeted ? <Loader2 className="animate-spin" /> : <Sparkles />}
+                开始薄弱专项训练
+              </Button>
             </div>
-            {loading ? (
-              <div className="space-y-2.5 border-t border-line-light pt-3">
-                <Skeleton className="h-12 w-full rounded-lg" />
-                <Skeleton className="h-12 w-full rounded-lg" />
-              </div>
-            ) : weakTags.length === 0 ? (
-              <div className="border-t border-line-light py-12 text-center">
-                <div className="text-[14.5px] font-medium text-ink">暂无薄弱知识点统计</div>
-                <p className="mt-1 text-[13px] text-ink-disabled">
-                  作答累积后会自动按正确率从低到高排序，支持一键发起专项训练。
-                </p>
-              </div>
-            ) : (
-              <div className="divide-y divide-line-light border-t border-line-light">
-                {weakTags.map((t) => (
-                  <button
-                    key={t.tag}
-                    type="button"
-                    onClick={() => void startTargetedTraining()}
-                    className="group flex w-full items-center justify-between px-3 py-3 text-left transition-colors hover:bg-hover-soft/70"
-                  >
-                    <div className="min-w-0 pr-4">
-                      <div className="truncate text-[14px] font-medium text-ink">{t.tag}</div>
-                      <div className="mt-0.5 text-[12px] text-ink-disabled tabular-nums">
-                        累计作答 {t.total} 题 · 错误 {t.wrong} 题
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-4">
-                      <span className="font-mono text-[13px] font-medium tabular-nums text-ember">
-                        {formatAccuracy(t.accuracy)}
-                      </span>
-                      <span className="flex items-center gap-1 text-[12.5px] font-medium text-sea">
-                        专项练
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      </span>
-                    </div>
+            {weakTags.length > 0 ? (
+              <PracticeRows>
+                {weakTags.map((item) => (
+                  <button key={item.tag} type="button" disabled={startingTargeted}
+                    className={cn(ROW_CLASS, "disabled:opacity-60")}
+                    onClick={() => void startTargetedTraining(item.tag)}>
+                    <RowLabel title={item.tag} detail={`已作答 ${item.total} 题 · 正确率 ${formatAccuracy(item.accuracy)}`} />
+                    <span className={LINK_ACTION}>专项练</span>
+                    <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-ink-disabled md:hidden" />
                   </button>
                 ))}
-              </div>
+              </PracticeRows>
+            ) : (
+              !loading && <p className="border-t border-line-light px-1 py-5 text-[13px] text-ink-soft">暂无薄弱知识点统计。</p>
             )}
-          </div>
+          </section>
         )}
       </div>
     </AppShell>

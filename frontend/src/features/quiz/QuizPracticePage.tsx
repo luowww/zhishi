@@ -52,14 +52,14 @@ export function QuizPracticePage() {
     <AppShell maxWidth={720}>
       {!embedded ? (
         <PageHeader title="刷题" subtitle="接着上次的进度继续，或回看历史会话">
-          <Button variant="secondary" size="md" onClick={() => navigate("/quiz")}>
+          <Button variant="secondary" size="md" onClick={() => navigate("/library")}>
             去资料
             <ArrowRight className="w-4 h-4" />
           </Button>
         </PageHeader>
       ) : (
         <div className="mb-2 flex justify-end">
-          <Button size="md" onClick={() => navigate("/quiz")}>
+          <Button size="md" onClick={() => navigate("/practice")}>
             + 新刷题
           </Button>
         </div>
@@ -73,7 +73,7 @@ export function QuizPracticePage() {
         onPick={(session) =>
           navigate(`/quiz/session?session_id=${encodeURIComponent(session.id)}`)
         }
-        onOpenLibrary={() => navigate("/quiz")}
+        onOpenLibrary={() => navigate("/library")}
       />
     </AppShell>
   )

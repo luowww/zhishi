@@ -1,11 +1,11 @@
-import { useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { useEffect, useState } from "react"
+import { useNavigate, useSearchParams } from "react-router-dom"
 import { ArrowRight, Check, Loader2 } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useAuth } from "@/context/AuthContext"
-import { profileApi, tasksApi } from "@/lib/api"
+import { authApi, profileApi, tasksApi } from "@/lib/api"
 import { BRAND_CONFIG } from "@/lib/brand"
 import { cn } from "@/lib/utils"
 
@@ -23,6 +23,8 @@ const PRESET_GOALS = [
  */
 export function OnboardingPage() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const replay = searchParams.get("replay") === "1"
   const { user, setNickname } = useAuth()
   const [selected, setSelected] = useState(PRESET_GOALS[0].label)
   const [customGoal, setCustomGoal] = useState("")
@@ -30,6 +32,33 @@ export function OnboardingPage() {
     user?.nickname && user.nickname !== "学习者" ? user.nickname : "",
   )
   const [saving, setSaving] = useState(false)
+  const [checkingProfile, setCheckingProfile] = useState(!replay)
+
+  useEffect(() => {
+    if (replay) {
+      setCheckingProfile(false)
+      return
+    }
+    let cancelled = false
+    setCheckingProfile(true)
+    authApi.zhixuPull(["user_profiles", "goals"])
+      .catch(() => null)
+      .then(() => profileApi.get())
+      .then((profile) => {
+        if (cancelled) return
+        if (profile.has_goal || profile.onboarding_status === "completed") {
+          navigate("/", { replace: true })
+        } else {
+          setCheckingProfile(false)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setCheckingProfile(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [navigate, replay])
 
   const finish = async (skip: boolean) => {
     if (saving) return
@@ -54,6 +83,14 @@ export function OnboardingPage() {
     }
   }
 
+  if (checkingProfile && !replay) {
+    return (
+      <div role="status" className="grid min-h-dvh place-items-center bg-shell text-[13px] text-ink-soft">
+        正在检查学习档案…
+      </div>
+    )
+  }
+
   return (
     <div className="flex min-h-dvh w-full flex-col bg-shell px-4 py-6 text-ink">
       <div className="mx-auto flex w-full max-w-[560px] items-center justify-between pb-6">
@@ -64,7 +101,7 @@ export function OnboardingPage() {
           type="button"
           disabled={saving}
           onClick={() => void finish(true)}
-          className="rounded-full px-3 py-1 text-[13px] text-ink-soft transition-colors hover:bg-hover-soft hover:text-ink"
+          className="min-h-[44px] rounded-full px-3 text-[13px] text-ink-soft transition-colors hover:bg-hover-soft hover:text-ink"
         >
           跳过，直接开始
         </button>
@@ -91,7 +128,7 @@ export function OnboardingPage() {
                   setCustomGoal("")
                 }}
                 className={cn(
-                  "flex items-start justify-between rounded-xl border px-3.5 py-3 text-left transition-colors active:scale-[0.99]",
+                  "flex min-h-[44px] items-start justify-between rounded-xl border px-3.5 py-3 text-left transition-colors active:scale-[0.99]",
                   active
                     ? "border-sea bg-sea-subtle"
                     : "border-line-light bg-surface hover:bg-surface-subtle",
@@ -118,6 +155,7 @@ export function OnboardingPage() {
             </label>
             <Input
               id="custom-goal"
+              className="min-h-[44px]"
               value={customGoal}
               onChange={(e) => setCustomGoal(e.target.value)}
               placeholder="例如：2027 考研数学一冲刺 125+"
@@ -130,6 +168,7 @@ export function OnboardingPage() {
             </label>
             <Input
               id="nickname-input"
+              className="min-h-[44px]"
               value={nicknameDraft}
               onChange={(e) => setNicknameDraft(e.target.value)}
               placeholder="留空则默认显示「学习者」"
@@ -143,7 +182,7 @@ export function OnboardingPage() {
             size="lg"
             disabled={saving}
             onClick={() => void finish(false)}
-            className="min-w-[136px]"
+            className="min-h-[44px] min-w-[136px]"
           >
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
             进入工作台

@@ -517,9 +517,9 @@ if (res.ok) {
 
 ## 12. 相关文档
 
-- 领域表/扩展点总览：[plugin-extension-design.md](./plugin-extension-design.md)（B5）
-- 业务事件总线：[plugin-developer-guide.md](./plugin-developer-guide.md) §6（F10）
-- 插件数据（`api.data`）：[plugin-a1-contract.md](./plugin-a1-contract.md)
+- 权限/信任/开发方式：[plugin-development.md](./plugin-development.md)
+- 业务事件/提示词/技能：[plugin-prompt-skill-api.md](./plugin-prompt-skill-api.md)
+- 插件数据（`api.data`）：[plugin-development.md](./plugin-development.md)
 - 示例插件：`backend/tests_plugins/material-demo`（`demo_english_paper`）
 - 官方真业务示例：`backend/src/plugins/builtin/english/exam_paper.py`
   （`english_exam_paper`，见 §11）

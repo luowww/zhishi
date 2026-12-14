@@ -1,8 +1,7 @@
 # C2 声明式页面 / 宿主扩展槽 / 宿主组件 API（P3 已实现，含 C2 动态数据绑定 + 表单）
 
 > 适用：想给知拾加界面的插件作者（官方 + 社区）。
-> 相关：[plugin-extension-design.md](./plugin-extension-design.md) C2 / C6 / C3、
-> [plugin-implementation-plan.md](./plugin-implementation-plan.md) M2。
+> 相关：[plugin-development.md](./plugin-development.md)、[plugin-c6-sdk.md](./plugin-c6-sdk.md)、[plugin-nav.md](./plugin-nav.md)。
 > 示例代码：`backend/tests_plugins/page-demo/`。
 
 插件**不写前端代码**。要页面就用 `api.page()` 声明一棵组件树，要往宿主已有页面里
@@ -497,7 +496,7 @@ api.page("listening", {
 
 - 前端渲染器对 `src` 再做一次 `safeLinkKind()` 白名单；脏节点整块跳过，不白屏。
 - 前端播放器组件 API / 卷子页接线 / 「逐句时间从哪来」见
-  [plugin-m1-player.md](./plugin-m1-player.md)。
+  [plugin-c6-sdk.md](./plugin-c6-sdk.md)。
 - **未实现（完整 C2.1 player 布局）**：多音轨、字幕轨切换、录音/回放、断点续播、
   自动跟随高亮、键盘快捷键、`initial.positionMs`。需要这些能力时在
   `COMPONENT_TYPES` 加字段并在前端补渲染分支，不要偷塞进 `host`/`c6`。

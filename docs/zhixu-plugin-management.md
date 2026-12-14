@@ -1,7 +1,6 @@
 # zhixu 插件管理与商店服务
 
-> 服务端侧设计。客户端侧见 [plugin-extension-design.md](./plugin-extension-design.md) 与
-> [plugin-developer-guide.md](./plugin-developer-guide.md)。
+> 服务端侧设计。客户端侧见 [plugin-development.md](./plugin-development.md) 与 [official-plugin-distribution.md](./official-plugin-distribution.md)。
 
 ## 1. 职责边界
 

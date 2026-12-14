@@ -9,10 +9,7 @@
 > 加词 → 复习会话取词 → 逐词考你 → 按评分推进 SRS → 统计每日闭环 → 页面展示进度。
 > 同时它是开发者第一份可以照抄的完整插件。
 >
-> 相关文档：[plugin-developer-guide.md](./plugin-developer-guide.md)、
-> [plugin-c2-page-api.md](./plugin-c2-page-api.md)、
-> [plugin-prompt-skill-api.md](./plugin-prompt-skill-api.md)、
-> [plugin-extension-design.md](./plugin-extension-design.md)（A1/C2/D2/F10）。
+> 相关文档：[plugin-development.md](./plugin-development.md)、[plugin-c2-page-api.md](./plugin-c2-page-api.md)、[plugin-prompt-skill-api.md](./plugin-prompt-skill-api.md)。
 
 ## 0. 一句话
 
@@ -531,7 +528,7 @@ cd backend && python -m pytest tests -q -p no:cacheprovider
   两个词（hash 不同）；大小写与 NFC 组合形式仍合并。`casefold` 的德语 `ß→ss` 等
   边界同样保留（跨端/大小写稳定优先）。
 - **跨端同步依赖 A1/M5**：本插件只负责 `api.data` / `api.state` 读写，同步由框架层
-  完成；断网/冲突策略见 [plugin-a1-contract.md](./plugin-a1-contract.md)。
+  完成；断网/冲突策略见 [zhixu-sync-contract.md](./zhixu-sync-contract.md)。
 - **事件只记日志**：没有按判题结果自动改词（刻意不做业务耦合）。
 - **Tina→插件反向事件**仍未实现：按钮只能单向给 Tina 发消息，Tina 不能主动刷新插件页面。
 - **卸载钩子只记日志**：数据清理由宿主 `_purge_plugin_local_data` 在钩子之后执行；

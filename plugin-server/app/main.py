@@ -1,6 +1,6 @@
 """插件市场服务器（最小可用版）。
 
-设计取舍见 docs/plugin-server-research.md：
+设计取舍见 docs/zhixu-plugin-management.md：
 - **自研小而专**：一个 FastAPI + 一个 SQLite + 内容寻址的 zip 存储
 - 审核状态机抄 Modrinth：version = pending / approved / rejected / withdrawn / revoked
 - 四眼原则抄 Verdaccio：上传者不能审自己的包

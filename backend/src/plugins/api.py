@@ -20,7 +20,7 @@
 
 插件**不碰前端代码**：要出界面就用声明式页面/扩展槽，
 前端用内置的通用渲染器和槽位组件画。插件自带任意 JS/HTML 是 C6（沙箱 iframe），
-本轮没做，见 ``docs/plugin-extension-design.md`` C6。
+本轮没做，见 ``docs/plugin-development.md`` C6。
 """
 
 from __future__ import annotations

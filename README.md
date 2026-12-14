@@ -137,6 +137,12 @@ zhishi/
 
 `data/`、`backend/storage/`、`.venv/`、`node_modules/` 都是本机文件，不要提交。
 
+## 插件开发
+
+插件开发入口：[docs/plugin-development.md](docs/plugin-development.md)。
+
+先看当前限制：普通外部 zip 插件（explicit）只在带 Python 的开发后端可运行；Windows 安装包和 Android 目前 `fail-closed`。内置插件、official/verified 分发路径见文档。
+
 ## 可选：PDF 扫描件 / 公式卷（MinerU）
 
 普通 PDF / Word 用仓库依赖即可，**基础安装不含 PyTorch**（RAG 走 ONNX/fastembed）。扫描件或公式/结构缺失的 PDF 需要 OCR 时会用到 MinerU：

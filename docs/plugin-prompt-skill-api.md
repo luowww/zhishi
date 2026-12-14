@@ -1,9 +1,7 @@
 # 提示词槽位 / 技能 API（P4：F9 + F11 已实现）
 
 > 适用：想扩展 Tina 提示词、给用户提供「技能」的插件作者（官方 + 社区）。
-> 相关：[plugin-extension-design.md](./plugin-extension-design.md) D2、
-> [plugin-implementation-plan.md](./plugin-implementation-plan.md) §9、
-> [plugin-c2-page-api.md](./plugin-c2-page-api.md)（P3 的同类写法：权限 + 信任门 + 声明式数据）。
+> 相关：[plugin-development.md](./plugin-development.md)、[plugin-c2-page-api.md](./plugin-c2-page-api.md)。
 > 示例代码：`backend/tests_plugins/skill-demo/`。
 
 ## 0. 一句话

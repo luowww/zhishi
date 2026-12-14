@@ -3,7 +3,7 @@
 一个**独立部署**的最小插件市场：上传 zip → 审核队列 → 通过后才能被下载安装。
 不依赖 zhixu；**数据库用 PostgreSQL**，包体走本地内容寻址目录（以后可换 S3）。
 
-设计来源见 [../docs/plugin-server-research.md](../docs/plugin-server-research.md)：
+设计来源见 [../docs/zhixu-plugin-management.md](../docs/zhixu-plugin-management.md)：
 - 状态机抄 **Modrinth**（pending / approved / rejected / withdrawn / revoked）
 - 四眼原则抄 **Verdaccio**（上传者不能审自己的包）
 - 存储用**内容寻址**（`blobs/<sha256[:2]>/<sha256>.zip`，天然去重）
@@ -258,7 +258,7 @@ $env:PLUGIN_SERVER_TEST_DATABASE_URL="postgresql://plugin_market:***@127.0.0.1:5
 4. 走本地安装流程（validate_manifest + 原子替换 + 台账）
 ```
 
-> 注意：下载需要登录。这与旧文档《插件开发手册》里「插件服务器不需要登录」冲突，
+> 注意：下载需要登录。这与旧文档里「插件服务器不需要登录」的说法冲突，
 > 以本服务为准：目录公开、下载要求身份（审核/统计需要）。
 
 ## 明确不做

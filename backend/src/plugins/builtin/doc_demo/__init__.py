@@ -6,7 +6,7 @@
 文档依据（本次只阅读了 docs/ 下的文档）：
 - docs/plugin-c2-page-api.md：api.page 签名、组件白名单、动态数据绑定、只读接口
 - docs/plugin-nav.md：页面如何进入左侧「插件页面」分组、图标白名单
-- docs/plugin-developer-guide.md：manifest、权限、外部插件最小目录
+- docs/plugin-development.md：manifest、权限、外部插件最小目录
 - docs/plugin-sandbox-isolation.md：explicit 插件在子进程中运行、可用 API 子集
 
 装好后可访问：

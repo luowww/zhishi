@@ -55,10 +55,10 @@ backend/src/plugins/builtin/
 
 | 材料 | 内容 | 面向 |
 |---|---|---|
-| `docs/plugin-developer-guide.md` | API 参考（已有） | 查阅 |
+| `docs/plugin-development.md` | 开发入口、限制与方式 | 先读 |
+| `docs/english-wordbook-plugin.md` | 完整参考实现 | 对照 |
 | 每个插件的 `README.md` | 这个插件怎么工作、改哪里 | 照着改 |
-| `docs/plugin-tutorial-*.md` | 分步教程：从空目录到能跑 | 从零学 |
-| 可运行的最小样例 | `tests_plugins/hello`（已有）、`demo-lab`（已有） | 抄骨架 |
+| 可运行的最小样例 | `tests_plugins/hello`、`demo-lab` | 抄骨架 |
 
 **教程建议五篇**：
 

@@ -2,8 +2,7 @@
 
 > 适用：需要在客户端里嵌入**自定义页面**（播放器、编辑器、可视化、波形、词级 diff 等
 > C2 表达不了的交互）的内置 / 审核插件。
-> 相关：[plugin-extension-design.md](./plugin-extension-design.md) §C6、
-> [plugin-c2-page-api.md](./plugin-c2-page-api.md)（C2 声明式页面）。
+> 相关：[plugin-development.md](./plugin-development.md)、[plugin-c2-page-api.md](./plugin-c2-page-api.md)。
 > 示例代码：`backend/tests_plugins/c6-demo/`（最小 iframe）、
 > `backend/tests_plugins/game-demo/`（用 SDK 存最高分的 2048）。
 >

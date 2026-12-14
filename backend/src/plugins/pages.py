@@ -1,6 +1,6 @@
 """C2 声明式页面：插件用 ``api.page(name, layout)`` 声明，主程序用内置组件渲染。
 
-设计（见 ``docs/plugin-extension-design.md`` C2 / §7.3）：
+设计（见 ``docs/plugin-development.md`` C2 / §7.3）：
 
 - 插件只给**数据 + 组件树**，不给 HTML/JS，所以注入不了代码，样式和原生一致
 - 组件类型白名单：heading / text / card / list / button / link / grid / divider

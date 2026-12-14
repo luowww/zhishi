@@ -1,10 +1,6 @@
 # 官方插件分发：预装常驻 + 可勾选 + 市场 official（签名版）
 
-> 相关：设计 [plugin-extension-design.md](./plugin-extension-design.md) §9（多端安装/加载队列）、
-> §13（供应链安全）· 实施方案 [plugin-implementation-plan.md](./plugin-implementation-plan.md)
-> · 市场服务端 [plugin-server-research.md](./plugin-server-research.md)
-> · 英语参考插件 [english-wordbook-plugin.md](./english-wordbook-plugin.md)
-> · 对抗审查 [review-official-dist-adversarial.md](./review-official-dist-adversarial.md)
+> 相关：[plugin-development.md](./plugin-development.md)、[zhixu-plugin-management.md](./zhixu-plugin-management.md)、[english-wordbook-plugin.md](./english-wordbook-plugin.md)、[review-official-dist-adversarial.md](./review-official-dist-adversarial.md)。
 
 本轮把「官方插件」从**内置 Python 包**改成**随主程序预装的外部插件**，并给它加上
 **Ed25519 签名**的密码学锚点：

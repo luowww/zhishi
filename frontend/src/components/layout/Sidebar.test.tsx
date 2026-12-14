@@ -6,7 +6,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 const mocks = vi.hoisted(() => ({
   sidebarCollapsed: false,
   toggleSidebar: vi.fn(),
+  setSidebarCollapsed: vi.fn(),
   setMobileMenuOpen: vi.fn(),
+  tinaOpen: false,
+  toggleTina: vi.fn(),
   resolvedTheme: "light" as "light" | "dark",
   setTheme: vi.fn(),
 }))
@@ -15,7 +18,10 @@ vi.mock("@/context/UIContext", () => ({
   useUI: () => ({
     sidebarCollapsed: mocks.sidebarCollapsed,
     toggleSidebar: mocks.toggleSidebar,
+    setSidebarCollapsed: mocks.setSidebarCollapsed,
     setMobileMenuOpen: mocks.setMobileMenuOpen,
+    tinaOpen: mocks.tinaOpen,
+    toggleTina: mocks.toggleTina,
   }),
 }))
 
@@ -23,16 +29,6 @@ vi.mock("next-themes", () => ({
   useTheme: () => ({
     resolvedTheme: mocks.resolvedTheme,
     setTheme: mocks.setTheme,
-  }),
-}))
-
-vi.mock("@/context/TinaCrisisContext", () => ({
-  useTinaCrisis: () => ({
-    active: false,
-    escaping: false,
-    deleted: new Set<string>(),
-    hideControl: vi.fn(),
-    startEscape: vi.fn(),
   }),
 }))
 
@@ -50,14 +46,15 @@ function renderSidebar(route = "/") {
   )
 }
 
-describe("Sidebar · 1:1 外部端结构与交互", () => {
+describe("Sidebar · 方案 C 无框 5 主入口冻结规范（02.05.02 / 02.05.03）", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.sidebarCollapsed = false
+    mocks.tinaOpen = false
     mocks.resolvedTheme = "light"
   })
 
-  it("在侧栏头部内置 10px 方形圆角折叠/展开按钮，点击触发 toggleSidebar", async () => {
+  it("在侧栏头部内置 10px 圆角折叠按钮，点击触发 toggleSidebar", async () => {
     const user = userEvent.setup()
     renderSidebar("/")
 
@@ -67,21 +64,34 @@ describe("Sidebar · 1:1 外部端结构与交互", () => {
     expect(mocks.toggleSidebar).toHaveBeenCalledTimes(1)
   })
 
-  it("保留本地端全部导航入口，并将当前激活项标记为 aria-current=page 且使用 10px 圆角与无投影灰底", () => {
+  it("收敛为 5 大核心主入口，激活项标记 aria-current=page 且无阴影灰底", () => {
     renderSidebar("/")
 
-    const homeLink = screen.getByRole("link", { name: "首页" })
-    expect(homeLink).toHaveAttribute("aria-current", "page")
-    expect(homeLink.className).toContain("bg-black/[0.06]")
-    expect(homeLink.className).toContain("rounded-[10px]")
-    expect(homeLink.className).not.toContain("shadow-sm")
+    const todayLink = screen.getByRole("link", { name: "今日" })
+    expect(todayLink).toHaveAttribute("aria-current", "page")
+    expect(todayLink.className).toContain("bg-active-nav")
+    expect(todayLink.className).toContain("rounded-[10px]")
+    expect(todayLink.className).not.toContain("shadow-sm")
 
-    for (const label of ["Tina", "笔记", "学习", "资料", "任务", "英语卷子", "进度", "插件", "设置"]) {
+    for (const label of ["今日", "资料与试卷", "错题与复测", "学情与图谱", "笔记", "设置"]) {
       expect(screen.getByRole("link", { name: label })).toBeInTheDocument()
     }
+    // 插件已收纳至设置→高级，不再占用一级主侧栏
+    expect(screen.queryByRole("link", { name: "插件" })).toBeNull()
   })
 
-  it("底部快捷明暗切换按钮采用 10px 圆角并可在亮/暗模式间切换", async () => {
+  it("提供全局 Tina 伴读栏一键展开按钮（Ctrl+J）且无烟花彩蛋", async () => {
+    const user = userEvent.setup()
+    renderSidebar("/")
+
+    const tinaBtn = screen.getByRole("button", { name: "Tina 伴读" })
+    await user.hover(tinaBtn)
+    expect(document.querySelector("canvas")).toBeNull()
+    await user.click(tinaBtn)
+    expect(mocks.toggleTina).toHaveBeenCalledTimes(1)
+  })
+
+  it("底部快捷明暗切换按钮可在亮/暗模式间切换", async () => {
     const user = userEvent.setup()
     renderSidebar("/")
 
@@ -89,14 +99,5 @@ describe("Sidebar · 1:1 外部端结构与交互", () => {
     expect(toggle.className).toContain("rounded-[10px]")
     await user.click(toggle)
     expect(mocks.setTheme).toHaveBeenCalledWith("dark")
-  })
-
-  it("鼠标悬浮 Tina 导航项时不再渲染烟花画布特效", async () => {
-    const user = userEvent.setup()
-    renderSidebar("/")
-
-    const tinaLink = screen.getByRole("link", { name: "Tina" })
-    await user.hover(tinaLink)
-    expect(document.querySelector("canvas")).toBeNull()
   })
 })

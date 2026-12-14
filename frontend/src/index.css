@@ -1,3 +1,5 @@
+@import "./styles/tokens.generated.css";
+
 @font-face {
   font-family: "Noto Sans SC";
   src: url("/fonts/noto-sans-sc/NotoSansSC-Variable.woff2") format("woff2");
@@ -11,9 +13,8 @@
 @tailwind utilities;
 
 /* ============================================================
-   竹渐（Zhujian）客户端 · 1:1 外部端（zhishi-web）雾感学术设计令牌
-   - Light：暖纸画布 #FAF9F8 + 暖灰侧栏 #F6F5F3 + 纯白大圆角卡 + 雾青 #7B9C9A（黑字胶囊主按钮）
-   - Dark：深岩灰画布 #111317 + #17191E 侧栏 + #1C1E22 卡片 + 暗雾绿 #669984（黑字主按钮）
+   竹渐（Zhujian）客户端 · 方案 C 雾感学术 × 无框桌面 × iOS 26 双层玻璃
+   令牌唯一源码：design-system/design-tokens.json -> src/styles/tokens.generated.css
    ============================================================ */
 .electron-drag-region {
   -webkit-app-region: drag;
@@ -21,250 +22,6 @@
 .electron-no-drag,
 .electron-no-drag * {
   -webkit-app-region: no-drag;
-}
-
-@layer base {
-  :root {
-    color-scheme: light;
-
-    /* ============ 文字层级（1:1 zhishi-web foggy） ============ */
-    --ink: #2D2A28;
-    --ink-soft: #66615C;
-    --ink-disabled: #7A7571;
-
-    /* ============ L0 画布 & L2 次级面 ============ */
-    --paper: #FAF9F8;
-    --paper-2: #F5F4F1;
-    --paper-deep: #ECEAE7;
-
-    /* ============ L1 悬浮卡片 / 抬升面 ============ */
-    --surface: #FFFFFF;
-    --surface-soft: #F3F6F5;
-    --surface-hover: #FAF9F7;
-    --popover-bg: #FFFFFF;
-    --sidebar-bg: #F6F5F3;
-    --sidebar-active-bg: #FFFFFF;
-
-    /* ============ 品牌雾青主色（1:1 zhishi-web foggy） ============ */
-    --sea: #55716F;
-    --sea-bright: #7B9C9A;
-    --sea-subtle: #F3F6F5;
-    --primary-fg: #000000;
-
-    /* ============ 主操作按钮（雾青实心 + 纯黑字 7.06:1） ============ */
-    --action-bg: #7B9C9A;
-    --action-hover: #6A8987;
-    --action-fg: #000000;
-
-    /* ============ 点缀暖橙与柔和分隔 ============ */
-    --ember: #DD713C;
-    --ember-subtle: #FAF2EE;
-    --mist: #DFDCD8;
-
-    /* ============ 描边（暖灰实边 / 弱边） ============ */
-    --line: #DFDCD8;
-    --line-light: #ECEAE7;
-    --line-strong: #CBC6C0;
-
-    /* ============ 语义色 ============ */
-    --success: #1F7A45;
-    --success-soft: #F2FBF5;
-    --warning: #9B6408;
-    --warning-soft: #FCF6EB;
-    --danger: #B82121;
-    --danger-soft: #FCF2F2;
-    --info: #1569BE;
-    --info-soft: #F0F7FE;
-
-    /* ============ 阴影阶梯（1:1 zhishi-web foggy Light） ============ */
-    --shadow-xs: 0 1px 2px hsl(24 6% 17% / 0.045);
-    --shadow-sm: 0 2px 8px hsl(24 6% 17% / 0.05);
-    --shadow-card: var(--shadow-sm);
-    --shadow-md: 0 4px 20px -2px hsl(24 6% 17% / 0.07);
-    --shadow-lg: 0 16px 48px -12px hsl(24 6% 17% / 0.18);
-    --shadow-float: var(--shadow-lg);
-    --shadow-primary: 0 8px 22px hsl(176 14% 55% / 0.14);
-    --shadow-accent: var(--shadow-primary);
-
-    /* ============ 圆角刻度（1:1 zhishi-web: 8/12/12/16/20/24/999 + workspace 12） ============ */
-    --radius-xs: 8px;
-    --radius-sm: 12px;
-    --radius-md: 12px;
-    --radius-lg: 16px;
-    --radius-xl: 20px;
-    --radius-2xl: 24px;
-    --radius-full: 999px;
-    --radius-workspace: 12px;
-
-    /* ============ 关键词强调色 ============ */
-    --emphasis-color-light: #55716F;
-    --emphasis-color-dark: #7CA795;
-    --emphasis-color: var(--emphasis-color-light);
-
-    /* ============ 骨架屏扫光色 ============ */
-    --skeleton-sheen: rgba(45, 42, 40, 0.05);
-
-    /* ============ RGB 通道（供 Tailwind /xx 透明度修饰符使用） ============ */
-    --ink-rgb: 45 42 40;
-    --ink-soft-rgb: 102 97 92;
-    --ink-disabled-rgb: 122 117 113;
-    --paper-rgb: 250 249 248;
-    --paper-2-rgb: 245 244 241;
-    --paper-deep-rgb: 236 234 231;
-    --surface-rgb: 255 255 255;
-    --surface-soft-rgb: 243 246 245;
-    --popover-rgb: 255 255 255;
-    --sidebar-rgb: 246 245 243;
-    --sea-rgb: 85 113 111;
-    --sea-bright-rgb: 123 156 154;
-    --primary-fg-rgb: 0 0 0;
-    --action-bg-rgb: 123 156 154;
-    --action-hover-rgb: 106 137 135;
-    --action-fg-rgb: 0 0 0;
-    --ember-rgb: 221 113 60;
-    --mist-rgb: 223 220 216;
-    --input-rgb: 223 220 216;
-    --success-rgb: 31 122 69;
-    --warning-rgb: 155 100 8;
-    --danger-rgb: 184 33 33;
-    --info-rgb: 21 105 190;
-
-    /* ============ 兼容 shadcn 既有令牌 ============ */
-    --background: var(--paper);
-    --foreground: var(--ink);
-    --card: var(--surface);
-    --card-foreground: var(--ink);
-    --popover: var(--popover-bg);
-    --popover-foreground: var(--ink);
-    --primary: var(--action-bg);
-    --primary-foreground: var(--primary-fg);
-    --secondary: var(--surface-soft);
-    --secondary-foreground: var(--ink);
-    --muted: var(--surface-soft);
-    --muted-foreground: var(--ink-soft);
-    --accent: var(--sea-subtle);
-    --accent-foreground: var(--sea);
-    --destructive: var(--danger);
-    --destructive-foreground: #FFFFFF;
-    --border: var(--line);
-    --input: var(--line);
-    --ring: var(--sea-bright);
-    --radius: 16px;
-
-    --sidebar-background: var(--sidebar-bg);
-    --sidebar-foreground: var(--ink-soft);
-    --sidebar-primary: var(--action-bg);
-    --sidebar-primary-foreground: var(--primary-fg);
-    --sidebar-accent: var(--sidebar-active-bg);
-    --sidebar-accent-foreground: var(--ink);
-    --sidebar-border: var(--line-light);
-    --sidebar-ring: var(--sea-bright);
-
-    /* ============ 动效曲线（1:1 zhishi-web） ============ */
-    --ease-standard: cubic-bezier(0.32, 0.72, 0, 1);
-    --ease-out-soft: cubic-bezier(0.23, 1, 0.32, 1);
-    --ease-out-expo: cubic-bezier(0.23, 1, 0.32, 1);
-    --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
-    --motion-press: 90ms;
-    --motion-fast: 120ms;
-    --motion-normal: 160ms;
-    --motion-page: 180ms;
-    --motion-panel: 200ms;
-  }
-
-  .dark {
-    color-scheme: dark;
-
-    /* ============ 文字层级（1:1 zhishi-web foggy Dark） ============ */
-    --ink: #F4F3F1;
-    --ink-soft: #BBB9B4;
-    --ink-disabled: #99968F;
-
-    /* ============ L0 深岩灰画布 & L2 次级面 ============ */
-    --paper: #111317;
-    --paper-2: #17191E;
-    --paper-deep: #232529;
-
-    /* ============ L1 悬浮卡片 / 抬升面 ============ */
-    --surface: #1C1E22;
-    --surface-soft: #232529;
-    --surface-hover: #212429;
-    --popover-bg: #1C1E22;
-    --sidebar-bg: #17191E;
-    --sidebar-active-bg: #1C1E22;
-
-    /* ============ 品牌暗雾绿主色（1:1 zhishi-web foggy Dark） ============ */
-    --sea: #7CA795;
-    --sea-bright: #669984;
-    --sea-subtle: #27352F;
-    --primary-fg: #000000;
-
-    /* ============ 主操作按钮（暗雾绿 + 纯黑字） ============ */
-    --action-bg: #669984;
-    --action-hover: #73A590;
-    --action-fg: #000000;
-
-    /* ============ 点缀与柔和分隔 ============ */
-    --ember: #D6855C;
-    --ember-subtle: #30231D;
-    --mist: #303236;
-
-    /* ============ 描边 ============ */
-    --line: #303236;
-    --line-light: #2C2D30;
-    --line-strong: #42454B;
-
-    /* ============ 语义色（Dark） ============ */
-    --success: #40BF75;
-    --success-soft: #1F2E25;
-    --warning: #E89C30;
-    --warning-soft: #31281B;
-    --danger: #EA7A7A;
-    --danger-soft: #2E1F1F;
-    --info: #61A6EC;
-    --info-soft: #1F262E;
-
-    /* ============ 阴影阶梯（1:1 zhishi-web foggy Dark） ============ */
-    --shadow-xs: 0 1px 2px hsl(0 0% 0% / 0.3);
-    --shadow-sm: 0 1px 2px hsl(0 0% 0% / 0.24);
-    --shadow-card: var(--shadow-sm);
-    --shadow-md: 0 14px 34px hsl(0 0% 0% / 0.28), 0 2px 8px hsl(0 0% 0% / 0.18);
-    --shadow-lg: 0 24px 70px hsl(0 0% 0% / 0.36), 0 8px 24px hsl(0 0% 0% / 0.22);
-    --shadow-float: var(--shadow-lg);
-    --shadow-primary: 0 14px 34px hsl(155 20% 50% / 0.16);
-    --shadow-accent: var(--shadow-primary);
-
-    /* ============ 关键词强调色 ============ */
-    --emphasis-color: var(--emphasis-color-dark);
-
-    /* ============ 骨架屏扫光色 ============ */
-    --skeleton-sheen: rgba(255, 255, 255, 0.06);
-
-    /* ============ RGB 通道（Dark） ============ */
-    --ink-rgb: 244 243 241;
-    --ink-soft-rgb: 187 185 180;
-    --ink-disabled-rgb: 153 150 143;
-    --paper-rgb: 17 19 23;
-    --paper-2-rgb: 23 25 30;
-    --paper-deep-rgb: 35 37 41;
-    --surface-rgb: 28 30 34;
-    --surface-soft-rgb: 35 37 41;
-    --popover-rgb: 28 30 34;
-    --sidebar-rgb: 23 25 30;
-    --sea-rgb: 124 167 149;
-    --sea-bright-rgb: 102 153 132;
-    --primary-fg-rgb: 0 0 0;
-    --action-bg-rgb: 102 153 132;
-    --action-hover-rgb: 115 165 144;
-    --action-fg-rgb: 0 0 0;
-    --ember-rgb: 214 133 92;
-    --mist-rgb: 48 50 54;
-    --input-rgb: 48 50 54;
-    --success-rgb: 64 191 117;
-    --warning-rgb: 232 156 48;
-    --danger-rgb: 234 122 122;
-    --info-rgb: 97 166 236;
-  }
 }
 
 @layer base {
@@ -337,8 +94,18 @@
   .prose h3 { font-size: 1.04rem; margin: 0.95rem 0 0.4rem; }
 
   ::selection {
-    background: var(--sea-subtle);
+    background: var(--selection-bg);
     color: var(--ink);
+  }
+
+  input,
+  textarea {
+    caret-color: var(--sea);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--sea);
+    outline-offset: 2px;
   }
 
   /*
@@ -379,6 +146,40 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
     font-feature-settings: "tnum" 1;
+  }
+
+  /* Apple iOS 26 隐藏原生滚动条（移动端列表与横向胶囊筛选专用） */
+  .ios-scroll {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .ios-scroll::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Apple iOS 26 / macOS 26 Liquid Glass（仅限悬浮导航与控制胶囊，严禁涂在内容层） */
+  .liquid-glass {
+    background-color: var(--glass-bg);
+    backdrop-filter: blur(22px) saturate(165%);
+    -webkit-backdrop-filter: blur(22px) saturate(165%);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--shadow-md), var(--glass-highlight);
+  }
+
+  .liquid-glass-subtle {
+    background-color: var(--glass-bg);
+    backdrop-filter: blur(18px) saturate(160%);
+    -webkit-backdrop-filter: blur(18px) saturate(160%);
+    border: 1px solid var(--glass-border);
+    box-shadow: 0 3px 10px rgba(45, 42, 40, 0.06), var(--glass-highlight);
+  }
+
+  .liquid-glass-camera {
+    background-color: var(--glass-camera-bg);
+    backdrop-filter: blur(20px) saturate(160%);
+    -webkit-backdrop-filter: blur(20px) saturate(160%);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--shadow-md), var(--glass-highlight);
   }
 
   /* 纯净微层次背景（替代旧宣纸黄渐变） */

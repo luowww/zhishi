@@ -16,6 +16,10 @@ vi.mock("@/context/UIContext", () => ({
     rightPanelOpen: false,
     mobileMenuOpen: false,
     hasCustomRightPanel: false,
+    tinaOpen: false,
+    tinaContextLabel: null,
+    tinaPendingPrompt: null,
+    tinaCameraPending: false,
     toggleSidebar: vi.fn(),
     setSidebarCollapsed: vi.fn(),
     toggleRightPanel: vi.fn(),
@@ -23,6 +27,13 @@ vi.mock("@/context/UIContext", () => ({
     setMobileMenuOpen: vi.fn(),
     toggleMobileMenu: vi.fn(),
     registerRightPanel: () => () => {},
+    toggleTina: vi.fn(),
+    setTinaOpen: vi.fn(),
+    setTinaContextLabel: vi.fn(),
+    openTinaWithPrompt: vi.fn(),
+    consumeTinaPrompt: vi.fn(),
+    openTinaCamera: vi.fn(),
+    consumeTinaCamera: vi.fn(),
   }),
 }))
 
@@ -43,6 +54,7 @@ vi.mock("@/lib/api", () => ({
 vi.mock("./Sidebar", () => ({ Sidebar: () => <aside data-testid="sidebar" /> }))
 vi.mock("./Topbar", () => ({ Topbar: () => <header data-testid="topbar" /> }))
 vi.mock("./StatusRail", () => ({ StatusRail: () => null }))
+vi.mock("./TinaCompanionRail", () => ({ TinaCompanionRail: () => null }))
 
 import { AppShell } from "./AppShell"
 
@@ -56,24 +68,25 @@ function renderShell(route: string, noPadding = false) {
   )
 }
 
-describe("T5 · AppShell 统一侧栏导航与软键盘避让", () => {
+describe("AppShell · 双端无框壳层与移动端 iOS 26 悬浮导航", () => {
   beforeEach(() => {
     mocks.keyboardInset = 0
   })
 
-  it("所有路由都不渲染重复的底部导航", () => {
+  it("常规主路由渲染原生 iOS 26 底部悬浮导航双岛", () => {
     renderShell("/")
-    expect(screen.queryByTestId("mobile-tab-bar")).toBeNull()
+    expect(screen.getByTestId("mobile-tab-bar")).toBeInTheDocument()
   })
 
-  it("沉浸路由仍为 <main> 保留底部安全区兜底", () => {
+  it("沉浸式刷题路由自动隐藏底部导航，保留底部安全区", () => {
     renderShell("/quiz/session")
     expect(screen.queryByTestId("mobile-tab-bar")).toBeNull()
   })
 
-  it("软键盘弹起（keyboardInset > 80）时仍垫高底部避让键盘", () => {
+  it("软键盘弹起（keyboardInset > 80）时隐藏底栏并垫高底部避让键盘", () => {
     mocks.keyboardInset = 280
     renderShell("/")
+    expect(screen.queryByTestId("mobile-tab-bar")).toBeNull()
     const main = screen.getByRole("main")
     expect(main.style.paddingBottom).toBe("280px")
   })

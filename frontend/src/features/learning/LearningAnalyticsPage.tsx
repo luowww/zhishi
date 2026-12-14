@@ -14,6 +14,7 @@ import {
   PenLine,
   Loader2,
   Trophy,
+  Network,
 } from "lucide-react"
 import { AppShell } from "@/components/layout/AppShell"
 import { PageHeader } from "@/components/blocks/PageHeader"
@@ -150,11 +151,17 @@ export function LearningAnalyticsPage() {
   }
 
   return (
-    <AppShell maxWidth={1180}>
-      <PageHeader title="进度" subtitle="薄弱点都在这里">
-        <Button variant="secondary" size="md" onClick={() => navigate("/quiz")}>
-          去资料
-        </Button>
+    <AppShell maxWidth={1040} mobileSurface="grouped">
+      <PageHeader title="学情与图谱" subtitle="薄弱点、复测表现与个人知识图谱">
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="md" onClick={() => navigate("/study/graph")}>
+            <Network className="h-4 w-4 text-sea" />
+            全屏知识图谱
+          </Button>
+          <Button variant="secondary" size="md" onClick={() => navigate("/library")}>
+            去资料
+          </Button>
+        </div>
       </PageHeader>
 
       <section className="mb-6">
@@ -177,17 +184,17 @@ export function LearningAnalyticsPage() {
         ) : null}
 
         {reportLoading ? (
-          <Card className="rounded-2xl px-6 py-5 shadow-md">
+          <Card className="rounded-xl px-6 py-5">
             <p className="text-body text-ink-tertiary">正在读取报告…</p>
           </Card>
         ) : !latestReport ? (
-          <Card className="rounded-2xl px-6 py-5 shadow-md">
+          <Card className="rounded-xl px-6 py-5">
             <p className="text-body text-ink-tertiary">
               暂无报告，点击「生成学习报告」获取薄弱点分析与训练建议。
             </p>
           </Card>
         ) : (
-          <Card className="overflow-hidden rounded-2xl shadow-md">
+          <Card className="overflow-hidden rounded-xl">
             <Link
               to={LEARNING_REPORT_ROUTE}
               className="group flex flex-col items-start justify-between gap-3 px-6 py-5 transition-fine can-hover:hover:bg-surface-hover focus-ring sm:flex-row sm:items-center sm:gap-6"

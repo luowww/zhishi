@@ -88,7 +88,7 @@ describe("T1 · 双模对比度令牌与深色遮罩防回归", () => {
     const fsMod = (await import(/* @vite-ignore */ fsSpec)) as {
       readFileSync: (path: string, encoding: string) => string
     }
-    const css = fsMod.readFileSync("src/index.css", "utf8")
+    const css = fsMod.readFileSync("src/styles/tokens.generated.css", "utf8")
     const rootIdx = css.search(/:root\s*\{/)
     const darkIdx = css.search(/\.dark\s*\{/)
     expect(rootIdx).toBeGreaterThanOrEqual(0)

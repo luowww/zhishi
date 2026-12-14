@@ -45,6 +45,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { StatCard } from "@/components/ui/stat-card"
 import { questionsApi, quizApi } from "@/lib/api"
+import { getBlankRedoPref, setBlankRedoPref } from "@/lib/blankRedo"
 import { notifyCompletedTasks } from "@/lib/taskNotify"
 import { cn } from "@/lib/utils"
 import { useKbDocuments } from "@/hooks/useKbDocuments"
@@ -165,6 +166,21 @@ export function QuizPage() {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [deletingQuestions, setDeletingQuestions] = useState(false)
   const [streakDialog, setStreakDialog] = useState<{ open: boolean; streak: number }>({ open: false, streak: 0 })
+  const [blankRedo, setBlankRedo] = useState<boolean>(() => {
+    const param = searchParams.get("blank")
+    if (param === "1") return true
+    if (param === "0") return false
+    return getBlankRedoPref()
+  })
+  const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({})
+
+  const toggleBlankRedo = () => {
+    setBlankRedo((prev) => {
+      const next = !prev
+      setBlankRedoPref(next)
+      return next
+    })
+  }
 
   // 如果 URL 中有 session_id，直接加载该会话（从 /quiz/doc/:docId 跳转过来）
   const sessionIdFromUrl = searchParams.get("session_id")
@@ -215,7 +231,8 @@ export function QuizPage() {
         setCurrentIndex(s.answered_count)
         setPhase("quiz")
         // 换成 session_id，刷新/再进都续刷，不再新建
-        navigate(`/quiz/session?session_id=${encodeURIComponent(s.id)}`, { replace: true })
+        const blankQuery = searchParams.get("blank") ? `&blank=${encodeURIComponent(searchParams.get("blank")!)}` : ""
+        navigate(`/quiz/session?session_id=${encodeURIComponent(s.id)}${blankQuery}`, { replace: true })
       })
       .catch(() => {
         if (!cancelled) setSetupAlert("任务题目加载失败，请从首页再进一次")
@@ -674,6 +691,7 @@ export function QuizPage() {
       setLastResult(result)
       // 统一结算模式没有辅导面板，就不用切 tab / 发消息了
       if ((session.mode || "instant") !== "deferred") {
+        setRevealedIds((prev) => ({ ...prev, [currentQuestion.question_id]: true }))
         // 发送辅导消息到当前题的 TutorPanel（手机上同时切到「辅导」）
         setMobilePane("tutor")
         tutorPanelRef.current?.sendMessage("我不会做这道题，请给我一些提示")
@@ -1101,6 +1119,21 @@ export function QuizPage() {
                     统一结算
                   </Badge>
                 ) : null}
+                <button
+                  type="button"
+                  onClick={toggleBlankRedo}
+                  aria-pressed={blankRedo}
+                  title="隐藏本题历史耗时与辅导提示，独立提交后再展开解析"
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12px] font-medium transition-colors border",
+                    blankRedo
+                      ? "bg-primary text-white border-primary"
+                      : "bg-surface text-ink-secondary border-line-soft hover:bg-hover-soft",
+                  )}
+                >
+                  <span className={cn("h-1.5 w-1.5 rounded-full", blankRedo ? "bg-white" : "bg-ink-disabled")} />
+                  空白二刷
+                </button>
               </div>
               <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 min-w-0">
                 <Button
@@ -1184,7 +1217,8 @@ export function QuizPage() {
                 <AttachmentThumbnails items={attachments.items} onRemove={attachments.remove} />
               )}
               {attachments.error && <div className="text-small text-danger">{attachments.error}</div>}
-              {currentQuestion.last_time_spent_seconds != null &&
+              {!blankRedo &&
+                currentQuestion.last_time_spent_seconds != null &&
                 currentQuestion.last_time_spent_seconds > 0 && (
                   <p className="text-caption text-ink-tertiary">
                     上次本题用时 {formatDuration(currentQuestion.last_time_spent_seconds)}
@@ -1282,18 +1316,40 @@ export function QuizPage() {
                 mobilePane === "tutor" ? "flex h-[65dvh]" : "hidden lg:flex lg:h-full",
               )}
             >
+              {blankRedo && !lastResult && !revealedIds[currentQuestion.question_id] ? (
+                <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-line-soft bg-surface-soft px-6 py-8 text-center">
+                  <p className="text-[14px] font-medium text-ink-primary">空白二刷模式</p>
+                  <p className="mt-1.5 text-[12.5px] leading-relaxed text-ink-secondary">
+                    已隐藏本题历史辅导与提示，方便独立作答。提交答案后将自动展开解析。
+                  </p>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    className="mt-4"
+                    onClick={() =>
+                      setRevealedIds((prev) => ({ ...prev, [currentQuestion.question_id]: true }))
+                    }
+                  >
+                    展开历史辅导
+                  </Button>
+                </div>
+              ) : null}
               <TutorPanel
                 ref={tutorPanelRef}
                 key={currentQuestion.question_id}
                 questionId={currentQuestion.question_id}
                 quizSessionId={session.id}
-                className="flex-1 min-h-0"
+                className={cn(
+                  "flex-1 min-h-0",
+                  blankRedo && !lastResult && !revealedIds[currentQuestion.question_id] && "hidden",
+                )}
               />
             </div>
           )}
         </div>
       )}
-      {phase === "quiz" && reviewItems.length > 0 && (
+      {phase === "quiz" && reviewItems.length > 0 && (!blankRedo || !!lastResult) && (
         <div className="mt-4 bg-surface border border-line-light rounded-2xl shadow-card">
           <button
             type="button"

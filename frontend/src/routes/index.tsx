@@ -39,9 +39,10 @@ import { QuizPage } from "@/features/quiz/QuizPage"
 import { QuestionGenDocPage } from "@/features/question-gen/QuestionGenDocPage"
 import { CompanionReadPage } from "@/features/companion/CompanionReadPage"
 import { DocParsePage } from "@/features/doc-parse/DocParsePage"
-import { TasksPage } from "@/features/tasks/TasksPage"
 import { ExamPaperDetailPage, ExamPaperOverviewPage } from "@/features/exam-papers/ExamPaperPages"
 import { DialogueFirstPage } from "@/features/dialogue/DialogueFirstPage"
+import { LibraryHubPage } from "@/features/library/LibraryHubPage"
+import { ErrorsHubPage } from "@/features/errors/ErrorsHubPage"
 
 function ExamPaperDetailPageRoute() {
   const { documentId = "" } = useParams()
@@ -115,25 +116,27 @@ export function AppRoutes() {
       <Route path="/terms" element={<LegalPage doc="terms" />} />
       <Route path="/privacy" element={<LegalPage doc="privacy" />} />
       <Route path="/onboarding" element={<RequireServer><OnboardingPage /></RequireServer>} />
-      {/* 默认入口：对话优先的 Tina 工作台。Dashboard 保留在 /home（侧栏「首页」） */}
-      <Route path="/" element={<Navigate to="/tina" replace />} />
-      <Route path="/home" element={<RequireServer><DashboardPage /></RequireServer>} />
+      {/* 02.05.02 收敛主路由：/ 今日、/library 资料与试卷、/errors 错题与复测、/analytics 学情与图谱、/notes 笔记 */}
+      <Route path="/" element={<RequireServer><DashboardPage /></RequireServer>} />
+      <Route path="/home" element={<Navigate to="/" replace />} />
+      <Route path="/library" element={<RequireServer><LibraryHubPage /></RequireServer>} />
+      <Route path="/errors" element={<RequireServer><ErrorsHubPage /></RequireServer>} />
       <Route path="/chat" element={<RequireServer><ChatPage /></RequireServer>} />
       <Route path="/tina" element={<RequireServer><DialogueFirstPage /></RequireServer>} />
       <Route path="/notes" element={<RequireServer><NotesPage /></RequireServer>} />
       <Route path="/notes/new" element={<RequireServer><NoteEditorPage /></RequireServer>} />
       <Route path="/notes/:noteId/edit" element={<RequireServer><NoteEditorPage /></RequireServer>} />
       <Route path="/notes/:noteId" element={<RequireServer><NoteDetailPage /></RequireServer>} />
-      <Route path="/knowledge" element={<Navigate to="/quiz" replace />} />
+      <Route path="/knowledge" element={<Navigate to="/library" replace />} />
       <Route path="/knowledge/doc/:docId" element={<RequireServer><DocumentViewPage /></RequireServer>} />
       <Route path="/knowledge/upload" element={<RequireServer><UploadPage /></RequireServer>} />
-      <Route path="/tasks" element={<RequireServer><TasksPage /></RequireServer>} />
+      <Route path="/tasks" element={<Navigate to="/" replace />} />
       <Route path="/analytics" element={<RequireServer><LearningAnalyticsPage /></RequireServer>} />
       <Route path="/analytics/report" element={<RequireServer><LearningReportPage /></RequireServer>} />
       <Route path="/analytics/report/:reportId" element={<RequireServer><LearningReportPage /></RequireServer>} />
       <Route path="/training/targeted/*" element={<RequireServer><TargetedTrainingPage /></RequireServer>} />
       <Route path="/achievements" element={<Navigate to="/analytics" replace />} />
-      <Route path="/plans" element={<Navigate to="/home" replace />} />
+      <Route path="/plans" element={<Navigate to="/" replace />} />
       <Route path="/profile" element={<RequireServer><ProfilePage /></RequireServer>} />
       <Route path="/settings" element={<RequireServer><SettingsPage /></RequireServer>} />
       <Route path="/settings/prompts/:category?/:name?" element={<RequireServer><PromptsPage /></RequireServer>} />

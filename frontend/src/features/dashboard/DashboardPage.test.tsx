@@ -4,31 +4,55 @@ import { MemoryRouter } from "react-router-dom"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
-  navigate: vi.fn(),
-  profileGet: vi.fn(),
+  getProfile: vi.fn(),
   ensureToday: vi.fn(),
-  putGoal: vi.fn(),
   getActivity: vi.fn(),
   getStreak: vi.fn(),
   getStats: vi.fn(),
+  zhixuPull: vi.fn(),
+  openTinaWithPrompt: vi.fn(),
+  openTinaCamera: vi.fn(),
+  navigate: vi.fn(),
 }))
 
 vi.mock("react-router-dom", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react-router-dom")>()
-  return {
-    ...actual,
-    useNavigate: () => mocks.navigate,
-  }
+  return { ...actual, useNavigate: () => mocks.navigate }
 })
+
+vi.mock("@/context/AuthContext", () => ({
+  useAuth: () => ({ user: { id: 1, nickname: "林远", email: "me@example.com" } }),
+}))
+
+vi.mock("@/context/UIContext", () => ({
+  useUI: () => ({
+    sidebarCollapsed: false,
+    rightPanelOpen: false,
+    mobileMenuOpen: false,
+    hasCustomRightPanel: false,
+    tinaOpen: false,
+    tinaContextLabel: null,
+    tinaPendingPrompt: null,
+    tinaCameraPending: false,
+    toggleSidebar: vi.fn(),
+    setSidebarCollapsed: vi.fn(),
+    toggleRightPanel: vi.fn(),
+    setRightPanelOpen: vi.fn(),
+    setMobileMenuOpen: vi.fn(),
+    toggleMobileMenu: vi.fn(),
+    registerRightPanel: () => () => {},
+    toggleTina: vi.fn(),
+    setTinaOpen: vi.fn(),
+    setTinaContextLabel: vi.fn(),
+    openTinaWithPrompt: mocks.openTinaWithPrompt,
+    consumeTinaPrompt: vi.fn(),
+    openTinaCamera: mocks.openTinaCamera,
+    consumeTinaCamera: vi.fn(),
+  }),
+}))
 
 vi.mock("@/components/layout/AppShell", () => ({
   AppShell: ({ children }: { children: React.ReactNode }) => <div data-testid="app-shell">{children}</div>,
-}))
-
-vi.mock("@/context/AuthContext", () => ({
-  useAuth: () => ({
-    user: { id: 1, email: "me@example.com", nickname: "林远", is_active: true },
-  }),
 }))
 
 vi.mock("@/hooks/usePageSync", () => ({
@@ -37,108 +61,60 @@ vi.mock("@/hooks/usePageSync", () => ({
 }))
 
 vi.mock("@/lib/api", () => ({
-  profileApi: {
-    get: (...args: unknown[]) => mocks.profileGet(...args),
-  },
-  tasksApi: {
-    ensureToday: (...args: unknown[]) => mocks.ensureToday(...args),
-    putGoal: (...args: unknown[]) => mocks.putGoal(...args),
-  },
+  authApi: { zhixuPull: mocks.zhixuPull },
+  profileApi: { get: mocks.getProfile },
+  tasksApi: { ensureToday: mocks.ensureToday },
   analyticsApi: {
-    getActivity: (...args: unknown[]) => mocks.getActivity(...args),
-    getStreak: (...args: unknown[]) => mocks.getStreak(...args),
-    getStats: (...args: unknown[]) => mocks.getStats(...args),
+    getActivity: mocks.getActivity,
+    getStreak: mocks.getStreak,
+    getStats: mocks.getStats,
   },
 }))
 
 import { DashboardPage } from "./DashboardPage"
 
-describe("DashboardPage · 1:1 外部端安静工作台排版与交互", () => {
+describe("DashboardPage · 新版「今日」极简聚焦页（02.05.02）", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mocks.profileGet.mockResolvedValue({
+    mocks.zhixuPull.mockResolvedValue(null)
+    mocks.getProfile.mockResolvedValue({
       nickname: "林远",
       has_goal: true,
       onboarding_status: "completed",
-      goal: { text: "三个月内系统掌握考研数学一", valid_until: "2026-12-30" },
+      goal: { text: "2027 考研数学一" },
     })
+    mocks.getActivity.mockResolvedValue({ today_active_seconds: 1800 })
+    mocks.getStreak.mockResolvedValue({ current_streak: 5 })
+    mocks.getStats.mockResolvedValue({ questions: { accuracy_rate: 0.82 } })
     mocks.ensureToday.mockResolvedValue({
-      goal: { text: "三个月内系统掌握考研数学一", valid_until: "2026-12-30" },
+      goal: { text: "2027 考研数学一" },
       tasks: [
         {
-          id: "t1",
-          kind: "quiz",
-          title: "刷 10 道等价无穷小专项题",
-          description: "针对中值定理前置断点巩固练习",
+          id: "t-1",
+          title: "完成微分中值定理空白二刷",
+          description: "核验积分因子前置断点",
           status: "pending",
-          action: "开始刷题",
-          href: "/quiz/practice",
-        },
-        {
-          id: "t2",
-          kind: "learn",
-          title: "完成第 1 讲极限定义学习",
-          description: "已完成关卡验收",
-          status: "completed",
-          action: "去学习",
-          href: "/study",
+          kind: "quiz",
+          action_url: "/errors",
         },
       ],
-      day_complete: false,
-      refill_pending: false,
     })
-    mocks.putGoal.mockResolvedValue({})
-    mocks.getActivity.mockResolvedValue({ today_active_seconds: 2880, today_quiz_seconds: 900 })
-    mocks.getStreak.mockResolvedValue({ current_streak: 12, best_streak: 21 })
-    mocks.getStats.mockResolvedValue({ questions: { answered: 164, accuracy_rate: 0.784 } })
   })
 
-  it("按外部端安静工作台呈现：裸问候标题 + 单张通栏「我的目标」大圆角卡 + 「今日任务」堆叠卡", async () => {
+  it("渲染目标标题、今日任务且不渲染手动勾选 Checkbox", async () => {
     render(
       <MemoryRouter>
         <DashboardPage />
       </MemoryRouter>,
     )
-
-    const heading = await screen.findByRole("heading", { level: 1, name: /林远/ })
-    expect(heading.className).toContain("text-page-title")
-
-    const goalSection = screen.getByRole("region", { name: "我的目标" })
-    expect(goalSection.className).toContain("rounded-2xl")
-    expect(goalSection).toHaveTextContent("当前学习目标")
-    expect(goalSection).toHaveTextContent("三个月内系统掌握考研数学一")
-    expect(goalSection).toHaveTextContent("和 Tina 调整目标")
-    expect(goalSection).toHaveTextContent("今日学习 48 分钟")
-    expect(goalSection).toHaveTextContent("连续学习 12 天")
-
-    const tasksSection = screen.getByRole("region", { name: "今日任务" })
-    expect(tasksSection).toHaveTextContent("刷 10 道等价无穷小专项题")
-    expect(tasksSection).toHaveTextContent("已完成 1/2")
-    expect(tasksSection).not.toHaveTextContent("已恢复")
-  })
-
-  it("支持在目标卡内直接编辑并保存学习目标", async () => {
-    const user = userEvent.setup()
-    render(
-      <MemoryRouter>
-        <DashboardPage />
-      </MemoryRouter>,
-    )
-
-    await screen.findByText("三个月内系统掌握考研数学一")
-    await user.click(screen.getByRole("button", { name: /编辑目标/ }))
-
-    const input = screen.getByRole("textbox")
-    await user.clear(input)
-    await user.type(input, "冲刺 408 数据结构与操作系统")
-    await user.click(screen.getByRole("button", { name: "更新" }))
 
     await waitFor(() => {
-      expect(mocks.putGoal).toHaveBeenCalledWith({ text: "冲刺 408 数据结构与操作系统" })
+      expect(screen.getAllByText("完成微分中值定理空白二刷").length).toBeGreaterThan(0)
     })
+    expect(screen.queryByRole("checkbox")).toBeNull()
   })
 
-  it("点击待完成任务胶囊按钮跳转到对应学习路径", async () => {
+  it("在居中输入框输入问题并提交时，呼出全局 Tina 伴读栏并透传问题", async () => {
     const user = userEvent.setup()
     render(
       <MemoryRouter>
@@ -146,9 +122,9 @@ describe("DashboardPage · 1:1 外部端安静工作台排版与交互", () => {
       </MemoryRouter>,
     )
 
-    const cta = await screen.findByRole("button", { name: /开始刷题/ })
-    expect(cta.className).toContain("rounded-full")
-    await user.click(cta)
-    expect(mocks.navigate).toHaveBeenCalledWith("/quiz/practice")
+    const textarea = screen.getByPlaceholderText(/贴入一道卡壳的题/)
+    await user.type(textarea, "为什么这里不能直接用罗尔定理？")
+    await user.click(screen.getByRole("button", { name: "发送给 Tina" }))
+    expect(mocks.openTinaWithPrompt).toHaveBeenCalledWith("为什么这里不能直接用罗尔定理？")
   })
 })

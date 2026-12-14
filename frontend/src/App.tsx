@@ -8,9 +8,7 @@ import { SyncStatusProvider } from "@/context/SyncStatusContext"
 import { TinaCrisisProvider } from "@/context/TinaCrisisContext"
 import { AppRoutes } from "@/routes"
 import { Toaster } from "@/components/ui/sonner"
-import { TinaEscapeOverlay } from "@/components/layout/TinaEscapeOverlay"
 import { DesktopTitlebar } from "@/components/layout/DesktopTitlebar"
-import { TinaCrisisLock } from "@/components/layout/TinaCrisisLock"
 import { GlobalTipCapture } from "@/components/layout/GlobalTipCapture"
 import { useActiveTime } from "@/hooks/useActiveTime"
 import { achievementsApi, tasksApi } from "@/lib/api"
@@ -25,7 +23,7 @@ function ThemeMetaSync() {
   }, [])
 
   useEffect(() => {
-    const color = resolvedTheme === "dark" ? "#111317" : "#FAF9F8"
+    const color = resolvedTheme === "dark" ? "#14161A" : "#F6F5F3"
     const metas = document.querySelectorAll('meta[name="theme-color"]')
     metas.forEach((m) => m.setAttribute("content", color))
   }, [resolvedTheme])
@@ -118,12 +116,10 @@ function App() {
           >
             <SyncStatusProvider>
               <TinaCrisisProvider>
-                <TinaCrisisLock />
                 <AppRoutes />
                 <GlobalTipCapture />
                 <AuthenticatedWatchers />
                 <Toaster closeButton />
-                <TinaEscapeOverlay />
               </TinaCrisisProvider>
             </SyncStatusProvider>
           </BrowserRouter>

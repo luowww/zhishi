@@ -17,6 +17,7 @@ import { humanizeError } from "@/lib/errors"
 import { MSG_UNSUPPORTED, reportSyncFailure, resumeSyncEndpoint } from "@/lib/syncFailure"
 import { EMPHASIS_PRESETS, applyEmphasisColor, getEmphasisColor } from "@/lib/emphasis"
 import { getLookupDelayMs, setLookupDelayMs } from "@/lib/readingPrefs"
+import { getBlankRedoPref, setBlankRedoPref } from "@/lib/blankRedo"
 
 export function SettingsPage() {
   const navigate = useNavigate()
@@ -51,9 +52,10 @@ export function SettingsPage() {
   const [llmSaving, setLlmSaving] = useState(false)
   const [llmSaved, setLlmSaved] = useState(false)
 
-  /** 关键词强调色（纯前端偏好，存 localStorage） */
+  /** 关键词强调色与空白二刷偏好（纯前端偏好，存 localStorage） */
   const [emphasisColor, setEmphasisColor] = useState(() => getEmphasisColor())
   const [lookupDelay, setLookupDelay] = useState(() => getLookupDelayMs())
+  const [blankRedoDefault, setBlankRedoDefault] = useState(() => getBlankRedoPref())
   const { server, setNickname, logout } = useAuth()
   const apiBase = getStoredApiBase()
 
@@ -1072,6 +1074,29 @@ export function SettingsPage() {
                 </button>
               </div>
             </div>
+
+            <Row
+              title="错题重做默认开启空白二刷"
+              desc="进入错题复测时默认遮蔽历史笔迹与解析，专注独立验证"
+              control={
+                <Switch
+                  checked={blankRedoDefault}
+                  onCheckedChange={(v) => {
+                    setBlankRedoDefault(v)
+                    setBlankRedoPref(v)
+                    toast.success(v ? "已默认开启空白二刷" : "已关闭默认空白二刷")
+                  }}
+                  aria-label="错题重做默认开启空白二刷"
+                />
+              }
+            />
+
+            <Row
+              title="插件与扩展管理"
+              desc="安装、开关与管理本地客户端扩展插件（原侧栏插件页已收纳至此）"
+              control={<ChevronRight className="w-4 h-4 text-ink-disabled" strokeWidth={1.9} />}
+              onClick={() => navigate("/plugins")}
+            />
 
             <Row
               title="查看提示词"

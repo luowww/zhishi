@@ -5,8 +5,13 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        // 竹渐客户端 1:1 外部端（zhishi-web）雾感学术双模设计令牌
+        // 竹渐 Scheme C「雾感学术 × 无框桌面 × iOS 26 双层玻璃」冻结令牌
         // 所有主色走 rgb(var(--x-rgb) / <alpha-value>)，支持 /xx 透明度修饰符。
+        shell: "rgb(var(--shell-rgb) / <alpha-value>)",
+        "ios-grouped": "rgb(var(--ios-grouped-rgb) / <alpha-value>)",
+        "ios-card": "rgb(var(--ios-card-rgb) / <alpha-value>)",
+        "hover-soft": "rgb(var(--hover-soft-rgb) / <alpha-value>)",
+        "active-nav": "rgb(var(--active-nav-rgb) / <alpha-value>)",
         ink: {
           DEFAULT: "rgb(var(--ink-rgb) / <alpha-value>)",
           soft: "rgb(var(--ink-soft-rgb) / <alpha-value>)",
@@ -24,6 +29,7 @@ module.exports = {
         // L1 悬浮卡片 / 抬升工作面
         surface: {
           DEFAULT: "rgb(var(--surface-rgb) / <alpha-value>)",
+          subtle: "rgb(var(--surface-subtle-rgb) / <alpha-value>)",
           soft: "rgb(var(--surface-soft-rgb) / <alpha-value>)",
           hover: "var(--surface-hover)",
         },
@@ -134,6 +140,8 @@ module.exports = {
       // 1:1 外部端（zhishi-web）圆角刻度：8 / 12 / 12 / 16 / 20 / 24 / 999 + workspace 12
       borderRadius: {
         workspace: "var(--radius-workspace)",
+        capsule: "var(--radius-capsule)",
+        sheet: "var(--radius-sheet)",
         xs: "var(--radius-xs)",
         sm: "var(--radius-sm)",
         md: "var(--radius-md)",
@@ -172,6 +180,7 @@ module.exports = {
       fontFamily: {
         display: ['"Noto Sans SC"', '"PingFang SC"', '"Microsoft YaHei"', '"Segoe UI"', 'sans-serif'],
         sans: ['"Noto Sans SC"', '"PingFang SC"', '"Microsoft YaHei"', '"Segoe UI"', 'sans-serif'],
+        serif: ['"Noto Serif SC"', '"Noto Sans SC"', 'Georgia', 'serif'],
         mono: ['"JetBrains Mono"', 'ui-monospace', '"SFMono-Regular"', 'Menlo', 'Consolas', 'monospace'],
       },
       transitionDuration: {

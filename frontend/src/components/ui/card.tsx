@@ -3,28 +3,28 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 
 /**
- * 竹渐卡片 · 1:1 外部端（zhishi-web）规范（24px 大圆角 rounded-2xl + 弱暖描边）
- * - default   白底 + 弱描边（与外部端 card.tsx 一致）
- * - soft      嵌套浅雾青底 + 弱描边
- * - elevated  重点抬升白底 + 明显悬浮阴影
- * - flat      白底 + 弱描边
+ * 竹渐容器卡片 · 02.05.03 工艺铁律（层次只声明一次，严禁边框+重阴影叠加鬼影卡）
+ * - default   纯白实底 + 极细 1px 发丝边，零阴影
+ * - soft      暖柔底块（surface-subtle），用于公式块、内嵌提示与次级分区
+ * - elevated  单层轻柔海拔阴影，用于居中输入框等焦点容器
+ * - flat      纯白实底 + 发丝边
  */
 const cardVariants = cva(
-  "rounded-2xl flex flex-col text-ink-primary transition-fine",
+  "rounded-xl flex flex-col text-ink-primary transition-fine",
   {
     variants: {
       variant: {
-        default: "bg-surface border border-line-soft",
-        soft: "bg-surface-soft border border-line-soft",
-        elevated: "bg-surface border border-line-soft shadow-md",
-        flat: "bg-surface border border-line-soft",
+        default: "bg-surface border border-line-light",
+        soft: "bg-surface-subtle border border-line-light",
+        elevated: "bg-surface border-0 shadow-md",
+        flat: "bg-surface border border-line-light",
       },
       padding: {
         none: "",
         sm: "p-4",
         md: "p-5",
         lg: "p-6",
-        xl: "p-8",
+        xl: "p-7",
       },
     },
     defaultVariants: { variant: "default", padding: "none" },

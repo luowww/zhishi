@@ -2,36 +2,48 @@
 import {
   Compass,
   FolderOpen,
-  RotateCcw,
-  BarChart3,
+  PenLine,
   NotebookPen,
+  BarChart3,
 } from "lucide-react"
 
 /**
- * 新版冻结主导航（02.05.02 · 桌面 5 主入口收敛）：
- * 1. 今日（/）         — 考情目标、今日自动核销任务与直发 Tina 输入框
- * 2. 资料与试卷（/library）— 合并原 /study /quiz /exam-papers /doc-parse /companion
- * 3. 错题与复测（/errors）  — 跨资料错题、空白二刷与针对性复测
- * 4. 学情与图谱（/analytics）— 考情与学习统计、薄弱点与一键切换全屏交互图谱
- * 5. 笔记（/notes）         — KaTeX 富文本笔记与划词 Tip 回跳
+ * 新版冻结主导航（02.05.02 · 方案 1 纯 2 字闭环）：
+ * 1. 今日（/）         — 今日任务与居中 Tina 随时问
+ * 2. 资料（/library）   — 讲义、教材、真题原件；单书内含阅读伴读与知识图谱
+ * 3. 刷题（/practice）  — 统一做题大厅：开始刷题 / 错题本（含空白二刷）/ 薄弱专项
+ * 4. 笔记（/notes）     — 个人沉淀笔记与题解摘录
+ * 5. 学情（/analytics） — 活跃时长、正确率趋势、薄弱诊断与学习报告
  *
- * Tina 改为全站任意页面右侧可一键唤出/常驻的上下文伴读栏（Ctrl+J）。
- * 插件、提示词与服务配置统一收进「设置 → 高级与本地引擎」。
+ * Tina 改为全站任意非对话页面右侧平级 14px 圆角白板伴读栏（Ctrl+J）。
+ * 在 /tina、/chat、/quiz/session、/companion 等自带专属对话流的页面自动隐藏全局 Tina 栏。
  */
 export const navGroups: NavGroup[] = [
   {
     title: "",
     items: [
       { label: "今日", to: "/", icon: Compass, end: true },
-      { label: "资料与试卷", to: "/library", icon: FolderOpen, end: false },
-      { label: "错题与复测", to: "/errors", icon: RotateCcw, end: false },
-      { label: "学情与图谱", to: "/analytics", icon: BarChart3, end: false },
+      { label: "资料", to: "/library", icon: FolderOpen, end: false },
+      { label: "刷题", to: "/practice", icon: PenLine, end: false },
       { label: "笔记", to: "/notes", icon: NotebookPen, end: false },
+      { label: "学情", to: "/analytics", icon: BarChart3, end: false },
     ],
   },
 ]
 
 export const TINA_PATH = "/tina"
+
+/** 单对话流铁律：页面已内置独立 AI 对话或题面辅导流时，不再叠加全局 Tina 侧栏 */
+export function hasDedicatedAiStream(pathname: string): boolean {
+  return (
+    pathname === "/tina" ||
+    pathname.startsWith("/tina/") ||
+    pathname === "/chat" ||
+    pathname.startsWith("/chat/") ||
+    pathname.startsWith("/quiz/session") ||
+    pathname.startsWith("/companion")
+  )
+}
 
 /** 桌面侧栏与移动端底栏共用的单一路由归属判定（避免两端漂移） */
 export function isNavSectionActive(sectionTo: string, pathname: string): boolean {
@@ -39,28 +51,31 @@ export function isNavSectionActive(sectionTo: string, pathname: string): boolean
   if (sectionTo === "/library") {
     return (
       pathname.startsWith("/library") ||
+      pathname.startsWith("/knowledge") ||
       pathname.startsWith("/quiz/doc") ||
       pathname.startsWith("/quiz/group") ||
-      pathname === "/quiz" ||
       pathname.startsWith("/study/workspace") ||
       pathname.startsWith("/study/chapter") ||
+      pathname.startsWith("/study/graph") ||
       pathname === "/study" ||
       pathname.startsWith("/companion") ||
-      pathname.startsWith("/exam-papers") ||
       pathname.startsWith("/question-gen") ||
       pathname.startsWith("/doc-parse")
     )
   }
-  if (sectionTo === "/errors") {
+  if (sectionTo === "/practice") {
     return (
+      pathname.startsWith("/practice") ||
       pathname.startsWith("/errors") ||
       pathname.startsWith("/study/practice") ||
       pathname.startsWith("/quiz/session") ||
+      pathname === "/quiz" ||
+      pathname.startsWith("/exam-papers") ||
       pathname.startsWith("/training")
     )
   }
   if (sectionTo === "/analytics") {
-    return pathname.startsWith("/analytics") || pathname.startsWith("/study/graph")
+    return pathname.startsWith("/analytics")
   }
   return pathname.startsWith(sectionTo)
 }

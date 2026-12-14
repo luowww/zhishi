@@ -73,10 +73,11 @@ describe("Sidebar · 方案 C 无框 5 主入口冻结规范（02.05.02 / 02.05.
     expect(todayLink.className).toContain("rounded-[10px]")
     expect(todayLink.className).not.toContain("shadow-sm")
 
-    for (const label of ["今日", "资料与试卷", "错题与复测", "学情与图谱", "笔记", "设置"]) {
+    for (const label of ["今日", "资料", "刷题", "笔记", "学情", "设置"]) {
       expect(screen.getByRole("link", { name: label })).toBeInTheDocument()
     }
-    // 插件已收纳至设置→高级，不再占用一级主侧栏
+    // 绝不出现「与」字拼接入口，且插件已收纳至设置→高级
+    expect(screen.queryByRole("link", { name: /与/ })).toBeNull()
     expect(screen.queryByRole("link", { name: "插件" })).toBeNull()
   })
 
@@ -89,6 +90,11 @@ describe("Sidebar · 方案 C 无框 5 主入口冻结规范（02.05.02 / 02.05.
     expect(document.querySelector("canvas")).toBeNull()
     await user.click(tinaBtn)
     expect(mocks.toggleTina).toHaveBeenCalledTimes(1)
+  })
+
+  it("单对话流铁律：在 /tina 主对话页隐藏侧栏重复的 Tina 伴读按钮", () => {
+    renderSidebar("/tina")
+    expect(screen.queryByRole("button", { name: "Tina 伴读" })).toBeNull()
   })
 
   it("底部快捷明暗切换按钮可在亮/暗模式间切换", async () => {

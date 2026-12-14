@@ -6,6 +6,7 @@ import { Topbar } from "./Topbar"
 import { StatusRail } from "./StatusRail"
 import { MobileTabBar } from "./MobileTabBar"
 import { TinaCompanionRail } from "./TinaCompanionRail"
+import { hasDedicatedAiStream } from "@/data/nav"
 import { useUI } from "@/context/UIContext"
 import { useKeyboardInset } from "@/hooks/useKeyboardInset"
 import { useOverflowDebug } from "@/lib/overflowDebug"
@@ -38,15 +39,19 @@ export function AppShell({
   mobileSurface = "grouped",
   hideMobileBar = false,
 }: AppShellProps) {
-  const { mobileMenuOpen, setMobileMenuOpen, sidebarCollapsed, setSidebarCollapsed } = useUI()
+  const { mobileMenuOpen, setMobileMenuOpen, sidebarCollapsed, setSidebarCollapsed, setTinaOpen } = useUI()
   const { pathname, search } = useLocation()
   const keyboardInset = useKeyboardInset()
+  const dedicatedAi = hasDedicatedAiStream(pathname)
 
   useOverflowDebug(new URLSearchParams(search).has("overflow"), pathname)
 
   useEffect(() => {
     setMobileMenuOpen(false)
-  }, [pathname, setMobileMenuOpen])
+    if (dedicatedAi) {
+      setTinaOpen(false)
+    }
+  }, [pathname, dedicatedAi, setMobileMenuOpen, setTinaOpen])
 
   useEffect(() => {
     if (!mobileMenuOpen) return
@@ -91,15 +96,15 @@ export function AppShell({
         <Sidebar />
       </div>
 
-      {/* 主纯白圆角内嵌画布 + 右侧全局 Tina 伴读栏 */}
-      <div
-        className={cn(
-          "relative flex min-w-0 flex-1 overflow-hidden",
-          "md:rounded-tl-workspace md:border-t md:border-l md:border-line-light md:bg-surface",
-          mobileSurface === "paper" ? "bg-surface" : "bg-ios-grouped",
-        )}
-      >
-        <div className="relative flex min-w-0 flex-1 flex-col">
+      {/* 桌面暖石底盘 8px 细槽 + L1 同级 14px 圆角双白板（主画布 + 右侧全局 Tina 伴读栏） */}
+      <div className="relative flex min-w-0 flex-1 overflow-hidden md:gap-2 md:p-2 md:pl-0">
+        <div
+          className={cn(
+            "relative flex min-w-0 flex-1 flex-col overflow-hidden",
+            "md:rounded-workspace md:border md:border-line-light md:bg-surface",
+            mobileSurface === "paper" ? "bg-surface" : "bg-ios-grouped",
+          )}
+        >
           <Topbar />
           <main
             className={cn(
@@ -125,8 +130,8 @@ export function AppShell({
           <StatusRail />
         </div>
 
-        {/* 全局上下文 Tina 伴读栏（桌面右侧 368px / 移动框内 BottomSheet） */}
-        <TinaCompanionRail />
+        {/* 单对话流铁律：在已有专属 AI 对话/辅导流的页面不叠加全局 Tina 侧栏 */}
+        {!dedicatedAi && <TinaCompanionRail />}
       </div>
 
       {/* 移动端 Apple iOS 26 底部悬浮双岛导航 */}

@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react"
 import { Minus, Square, X, Copy, PanelLeftClose, PanelLeftOpen, Sparkles } from "lucide-react"
+import { useLocation } from "react-router-dom"
+import { hasDedicatedAiStream } from "@/data/nav"
 import { useUI } from "@/context/UIContext"
 import { cn } from "@/lib/utils"
 
@@ -22,8 +24,10 @@ function bridge(): ElectronBridge | undefined {
  */
 export function DesktopTitlebar() {
   const api = bridge()
+  const { pathname } = useLocation()
   const { sidebarCollapsed, toggleSidebar, tinaOpen, toggleTina } = useUI()
   const [maximized, setMaximized] = useState(false)
+  const dedicatedAi = hasDedicatedAiStream(pathname)
 
   useEffect(() => {
     if (!api?.isElectron) return
@@ -60,23 +64,27 @@ export function DesktopTitlebar() {
       )}
       <div className="flex-1" />
       <div className="electron-no-drag relative flex items-center gap-0.5">
-        <button
-          type="button"
-          onClick={toggleTina}
-          className={cn(
-            "mr-1.5 inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium transition-colors",
-            tinaOpen
-              ? "bg-sea-subtle text-sea"
-              : "text-ink-soft hover:bg-hover-soft hover:text-ink",
-          )}
-          aria-label="Tina 伴读"
-          aria-pressed={tinaOpen}
-          title="展开/收起 Tina 伴读栏（Ctrl+J）"
-        >
-          <Sparkles className="h-3.5 w-3.5" strokeWidth={1.8} />
-          Tina
-        </button>
-        <span className="mx-1 h-3.5 w-px bg-line-light" aria-hidden="true" />
+        {!dedicatedAi && (
+          <>
+            <button
+              type="button"
+              onClick={toggleTina}
+              className={cn(
+                "mr-1.5 inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium transition-colors",
+                tinaOpen
+                  ? "bg-sea-subtle text-sea"
+                  : "text-ink-soft hover:bg-hover-soft hover:text-ink",
+              )}
+              aria-label="Tina 伴读"
+              aria-pressed={tinaOpen}
+              title="展开/收起 Tina 伴读栏（Ctrl+J）"
+            >
+              <Sparkles className="h-3.5 w-3.5" strokeWidth={1.8} />
+              Tina
+            </button>
+            <span className="mx-1 h-3.5 w-px bg-line-light" aria-hidden="true" />
+          </>
+        )}
         <button
           type="button"
           onClick={() => void api.minimizeWindow?.()}

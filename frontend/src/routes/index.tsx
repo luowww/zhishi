@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from "react"
+﻿import { lazy, Suspense, useEffect, useState } from "react"
 import { Routes, Route, Navigate, useParams } from "react-router-dom"
 import { useAuth } from "@/context/AuthContext"
 import { isServerConfigured } from "@/lib/api"
@@ -42,7 +42,11 @@ import { DocParsePage } from "@/features/doc-parse/DocParsePage"
 import { ExamPaperDetailPage, ExamPaperOverviewPage } from "@/features/exam-papers/ExamPaperPages"
 import { DialogueFirstPage } from "@/features/dialogue/DialogueFirstPage"
 import { LibraryHubPage } from "@/features/library/LibraryHubPage"
-import { ErrorsHubPage } from "@/features/errors/ErrorsHubPage"
+import { PracticeHubPage } from "@/features/practice/PracticeHubPage"
+
+const DevDesignSystemPage = import.meta.env.DEV
+  ? lazy(() => import("@/features/dev-showcase/DesignSystemPage"))
+  : null
 
 function ExamPaperDetailPageRoute() {
   const { documentId = "" } = useParams()
@@ -110,17 +114,28 @@ function LegacyStudyPlanRedirect() {
 export function AppRoutes() {
   return (
     <Routes>
+      {DevDesignSystemPage && (
+        <Route
+          path="/dev/design-system"
+          element={
+            <Suspense fallback={<div className="p-8 text-body text-ink-soft">加载设计系统活展板…</div>}>
+              <DevDesignSystemPage />
+            </Suspense>
+          }
+        />
+      )}
       <Route path="/setup" element={<ServerSetupPage />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
       <Route path="/terms" element={<LegalPage doc="terms" />} />
       <Route path="/privacy" element={<LegalPage doc="privacy" />} />
       <Route path="/onboarding" element={<RequireServer><OnboardingPage /></RequireServer>} />
-      {/* 02.05.02 收敛主路由：/ 今日、/library 资料与试卷、/errors 错题与复测、/analytics 学情与图谱、/notes 笔记 */}
+      {/* 02.05.02 方案 1 纯 2 字主路由：/ 今日、/library 资料、/practice 刷题、/notes 笔记、/analytics 学情 */}
       <Route path="/" element={<RequireServer><DashboardPage /></RequireServer>} />
       <Route path="/home" element={<Navigate to="/" replace />} />
       <Route path="/library" element={<RequireServer><LibraryHubPage /></RequireServer>} />
-      <Route path="/errors" element={<RequireServer><ErrorsHubPage /></RequireServer>} />
+      <Route path="/practice" element={<RequireServer><PracticeHubPage /></RequireServer>} />
+      <Route path="/errors" element={<Navigate to="/practice?tab=errors" replace />} />
       <Route path="/chat" element={<RequireServer><ChatPage /></RequireServer>} />
       <Route path="/tina" element={<RequireServer><DialogueFirstPage /></RequireServer>} />
       <Route path="/notes" element={<RequireServer><NotesPage /></RequireServer>} />

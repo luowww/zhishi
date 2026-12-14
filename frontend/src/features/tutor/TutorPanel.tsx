@@ -283,21 +283,22 @@ export const TutorPanel = forwardRef<TutorPanelHandle, TutorPanelProps>(function
   return (
     <div
       className={cn(
-        "flex flex-col h-full min-h-0 overflow-hidden bg-surface border border-line-soft rounded-lg",
+        "flex flex-col h-full min-h-0 overflow-hidden bg-surface border border-line-light rounded-workspace",
         className,
       )}
     >
-      <div className="flex items-center gap-2 px-4 py-3 border-b border-line-soft shrink-0">
-        <div className="flex-1 min-w-0 text-card-title font-semibold text-ink-primary">
-          AI辅导
+      <div className="flex h-[54px] items-center gap-2 px-5 border-b border-line-light shrink-0">
+        <div className="flex-1 min-w-0 text-[14.5px] font-semibold tracking-[-0.01em] text-ink">
+          Tina 辅导
         </div>
         {onClose && (
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-md flex items-center justify-center text-ink-tertiary hover:text-ink-primary hover:bg-surface-soft"
+            className="w-7 h-7 rounded-md flex items-center justify-center text-ink-soft hover:text-ink hover:bg-hover-soft transition-colors"
+            aria-label="收起辅导"
           >
-            <X className="w-4 h-4" strokeWidth={2} />
+            <X className="w-4 h-4" strokeWidth={1.8} />
           </button>
         )}
       </div>
@@ -305,57 +306,58 @@ export const TutorPanel = forwardRef<TutorPanelHandle, TutorPanelProps>(function
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
-        className="flex-1 min-h-0 overflow-y-auto scroll-thin p-4 space-y-3"
+        className="ios-scroll flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-5 text-[14px] leading-[1.78] select-text"
       >
         {loading ? (
-          <div className="flex items-center justify-center py-8 text-ink-tertiary gap-2">
-            <Loader2 className="w-5 h-5 animate-spin" />
-            <span className="text-body">准备辅导中...</span>
+          <div className="flex items-center justify-center py-8 text-ink-soft gap-2">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            <span className="text-[13.5px]">准备辅导中…</span>
           </div>
         ) : error ? (
-          <div className="text-body text-danger">{error}</div>
+          <div className="text-[13.5px] text-danger">{error}</div>
         ) : messages.length === 0 ? (
-          <div className="text-small text-ink-tertiary text-center py-6">
-            说说哪里不懂，AI 辅导会结合原文引导你思考
+          <div className="text-[13px] text-ink-disabled py-4 leading-relaxed">
+            说说哪一步卡住了，Tina 会结合本题思路带你定位前置断点。
           </div>
         ) : (
           messages.map((m, i) => (
             <div
               key={i}
               className={cn(
-                "text-body leading-relaxed",
-                m.role === "user"
-                  ? "flex justify-end"
-                  : "flex mr-2"
+                m.role === "user" ? "flex justify-end" : "text-ink",
               )}
             >
-              <div
-                className={cn(
-                  "rounded-lg px-3 py-2 max-w-[85%]",
-                  m.role === "user"
-                    ? "bg-action text-white dark:bg-paper-2 dark:text-ink dark:border dark:border-line rounded-tr-xs shadow-xs"
-                    : "bg-surface border border-line-soft text-ink-primary rounded-tl-xs"
-                )}
-              >
-                {m.role === "user" && m.attachments && m.attachments.length > 0 && (
-                  <MessageImages ids={m.attachments} className="mb-2" />
-                )}
-                <TutorMessageBody
-                  content={m.content}
-                  reasoningContent={m.reasoning_content}
-                  role={m.role}
-                  isStreamingPlaceholder={sending && i === messages.length - 1 && m.role === "assistant"}
-                />
-              </div>
+              {m.role === "user" ? (
+                <div className="max-w-[88%] rounded-2xl bg-surface-subtle px-3.5 py-2 text-[13.5px] text-ink">
+                  {m.attachments && m.attachments.length > 0 && (
+                    <MessageImages ids={m.attachments} className="mb-2" />
+                  )}
+                  <TutorMessageBody
+                    content={m.content}
+                    reasoningContent={m.reasoning_content}
+                    role={m.role}
+                    isStreamingPlaceholder={false}
+                  />
+                </div>
+              ) : (
+                <div className="min-w-0 text-ink">
+                  <TutorMessageBody
+                    content={m.content}
+                    reasoningContent={m.reasoning_content}
+                    role={m.role}
+                    isStreamingPlaceholder={sending && i === messages.length - 1 && m.role === "assistant"}
+                  />
+                </div>
+              )}
             </div>
           ))
         )}
         <div ref={messagesEndRef} aria-hidden />
       </div>
 
-      <div className="p-3 border-t border-line-soft shrink-0 space-y-2">
+      <div className="px-4 py-3 border-t border-line-light shrink-0 space-y-2">
         {attachments.error && <div className="text-small text-danger">{attachments.error}</div>}
-        <div className="rounded-[28px] border border-line bg-surface shadow-xs focus-within:border-line-strong focus-within:shadow-card transition-fine">
+        <div className="rounded-[23px] border border-line bg-surface focus-within:border-line-strong transition-colors">
           {attachments.items.length > 0 && (
             <AttachmentThumbnails items={attachments.items} onRemove={attachments.remove} className="px-4 pt-3" />
           )}

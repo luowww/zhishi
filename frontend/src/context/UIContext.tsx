@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react"
+import { hasDedicatedAiStream } from "@/data/nav"
 
 interface UIState {
   sidebarCollapsed: boolean
@@ -110,10 +111,13 @@ export function UIProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("resize", onResize)
   }, [])
 
-  // 全局 Ctrl/Cmd + J 快捷键一键展开/收起 Tina 伴读栏（0ms 瞬时响应）
+  // 全局 Ctrl/Cmd + J 快捷键一键展开/收起 Tina 伴读栏（单对话流页自动忽略）
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j") {
+        if (typeof window !== "undefined" && hasDedicatedAiStream(window.location.pathname)) {
+          return
+        }
         e.preventDefault()
         setTinaOpen((v) => !v)
       }

@@ -4,7 +4,9 @@
     "name": "Zhujian Design Tokens — Scheme C (Foggy Academic)",
     "version": "1.0.0-locked",
     "lockedAt": "2026-12-14",
-    "sourceDoc": "Feishu Space B 02.05.03 (rev=18)"
+    "sourceDoc": "https://icnkr8sz2ulf.feishu.cn/wiki/EbxFwgvBJijT9jk23IxcWFV2nwf",
+    "localSpec": "zhishi/frontend/design-system/DESIGN.md",
+    "liveShowcase": "/dev/design-system"
   },
   "color": {
     "light": {

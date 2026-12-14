@@ -318,7 +318,7 @@ export function DashboardPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => navigate("/errors")}
+                  onClick={() => navigate("/practice?tab=errors")}
                   className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[12px] text-ink-soft transition-colors hover:bg-hover-soft hover:text-ink"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />

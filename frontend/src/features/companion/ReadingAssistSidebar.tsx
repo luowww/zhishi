@@ -224,23 +224,21 @@ export function ReadingAssistSidebar({
               《{docName}》{pageNumber != null ? `· 第 ${pageNumber} 页` : ""} · 对话按书保存
             </div>
           </div>
-          <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto scroll-thin p-3 space-y-2.5 bg-paper">
+          <div ref={scrollRef} className="ios-scroll flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-5 bg-surface text-[14px] leading-[1.78]">
             {loading ? (
               <div className="flex items-center justify-center py-8 text-caption text-ink-disabled gap-1.5">
                 <Loader2 className="w-3.5 h-3.5 animate-spin" /> 加载对话记录…
               </div>
             ) : messages.length === 0 ? (
-              <div className="text-caption text-ink-disabled text-center py-8 leading-relaxed">
-                本页有不懂的地方？直接问我。
-                <br />
-                对话记录会按这本书自动保存。
+              <div className="text-[13px] text-ink-disabled py-6 leading-relaxed">
+                本页有不懂的地方？直接问 Tina，对话记录会按这本书自动保存。
               </div>
             ) : (
               messages.map((m, i) => {
                 if (m.role !== "assistant") {
                   return (
                     <div key={i} className="flex justify-end">
-                      <div className="max-w-[85%] rounded-lg px-3 py-2 text-small leading-relaxed whitespace-pre-wrap bg-ink text-paper rounded-br-sm">
+                      <div className="max-w-[88%] rounded-2xl bg-surface-subtle px-3.5 py-2 text-[13.5px] leading-relaxed whitespace-pre-wrap text-ink">
                         {m.content}
                       </div>
                     </div>
@@ -248,39 +246,32 @@ export function ReadingAssistSidebar({
                 }
                 const isStreaming = streamingId != null && i === messages.length - 1
                 return (
-                  <div key={i} className="space-y-1">
-                    <div className="flex justify-start">
-                      <div
-                        className={cn(
-                          "max-w-[85%] rounded-lg px-3 py-2 text-small leading-relaxed bg-paper-2 border border-line-light rounded-bl-sm",
-                          m.content === "" && isStreaming && "min-h-[2rem]"
-                        )}
-                      >
-                        {m.content ? (
-                          !isStreaming && humanizeStreamErrorText(m.content) ? (
-                            (() => {
-                              const err = humanizeStreamErrorText(m.content)!
-                              return <InlineErrorCard message={err.message} action={err.action} compact />
-                            })()
-                          ) : (
-                            <div className="text-body text-ink leading-relaxed">
-                              <MarkdownWithMath className="prose prose-sm max-w-none prose-p:my-1 prose-p:text-inherit prose-headings:text-inherit prose-strong:text-inherit">
-                                {m.content}
-                              </MarkdownWithMath>
-                            </div>
-                          )
-                        ) : isStreaming ? (
-                          ""
+                  <div key={i} className="space-y-1.5">
+                    <div className={cn("min-w-0 text-ink", m.content === "" && isStreaming && "min-h-[1.5rem]")}>
+                      {m.content ? (
+                        !isStreaming && humanizeStreamErrorText(m.content) ? (
+                          (() => {
+                            const err = humanizeStreamErrorText(m.content)!
+                            return <InlineErrorCard message={err.message} action={err.action} compact />
+                          })()
                         ) : (
-                          "（暂无回复）"
-                        )}
-                        {isStreaming && (
-                          <span className="inline-block w-1.5 h-3.5 bg-sea align-text-bottom ml-0.5 animate-pulse" />
-                        )}
-                      </div>
+                          <div className="text-[14px] text-ink leading-[1.78]">
+                            <MarkdownWithMath className="prose prose-sm max-w-none prose-p:my-1 prose-p:text-inherit prose-headings:text-inherit prose-strong:text-inherit">
+                              {m.content}
+                            </MarkdownWithMath>
+                          </div>
+                        )
+                      ) : isStreaming ? (
+                        ""
+                      ) : (
+                        "（暂无回复）"
+                      )}
+                      {isStreaming && (
+                        <span className="inline-block w-1.5 h-3.5 bg-sea align-text-bottom ml-0.5 animate-pulse" />
+                      )}
                     </div>
                     {m.content && !isStreaming && onSaveTip && (
-                      <div className="flex justify-start pl-1">
+                      <div className="flex justify-start">
                         <button
                           type="button"
                           onClick={() =>
@@ -289,7 +280,7 @@ export function ReadingAssistSidebar({
                           className="inline-flex items-center gap-1 text-caption text-sea hover:underline"
                         >
                           <StickyNote className="w-3 h-3" strokeWidth={2} />
-                          tip 到笔记
+                          存为笔记 Tip
                         </button>
                       </div>
                     )}
@@ -305,8 +296,8 @@ export function ReadingAssistSidebar({
               </div>
             )}
           </div>
-          <div className="border-t border-line bg-paper px-3 py-2.5 shrink-0">
-            <div className="rounded-[28px] border border-line bg-surface shadow-xs focus-within:border-line-strong focus-within:shadow-card transition-fine">
+          <div className="border-t border-line-light bg-surface px-4 py-3 shrink-0">
+            <div className="rounded-[23px] border border-line bg-surface focus-within:border-line-strong transition-colors">
               <div className="flex items-end gap-2 pl-4 pr-2 py-1.5">
                 <textarea
                   ref={inputRef}

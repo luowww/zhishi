@@ -1,11 +1,11 @@
 import { useLocation, useNavigate } from "react-router-dom"
-import { BookOpen, Camera, Compass, FolderOpen, RotateCcw } from "lucide-react"
+import { BookOpen, Camera, Compass, FolderOpen, PenLine } from "lucide-react"
 import { isNavSectionActive } from "@/data/nav"
 import { useUI } from "@/context/UIContext"
 import { cn } from "@/lib/utils"
 
 interface MobileTabItem {
-  key: "today" | "library" | "errors" | "study"
+  key: "today" | "library" | "practice" | "study"
   label: string
   icon: typeof Compass
   to?: string
@@ -14,13 +14,13 @@ interface MobileTabItem {
 const MOBILE_TABS: MobileTabItem[] = [
   { key: "today", label: "今日", icon: Compass, to: "/" },
   { key: "library", label: "资料", icon: FolderOpen, to: "/library" },
-  { key: "errors", label: "错题", icon: RotateCcw, to: "/errors" },
+  { key: "practice", label: "刷题", icon: PenLine, to: "/practice" },
   { key: "study", label: "伴读", icon: BookOpen },
 ]
 
 /**
  * 原生 Apple iOS 26 底部悬浮双岛导航（02.05.03 冻结规范）：
- * - 左侧：58pt 高 Liquid Glass 悬浮胶囊 TabBar（4 项核心）+ 同心内选中胶囊
+ * - 左侧：58pt 高 Liquid Glass 悬浮胶囊 TabBar（今日 / 资料 / 刷题 / 伴读）+ 同心内选中胶囊
  * - 右侧：58pt 独立圆形 Liquid Glass 拍题岛（接入真实 Tina 拍图提问）
  * - 底层：滚动边缘柔和渐隐 + Home Indicator
  */
@@ -33,8 +33,8 @@ export function MobileTabBar({ paperSurface = false }: { paperSurface?: boolean 
     ? "study"
     : isNavSectionActive("/library", pathname)
       ? "library"
-      : isNavSectionActive("/errors", pathname)
-        ? "errors"
+      : isNavSectionActive("/practice", pathname)
+        ? "practice"
         : "today"
 
   return (

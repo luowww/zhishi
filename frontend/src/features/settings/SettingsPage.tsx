@@ -460,7 +460,7 @@ export function SettingsPage() {
                     className={cn(
                       "inline-flex items-center gap-1.5 h-8 px-3.5 whitespace-nowrap shrink-0 rounded-full text-caption font-medium transition-fine focus-ring",
                       active
-                        ? "bg-surface text-primary shadow-sm"
+                        ? "bg-surface text-primary ring-1 ring-line-light"
                         : "text-ink-soft can-hover:hover:text-ink",
                     )}
                   >
@@ -585,7 +585,7 @@ export function SettingsPage() {
                   onChange={(e) => setGoalText(e.target.value)}
                   rows={3}
                   placeholder="写清楚你想达成什么，任务会按这个排"
-                  className="w-full resize-none rounded-sm bg-surface border border-line px-3.5 py-2.5 text-body text-ink placeholder:text-ink-disabled shadow-xs focus:outline-none focus:border-sea-bright/60 focus:ring-2 focus:ring-sea-bright/15"
+                  className="w-full resize-none rounded-[10px] bg-surface border border-line px-3.5 py-2.5 text-body text-ink placeholder:text-ink-disabled focus:outline-none focus:border-sea-bright/60 focus:ring-2 focus:ring-sea-bright/15"
                 />
               </Field>
               <div className="flex justify-end">
@@ -619,7 +619,7 @@ export function SettingsPage() {
                   className={cn(
                     "h-8 px-3.5 whitespace-nowrap shrink-0 rounded-full text-caption font-medium transition-fine focus-ring",
                     tinaStyle === opt.value
-                      ? "bg-surface text-primary shadow-sm"
+                      ? "bg-surface text-primary ring-1 ring-line-light"
                       : "text-ink-soft can-hover:hover:text-ink",
                   )}
                 >
@@ -638,42 +638,44 @@ export function SettingsPage() {
           </div>
         </SettingsSection>
 
-        {/* ─── 学习强度 ─────────────────────────────────── */}
+        {/* ─── 学习强度（统一采用分段胶囊 + 说明行，零卡片混搭） ─── */}
         <SettingsSection
           title="学习强度"
           description="决定点「学这一章」时每关放几道题；改完对之后新排的关卡生效。"
         >
-          <div className="grid gap-3 sm:grid-cols-3">
-            {(
-              [
-                { value: "gentle" as const, label: "温柔", desc: "每关 2~3 道，少而准" },
-                { value: "normal" as const, label: "标准", desc: "每关 3~6 道，讲练平衡" },
-                { value: "strict" as const, label: "严格", desc: "每关 5~8 道，覆盖易错" },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                disabled={loading}
-                onClick={() => void pickStudyTier(opt.value)}
-                className={cn(
-                  "rounded-xl border px-4 py-3 text-left transition-colors",
-                  studyTier === opt.value
-                    ? "border-sea bg-sea-subtle"
-                    : "border-line bg-surface can-hover:hover:border-sea/40",
-                )}
-              >
-                <span
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="inline-flex w-fit max-w-full overflow-x-auto items-center gap-0.5 p-1 rounded-full bg-paper-2 border border-line-light">
+              {(
+                [
+                  { value: "gentle" as const, label: "温柔（2~3 题）" },
+                  { value: "normal" as const, label: "标准（3~6 题）" },
+                  { value: "strict" as const, label: "严格（5~8 题）" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={studyTier === opt.value}
+                  disabled={loading}
+                  onClick={() => void pickStudyTier(opt.value)}
                   className={cn(
-                    "block text-small font-semibold",
-                    studyTier === opt.value ? "text-sea" : "text-ink",
+                    "h-8 px-3.5 whitespace-nowrap shrink-0 rounded-full text-caption font-medium transition-fine focus-ring",
+                    studyTier === opt.value
+                      ? "bg-surface text-primary ring-1 ring-line-light"
+                      : "text-ink-soft can-hover:hover:text-ink",
                   )}
                 >
                   {opt.label}
-                </span>
-                <span className="mt-0.5 block text-caption text-ink-soft">{opt.desc}</span>
-              </button>
-            ))}
+                </button>
+              ))}
+            </div>
+            <span className="text-caption text-ink-disabled">
+              {studyTier === "gentle"
+                ? "少而准，适合快速过一遍主干"
+                : studyTier === "strict"
+                  ? "高覆盖，适合考前查漏补缺"
+                  : "讲练平衡，日常推荐"}
+            </span>
           </div>
         </SettingsSection>
 
@@ -730,15 +732,14 @@ export function SettingsPage() {
         >
           <div className="space-y-4">
             {llm.provider === "gateway" ? (
-              <p className="text-small text-ink-soft rounded-xl border border-line-light bg-paper-2/70 px-4 py-3">
+              <p className="border-l-2 border-sea/45 pl-3.5 py-0.5 text-small text-ink-soft leading-relaxed">
                 已登录 {llm.gateway_email || "云端账号"}：对话、出题、编排走云端网关（
                 <span className="font-mono text-ink">{llm.model_name || "deepseek-flash"}</span>
-                ）的短效 Key，客户端会自动续期。
-                本地备用 Key 已停用，不再作为网关失败时的回退。
+                ）的短效 Key，客户端会自动续期。本地备用 Key 已停用。
               </p>
             ) : (
-              <p className="text-small text-warning rounded-xl border border-warning/25 bg-warning-soft px-4 py-3">
-                未登录云端，或短效网关 Key 未就绪：AI 功能暂不可用。请先登录云端账号。
+              <p className="border-l-2 border-warning pl-3.5 py-0.5 text-small text-warning leading-relaxed">
+                未登录云端，或短效网关 Key 未就绪：AI 功能暂不可用，请先登录竹渐账号。
               </p>
             )}
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -844,7 +845,7 @@ export function SettingsPage() {
         {/* ─── MinerU 文档解析 ──────────────────────────── */}
         <SettingsSection
           title="MinerU 文档解析"
-          description="扫描件解析优先走智序网关 OCR；下方 MinerU 配置仅作为网关不可用时的兜底。保存后写入 config.yml。"
+          description="扫描件解析优先走竹渐云端网关 OCR；下方 MinerU 配置仅作为网关不可用时的兜底。保存后写入 config.yml。"
         >
           {loading ? (
             <p className="text-body text-ink-soft">加载中…</p>
@@ -852,9 +853,9 @@ export function SettingsPage() {
             <div className="space-y-4">
               <div className="flex items-center justify-between gap-4 py-1">
                 <div className="min-w-0">
-                  <div className="text-[14px] font-medium text-ink">扫描件优先走智序网关 OCR</div>
+                  <div className="text-[14px] font-medium text-ink">扫描件优先走竹渐云端网关 OCR</div>
                   <p className="mt-0.5 text-caption text-ink-soft">
-                    登录智序后无需自配 MinerU：OCR 先走智序网关（每天 500 页 / 单次 50MB）；只有网关关闭或不可用时，才回退到下方 mineru.net / 本地配置。
+                    登录竹渐账号后无需自配 MinerU：OCR 先走云端网关（每天 500 页 / 单次 50MB）；只有网关关闭或不可用时，才回退到下方 mineru.net / 本地配置。
                   </p>
                 </div>
                 <Switch
@@ -883,7 +884,7 @@ export function SettingsPage() {
                       className={cn(
                         "h-8 px-3.5 whitespace-nowrap shrink-0 rounded-full text-caption font-medium transition-fine focus-ring",
                         mineruMode === opt.value
-                          ? "bg-surface text-primary shadow-sm"
+                          ? "bg-surface text-primary ring-1 ring-line-light"
                           : "text-ink-soft can-hover:hover:text-ink",
                       )}
                     >
@@ -912,7 +913,7 @@ export function SettingsPage() {
                       className={cn(
                         "h-8 px-3.5 whitespace-nowrap shrink-0 rounded-full text-caption font-medium transition-fine focus-ring",
                         mineruPolicy === opt.value
-                          ? "bg-surface text-primary shadow-sm"
+                          ? "bg-surface text-primary ring-1 ring-line-light"
                           : "text-ink-soft can-hover:hover:text-ink",
                       )}
                     >
@@ -963,7 +964,7 @@ export function SettingsPage() {
                           className={cn(
                             "h-8 px-3.5 whitespace-nowrap shrink-0 rounded-full text-caption font-medium transition-fine focus-ring",
                             mineruModel === opt.value
-                              ? "bg-surface text-primary shadow-sm"
+                              ? "bg-surface text-primary ring-1 ring-line-light"
                               : "text-ink-soft can-hover:hover:text-ink",
                           )}
                         >
@@ -974,7 +975,7 @@ export function SettingsPage() {
                   </div>
                 </div>
               ) : (
-                <div className="rounded-xl border border-line-light bg-paper-2/60 p-4 space-y-2.5">
+                <div className="border-l-2 border-line-strong pl-4 py-1 space-y-2.5">
                   <p className="text-small text-ink-soft">
                     本地模式不需要 Token：按需才拉起 <span className="font-mono text-ink">mineru-api</span>（无任务不启动），空闲自动释放。
                   </p>

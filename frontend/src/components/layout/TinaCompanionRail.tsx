@@ -287,7 +287,7 @@ export function TinaCompanionRail() {
   return (
     <aside
       data-testid="tina-companion-rail"
-      className="hidden h-full w-[368px] shrink-0 flex-col border-l border-line-light bg-surface lg:flex"
+      className="hidden h-full w-[368px] shrink-0 flex-col overflow-hidden rounded-workspace border border-line-light bg-surface lg:flex"
     >
       <TinaRailBody onClose={() => setTinaOpen(false)} />
     </aside>

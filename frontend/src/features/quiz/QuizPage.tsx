@@ -1067,7 +1067,8 @@ export function QuizPage() {
           )}
           <div
             className={cn(
-              "bg-surface border border-line-light rounded-2xl shadow-card flex-col min-h-0 overflow-hidden",              embedded && "flex-1",
+              "bg-surface border border-line-light rounded-workspace flex-col min-h-0 overflow-hidden",
+              embedded && "flex-1",
               mobilePane === "question" ? "flex" : "hidden lg:flex",
             )}
           >
@@ -1317,7 +1318,7 @@ export function QuizPage() {
               )}
             >
               {blankRedo && !lastResult && !revealedIds[currentQuestion.question_id] ? (
-                <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-line-soft bg-surface-soft px-6 py-8 text-center">
+                <div className="flex flex-1 flex-col items-center justify-center rounded-workspace border border-line-light bg-surface px-6 py-8 text-center">
                   <p className="text-[14px] font-medium text-ink-primary">空白二刷模式</p>
                   <p className="mt-1.5 text-[12.5px] leading-relaxed text-ink-secondary">
                     已隐藏本题历史辅导与提示，方便独立作答。提交答案后将自动展开解析。
@@ -1350,7 +1351,7 @@ export function QuizPage() {
         </div>
       )}
       {phase === "quiz" && reviewItems.length > 0 && (!blankRedo || !!lastResult) && (
-        <div className="mt-4 bg-surface border border-line-light rounded-2xl shadow-card">
+        <div className="mt-4 border-t border-line-light pt-3">
           <button
             type="button"
             onClick={() => setReviewOpen((v) => !v)}

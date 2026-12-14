@@ -1,5 +1,6 @@
 import { PanelRight, Sparkles } from "lucide-react"
 import { useLocation } from "react-router-dom"
+import { hasDedicatedAiStream } from "@/data/nav"
 import { useUI } from "@/context/UIContext"
 import { BRAND_CONFIG } from "@/lib/brand"
 import { cn } from "@/lib/utils"
@@ -9,15 +10,16 @@ const titleMap: Record<string, string> = {
   "/home": "今日",
   "/tina": "Tina",
   "/chat": "Tina",
-  "/library": "资料与试卷",
-  "/errors": "错题与复测",
+  "/library": "资料",
+  "/practice": "刷题",
+  "/errors": "刷题",
   "/notes": "笔记",
   "/knowledge/upload": "导入资料",
-  "/quiz": "资料与试卷",
-  "/study": "资料与试卷",
+  "/quiz": "刷题",
+  "/study": "资料",
   "/study/graph": "知识图谱",
-  "/study/practice": "错题与复测",
-  "/analytics": "学情与图谱",
+  "/study/practice": "刷题",
+  "/analytics": "学情",
   "/profile": "设置",
   "/settings": "设置",
   "/plugins": "插件",
@@ -37,6 +39,7 @@ const HIDE_TOPBAR_TITLE_ROUTES = new Set([
   "/",
   "/home",
   "/library",
+  "/practice",
   "/errors",
   "/notes",
   "/study",
@@ -53,6 +56,7 @@ export function Topbar() {
   const isDesktopShell =
     typeof window !== "undefined" && Boolean(window.zhishi?.isElectron)
   const isTinaPage = location.pathname === "/tina"
+  const dedicatedAi = hasDedicatedAiStream(location.pathname)
   const hideTitle =
     HIDE_TOPBAR_TITLE_ROUTES.has(location.pathname) ||
     location.pathname.startsWith("/analytics/report") ||
@@ -79,7 +83,7 @@ export function Topbar() {
       <div className="flex-1" />
       <div id="topbar-canvas-actions" className="hidden shrink-0 items-center gap-1.5 lg:flex" />
 
-      {!isDesktopShell && (
+      {!isDesktopShell && !dedicatedAi && (
         <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"

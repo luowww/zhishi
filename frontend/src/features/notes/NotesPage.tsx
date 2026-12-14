@@ -256,7 +256,7 @@ export function NotesPage() {
               })}
             </div>
           )}
-          <div className="rounded-2xl border border-line-light bg-surface shadow-card p-5 lg:p-6">
+          <div className="border-t border-line-light pt-5">
             {tips.length === 0 ? (
               <EmptyState
                 icon={StickyNote}
@@ -318,7 +318,7 @@ export function NotesPage() {
             </aside>
             <div className="min-w-0">
               {filteredNotes.length === 0 ? (
-                <div className="rounded-2xl border border-line-light bg-surface shadow-card p-5">
+                <div className="border-t border-line-light py-8">
                   <EmptyState
                     icon={NotebookPen}
                     title={notes.length === 0 ? "还没有笔记" : "这个文件夹里没有笔记"}
@@ -331,17 +331,14 @@ export function NotesPage() {
                   />
                 </div>
               ) : (
-                <div className="rounded-2xl border border-line-light bg-surface shadow-card p-5">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-                    {filteredNotes.map((n) => (
-                      <NoteCard
-                        key={n.id}
-                        note={toNote(n)}
-                        onClick={() => navigate(`/notes/${n.id}`)}
-                        className="bg-paper-2/60 border-line-light shadow-none"
-                      />
-                    ))}
-                  </div>
+                <div className="border-t border-line-light">
+                  {filteredNotes.map((n) => (
+                    <NoteCard
+                      key={n.id}
+                      note={toNote(n)}
+                      onClick={() => navigate(`/notes/${n.id}`)}
+                    />
+                  ))}
                 </div>
               )}
             </div>

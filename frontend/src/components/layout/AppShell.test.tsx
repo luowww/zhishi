@@ -54,7 +54,9 @@ vi.mock("@/lib/api", () => ({
 vi.mock("./Sidebar", () => ({ Sidebar: () => <aside data-testid="sidebar" /> }))
 vi.mock("./Topbar", () => ({ Topbar: () => <header data-testid="topbar" /> }))
 vi.mock("./StatusRail", () => ({ StatusRail: () => null }))
-vi.mock("./TinaCompanionRail", () => ({ TinaCompanionRail: () => null }))
+vi.mock("./TinaCompanionRail", () => ({
+  TinaCompanionRail: () => <aside data-testid="tina-companion-rail" />,
+}))
 
 import { AppShell } from "./AppShell"
 
@@ -81,6 +83,20 @@ describe("AppShell · 双端无框壳层与移动端 iOS 26 悬浮导航", () =>
   it("沉浸式刷题路由自动隐藏底部导航，保留底部安全区", () => {
     renderShell("/quiz/session")
     expect(screen.queryByTestId("mobile-tab-bar")).toBeNull()
+  })
+
+  it("单对话流铁律：在 /tina 与 /quiz/session 页面不挂载全局 Tina 伴读栏", () => {
+    const { unmount } = renderShell("/tina")
+    expect(screen.queryByTestId("tina-companion-rail")).toBeNull()
+    unmount()
+
+    renderShell("/quiz/session")
+    expect(screen.queryByTestId("tina-companion-rail")).toBeNull()
+  })
+
+  it("常规页面挂载全局 Tina 伴读栏占位", () => {
+    renderShell("/library")
+    expect(screen.getByTestId("tina-companion-rail")).toBeInTheDocument()
   })
 
   it("软键盘弹起（keyboardInset > 80）时隐藏底栏并垫高底部避让键盘", () => {

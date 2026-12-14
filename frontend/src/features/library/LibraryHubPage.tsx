@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
-import { BookOpen, ChevronRight, FileText, Plus, Search } from "lucide-react"
+import { BookOpen, ChevronRight, FileText, Network, Plus, Search } from "lucide-react"
 import { AppShell } from "@/components/layout/AppShell"
 import { InsetGroup, InsetRow } from "@/components/blocks/InsetGroup"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -120,7 +120,7 @@ export function LibraryHubPage() {
           <div>
             <div className="text-[12.5px] font-medium text-ink-disabled">私有空间 · 本地离线可读</div>
             <h1 className="mt-0.5 text-[30px] font-bold leading-[1.15] tracking-[-0.028em] text-ink">
-              资料与试卷
+              资料
             </h1>
           </div>
           <button
@@ -218,9 +218,9 @@ export function LibraryHubPage() {
       <div className="hidden py-4 md:block">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="shrink-0 whitespace-nowrap text-[26px] font-semibold tracking-[-0.02em] text-ink">
-            资料与试卷
+            资料
           </h1>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <div className="flex h-[34px] w-[220px] items-center gap-2 rounded-full border border-line-strong bg-surface px-3.5 text-[13px]">
               <Search className="h-3.5 w-3.5 shrink-0 text-ink-disabled" />
               <input
@@ -231,6 +231,14 @@ export function LibraryHubPage() {
                 className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-disabled"
               />
             </div>
+            <button
+              type="button"
+              onClick={() => navigate("/study/graph")}
+              className="flex h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-line-light bg-surface px-3.5 text-[13px] font-medium text-ink-soft transition-colors hover:bg-hover-soft hover:text-ink"
+            >
+              <Network className="h-3.5 w-3.5 text-sea" strokeWidth={1.85} />
+              知识图谱
+            </button>
             <button
               type="button"
               onClick={() => navigate("/knowledge/upload")}
@@ -263,9 +271,9 @@ export function LibraryHubPage() {
           })}
         </div>
 
-        {/* 进行中的章节关卡快捷续学条 */}
+        {/* 进行中的章节关卡快捷续学条（L2 纯发丝线，零嵌套卡片盒） */}
         {activePlans.length > 0 && filter !== "真题试卷" && (
-          <div className="mt-5 rounded-xl border border-line-light bg-surface-subtle px-4 py-3">
+          <div className="mt-5 border-y border-line-light py-3">
             <div className="flex items-center justify-between text-[12px] text-ink-disabled">
               <span>继续上次章节学习</span>
               <span className="tabular-nums">{activePlans.length} 个进行中</span>
@@ -288,12 +296,12 @@ export function LibraryHubPage() {
         )}
 
         {loadError && (
-          <div className="mt-4 flex items-center justify-between rounded-xl border border-danger/25 bg-danger-soft px-4 py-2.5 text-[13px] text-danger">
+          <div className="mt-4 flex items-center justify-between border-b border-danger/25 py-2.5 text-[13px] text-danger">
             <span>{loadError}</span>
             <button
               type="button"
               onClick={loadLibrary}
-              className="rounded-full bg-surface px-3 py-1 text-[12px] font-medium text-ink"
+              className="rounded-full border border-line-light px-3 py-1 text-[12px] font-medium text-ink hover:bg-hover-soft"
             >
               重试
             </button>
@@ -304,12 +312,12 @@ export function LibraryHubPage() {
         <div className="mt-5">
           {loadingCollections ? (
             <div className="space-y-2.5">
-              <Skeleton className="h-14 w-full rounded-xl" />
-              <Skeleton className="h-14 w-full rounded-xl" />
-              <Skeleton className="h-14 w-full rounded-xl" />
+              <Skeleton className="h-14 w-full rounded-lg" />
+              <Skeleton className="h-14 w-full rounded-lg" />
+              <Skeleton className="h-14 w-full rounded-lg" />
             </div>
           ) : filteredDocs.length === 0 ? (
-            <div className="rounded-2xl border border-line-light bg-surface-subtle py-12 text-center">
+            <div className="border-t border-line-light py-12 text-center">
               <div className="text-[15px] font-medium text-ink">当前筛选下没有资料</div>
               <p className="mt-1 text-[13px] text-ink-disabled">
                 支持 PDF 讲义、真题卷与图片导入，个人资料严格隔离于私有空间。
@@ -324,50 +332,62 @@ export function LibraryHubPage() {
               </button>
             </div>
           ) : (
-            filteredDocs.map((doc) => (
-              <div
-                key={doc.id}
-                className="group flex items-center justify-between border-b border-line-light px-3.5 py-3 transition-colors hover:bg-hover-soft/70"
-              >
-                <button
-                  type="button"
-                  onClick={() => navigate(openDocumentRoute(doc))}
-                  className="flex min-w-0 flex-1 items-center gap-3.5 text-left"
+            <div className="divide-y divide-line-light border-t border-line-light">
+              {filteredDocs.map((doc) => (
+                <div
+                  key={doc.id}
+                  className="group flex items-center justify-between px-3.5 py-3 transition-colors hover:bg-hover-soft/70"
                 >
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line-light bg-surface-subtle text-sea">
-                    <FileText className="h-[16px] w-[16px]" strokeWidth={1.65} />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="truncate text-[14px] font-medium text-ink">{doc.name}</div>
-                    <div className="mt-0.5 truncate text-[12px] text-ink-disabled">
-                      {docStatusText(doc)}
+                  <button
+                    type="button"
+                    onClick={() => navigate(openDocumentRoute(doc))}
+                    className="flex min-w-0 flex-1 items-center gap-3.5 text-left"
+                  >
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line-light bg-surface-subtle text-sea">
+                      <FileText className="h-[16px] w-[16px]" strokeWidth={1.65} />
                     </div>
-                  </div>
-                </button>
+                    <div className="min-w-0">
+                      <div className="truncate text-[14px] font-medium text-ink">{doc.name}</div>
+                      <div className="mt-0.5 truncate text-[12px] text-ink-disabled">
+                        {docStatusText(doc)}
+                      </div>
+                    </div>
+                  </button>
 
-                <div className="ml-4 flex shrink-0 items-center gap-3 text-[12.5px] text-ink-disabled">
-                  <span className="tabular-nums">{doc.updatedAt}</span>
-                  <div className="flex items-center gap-1.5 transition-opacity can-hover:opacity-0 can-hover:group-hover:opacity-100 group-focus-within:opacity-100">
-                    {doc.material_kind !== "exam_paper" && (
+                  <div className="ml-4 flex shrink-0 items-center gap-3 text-[12.5px] text-ink-disabled">
+                    <span className="tabular-nums">{doc.updatedAt}</span>
+                    <div className="flex items-center gap-1.5 transition-opacity can-hover:opacity-0 can-hover:group-hover:opacity-100 group-focus-within:opacity-100">
+                      {doc.material_kind !== "exam_paper" && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/study/graph?doc=${encodeURIComponent(doc.id)}`)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-line-light bg-surface px-2.5 py-1 text-[12px] text-ink-soft hover:bg-hover-soft hover:text-ink"
+                          >
+                            <Network className="h-3 w-3 text-sea" />
+                            图谱
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/companion/doc/${encodeURIComponent(doc.id)}`)}
+                            className="rounded-lg bg-sea-subtle px-2.5 py-1 text-[12px] font-medium text-sea"
+                          >
+                            伴读
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
-                        onClick={() => navigate(`/companion/doc/${encodeURIComponent(doc.id)}`)}
-                        className="rounded-lg bg-sea-subtle px-2.5 py-1 text-[12px] font-medium text-sea"
+                        onClick={() => navigate(`/quiz/doc/${encodeURIComponent(doc.id)}`)}
+                        className="rounded-lg border border-line-light bg-surface px-2.5 py-1 text-[12px] text-ink-soft hover:bg-hover-soft hover:text-ink"
                       >
-                        原件伴读
+                        去刷题
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => navigate(`/quiz/doc/${encodeURIComponent(doc.id)}`)}
-                      className="rounded-lg border border-line-light bg-surface px-2.5 py-1 text-[12px] text-ink-soft hover:text-ink"
-                    >
-                      出题与题集
-                    </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))
+              ))}
+            </div>
           )}
         </div>
       </div>

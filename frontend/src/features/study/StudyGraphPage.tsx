@@ -9,7 +9,7 @@
  */
 
 import { useCallback, useEffect, useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { useNavigate, useSearchParams } from "react-router-dom"
 import { createPortal } from "react-dom"
 import { toast } from "sonner"
 
@@ -21,16 +21,22 @@ import type { CanvasMode } from "@/features/dialogue/canvas/types"
 
 export function StudyGraphPage() {
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
+  const docFromQuery = searchParams.get("doc") || ""
   const { docs, docsAreDemo } = useTinaDocs()
-  const [selectedDocId, setSelectedDocId] = useState("")
+  const [selectedDocId, setSelectedDocId] = useState(docFromQuery)
   const [full, setFull] = useState(false)
 
-  // 资料列表到位后默认选第一本；刷新后如果当前这本还在，保持选中
+  // 优先响应资料页传入的 ?doc= 参数；未指定时默认选第一本
   useEffect(() => {
     if (docs.length === 0) return
+    if (docFromQuery && docs.some((doc) => doc.id === docFromQuery)) {
+      setSelectedDocId(docFromQuery)
+      return
+    }
     if (selectedDocId && docs.some((doc) => doc.id === selectedDocId)) return
     setSelectedDocId(docs[0].id)
-  }, [docs, selectedDocId])
+  }, [docs, docFromQuery, selectedDocId])
 
   const onToast = useCallback((message: string, kind: "info" | "success" | "error" = "info") => {
     if (!message) return
@@ -91,10 +97,8 @@ export function StudyGraphPage() {
 
   return (
     <AppShell noPadding maxWidth={null}>
-      <div className="flex h-full min-h-0 flex-col px-4 py-2 md:px-6 lg:px-8">
-        <div className="min-h-0 flex-1 overflow-hidden rounded-2xl border border-line-soft bg-surface/40">
-          {graphCanvas}
-        </div>
+      <div className="flex h-full min-h-0 flex-col bg-surface">
+        {graphCanvas}
       </div>
     </AppShell>
   )

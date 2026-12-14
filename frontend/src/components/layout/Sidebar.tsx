@@ -11,7 +11,7 @@ import {
   Sun,
 } from "lucide-react"
 import { useTheme } from "next-themes"
-import { isNavSectionActive, navGroups } from "@/data/nav"
+import { hasDedicatedAiStream, isNavSectionActive, navGroups } from "@/data/nav"
 import { useUI } from "@/context/UIContext"
 import { BRAND_CONFIG } from "@/lib/brand"
 import { cn } from "@/lib/utils"
@@ -67,8 +67,10 @@ function SidebarNavItem({
 export function Sidebar() {
   const { sidebarCollapsed, toggleSidebar, setSidebarCollapsed, setMobileMenuOpen, tinaOpen, toggleTina } = useUI()
   const { resolvedTheme, setTheme } = useTheme()
+  const { pathname } = useLocation()
   const navigate = useNavigate()
   const isDark = resolvedTheme === "dark"
+  const dedicatedAi = hasDedicatedAiStream(pathname)
 
   const handleNavClick = () => {
     setMobileMenuOpen(false)
@@ -184,33 +186,35 @@ export function Sidebar() {
           ))}
         </div>
 
-        {/* 快捷唤出右侧全局 Tina 伴读栏 */}
-        <div className={cn("mt-5 pt-4 border-t border-line-light", sidebarCollapsed && "flex justify-center")}>
-          <button
-            type="button"
-            onClick={toggleTina}
-            title="Tina 上下文伴读（Ctrl+J）"
-            aria-label="Tina 伴读"
-            aria-pressed={tinaOpen}
-            className={cn(
-              "flex items-center rounded-[10px] text-[13.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-sea/35 active:scale-[0.98]",
-              sidebarCollapsed
-                ? "h-10 w-10 justify-center"
-                : "h-[36px] w-full justify-between px-2.5",
-              tinaOpen
-                ? "bg-sea-subtle font-medium text-sea"
-                : "text-ink-soft hover:bg-hover-soft hover:text-ink",
-            )}
-          >
-            <span className="flex items-center gap-2.5 truncate">
-              <Sparkles className="h-[16px] w-[16px] shrink-0 text-sea" strokeWidth={1.8} />
-              {!sidebarCollapsed && <span>Tina 伴读</span>}
-            </span>
-            {!sidebarCollapsed && (
-              <span className="font-mono text-[10.5px] text-ink-disabled">Ctrl+J</span>
-            )}
-          </button>
-        </div>
+        {/* 快捷唤出右侧全局 Tina 伴读栏（单对话流铁律：内置对话/辅导页不重复显示） */}
+        {!dedicatedAi && (
+          <div className={cn("mt-5 pt-4 border-t border-line-light", sidebarCollapsed && "flex justify-center")}>
+            <button
+              type="button"
+              onClick={toggleTina}
+              title="Tina 上下文伴读（Ctrl+J）"
+              aria-label="Tina 伴读"
+              aria-pressed={tinaOpen}
+              className={cn(
+                "flex items-center rounded-[10px] text-[13.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-sea/35 active:scale-[0.98]",
+                sidebarCollapsed
+                  ? "h-10 w-10 justify-center"
+                  : "h-[36px] w-full justify-between px-2.5",
+                tinaOpen
+                  ? "bg-sea-subtle font-medium text-sea"
+                  : "text-ink-soft hover:bg-hover-soft hover:text-ink",
+              )}
+            >
+              <span className="flex items-center gap-2.5 truncate">
+                <Sparkles className="h-[16px] w-[16px] shrink-0 text-sea" strokeWidth={1.8} />
+                {!sidebarCollapsed && <span>Tina 伴读</span>}
+              </span>
+              {!sidebarCollapsed && (
+                <span className="font-mono text-[10.5px] text-ink-disabled">Ctrl+J</span>
+              )}
+            </button>
+          </div>
+        )}
       </nav>
 
       {/* 底部账号同步状态 + 明暗切换 + 设置 */}

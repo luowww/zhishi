@@ -103,29 +103,29 @@ function App() {
       disableTransitionOnChange
     >
       <UIProvider>
-        <div className="flex h-dvh flex-col overflow-hidden">
-          <DesktopTitlebar />
-          <div className="min-h-0 flex-1">
-            <ThemeMetaSync />
-            <AuthProvider>
-          <BrowserRouter
-            future={{
-              v7_startTransition: true,
-              v7_relativeSplatPath: true,
-            }}
-          >
-            <SyncStatusProvider>
-              <TinaCrisisProvider>
-                <AppRoutes />
-                <GlobalTipCapture />
-                <AuthenticatedWatchers />
-                <Toaster closeButton />
-              </TinaCrisisProvider>
-            </SyncStatusProvider>
-          </BrowserRouter>
-            </AuthProvider>
+        <BrowserRouter
+          future={{
+            v7_startTransition: true,
+            v7_relativeSplatPath: true,
+          }}
+        >
+          <div className="flex h-dvh flex-col overflow-hidden">
+            <DesktopTitlebar />
+            <div className="min-h-0 flex-1">
+              <ThemeMetaSync />
+              <AuthProvider>
+                <SyncStatusProvider>
+                  <TinaCrisisProvider>
+                    <AppRoutes />
+                    <GlobalTipCapture />
+                    <AuthenticatedWatchers />
+                    <Toaster closeButton />
+                  </TinaCrisisProvider>
+                </SyncStatusProvider>
+              </AuthProvider>
+            </div>
           </div>
-        </div>
+        </BrowserRouter>
       </UIProvider>
     </ThemeProvider>
   )

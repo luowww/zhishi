@@ -120,9 +120,9 @@ export function Sidebar() {
     <aside
       data-no-tip
       className={cn(
-        "relative z-30 flex h-full max-h-full shrink-0 flex-col bg-shell select-none transition-[width] duration-200 ease-out-expo",
+        "relative z-30 flex h-full max-h-full shrink-0 flex-col overflow-hidden rounded-workspace border border-line-light bg-surface-subtle select-none transition-[width] duration-200 ease-out-expo",
         "pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]",
-        sidebarCollapsed ? "w-[60px] px-2.5 pb-3 pt-2" : "w-[254px] px-3 pb-3.5 pt-2",
+        sidebarCollapsed ? "w-[60px] px-2 pb-3 pt-2.5" : "w-[254px] px-2.5 pb-3.5 pt-2.5",
       )}
     >
       {/* 顶部品牌标题 + 快速导入(+) + 折叠钮 */}

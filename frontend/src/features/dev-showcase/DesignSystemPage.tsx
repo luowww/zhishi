@@ -17,6 +17,7 @@ import {
   Inbox,
   Monitor,
   Moon,
+  Play,
   RefreshCw,
   Settings,
   Smartphone,
@@ -82,85 +83,63 @@ const FEISHU_SPEC_URL = "https://icnkr8sz2ulf.feishu.cn/wiki/EbxFwgvBJijT9jk23Ix
 type ViewportPreset = "desktop" | "tablet" | "mobile"
 
 const NAV_SECTIONS = [
-  { id: "layers", label: "0 · 物理层级铁律" },
-  { id: "foundations", label: "1 · 色彩与字阶" },
-  { id: "shell", label: "2 · 壳层与双端导航" },
-  { id: "primitives", label: "3 · 基础交互原语" },
-  { id: "patterns", label: "4 · 列表与设置模式" },
-  { id: "domain", label: "5 · 竹渐业务积木" },
-  { id: "archetypes", label: "6 · 7 套页面模板" },
-  { id: "redlines", label: "7 · 6 条视觉红线" },
+  { id: "layers", label: "0 · 同心几何与物理层级" },
+  { id: "foundations", label: "1 · 色彩、明度与双端字阶" },
+  { id: "shell", label: "2 · Apple 三岛壳层与导航" },
+  { id: "motion", label: "3 · 动效语义与曲线实测" },
+  { id: "primitives", label: "4 · 基础交互原语" },
+  { id: "patterns", label: "5 · 列表与设置模式" },
+  { id: "domain", label: "6 · 竹渐业务积木" },
+  { id: "archetypes", label: "7 · 7 套页面模板" },
+  { id: "redlines", label: "8 · 6 条视觉红线" },
 ] as const
 
 const COLOR_SWATCHES = [
-  { name: "Shell 暖石外框", token: "--shell", className: "bg-shell", note: "L0 窗口与左侧栏" },
-  { name: "Surface 纯白画布", token: "--surface", className: "bg-surface", note: "L1/L2 桌面主画布与贴边栏" },
-  { name: "iOS Grouped 底面", token: "--ios-grouped", className: "bg-ios-grouped", note: "手机列表页暖灰底" },
-  { name: "Hover Soft 悬停", token: "--hover-soft", className: "bg-hover-soft", note: "发丝线行悬停底色" },
+  { name: "Shell 暖石底盘", token: "--shell", className: "bg-shell", note: "L0 最外层 8px 细槽底盘" },
+  { name: "Surface Subtle 侧栏", token: "--surface-subtle", className: "bg-surface-subtle", note: "L1 左侧悬浮圆角侧栏" },
+  { name: "Surface 纯白画布", token: "--surface", className: "bg-surface", note: "L1 主画布与右侧 Tina 板" },
+  { name: "Surface Elevated 浮层", token: "--popover-bg", className: "bg-surface-elevated", note: "L4 浮层（暗色更高明度）" },
+  { name: "iOS Grouped 底面", token: "--ios-grouped", className: "bg-ios-grouped", note: "手机列表页深浅底面" },
   { name: "Action 主操作绿", token: "--action-bg", className: "bg-action", note: "唯一主焦动作（白字 AA）" },
   { name: "Sea 强调文字青", token: "--sea", className: "bg-sea", note: "链接、图标与高亮态" },
-  { name: "Sea Subtle 浅雾底", token: "--sea-subtle", className: "bg-sea-subtle", note: "标签、轻选中背景" },
   { name: "Ember 暖橙警示", token: "--ember", className: "bg-ember", note: "1% 高危错题/前置断点" },
   { name: "Success 达标绿", token: "--success", className: "bg-success", note: "核销、同步成功" },
   { name: "Warning 处理黄", token: "--warning", className: "bg-warning", note: "解析中、需注意提示" },
   { name: "Danger 报错红", token: "--danger", className: "bg-danger", note: "错题、失败、危险操作" },
-  { name: "Ink 主正文墨", token: "--ink", className: "bg-ink", note: "主标题与正文高对比" },
-] as const
-
-const RADIUS_SCALE = [
-  { name: "none", px: "0px", use: "L0 外壳、L2 桌面贴边栏、L3 发丝线分区", cls: "rounded-none" },
-  { name: "xs", px: "6px", use: "微标签、快捷键 Kbd", cls: "rounded-xs" },
-  { name: "sm", px: "8px", use: "Button、Input、发丝线行 Hover", cls: "rounded-sm" },
-  { name: "md", px: "10px", use: "Popover、Dropdown、Tooltip", cls: "rounded-md" },
-  { name: "lg", px: "12px", use: "Alert、InlineError、空白二刷遮罩", cls: "rounded-lg" },
-  { name: "workspace", px: "14px", use: "L1 主画布仅左上角圆角", cls: "rounded-tl-workspace" },
-  { name: "xl", px: "16px", use: "Dialog / AlertDialog", cls: "rounded-xl" },
-  { name: "ios-card", px: "20px", use: "移动端 InsetGroup 分组白卡", cls: "rounded-[20px]" },
-  { name: "2xl", px: "22px", use: "首页居中伴读大输入框", cls: "rounded-2xl" },
-  { name: "sheet", px: "34px", use: "移动端 BottomSheet 顶部圆角", cls: "rounded-t-sheet" },
-  { name: "full", px: "9999px", use: "胶囊 Tab、Badge、聊天底栏、手机双岛", cls: "rounded-full" },
+  { name: "Ink 主正文墨", token: "--ink", className: "bg-ink", note: "100% 主标题与正文" },
 ] as const
 
 const LAYER_RULES = [
   {
-    layer: "L0 外壳",
-    target: "桌面窗框、254px 左侧栏",
+    layer: "L0 窗口底盘",
+    target: "桌面最外层暖石底盘（提供 8px 面板细槽）",
     bg: "bg-shell",
-    radius: "0px (直角)",
+    radius: "0px (贴窗直角)",
     border: "无",
     shadow: "无",
     z: "0",
   },
   {
-    layer: "L1 主画布",
-    target: "桌面纯白画布 / 手机底面",
-    bg: "bg-surface / bg-ios-grouped",
-    radius: "仅左上 14px",
-    border: "左+上 1px line-light",
-    shadow: "无",
-    z: "10",
+    layer: "L1 悬浮工作板",
+    target: "左导航栏 / 主工作画布 / 右侧 Tina 与辅导栏",
+    bg: "bg-surface-subtle / bg-surface",
+    radius: "全员统一 14px 四角圆角",
+    border: "四周 1px line-light",
+    shadow: "无（靠 8px 底盘缝隙分离）",
+    z: "10 / Sheet 90",
   },
   {
-    layer: "L2 贴边分栏",
-    target: "全局 Tina、刷题辅导、伴读助手、笔记目录",
-    bg: "bg-surface",
-    radius: "桌面 0px / 手机 Sheet 34px",
-    border: "贴边侧 1px line-light",
-    shadow: "无",
-    z: "10 / 90",
-  },
-  {
-    layer: "L3 桌面内容流",
-    target: "所有列表、设置、任务、错题、学情分区",
+    layer: "L2 桌面内容流",
+    target: "列表、设置项、资料行、刷题行、任务流、学情分区",
     bg: "透出 bg-surface",
-    radius: "0px (行 Hover 8px)",
+    radius: "分区 0px / 行悬停 8px",
     border: "divide-y 1px 水平发丝线",
     shadow: "无",
     z: "10",
   },
   {
-    layer: "L3-M 手机分组卡",
-    target: "移动端 InsetGroup 列表",
+    layer: "L2-M 手机分组卡",
+    target: "移动端 InsetGroup 列表（最小行高 52px）",
     bg: "bg-ios-card",
     radius: "20px",
     border: "极细 1px line-light",
@@ -168,22 +147,70 @@ const LAYER_RULES = [
     z: "10",
   },
   {
-    layer: "L4 交互容器",
-    target: "输入框、按钮、胶囊 Tab、Alert、遮罩",
+    layer: "L3 交互容器",
+    target: "大输入盒、Input、Button、导航项、胶囊 Tab、Alert",
     bg: "bg-surface / 语义浅底",
-    radius: "8 / 12 / 22 / full",
+    radius: "同心 8 / 10 / 12 / 22 / full",
     border: "1px border-line",
     shadow: "仅首页大输入盒 shadow-xs",
     z: "10",
   },
   {
-    layer: "L5 浮层与导航",
+    layer: "L4 浮层与导航",
     target: "手机双岛液态玻璃、Dialog、Popover、Toast",
-    bg: "liquid-glass / bg-surface",
+    bg: "liquid-glass / bg-surface-elevated",
     radius: "10 / 12 / 16 / full",
     border: "Dialog 禁强边框",
     shadow: "唯一允许 shadow-float",
     z: "45 / 50 / 60 / 100",
+  },
+] as const
+
+const TYPE_RAMP = [
+  { role: "Large Title", desktop: "26px / 1.2", mobile: "30px / 1.18", weight: "600–700", track: "-0.025em", use: "首页问候 / 手机顶栏大标题" },
+  { role: "Page Title", desktop: "20–22px / 1.3", mobile: "22px / 1.3", weight: "600", track: "-0.018em", use: "模块页面主标题" },
+  { role: "Section Title", desktop: "15–16px / 1.35", mobile: "17px / 1.35", weight: "600", track: "-0.01em", use: "区块分组标题" },
+  { role: "Body（精读/题干）", desktop: "15px / 1.75", mobile: "16.5px / 1.75", weight: "400", track: "0", use: "长文、题干与 Tina 回复（单栏≤660px）" },
+  { role: "UI Control / List", desktop: "13.5–14px / 1.4", mobile: "15.5–16px / 1.4", weight: "500 / 400", track: "0", use: "导航、列表主行、按钮、设置项" },
+  { role: "Caption / Meta", desktop: "12px / 1.45", mobile: "13px / 1.45", weight: "400", track: "+0.01em", use: "副标题、时间戳、题数统计" },
+  { role: "Micro / Overline", desktop: "11px / 1.3", mobile: "11px / 1.3", weight: "500–600", track: "+0.04em", use: "分组眉标、手机底部 Tab 标签" },
+] as const
+
+const MOTION_SEMANTICS = [
+  {
+    semantic: "1 · 高频直达（零延迟）",
+    scene: "Ctrl+K / Ctrl+J 快捷键、连续 Hover 相邻 Tooltip（100+次/天）",
+    dur: "0ms (--dur-instant)",
+    curve: "无动画",
+    rule: "高频键盘动作严禁动画，传达「零阻碍、如臂使指」",
+  },
+  {
+    semantic: "2 · 触达确认（按压反馈）",
+    scene: "按钮、移动端 InsetRow、圆形拍照岛按压",
+    dur: "120ms (--dur-press)",
+    curve: "--ease-out-strong",
+    rule: "active:scale-[0.97] 轻按回弹，向手指确认系统已听见",
+  },
+  {
+    semantic: "3 · 状态切换（微反馈）",
+    scene: "Hover、Switch、SegmentedTab、Checkbox",
+    dur: "150ms (--dur-micro)",
+    curve: "--ease-out-strong",
+    rule: "禁止 transition: all 与 ease-in；快起缓落显干脆",
+  },
+  {
+    semantic: "4 · 空间连续（进退不对称）",
+    scene: "Popover（锚定触发点）、Dialog、Toast、侧栏折叠",
+    dur: "进 220ms / 退 160ms",
+    curve: "--ease-out-strong",
+    rule: "退场快于进场；严禁 scale(0) 凭空冒出（用 0.95→1）",
+  },
+  {
+    semantic: "5 · 物理抽屉（阻尼承托）",
+    scene: "移动端 BottomSheet 滑入滑出、手势中断",
+    dur: "260ms (--dur-sheet)",
+    curve: "--ease-drawer",
+    rule: "cubic-bezier(0.32, 0.72, 0, 1)，可随时中断反向",
   },
 ] as const
 
@@ -204,7 +231,7 @@ const PAGE_ARCHETYPES = [
     code: "模板 C",
     name: "左右分栏工作台",
     pages: "刷题答题、资料伴读、章节关卡、笔记编辑",
-    formula: "左侧纯白主画布 + 右侧 L2 全高直角贴边栏（rounded-none border-l，无气泡流）；手机切 Tab 或 BottomSheet。",
+    formula: "左侧 L1 14px 圆角白板 + 8px 暖石细槽 + 右侧同级 L1 14px 圆角白板（无气泡流）；手机切 Tab 或 BottomSheet。",
   },
   {
     code: "模板 D",
@@ -228,7 +255,7 @@ const PAGE_ARCHETYPES = [
     code: "模板 G",
     name: "沉浸引导 / 鉴权页",
     pages: "Onboarding、登录、注册、服务器配置",
-    formula: "隐藏导航壳层与底部双岛，居中单列聚焦流程。",
+    formula: "隐藏壳层与底部双岛，居中单列聚焦流程。",
   },
 ] as const
 
@@ -239,19 +266,19 @@ const REDLINES = [
   },
   {
     bad: "同时叠加边框与卡片阴影（Ghost Card）",
-    good: "二选一：平铺容器只用 1px 线，L5 浮层只用 shadow-float",
+    good: "二选一：平铺容器只用 1px 线，L4 浮层只用 shadow-float",
   },
   {
-    bad: "右侧 Tina / AI 辅导栏画圆角悬浮框 + 聊天气泡",
-    good: "全高直角 rounded-none border-l 贴边 + 无气泡纯白正文流",
+    bad: "桌面三块工作板（左栏 / 主画布 / 右栏）直角与圆角混搭，或出现双 Tina 栏",
+    good: "三板全员统一 14px 同心圆角面板 + 8px 暖石细槽，全屏严格单对话流",
   },
   {
     bad: "在页面内容流标题或按钮上滥用 .liquid-glass 毛玻璃",
-    good: "Liquid Glass 仅限移动端底部悬浮双岛与圆形相机岛，内容流用实心胶囊",
+    good: "Liquid Glass 仅限移动端底部悬浮双岛与相机岛（含降透明度纯色兜底）",
   },
   {
-    bad: "设置页里部分项用横线、部分项突然冒出三张大卡片",
-    good: "单栏配置页统一用 4 种标准设置行（学习强度改用 SegmentedRow）",
+    bad: "UI 动效写 transition: all、ease-in、scale(0) 进场或给 Ctrl+K 加慢动画",
+    good: "按动效语义表执行：高频 0ms、按压 120ms、进 220ms/退 160ms、强制降动效兜底",
   },
   {
     bad: "页面手写裸 #HEX / rgba() 或残留「知序 / 智序 / 知拾」旧称",
@@ -279,10 +306,10 @@ function ShowcaseSection({
   children: React.ReactNode
 }) {
   return (
-    <section id={id} className="scroll-mt-20 border-b border-line-light py-10">
+    <section id={id} className="scroll-mt-6 border-b border-line-light py-9">
       <div className="mb-6">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-sea">{eyebrow}</p>
-        <h2 className="mt-1 text-[20px] font-semibold tracking-[-0.015em] text-ink">{title}</h2>
+        <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-sea">{eyebrow}</p>
+        <h2 className="mt-1 text-[20px] font-semibold tracking-[-0.018em] text-ink">{title}</h2>
         <p className="mt-1 text-[13.5px] leading-relaxed text-ink-soft">{description}</p>
       </div>
       {children}
@@ -302,119 +329,138 @@ export function DesignSystemPage() {
   const [checkDemo, setCheckDemo] = useState(true)
   const [sheetOpen, setSheetOpen] = useState(false)
   const [searchValue, setSearchValue] = useState("")
+  const [motionOpen, setMotionOpen] = useState(true)
 
   const containerMax =
-    viewport === "mobile" ? "max-w-[390px]" : viewport === "tablet" ? "max-w-[900px]" : "max-w-[1160px]"
+    viewport === "mobile" ? "max-w-[390px]" : viewport === "tablet" ? "max-w-[900px]" : "max-w-[1140px]"
 
   return (
-    <div className="min-h-screen bg-shell text-ink">
-      {/* 顶部固定控制栏：浅/深切换 + 视口切换 + 飞书双向指针 */}
-      <header className="sticky top-0 z-40 border-b border-line-light bg-shell/95 backdrop-blur-sm">
-        <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-3 px-4 lg:px-6">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-action text-[13px] font-bold text-white">
-              竹
-            </span>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="truncate text-[14.5px] font-semibold text-ink">
-                  竹渐 Design System · 活展板
-                </span>
-                <Badge variant="primary" size="sm">
-                  DEV ONLY
-                </Badge>
-              </div>
-              <p className="hidden text-[11.5px] text-ink-disabled sm:block">
-                design-system/DESIGN.md × design-tokens.json × 飞书 02.05.03 双向同步标尺
-              </p>
+    /* 活展板自身严格示范 Apple macOS 26 三岛同心圆角壳层：L0 暖石底盘 p-2 gap-2 + L1 14px 圆角悬浮面板 */
+    <div className="flex h-full flex-col overflow-hidden bg-shell p-2 gap-2 text-ink">
+      {/* 顶部 L1 14px 悬浮工具条 */}
+      <header className="flex h-13 shrink-0 items-center justify-between gap-3 rounded-workspace border border-line-light bg-surface px-4">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-action text-[13px] font-bold text-white">
+            竹
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="truncate text-[14.5px] font-semibold tracking-[-0.015em] text-ink">
+                竹渐 Design System · Apple HIG 活展板
+              </span>
+              <Badge variant="primary" size="sm">
+                DEV ONLY
+              </Badge>
             </div>
+            <p className="hidden text-[11.5px] text-ink-disabled sm:block">
+              同心圆角 × 暗色明度阶梯 × 动效语义 · 与飞书 02.05.03 双向同步
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div className="hidden items-center gap-0.5 rounded-full border border-line-light bg-paper-2 p-0.5 md:inline-flex">
+            {(
+              [
+                { id: "desktop", label: "桌面", Icon: Monitor },
+                { id: "tablet", label: "平板", Icon: Tablet },
+                { id: "mobile", label: "手机 390", Icon: Smartphone },
+              ] as const
+            ).map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setViewport(id)}
+                className={cn(
+                  "inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[12px] font-medium transition-colors duration-150",
+                  viewport === id ? "bg-surface text-ink shadow-xs" : "text-ink-soft hover:text-ink",
+                )}
+              >
+                <Icon className="h-3.5 w-3.5" strokeWidth={1.8} />
+                {label}
+              </button>
+            ))}
           </div>
 
-          <div className="flex items-center gap-2">
-            {/* 视口模拟切换 */}
-            <div className="hidden items-center gap-0.5 rounded-full border border-line-light bg-surface p-0.5 md:inline-flex">
-              {(
-                [
-                  { id: "desktop", label: "桌面", Icon: Monitor },
-                  { id: "tablet", label: "平板", Icon: Tablet },
-                  { id: "mobile", label: "手机 390", Icon: Smartphone },
-                ] as const
-              ).map(({ id, label, Icon }) => (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setViewport(id)}
-                  className={cn(
-                    "inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-[12px] font-medium transition-colors",
-                    viewport === id ? "bg-active-nav text-ink" : "text-ink-soft hover:text-ink",
-                  )}
-                >
-                  <Icon className="h-3.5 w-3.5" strokeWidth={1.8} />
-                  {label}
-                </button>
-              ))}
-            </div>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="active:scale-[0.97]"
+            onClick={() => setTheme(isDark ? "light" : "dark")}
+          >
+            {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+            {isDark ? "切浅色" : "切深色"}
+          </Button>
 
-            {/* 浅/深切换 */}
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => setTheme(isDark ? "light" : "dark")}
-            >
-              {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-              {isDark ? "切浅色" : "切深色"}
-            </Button>
-
-            {/* 飞书正本双向指针 */}
-            <a
-              href={FEISHU_SPEC_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex h-8 items-center gap-1.5 rounded-sm border border-line bg-surface px-3 text-[12.5px] font-medium text-ink transition-colors hover:bg-hover-soft"
-            >
-              飞书 02.05.03
-              <ExternalLink className="h-3.5 w-3.5 text-ink-soft" />
-            </a>
-          </div>
+          <a
+            href={FEISHU_SPEC_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex h-8 items-center gap-1.5 rounded-sm border border-line bg-surface px-3 text-[12.5px] font-medium text-ink transition-colors hover:bg-hover-soft active:scale-[0.97]"
+          >
+            飞书 02.05.03
+            <ExternalLink className="h-3.5 w-3.5 text-ink-soft" />
+          </a>
         </div>
       </header>
 
-      <div className="mx-auto flex max-w-[1440px]">
-        {/* 左侧目录栏（L0 暖石直边） */}
-        <aside className="sticky top-14 hidden h-[calc(100vh-3.5rem)] w-[232px] shrink-0 overflow-y-auto px-3 py-6 lg:block">
-          <p className="px-2.5 pb-2 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-disabled">
-            展板目录
+      {/* 下方 L1 同级双圆角悬浮面板：左侧 14px 圆角目录板 + 右侧 14px 圆角主展板 */}
+      <div className="flex min-h-0 flex-1 gap-2 overflow-hidden">
+        <aside className="ios-scroll hidden w-[238px] shrink-0 flex-col overflow-y-auto rounded-workspace border border-line-light bg-surface-subtle p-2.5 lg:flex">
+          <p className="px-2.5 pb-2 pt-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-disabled">
+            展板目录（14px 同心侧栏）
           </p>
           <nav className="space-y-0.5">
             {NAV_SECTIONS.map((s) => (
               <a
                 key={s.id}
                 href={`#${s.id}`}
-                className="flex h-9 items-center rounded-sm px-2.5 text-[13.5px] text-ink-soft transition-colors hover:bg-hover-soft hover:text-ink"
+                className="flex h-9 items-center rounded-[10px] px-2.5 text-[13.5px] text-ink-soft transition-colors duration-150 hover:bg-hover-soft hover:text-ink active:scale-[0.98]"
               >
                 {s.label}
               </a>
             ))}
           </nav>
 
-          <div className="mt-6 border-t border-line-light px-2.5 pt-4 text-[12px] leading-relaxed text-ink-disabled">
-            <p className="font-medium text-ink-soft">唯一真相源路径</p>
+          <div className="mt-auto border-t border-line-light px-2.5 pt-4 text-[11.5px] leading-relaxed text-ink-disabled">
+            <p className="font-medium text-ink-soft">唯一真相源</p>
             <code className="mt-1 block break-all text-[11px]">design-system/design-tokens.json</code>
             <code className="mt-0.5 block break-all text-[11px]">design-system/DESIGN.md</code>
           </div>
         </aside>
 
-        {/* 右侧 L1 纯白画布 */}
-        <main className="min-w-0 flex-1 rounded-tl-workspace border-l border-line-light bg-surface px-5 pb-20 pt-6 sm:px-8 lg:px-10">
+        <main className="ios-scroll min-w-0 flex-1 overflow-y-auto rounded-workspace border border-line-light bg-surface px-5 pb-20 pt-2 sm:px-8 lg:px-10">
           <div className={cn("mx-auto w-full transition-all duration-200", containerMax)}>
-            {/* 0. 物理层级铁律 */}
+            {/* 0. 同心几何与物理层级 */}
             <ShowcaseSection
               id="layers"
-              eyebrow="SECTION 0 · PHYSICAL HIERARCHY"
-              title="5 层物理层级铁律（圆角 / 边框 / 阴影 / Z-Index）"
-              description="全站所有元素严格落入 L0~L5，禁止跨层混搭。桌面默认发丝线不用大卡片，所有右侧 AI 栏强制全高直角贴边。"
+              eyebrow="SECTION 0 · CONCENTRICITY & PHYSICAL HIERARCHY"
+              title="Apple 同心圆角语义 × 5 层物理层级铁律"
+              description="直角（0px）= 贴窗骨架与行间发丝线；圆角（>0px）= 独立浮起面板与可交互对象，严格遵循 R_inner = max(0, R_outer - padding)。"
             >
+              {/* 可视化同心圆角演示（严格按像素匹配外圆角 - 内边距 = 内圆角） */}
+              <div className="mb-7 grid gap-4 md:grid-cols-3">
+                <div className="rounded-workspace border border-line bg-surface-subtle p-1">
+                  <div className="flex h-full flex-col justify-center rounded-[10px] border border-sea/35 bg-sea-subtle px-3.5 py-2.5">
+                    <p className="text-[12.5px] font-semibold text-ink">桌面 L1 面板 → 导航项</p>
+                    <p className="mt-0.5 font-mono text-[11.5px] text-sea">14px - 4px = 10px（完美同心）</p>
+                  </div>
+                </div>
+                <div className="rounded-[20px] border border-line bg-ios-card p-1.5">
+                  <div className="flex h-full flex-col justify-center rounded-[14px] border border-sea/35 bg-sea-subtle px-3.5 py-2.5">
+                    <p className="text-[12.5px] font-semibold text-ink">手机 InsetGroup → 内嵌按钮</p>
+                    <p className="mt-0.5 font-mono text-[11.5px] text-sea">20px - 6px = 14px（完美同心）</p>
+                  </div>
+                </div>
+                <div className="rounded-full border border-line bg-paper-2 p-1.5">
+                  <div className="flex h-full flex-col justify-center rounded-full border border-sea/35 bg-surface px-5 py-2.5 text-center">
+                    <p className="text-[12.5px] font-semibold text-ink">胶囊容器 → 选中态</p>
+                    <p className="mt-0.5 font-mono text-[11.5px] text-sea">full → full（四周等距 6px）</p>
+                  </div>
+                </div>
+              </div>
+
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-left text-[13px]">
                   <thead>
@@ -450,19 +496,49 @@ export function DesignSystemPage() {
             {/* 1. Foundations */}
             <ShowcaseSection
               id="foundations"
-              eyebrow="SECTION 1 · FOUNDATIONS"
-              title="语义色板、字阶、圆角与公式样张"
-              description="以下色卡直接读取运行时 CSS 变量（tokens.generated.css），点击顶部「切深色」可即时核验双模式。"
+              eyebrow="SECTION 1 · COLOR, DARK ELEVATION & DUAL TYPE RAMP"
+              title="语义色板、暗色 3 级明度阶梯、4 级墨色与双端独立字阶"
+              description="点击顶部「切深色」可观察 Apple Dark Mode 明度递增（Base → Primary → Elevated）与 4 级语义墨色层次。"
             >
+              {/* 暗色 3 级明度阶梯 + 4 级墨色 */}
+              <div className="mb-7 grid gap-4 md:grid-cols-2">
+                <div className="rounded-lg border border-line-light p-4">
+                  <p className="mb-3 text-[12px] font-semibold text-ink-soft">
+                    Apple 表面明度阶梯（暗色下越高越亮）
+                  </p>
+                  <div className="grid grid-cols-3 gap-2 text-center text-[12px]">
+                    <div className="rounded-sm border border-line bg-shell p-3">
+                      <p className="font-semibold text-ink">1 · Base</p>
+                      <p className="mt-0.5 font-mono text-[11px] text-ink-disabled">bg-shell</p>
+                    </div>
+                    <div className="rounded-sm border border-line bg-surface p-3">
+                      <p className="font-semibold text-ink">2 · Primary</p>
+                      <p className="mt-0.5 font-mono text-[11px] text-ink-disabled">bg-surface</p>
+                    </div>
+                    <div className="rounded-sm border border-line bg-surface-elevated p-3 shadow-xs">
+                      <p className="font-semibold text-ink">3 · Elevated</p>
+                      <p className="mt-0.5 font-mono text-[11px] text-ink-disabled">bg-surface-elevated</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-line-light p-4">
+                  <p className="mb-3 text-[12px] font-semibold text-ink-soft">
+                    Apple 4 级语义墨色（Label Hierarchy）
+                  </p>
+                  <div className="space-y-1.5 text-[13.5px]">
+                    <p className="font-medium text-ink">Primary（100%）— 题干、标题与核心操作</p>
+                    <p className="text-ink-soft">Secondary（68%）— 副标题与解释说明（WCAG AA）</p>
+                    <p className="text-ink-disabled">Tertiary（52%）— 时间戳、页码与辅助图标（WCAG AA）</p>
+                    <p className="text-ink-quaternary">Quaternary（仅占位）— 输入框占位符与纯装饰图标</p>
+                  </div>
+                </div>
+              </div>
+
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                 {COLOR_SWATCHES.map((sw) => (
                   <div key={sw.token} className="flex items-center gap-3 border-b border-line-light py-2.5">
-                    <div
-                      className={cn(
-                        "h-9 w-9 shrink-0 rounded-sm border border-line",
-                        sw.className,
-                      )}
-                    />
+                    <div className={cn("h-9 w-9 shrink-0 rounded-sm border border-line", sw.className)} />
                     <div className="min-w-0">
                       <p className="truncate text-[13px] font-medium text-ink">{sw.name}</p>
                       <p className="truncate font-mono text-[11px] text-ink-disabled">{sw.token}</p>
@@ -472,82 +548,83 @@ export function DesignSystemPage() {
                 ))}
               </div>
 
-              <div className="mt-8 grid gap-8 lg:grid-cols-2">
-                {/* 字阶 */}
-                <div className="divide-y divide-line-light">
-                  <div className="pb-3">
-                    <span className="text-[11px] font-mono text-ink-disabled">Display · 28px Bold</span>
-                    <p className="mt-1 font-serif text-[28px] font-semibold tracking-[-0.02em] text-ink">
-                      今天想攻克哪一道题？
-                    </p>
-                  </div>
-                  <div className="py-3">
-                    <span className="text-[11px] font-mono text-ink-disabled">PageTitle · 22px SemiBold</span>
-                    <p className="mt-1 text-[22px] font-semibold tracking-[-0.015em] text-ink">
-                      高等数学 · 微分中值定理与导数应用
-                    </p>
-                  </div>
-                  <div className="py-3">
-                    <span className="text-[11px] font-mono text-ink-disabled">Body · 15px / 1.75 + KaTeX</span>
-                    <div className="mt-1 text-[15px] leading-[1.75] text-ink">
-                      <MarkdownWithMath>
-                        {"构造辅助函数 $g(x) = f(x) - x^2$，由罗尔定理存在 $\\xi \\in (0, 1)$ 使得 $f'(\\xi) = 2\\xi$。"}
-                      </MarkdownWithMath>
-                    </div>
-                  </div>
-                  <div className="pt-3">
-                    <span className="text-[11px] font-mono text-ink-disabled">Tabular Numbers · 等宽数字</span>
-                    <p className="mt-1 font-mono text-[14px] tabular-nums text-ink-soft">
-                      连续 12 天 · 独立复测正确率 81.1% · 已核销 3/3 项
-                    </p>
+              {/* 双端独立字阶对照表 */}
+              <div className="mt-8 overflow-x-auto">
+                <p className="mb-2.5 text-[12px] font-semibold text-ink-soft">
+                  双端独立字阶基准（西文 SF Pro / Inter 优先 · 中文思源黑体/苹方 · 全数字 tabular-nums · 禁用 Light 300）
+                </p>
+                <table className="w-full border-collapse text-left text-[13px]">
+                  <thead>
+                    <tr className="border-b border-line text-[12px] font-semibold text-ink-soft">
+                      <th className="py-2 pr-4">语义层级</th>
+                      <th className="py-2 pr-4">桌面端</th>
+                      <th className="py-2 pr-4">移动端</th>
+                      <th className="py-2 pr-4">字重</th>
+                      <th className="py-2 pr-4">字距 Tracking</th>
+                      <th className="py-2">典型用途</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line-light">
+                    {TYPE_RAMP.map((row) => (
+                      <tr key={row.role}>
+                        <td className="whitespace-nowrap py-2.5 pr-4 font-semibold text-ink">{row.role}</td>
+                        <td className="whitespace-nowrap py-2.5 pr-4 font-mono text-[12px] text-ink-soft">{row.desktop}</td>
+                        <td className="whitespace-nowrap py-2.5 pr-4 font-mono text-[12px] text-sea">{row.mobile}</td>
+                        <td className="whitespace-nowrap py-2.5 pr-4 font-mono text-[12px] text-ink-soft">{row.weight}</td>
+                        <td className="whitespace-nowrap py-2.5 pr-4 font-mono text-[12px] text-ink-soft">{row.track}</td>
+                        <td className="py-2.5 text-ink-soft">{row.use}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* 44pt 触控热区 + 公式样张 */}
+              <div className="mt-6 grid gap-6 border-t border-line-light pt-5 md:grid-cols-2">
+                <div>
+                  <p className="text-[12px] font-semibold text-ink-soft">长文 + KaTeX 公式光学样张（15px / 1.75）</p>
+                  <div className="mt-2 text-[15px] leading-[1.75] text-ink">
+                    <MarkdownWithMath>
+                      {"构造辅助函数 $g(x) = f(x) - x^2$，由罗尔定理存在 $\\xi \\in (0, 1)$ 使得 $f'(\\xi) = 2\\xi$。"}
+                    </MarkdownWithMath>
                   </div>
                 </div>
-
-                {/* 圆角标尺 */}
-                <div className="divide-y divide-line-light">
-                  {RADIUS_SCALE.map((r) => (
-                    <div key={r.name} className="flex items-center gap-3 py-2">
-                      <div
-                        className={cn(
-                          "h-7 w-11 shrink-0 border border-sea/45 bg-sea-subtle",
-                          r.cls,
-                        )}
-                      />
-                      <span className="w-24 shrink-0 font-mono text-[12px] font-medium text-ink">
-                        {r.name} ({r.px})
-                      </span>
-                      <span className="text-[12.5px] text-ink-soft">{r.use}</span>
-                    </div>
-                  ))}
+                <div className="flex items-center gap-4">
+                  <div className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-[10px] border border-dashed border-sea bg-sea-subtle text-[11px] font-mono font-semibold text-sea">
+                    44pt
+                  </div>
+                  <div className="text-[12.5px] leading-relaxed text-ink-soft">
+                    <p className="font-semibold text-ink">Apple 44×44pt 移动端最小触控热区铁律</p>
+                    <p>图标视觉可为 18–20px，但移动端可点击热区必须撑满 44×44px，InsetRow 最小高度 52px。</p>
+                  </div>
                 </div>
               </div>
             </ShowcaseSection>
 
-            {/* 2. Shell & Dual Navigation */}
+            {/* 2. Apple Three-Island Shell */}
             <ShowcaseSection
               id="shell"
-              eyebrow="SECTION 2 · SURFACE & SHELL"
-              title="桌面三栏无框壳层 × 移动端 iOS 26 双岛导航"
-              description="左侧 L0 暖石直边、中间 L1 左上 14px 纯白画布、右侧 L2 全高直角贴边 Tina 栏；移动端为 Grouped Inset + 液态玻璃双岛。"
+              eyebrow="SECTION 2 · APPLE MACOS 26 THREE-ISLAND SHELL & IOS 26 NAV"
+              title="桌面三块 14px 同心圆角悬浮板 × 移动端 iOS 26 液态玻璃双岛"
+              description="所有桌面一级板块（左栏 / 主画布 / 右侧 Tina 栏）统一为 14px 四角圆角悬浮面板，放于 8px 暖石细槽底盘上，彻底消除直角/圆角混搭。"
             >
-              {/* 桌面缩略实景 */}
-              <div className="overflow-hidden border border-line bg-shell">
-                <div className="grid min-h-[220px] grid-cols-1 md:grid-cols-[180px_1fr_220px]">
-                  <div className="flex flex-col justify-between p-3 text-[12px]">
+              <div className="rounded-lg bg-shell p-2">
+                <div className="grid min-h-[220px] grid-cols-1 gap-2 md:grid-cols-[184px_1fr_220px]">
+                  <div className="flex flex-col justify-between rounded-workspace border border-line-light bg-surface-subtle p-2.5 text-[12px]">
                     <div className="space-y-1">
-                      <div className="px-2 py-1 font-semibold text-ink">L0 左侧暖石栏</div>
-                      <div className="rounded-sm bg-active-nav px-2 py-1.5 font-medium text-ink">今日</div>
-                      <div className="rounded-sm px-2 py-1.5 text-ink-soft">资料</div>
-                      <div className="rounded-sm px-2 py-1.5 text-ink-soft">刷题</div>
+                      <div className="px-2 py-1 font-semibold text-ink">L1 左侧栏（14px）</div>
+                      <div className="rounded-[10px] bg-active-nav px-2.5 py-1.5 font-medium text-ink">今日</div>
+                      <div className="rounded-[10px] px-2.5 py-1.5 text-ink-soft">资料</div>
+                      <div className="rounded-[10px] px-2.5 py-1.5 text-ink-soft">刷题</div>
                     </div>
                     <div className="border-t border-line-light pt-2 text-[11px] text-ink-disabled">
-                      rounded-none · bg-shell
+                      bg-surface-subtle · 14px
                     </div>
                   </div>
 
-                  <div className="border-l border-t border-line-light bg-surface p-4 md:rounded-tl-workspace">
-                    <PageHeader title="L1 纯白主画布" subtitle="仅左上角 rounded-tl-workspace (14px)，内部用发丝线分隔">
-                      <Button size="sm" variant="primary">
+                  <div className="rounded-workspace border border-line-light bg-surface p-4">
+                    <PageHeader title="L1 主画布（14px）" subtitle="三板等高同心圆角，内部内容流一律发丝线分隔">
+                      <Button size="sm" variant="primary" className="active:scale-[0.97]">
                         主操作
                       </Button>
                     </PageHeader>
@@ -564,7 +641,7 @@ export function DesignSystemPage() {
                           type="button"
                           onClick={() => setSegTab(t.id)}
                           className={cn(
-                            "h-7 rounded-full px-3 text-[12px] font-medium transition-colors",
+                            "h-7 rounded-full px-3 text-[12px] font-medium transition-colors duration-150",
                             segTab === t.id ? "bg-surface text-ink shadow-xs" : "text-ink-soft hover:text-ink",
                           )}
                         >
@@ -574,15 +651,14 @@ export function DesignSystemPage() {
                     </div>
                   </div>
 
-                  {/* L2 右侧直角贴边栏 */}
-                  <div className="flex flex-col justify-between rounded-none border-l border-line-light bg-surface p-3">
+                  <div className="flex flex-col justify-between rounded-workspace border border-line-light bg-surface p-3">
                     <div>
                       <div className="flex items-center justify-between border-b border-line-light pb-2">
-                        <span className="text-[12.5px] font-semibold text-ink">L2 Tina 伴读栏</span>
+                        <span className="text-[12.5px] font-semibold text-ink">L1 Tina 栏（14px）</span>
                         <X className="h-3.5 w-3.5 text-ink-disabled" />
                       </div>
                       <p className="mt-2.5 text-[12px] leading-relaxed text-ink-soft">
-                        全高直角贴边（<code className="text-[11px]">rounded-none</code>），无气泡纯白正文流。
+                        同级 14px 圆角白板，无气泡纯白正文流，单对话流铁律。
                       </p>
                     </div>
                     <div className="mt-4 flex h-9 items-center justify-between rounded-full border border-line px-3 text-[11.5px] text-ink-disabled">
@@ -595,11 +671,10 @@ export function DesignSystemPage() {
                 </div>
               </div>
 
-              {/* 移动端 iOS 26 双岛导航实景 */}
               <div className="mt-5 rounded-[20px] border border-line-light bg-ios-grouped p-5">
                 <div className="mb-3 flex items-center justify-between text-[12px] text-ink-soft">
-                  <span className="font-medium text-ink">移动端 L5 · iOS 26 液态玻璃双岛（58px）</span>
-                  <span>仅限底部悬浮导航，严禁放进内容流</span>
+                  <span className="font-medium text-ink">移动端 L4 · iOS 26 液态玻璃双岛（58px）</span>
+                  <span>含 prefers-reduced-transparency 纯色降级</span>
                 </div>
                 <div className="mx-auto flex max-w-[360px] items-center gap-2.5">
                   <div className="liquid-glass flex h-[58px] flex-1 items-center justify-around rounded-full px-2">
@@ -625,7 +700,7 @@ export function DesignSystemPage() {
                     type="button"
                     onClick={() => setSheetOpen(true)}
                     title="点击预览移动端 BottomSheet"
-                    className="liquid-glass-camera flex h-[58px] w-[58px] shrink-0 items-center justify-center rounded-full text-white"
+                    className="liquid-glass-camera flex h-[58px] w-[58px] shrink-0 items-center justify-center rounded-full text-white transition-transform duration-150 active:scale-[0.95]"
                   >
                     <Camera className="h-5 w-5" strokeWidth={2} />
                   </button>
@@ -633,46 +708,122 @@ export function DesignSystemPage() {
               </div>
             </ShowcaseSection>
 
-            {/* 3. Core Primitives */}
+            {/* 3. Motion Semantics */}
+            <ShowcaseSection
+              id="motion"
+              eyebrow="SECTION 3 · MOTION SEMANTICS (APPLE FLUID × EMIL KOWALSKI)"
+              title="动效语义规范与实时曲线手感对比"
+              description="每条动效必须回答「表达什么物理/空间语义」。高频快捷键 0ms 零动画，常规 UI 永远 <300ms，退场快于进场，禁止 ease-in 与 scale(0)。"
+            >
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-[13px]">
+                  <thead>
+                    <tr className="border-b border-line text-[12px] font-semibold text-ink-soft">
+                      <th className="py-2 pr-4">动效语义</th>
+                      <th className="py-2 pr-4">适用场景</th>
+                      <th className="py-2 pr-4">时长</th>
+                      <th className="py-2 pr-4">曲线</th>
+                      <th className="py-2">强制规则</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line-light">
+                    {MOTION_SEMANTICS.map((m) => (
+                      <tr key={m.semantic}>
+                        <td className="whitespace-nowrap py-2.5 pr-4 font-semibold text-ink">{m.semantic}</td>
+                        <td className="py-2.5 pr-4 text-ink-soft">{m.scene}</td>
+                        <td className="whitespace-nowrap py-2.5 pr-4 font-mono text-[12px] text-sea">{m.dur}</td>
+                        <td className="whitespace-nowrap py-2.5 pr-4 font-mono text-[12px] text-ink-soft">{m.curve}</td>
+                        <td className="py-2.5 text-ink-soft">{m.rule}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* 交互式正反例手感对比器 */}
+              <div className="mt-6 rounded-lg border border-line-light p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-[13.5px] font-semibold text-ink">正例 vs 反例：点击切换直观感受响应速度差异</p>
+                    <p className="text-[12px] text-ink-soft">
+                      同样是浮层进出，正例用 ease-out-strong（220ms 进 / 160ms 退，scale 0.95→1），反例用 ease-in（420ms，scale 0→1）。
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    className="active:scale-[0.97]"
+                    onClick={() => setMotionOpen((v) => !v)}
+                  >
+                    <Play className="h-3.5 w-3.5" />
+                    {motionOpen ? "收起对比演示" : "展开对比演示"}
+                  </Button>
+                </div>
+
+                <div className="mt-4 grid gap-4 md:grid-cols-2">
+                  <div className="flex h-28 flex-col justify-between rounded-md border border-line-light bg-surface-subtle p-3">
+                    <span className="text-[11.5px] font-medium text-success">
+                      ✓ 正例 · ease-out-strong · 220ms 进 / 160ms 退 · 0.95→1
+                    </span>
+                    <div
+                      style={{
+                        transitionProperty: "transform, opacity",
+                        transitionDuration: motionOpen ? "220ms" : "160ms",
+                        transitionTimingFunction: "var(--ease-out-strong)",
+                        transform: motionOpen ? "scale(1) translateY(0)" : "scale(0.95) translateY(6px)",
+                        opacity: motionOpen ? 1 : 0,
+                        transformOrigin: "top left",
+                      }}
+                      className="rounded-md border border-line bg-surface-elevated px-3 py-2 text-[12.5px] text-ink shadow-sm"
+                    >
+                      起步瞬间响应，收尾顺滑自然，随时可打断
+                    </div>
+                  </div>
+
+                  <div className="flex h-28 flex-col justify-between rounded-md border border-line-light bg-surface-subtle p-3">
+                    <span className="text-[11.5px] font-medium text-danger">
+                      ✕ 反例 · ease-in · 420ms · scale(0) 凭空冒出
+                    </span>
+                    <div
+                      style={{
+                        transitionProperty: "transform, opacity",
+                        transitionDuration: "420ms",
+                        transitionTimingFunction: "ease-in",
+                        transform: motionOpen ? "scale(1)" : "scale(0)",
+                        opacity: motionOpen ? 1 : 0,
+                      }}
+                      className="rounded-md border border-line bg-surface-elevated px-3 py-2 text-[12.5px] text-ink-soft"
+                    >
+                      起步延迟发粘，像界面卡顿掉帧
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </ShowcaseSection>
+
+            {/* 4. Core Primitives */}
             <ShowcaseSection
               id="primitives"
-              eyebrow="SECTION 3 · CORE PRIMITIVES"
+              eyebrow="SECTION 4 · CORE PRIMITIVES"
               title="基础交互原语全状态矩阵"
               description="所有按钮、输入、徽章与可点击浮层均调用真实生产组件，支持实时点击验收。"
             >
               <div className="space-y-6">
-                {/* Buttons */}
                 <div>
-                  <p className="mb-2.5 text-[12px] font-medium text-ink-soft">Button 变体与尺寸</p>
+                  <p className="mb-2.5 text-[12px] font-medium text-ink-soft">Button 变体与按压反馈（active:scale-[0.97]）</p>
                   <div className="flex flex-wrap items-center gap-2.5">
-                    <Button variant="primary" size="md">
-                      主按钮 Primary
-                    </Button>
-                    <Button variant="secondary" size="md">
-                      次按钮 Secondary
-                    </Button>
-                    <Button variant="soft" size="md">
-                      柔和 Soft
-                    </Button>
-                    <Button variant="ghost" size="md">
-                      文字 Ghost
-                    </Button>
-                    <Button variant="danger" size="md">
-                      危险 Danger
-                    </Button>
-                    <Button variant="primary" size="sm">
-                      小号 32px
-                    </Button>
-                    <Button variant="primary" size="lg">
-                      大号 40px
-                    </Button>
-                    <Button variant="primary" size="md" disabled>
-                      禁用态
-                    </Button>
+                    <Button variant="primary" size="md">主按钮 Primary</Button>
+                    <Button variant="secondary" size="md">次按钮 Secondary</Button>
+                    <Button variant="soft" size="md">柔和 Soft</Button>
+                    <Button variant="ghost" size="md">文字 Ghost</Button>
+                    <Button variant="danger" size="md">危险 Danger</Button>
+                    <Button variant="primary" size="sm">小号 32px</Button>
+                    <Button variant="primary" size="lg">大号 40px</Button>
+                    <Button variant="primary" size="md" disabled>禁用态</Button>
                   </div>
                 </div>
 
-                {/* Badges & Controls */}
                 <div className="grid gap-6 border-t border-line-light pt-5 md:grid-cols-2">
                   <div className="space-y-3">
                     <p className="text-[12px] font-medium text-ink-soft">输入与检索控件</p>
@@ -712,38 +863,31 @@ export function DesignSystemPage() {
                   </div>
                 </div>
 
-                {/* Interactive Overlays */}
                 <div className="border-t border-line-light pt-5">
                   <p className="mb-2.5 text-[12px] font-medium text-ink-soft">
-                    L5 浮层实测（点击直接打开真实 Radix / Sonner 组件）
+                    L4 浮层实测（点击直接打开真实 Radix / Sonner 组件）
                   </p>
                   <div className="flex flex-wrap items-center gap-2.5">
                     <Dialog>
                       <DialogTrigger asChild>
-                        <Button variant="secondary" size="sm">
-                          打开 Dialog
-                        </Button>
+                        <Button variant="secondary" size="sm">打开 Dialog</Button>
                       </DialogTrigger>
                       <DialogContent>
                         <DialogHeader>
-                          <DialogTitle>L5 居中模态框</DialogTitle>
+                          <DialogTitle>L4 居中模态框</DialogTitle>
                           <DialogDescription>
-                            圆角 16px，靠背景遮罩与 shadow-float 分离层级，不叠粗外框。
+                            圆角 16px，暗色下使用 Elevated 明度层级，靠遮罩与 shadow-float 分离。
                           </DialogDescription>
                         </DialogHeader>
                         <DialogFooter>
-                          <Button variant="primary" size="sm">
-                            确认
-                          </Button>
+                          <Button variant="primary" size="sm">确认</Button>
                         </DialogFooter>
                       </DialogContent>
                     </Dialog>
 
                     <AlertDialog>
                       <AlertDialogTrigger asChild>
-                        <Button variant="secondary" size="sm">
-                          打开 AlertDialog
-                        </Button>
+                        <Button variant="secondary" size="sm">打开 AlertDialog</Button>
                       </AlertDialogTrigger>
                       <AlertDialogContent>
                         <AlertDialogHeader>
@@ -761,9 +905,7 @@ export function DesignSystemPage() {
 
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <Button variant="secondary" size="sm">
-                          打开 Dropdown
-                        </Button>
+                        <Button variant="secondary" size="sm">打开 Dropdown</Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="start">
                         <DropdownMenuLabel>资料快捷操作</DropdownMenuLabel>
@@ -781,7 +923,7 @@ export function DesignSystemPage() {
                     <Button
                       variant="soft"
                       size="sm"
-                      onClick={() => toast.success("已同步最新学习进度与 Token 配置")}
+                      onClick={() => toast.success("已同步 Apple HIG 视觉与动效令牌")}
                     >
                       触发 Toast
                     </Button>
@@ -790,21 +932,20 @@ export function DesignSystemPage() {
               </div>
             </ShowcaseSection>
 
-            {/* 4. Patterns & Lists */}
+            {/* 5. Patterns & Lists */}
             <ShowcaseSection
               id="patterns"
-              eyebrow="SECTION 4 · COMPOSABLE PATTERNS"
+              eyebrow="SECTION 5 · COMPOSABLE PATTERNS"
               title="桌面发丝线列表、移动端 InsetGroup 与 4 种唯一设置行"
-              description="终结卡片与横线混搭：桌面列表与设置页全部采用 1px 发丝线（divide-y），移动端切为 InsetGroup。"
+              description="桌面列表与设置页统一采用 1px 水平发丝线（divide-y），移动端切换为 20px 圆角 InsetGroup（最小行高 52px）。"
             >
               <div className="grid gap-8 lg:grid-cols-2">
-                {/* 桌面 4 种标准列表行 */}
                 <div>
-                  <p className="mb-2 text-[12px] font-medium text-ink-soft">桌面 L3 · 标准发丝线列表行</p>
+                  <p className="mb-2 text-[12px] font-medium text-ink-soft">桌面 L2 · 标准发丝线列表行</p>
                   <div className="divide-y divide-line-light border-y border-line-light">
                     <button
                       type="button"
-                      className="flex w-full items-center gap-3 rounded-sm px-2 py-3 text-left transition-colors hover:bg-hover-soft"
+                      className="flex w-full items-center gap-3 rounded-sm px-2 py-3 text-left transition-colors duration-150 hover:bg-hover-soft active:scale-[0.99]"
                     >
                       <FileText className="h-4 w-4 shrink-0 text-sea" strokeWidth={1.8} />
                       <div className="min-w-0 flex-1">
@@ -819,7 +960,7 @@ export function DesignSystemPage() {
 
                     <button
                       type="button"
-                      className="flex w-full items-center gap-3 rounded-sm px-2 py-3 text-left transition-colors hover:bg-hover-soft"
+                      className="flex w-full items-center gap-3 rounded-sm px-2 py-3 text-left transition-colors duration-150 hover:bg-hover-soft active:scale-[0.99]"
                     >
                       <Compass className="h-4 w-4 shrink-0 text-ember" strokeWidth={1.8} />
                       <div className="min-w-0 flex-1">
@@ -839,16 +980,13 @@ export function DesignSystemPage() {
                         </p>
                         <p className="mt-0.5 text-[12px] text-ink-disabled">已完成 3/3 道 · 独立复测正确率 100%</p>
                       </div>
-                      <Badge variant="success" size="sm">
-                        已核销
-                      </Badge>
+                      <Badge variant="success" size="sm">已核销</Badge>
                     </div>
                   </div>
                 </div>
 
-                {/* 移动端 InsetGroup */}
                 <div className="rounded-[20px] border border-line-light bg-ios-grouped p-4">
-                  <InsetGroup title="移动端 L3-M · InsetGroup 分组卡" rightHint="rounded-[20px]">
+                  <InsetGroup title="移动端 L2-M · InsetGroup 分组卡" rightHint="rounded-[20px]">
                     <InsetRow
                       leading={<BookOpen className="h-4 w-4 text-sea" />}
                       title="微分中值定理讲义"
@@ -872,13 +1010,11 @@ export function DesignSystemPage() {
                 </div>
               </div>
 
-              {/* 4 种唯一标准设置行 */}
               <div className="mt-8">
                 <p className="mb-2 text-[12px] font-medium text-ink-soft">
                   模板 F · 4 种唯一标准设置行（禁止再在设置页塞三张大卡片）
                 </p>
                 <div className="max-w-[720px] divide-y divide-line-light border-y border-line-light">
-                  {/* 1. SwitchRow */}
                   <div className="flex items-center justify-between gap-4 py-3.5">
                     <div>
                       <p className="text-[14px] font-medium text-ink">1. SwitchRow · 默认开启空白二刷</p>
@@ -889,7 +1025,6 @@ export function DesignSystemPage() {
                     <Switch checked={blankRedoDemo} onCheckedChange={setBlankRedoDemo} />
                   </div>
 
-                  {/* 2. SegmentedRow */}
                   <div className="flex flex-col justify-between gap-3 py-3.5 sm:flex-row sm:items-center">
                     <div>
                       <p className="text-[14px] font-medium text-ink">2. SegmentedRow · 学习强度</p>
@@ -910,7 +1045,7 @@ export function DesignSystemPage() {
                           type="button"
                           onClick={() => setStudyTier(opt.id)}
                           className={cn(
-                            "h-7 rounded-full px-3 text-[12px] font-medium transition-colors",
+                            "h-7 rounded-full px-3 text-[12px] font-medium transition-colors duration-150",
                             studyTier === opt.id ? "bg-surface text-ink shadow-xs" : "text-ink-soft hover:text-ink",
                           )}
                         >
@@ -920,7 +1055,6 @@ export function DesignSystemPage() {
                     </div>
                   </div>
 
-                  {/* 3. ActionLinkRow */}
                   <div className="flex items-center justify-between gap-4 py-3.5">
                     <div>
                       <p className="text-[14px] font-medium text-ink">3. ActionLinkRow · 云端同步与插件管理</p>
@@ -932,20 +1066,16 @@ export function DesignSystemPage() {
                     </Button>
                   </div>
 
-                  {/* 4. InlineFormRow */}
                   <div className="py-3.5">
                     <p className="text-[14px] font-medium text-ink">4. InlineFormRow · 每日任务上限</p>
                     <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
                       <Input className="max-w-[240px]" placeholder="例如 3；留空不限制" />
-                      <Button variant="primary" size="sm">
-                        保存
-                      </Button>
+                      <Button variant="primary" size="sm">保存</Button>
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* 三态兜底 */}
               <div className="mt-8 grid gap-4 md:grid-cols-3">
                 <EmptyState
                   icon={Inbox}
@@ -967,24 +1097,21 @@ export function DesignSystemPage() {
                   <p className="mt-1.5 text-[12.5px] leading-relaxed text-ink-soft">
                     已隐藏本题历史辅导与提示，方便独立作答。提交答案后将自动展开解析。
                   </p>
-                  <Button variant="secondary" size="sm" className="mt-3">
-                    展开历史辅导
-                  </Button>
+                  <Button variant="secondary" size="sm" className="mt-3">展开历史辅导</Button>
                 </div>
               </div>
             </ShowcaseSection>
 
-            {/* 5. Zhujian Domain Blocks */}
+            {/* 6. Zhujian Domain Blocks */}
             <ShowcaseSection
               id="domain"
-              eyebrow="SECTION 5 · ZHUJIAN DOMAIN BLOCKS"
+              eyebrow="SECTION 6 · ZHUJIAN DOMAIN BLOCKS"
               title="竹渐专属教育业务积木"
               description="AI 无气泡流式伴读、LaTeX 题干与空白二刷状态、文档流水线徽章、热力图与掌握度进度条。"
             >
               <div className="grid gap-8 lg:grid-cols-2">
-                {/* Tina 无气泡伴读流 */}
-                <div className="rounded-none border-l border-line-light pl-5">
-                  <div className="mb-3 flex items-center justify-between">
+                <div className="rounded-workspace border border-line-light bg-surface p-5">
+                  <div className="mb-3 flex items-center justify-between border-b border-line-light pb-2.5">
                     <span className="text-[13px] font-semibold text-ink">Tina 无气泡流式正文标准体</span>
                     <ThinkingLabel active className="text-[11.5px] text-ink-disabled" />
                   </div>
@@ -999,7 +1126,6 @@ export function DesignSystemPage() {
                   </div>
                 </div>
 
-                {/* 学情指标 + 热力图 + 掌握度 */}
                 <div className="space-y-4">
                   <div className="grid grid-cols-3 divide-x divide-line-light border-y border-line-light py-3 text-center">
                     <div>
@@ -1024,10 +1150,10 @@ export function DesignSystemPage() {
               </div>
             </ShowcaseSection>
 
-            {/* 6. 7 Canonical Page Archetypes */}
+            {/* 7. 7 Canonical Page Archetypes */}
             <ShowcaseSection
               id="archetypes"
-              eyebrow="SECTION 6 · 7 CANONICAL PAGE ARCHETYPES"
+              eyebrow="SECTION 7 · 7 CANONICAL PAGE ARCHETYPES"
               title="全站 7 套标准页面模板（以后新页只按此排列组合）"
               description="任何新需求必须先指定归属模板 A~G，直接拼装上述现成积木，不允许凭感觉另造页面结构。"
             >
@@ -1038,9 +1164,7 @@ export function DesignSystemPage() {
                     className="grid gap-2 py-3.5 sm:grid-cols-[160px_180px_1fr] sm:items-baseline"
                   >
                     <div className="flex items-center gap-2">
-                      <Badge variant="primary" size="sm">
-                        {item.code}
-                      </Badge>
+                      <Badge variant="primary" size="sm">{item.code}</Badge>
                       <span className="text-[14px] font-semibold text-ink">{item.name}</span>
                     </div>
                     <div className="text-[13px] font-medium text-sea">{item.pages}</div>
@@ -1050,11 +1174,11 @@ export function DesignSystemPage() {
               </div>
             </ShowcaseSection>
 
-            {/* 7. Hard Prohibitions */}
+            {/* 8. Hard Prohibitions */}
             <ShowcaseSection
               id="redlines"
-              eyebrow="SECTION 7 · DO & DON'T REDLINES"
-              title="6 条强制视觉红线（反例 vs 正例）"
+              eyebrow="SECTION 8 · DO & DON'T REDLINES"
+              title="6 条强制视觉与动效红线（反例 vs 正例）"
               description="同步写入 design-system/DESIGN.md 与飞书 02.05.03，作为代码审查与自动测试门禁。"
             >
               <div className="divide-y divide-line-light border-y border-line-light">
@@ -1076,12 +1200,11 @@ export function DesignSystemPage() {
         </main>
       </div>
 
-      {/* 移动端 BottomSheet 实测 */}
       <BottomSheet
         open={sheetOpen}
         onClose={() => setSheetOpen(false)}
-        title="L2 移动端原生 BottomSheet"
-        subtitle="基于 Radix Dialog（焦点陷阱 + 滚动锁定 + 34px 顶部圆角）"
+        title="L1 移动端原生 BottomSheet"
+        subtitle="基于 Radix Dialog（焦点陷阱 + 34px 顶部圆角 + --ease-drawer 260ms 阻尼）"
       >
         <div className="space-y-3 py-2 text-[14px] leading-relaxed text-ink-soft">
           <p>移动端所有伴读、拍题与筛选面板统一走此组件，绝不在手机端弹出桌面居中 Modal。</p>

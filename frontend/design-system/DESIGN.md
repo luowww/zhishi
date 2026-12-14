@@ -1,6 +1,6 @@
 # 竹渐（Zhujian）前端设计系统强制规范（DESIGN.md）
 
-> **双向同步正本（Single Source of Truth）**
+> **双向同步正本（Single Source of Truth · Apple iOS 26 / macOS 26 HIG × 雾感学术）**
 > - **原则与决策正本（飞书空间 B）**：[02.05.03 视觉规范、Design Token 与组件系统](https://icnkr8sz2ulf.feishu.cn/wiki/EbxFwgvBJijT9jk23IxcWFV2nwf)
 > - **唯一数值源码（Git）**：`zhishi/frontend/design-system/design-tokens.json`（编译产物：`src/styles/tokens.generated.css`，校验命令：`npm run tokens:check`）
 > - **所见即所得活展板（本地开发态）**：`http://127.0.0.1:5173/dev/design-system`（源码：`src/features/dev-showcase/DesignSystemPage.tsx`，仅 `import.meta.env.DEV` 挂载，生产构建自动剔除）
@@ -8,22 +8,67 @@
 
 ---
 
-## 一、5 层物理层级铁律（圆角 / 边框 / 阴影 / 层级全站强制）
+## 一、圆角与直角的空间语义法则（Apple Concentricity 同心几何）
+
+圆角与直角不是审美随意选择，而是表达**空间附着关系**的物理语言：
+
+1. **直角（`0px`）= 物理附着 / 内部线性切分**：仅用于最外层贴窗底盘（L0 Shell）与内容区内部水平发丝线分割（`divide-y`）、表格行边界。
+2. **圆角（`>0px`）= 独立浮起 / 有边界的可操作对象**：凡是四周留有呼吸缝（Margin / Padding）的独立工作面板、容器、按钮与浮层，**一律使用圆角**，并严格遵守 Apple iOS 26 / macOS 26 同心圆角公式：
+   - `R_inner = max(0, R_outer - padding)`
+   - 例：桌面 L1 三块悬浮面板均为 **`14px` 四角圆角（`rounded-workspace`）**，置于 `8px` 暖石细槽底盘上；内部导航选中项 / 按钮缩进 `4–6px` 后自然收敛为 **`10px` / `8px`**；移动端 `InsetGroup` 外框 `20px`，内嵌操作按钮收敛为 `12–14px` 或 `full`。
+
+---
+
+## 二、5 层物理层级铁律（圆角 / 边框 / 阴影 / 层级全站强制）
 
 全站任何页面与组件必须归属下表 5 层之一，**严禁跨层混搭**：
 
 | 层级 | 适用对象 | 背景 Token | 圆角（唯一允许值） | 边框 | 阴影 | Z-Index |
 |---|---|---|---|---|---|---|
-| **L0 外壳** | 桌面窗口外框、左侧导航栏（`254px` / 平板 `60px`） | `bg-shell`（浅 `#F5F4F0` / 深 `#14161A`） | **`0px`（`rounded-none`）** | 无 | 无 | `0` |
-| **L1 独立工作板** | ① 桌面主工作画布<br>② **所有右侧伴读/辅导栏**（全局 `TinaCompanionRail`、刷题 `TutorPanel`、伴读助手栏） | 桌面统一 `bg-surface`；手机列表 `bg-ios-grouped`、精读 `bg-surface` | 桌面**全员统一 `14px` 四角圆角**（`rounded-workspace`），外框与两板之间留 `8px` 暖石细槽；手机端画布 `0px`，右侧栏统一转 `BottomSheet`（`rounded-t-sheet`） | 桌面四周 `1px line-light` | 无（靠暖石底盘自然托出边界） | 桌面 `10` / 手机 Sheet `90` |
+| **L0 窗口底盘** | 桌面最外层暖石底盘（提供 `8px` 面板细槽 `p-2 gap-2`） | `bg-shell`（浅 `#F6F5F3` / 深 `#101216`） | **`0px`（`rounded-none`）** | 无 | 无 | `0` |
+| **L1 悬浮工作板** | ① 左侧导航栏（`254px` / 平板 `60px`）<br>② 桌面主工作画布<br>③ **所有右侧伴读/辅导栏**（全局 `TinaCompanionRail`、刷题 `TutorPanel`、伴读助手栏） | 左栏 `bg-surface-subtle`；主画布与右栏 `bg-surface`；手机列表 `bg-ios-grouped`、精读 `bg-surface` | 桌面**三板全员统一 `14px` 四角圆角**（`rounded-workspace`），板间留 `8px` 暖石缝隙；手机画布 `0px`，右侧栏统一转 `BottomSheet`（顶部 `34px`） | 桌面四周 `1px line-light` | 无（靠暖石底盘与暗色明度差自然托出边界） | 桌面 `10` / 手机 Sheet `90` |
 | **L2 内容流（桌面）** | 所有桌面列表、设置项、资料行、刷题/错题行、任务行、学情分区、笔记列表 | 透出 `bg-surface`（**禁止套大圆角卡片**） | 分区 `0px`；行 Hover 态 `8px`（`rounded-sm hover:bg-hover-soft`） | 行间 `1px` 水平发丝线（`divide-y divide-line-light`） | 无 | `10` |
-| **L2-M 分组卡（手机）** | 移动端 `grouped` 列表页（`InsetGroup` + `InsetRow`） | `bg-ios-card`（浅 `#FFFFFF` / 深 `#1A1C21`） | **`20px`**（`rounded-[20px]`） | 极细 `border-line-light` + 内部 `divide-y` | 无 | `10` |
-| **L3 交互容器** | ① 居中伴读大输入盒 / 聊天底栏胶囊<br>② Input / SearchInput / Select / Textarea<br>③ Button / SegmentedTab / Badge<br>④ Alert / InlineErrorCard / 空白二刷遮罩 | ①② `bg-surface`<br>③ 语义实心或浅底<br>④ 语义浅底（`surface-soft` / `warning-soft`） | ① 大框 `22px`（`rounded-2xl`）、底栏胶囊 `full`（`46px` 高）<br>② `10px`<br>③ 按钮 `8px`（`32/36/40px`），胶囊/Tab/Badge `full`<br>④ `12px`（`rounded-lg`） | `1px border-line` 或语义色 `25%` 边 | **仅首页居中输入框允许轻阴影，其余无阴影** | `10` |
-| **L4 浮层与导航** | ① 手机底部双岛导航 + 圆形相机岛<br>② Dialog / AlertDialog<br>③ Popover / Dropdown / Tooltip<br>④ Toast (Sonner) | ① `.liquid-glass` / `.liquid-glass-camera`<br>②③ `bg-surface`<br>④ 高对比浮层 | ① `full`（`58px` 高）<br>② `16px`（`rounded-xl`）<br>③ `10px`（`rounded-md`）<br>④ `12px`（`rounded-lg`） | ① 玻璃高光描边<br>② **无强外边框**（靠遮罩+阴影分离）<br>③ `1px border-line` | **仅 L4 允许 `shadow-float`** | ① `45`<br>② `50`<br>③ `60`<br>④ `100` |
+| **L2-M 分组卡（手机）** | 移动端 `grouped` 列表页（`InsetGroup` + `InsetRow`） | `bg-ios-card`（浅 `#FFFFFF` / 深 `#1A1D23`） | **`20px`**（`rounded-[20px]`） | 极细 `border-line-light` + 内部 `divide-y` | 无 | `10` |
+| **L3 交互容器** | ① 居中伴读大输入盒 / 聊天底栏胶囊<br>② Input / SearchInput / Select / Textarea<br>③ Button / SegmentedTab / Badge<br>④ Alert / InlineErrorCard / 空白二刷遮罩 | ①② `bg-surface`<br>③ 语义实心或浅底<br>④ 语义浅底（`surface-soft` / `warning-soft`） | ① 大框 `22px`（`rounded-2xl`）、底栏胶囊 `full`（`46px` 高）<br>② `8–10px`<br>③ 按钮 `8px`（`32/36/40px`），导航项 `10px`，胶囊/Tab/Badge `full`<br>④ `12px`（`rounded-lg`） | `1px border-line` 或语义色 `25%` 边 | **仅首页居中输入框允许 `shadow-xs`，其余无阴影** | `10` |
+| **L4 浮层与导航** | ① 手机底部双岛导航 + 圆形相机岛<br>② Dialog / AlertDialog<br>③ Popover / Dropdown / Tooltip<br>④ Toast (Sonner) | ① `.liquid-glass` / `.liquid-glass-camera`<br>②③ `bg-surface-elevated`（暗色 `#242832` 明显亮于画布）<br>④ 高对比浮层 | ① `full`（`58px` 高）<br>② `16px`（`rounded-xl`）<br>③ `10px`（`rounded-md`）<br>④ `12px`（`rounded-lg`） | ① 玻璃高光描边<br>② **无强外边框**（靠遮罩+明度+阴影分离）<br>③ `1px border-line` | **仅 L4 允许 `shadow-float`** | ① `45`<br>② `50`<br>③ `60`<br>④ `100` |
 
 ---
 
-## 二、7 套标准页面模板（Canonical Page Archetypes）
+## 三、色彩、双端字阶与触控细节（Apple HIG 精细化基准）
+
+### 3.1 暗色 3 级明度阶梯 + 4 级语义墨色 + 双档分割线
+- **暗色模式明度递增（越高越亮）**：Base 底盘（`#101216` / 手机 `#0B0D10`）→ Primary 工作板与分组卡（`#1A1D23`，左栏微降 `#15181E`）→ Elevated 浮层（`#242832`，比主画布亮一级）。
+- **4 级语义墨色**：`ink`（主正文/标题，100%）→ `ink-soft`（副标题/说明，稳过 AA ≥ 4.5:1）→ `ink-disabled`（时间戳/页码/辅助图标，仍保 AA 底线）→ `ink-quaternary`（**仅限占位符与纯装饰线稿，禁止用于需阅读文本**）。
+- **双档分割线**：`line-light`（`0.068` 行间极轻发丝线）vs `line`（`0.11` 模块与控件结构边）。
+
+### 3.2 桌面 vs 移动双端独立字阶 & 触控热区
+- **光学字体栈**：西文与数字优先 `-apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter"`，中文平滑回退 `"Noto Sans SC", "PingFang SC"`；统计数字、计时、百分比强制 `tabular-nums`；小字号**禁用 `font-light (300)`**。
+- **双端字阶基准（CJK 光学换算）**：
+  - **桌面端**：Large Title `26px (-0.025em)` · Page Title `20–22px (-0.018em)` · Section `15–16px` · 长文/题干 **`15px / 1.75`**（单栏最大宽 `660px`）· UI 列表控件 **`13.5–14px / 1.4`** · Caption `12px (+0.01em)` · 最小底线 `11px`。
+  - **移动端**：Large Title `30px Bold (-0.025em)` · 长文/题干 **`16.5px / 1.75`** · 列表主标题 **`15.5–16px Medium`** · 次行 `13–13.5px` · 底部 Tab `10.5–11px`。
+- **行高与触控底线**：正文超过 3 行严禁紧行高（强制 `1.7–1.8`）；移动端**所有可点击目标最小热区 `44×44px`**（`InsetRow` 最小行高 `52–56px`），桌面图标按钮 `28–32px`。
+
+---
+
+## 四、动效与微交互语义规范（Apple Fluid Interfaces × `emil-design-eng` × `impeccable`）
+
+动效不是装饰，而是**物理因果与空间连续性的语义表达**。在写任何动画前，必须先确认它表达以下 5 种语义中的哪一种：
+
+| 动效语义 | 适用场景与频率 | 时长 Token | 曲线 Token | 硬约束 |
+|---|---|---|---|---|
+| **1. 高频直达（零延迟）** | `Ctrl+K`、`Ctrl+J`、连续 Hover 相邻 Tooltip（100+ 次/天） | `0ms`（`--dur-instant`） | 无 | **高频键盘触发严禁动画**，避免迟钝感 |
+| **2. 触达确认（按压反馈）** | 按钮、移动端 `InsetRow`、相机岛点击 | `120ms`（`--dur-press`） | `--ease-out-strong` | 按下轻微 `active:scale-[0.97]`，松手回弹，向手指确认「系统已听见」 |
+| **3. 状态切换（微反馈）** | Hover、Switch、SegmentedTab、Checkbox | `150ms`（`--dur-micro`） | `--ease-out-strong` | 明确声明过渡属性，**严禁 `transition: all`** 与 **`ease-in`** |
+| **4. 空间连续（进退不对称）** | Popover（从触发源 `transform-origin` 展开）、Dialog、Toast、左侧栏折叠 | 进 `220ms`（`--dur-enter`）<br>退 `160ms`（`--dur-exit`） | `--ease-out-strong` / `--ease-in-out-move` | **退场快于进场**；**严禁从 `scale(0)` 凭空出现**（必须 `scale(0.95→1)` + `opacity`）；优先可中断 CSS Transition / Spring，避免不可中断 Keyframe |
+| **5. 物理抽屉（阻尼承托）** | 移动端 `BottomSheet` 进出、手势回弹 | `260ms`（`--dur-sheet`） | `--ease-drawer`（`cubic-bezier(0.32, 0.72, 0, 1)`） | 遵守 `translateY(100%)` 百分比位移，随时可手势/Esc 中断 |
+
+- **无障碍强制降级**（已内置 `src/index.css`）：
+  - `@media (prefers-reduced-motion: reduce)`：关闭空间位移动效，保留 `120ms` 淡入淡出确保状态变化清晰可辨；
+  - `@media (prefers-reduced-transparency: reduce)`：`.liquid-glass*` 自动降级为 `96%` 不透明实底 + `1px` 清晰描边。
+
+---
+
+## 五、7 套标准页面模板（Canonical Page Archetypes）
 
 新增或重构任何页面时，**必须先声明属于以下 7 套模板中的哪一套**，仅允许用现成组件组合，禁止自造布局语法：
 
@@ -39,26 +84,23 @@
 
 ---
 
-## 三、组件与模式白名单（禁止重复造轮子）
+## 六、组件白名单 & 6 条强制红线
 
 - **基础原语（`src/components/ui/`）**：`Button`、`Input`、`SearchInput`、`Textarea`、`Select`、`Switch`、`Checkbox`、`RadioGroup`、`Slider`、`Badge`、`Chip`、`Kbd`、`Progress`、`Skeleton`、`Spinner`、`Alert`、`Dialog`、`AlertDialog`、`DropdownMenu`、`Popover`、`Tooltip`、`BottomSheet`（Radix Dialog）、`EmptyState`、`sonner`。
 - **通用业务块（`src/components/blocks/`）**：`PageHeader`、`SectionHeader`、`InsetGroup` / `InsetRow`、`ProgressMeter`、`Heatmap`、`DocumentPipelineBadge`、`InlineErrorCard`、`MarkdownWithMath`、`ThinkingLabel`、`StreamingInk`、`CitationCard`、`DictHover`、`TimelineStep`。
-- **AI 伴读与辅导唯一标准体（单对话流铁律）**：全局 `TinaCompanionRail`、刷题 `TutorPanel`、伴读助手栏均须遵循 **桌面同级 L1 `14px` 圆角白板（`rounded-workspace border border-line-light`，零阴影）+ 无气泡纯白正文流 + 底部 `46px` 胶囊输入；移动端统一 `BottomSheet`**。在 `/tina`、`/chat`、`/quiz/session`、`/companion` 等已有专属对话/辅导流的页面，自动隐藏全局 `TinaCompanionRail` 与顶栏/侧栏重复入口。
+- **AI 伴读与辅导唯一标准体（单对话流铁律）**：全局 `TinaCompanionRail`、刷题 `TutorPanel`、伴读助手栏均为桌面同级 L1 `14px` 圆角白板 + 无气泡正文流 + 底部 `46px` 胶囊输入；移动端统一 `BottomSheet`。已有专属 AI 流的页面（`/tina`、`/chat`、`/quiz/session`、`/companion`）自动隐藏全局 `TinaCompanionRail`。
+
+**6 条强制红线（违者 Code Review / 测试直接拦截）**：
+1. 禁止桌面内容流套 `rounded-2xl border shadow-card` 大卡片，统一用 `divide-y divide-line-light` 发丝线。
+2. 禁止 Ghost Card（边框与阴影双叠）：平铺用 `1px` 线，L4 浮层用 `shadow-float`。
+3. 禁止桌面工作板圆角/直角混搭或双 Tina 叠加：桌面左栏、主画布、右栏全员统一 `14px` 圆角面板 + `8px` 暖石细槽。
+4. 禁止在内容流中滥用 `.liquid-glass*`（仅限移动端悬浮双岛与相机岛，严禁玻璃叠玻璃）。
+5. 禁止手写裸 `#HEX` / `rgba()`、手改 `tokens.generated.css`、写 `transition: all` / `ease-in` / `scale(0)` 进场动画。
+6. 禁止出现旧术语（`知序`、`智序`、`知拾`、`竹生科技`）或无真实后端支撑的假按钮。
 
 ---
 
-## 四、6 条视觉红线（违者 Code Review / 测试直接拦截）
-
-1. **禁止桌面内容区套大卡片**：列表、设置、任务、学情分区禁止写 `rounded-2xl border shadow-card`，统一改用 `divide-y divide-line-light` 发丝线。
-2. **禁止 Ghost Card（边框与阴影双叠）**：平铺容器只用 `1px` 线、浮层只用 `shadow-float`，严禁同时加粗边框与卡片阴影。
-3. **禁止工作板圆角/直角混搭与双 Tina 叠加**：桌面端所有主画布与右侧 Tina/辅导栏必须同级 `14px` 圆角白板（`rounded-workspace border border-line-light`，零阴影），严禁直角/圆角混用；全屏遵守单对话流铁律，`/tina`、`/chat`、`/quiz/session`、`/companion` 严禁再叠加第二个全局 Tina 栏。
-4. **禁止在内容流中滥用 Liquid Glass**：`.liquid-glass*` 仅限移动端悬浮双岛导航与圆形相机岛；严禁玻璃叠玻璃（No glass-on-glass）。
-5. **禁止手写散落色值与绕过编译产物**：禁止在页面写裸 `#HEX` / `rgba()` 色值，也不得直接手改 `src/styles/tokens.generated.css`；修改令牌必须改 `design-tokens.json` 并运行 `npm run tokens:build && npm run tokens:check`。
-6. **禁止出现旧术语或假按钮**：严禁出现 `知序`、`智序`、`知拾`、`竹生科技`；生产路由零假按钮与零无后端支撑的空壳交互。
-
----
-
-## 五、飞书与本地双向同步闭环规则
+## 七、飞书与本地双向同步闭环规则
 
 1. **改原则 / 改结构（设计意图变更）**：先更新飞书正本 [02.05.03](https://icnkr8sz2ulf.feishu.cn/wiki/EbxFwgvBJijT9jk23IxcWFV2nwf) → 同步更新本文件 `DESIGN.md` 与 `design-tokens.json` → `npm run tokens:build` → 在 `/dev/design-system` 核验浅色/深色与桌面/手机表现。
 2. **改数值 / 改组件（工程落盘变更）**：改 `design-tokens.json` 或 `src/components/*` → `/dev/design-system` 自动同步渲染并视觉验收 → 跑通 `npm run tokens:check` + `npm run build` + 单元测试 → 将规则级变更与最新版本号回写飞书 `02.05.03`（不向飞书重复手抄全量色值表）。

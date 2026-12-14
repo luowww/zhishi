@@ -81,7 +81,7 @@ export function AppShell({
   const showMobileBar = !isImmersive && keyboardInset <= 80
 
   return (
-    <div className="relative flex h-full overflow-hidden bg-shell text-ink">
+    <div className="relative flex h-full overflow-hidden bg-shell text-ink md:gap-2 md:p-2">
       {/* 仅平板窄轨展开时的轻遮罩 */}
       {!sidebarCollapsed && (
         <div
@@ -91,13 +91,13 @@ export function AppShell({
         />
       )}
 
-      {/* 桌面/平板左侧暖灰无框导航栏（移动端改用原生 iOS 26 底部悬浮双岛，不再堆叠旧抽屉） */}
+      {/* 桌面/平板左侧 Apple macOS 26 悬浮同心圆角侧栏（rounded-workspace 14px） */}
       <div className="hidden h-full shrink-0 flex-col md:flex">
         <Sidebar />
       </div>
 
       {/* 桌面暖石底盘 8px 细槽 + L1 同级 14px 圆角双白板（主画布 + 右侧全局 Tina 伴读栏） */}
-      <div className="relative flex min-w-0 flex-1 overflow-hidden md:gap-2 md:p-2 md:pl-0">
+      <div className="relative flex min-w-0 flex-1 overflow-hidden md:gap-2">
         <div
           className={cn(
             "relative flex min-w-0 flex-1 flex-col overflow-hidden",

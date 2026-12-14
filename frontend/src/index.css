@@ -48,7 +48,7 @@
     background-color: var(--paper);
     background-image: none;
     color: var(--ink);
-    font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     font-feature-settings: "cv11", "ss01";
@@ -57,12 +57,12 @@
     overscroll-behavior: none;
   }
 
-  /* 1:1 外部端无衬线标题 */
+  /* Apple HIG 光学标题栈（西文 SF Pro / 中文思源黑体与苹方） */
   h1, h2, h3, h4 {
-    font-family: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
     font-weight: 600;
     line-height: 1.28;
-    letter-spacing: -0.015em;
+    letter-spacing: -0.018em;
   }
 
   /* 长文阅读区宽度控制 */
@@ -180,6 +180,34 @@
     -webkit-backdrop-filter: blur(20px) saturate(160%);
     border: 1px solid var(--glass-border);
     box-shadow: var(--shadow-md), var(--glass-highlight);
+  }
+
+  /* Apple HIG 无障碍兜底：降低透明度时液态玻璃自动退化为高不透明实底 */
+  @media (prefers-reduced-transparency: reduce) {
+    .liquid-glass,
+    .liquid-glass-subtle {
+      background-color: rgb(var(--popover-rgb) / 0.96);
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      border-color: var(--line);
+    }
+    .liquid-glass-camera {
+      background-color: var(--action-bg);
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+  }
+
+  /* Apple HIG 减弱动态效果：抑制空间位移动效，保留温和透明度状态反馈 */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      scroll-behavior: auto !important;
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 120ms !important;
+    }
   }
 
   /* 纯净微层次背景（替代旧宣纸黄渐变） */

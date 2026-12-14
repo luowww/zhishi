@@ -56,6 +56,7 @@ const COLOR_MAP = [
   ["ink", "--ink", "--ink-rgb"],
   ["inkSoft", "--ink-soft", "--ink-soft-rgb"],
   ["inkDisabled", "--ink-disabled", "--ink-disabled-rgb"],
+  ["inkQuaternary", "--ink-quaternary", null],
   ["sea", "--sea", "--sea-rgb"],
   ["seaBright", "--sea-bright", "--sea-bright-rgb"],
   ["seaSubtle", "--sea-subtle", null],
@@ -133,16 +134,26 @@ ${lightLines.join("\n")}
     --radius-sheet: ${tokens.radius.sheet};
     --radius-full: ${tokens.radius.full};
 
-    /* Motion */
+    /* Motion (Apple Fluid Interfaces × Emil Kowalski) */
     --ease-standard: ${tokens.motion.easeStandard};
     --ease-out-soft: ${tokens.motion.easeOutSoft};
+    --ease-out-strong: ${tokens.motion.easeOutStrong};
     --ease-out-expo: ${tokens.motion.easeOutSoft};
+    --ease-in-out-move: ${tokens.motion.easeInOutMove};
+    --ease-drawer: ${tokens.motion.easeDrawer};
     --ease-spring: ${tokens.motion.easeSpring};
+    --dur-instant: ${tokens.motion.instant};
+    --dur-press: ${tokens.motion.press};
+    --dur-micro: ${tokens.motion.micro};
+    --dur-enter: ${tokens.motion.enter};
+    --dur-exit: ${tokens.motion.exit};
+    --dur-sheet: ${tokens.motion.sheet};
     --motion-press: ${tokens.motion.press};
     --motion-fast: ${tokens.motion.fast};
     --motion-normal: ${tokens.motion.normal};
     --motion-page: ${tokens.motion.page};
     --motion-panel: ${tokens.motion.panel};
+    --surface-elevated: var(--popover-bg);
 
     /* Emphasis & Scroll-Edge */
     --emphasis-color-light: ${tokens.color.light.sea};

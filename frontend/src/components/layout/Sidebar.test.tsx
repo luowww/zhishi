@@ -36,6 +36,11 @@ vi.mock("./CloudSyncPill", () => ({
   CloudSyncPill: () => <div data-testid="cloud-sync-pill" />,
 }))
 
+vi.mock("@/features/settings/pluginNavCache", () => ({
+  getCachedPluginNav: () => null,
+  refreshPluginNav: vi.fn().mockResolvedValue({ items: [], total: 0 }),
+}))
+
 import { Sidebar } from "./Sidebar"
 
 function renderSidebar(route = "/") {
@@ -64,7 +69,7 @@ describe("Sidebar · 方案 C 无框 5 主入口冻结规范（02.05.02 / 02.05.
     expect(mocks.toggleSidebar).toHaveBeenCalledTimes(1)
   })
 
-  it("收敛为 5 大核心主入口，激活项标记 aria-current=page 且无阴影灰底", () => {
+  it("收敛为 6 个纯 2 字主入口（含插件），激活项标记 aria-current=page 且无阴影灰底", () => {
     renderSidebar("/")
 
     const todayLink = screen.getByRole("link", { name: "今日" })
@@ -73,28 +78,17 @@ describe("Sidebar · 方案 C 无框 5 主入口冻结规范（02.05.02 / 02.05.
     expect(todayLink.className).toContain("rounded-[10px]")
     expect(todayLink.className).not.toContain("shadow-sm")
 
-    for (const label of ["今日", "资料", "刷题", "笔记", "学情", "设置"]) {
+    for (const label of ["今日", "资料", "刷题", "笔记", "学情", "插件", "设置"]) {
       expect(screen.getByRole("link", { name: label })).toBeInTheDocument()
     }
-    // 绝不出现「与」字拼接入口，且插件已收纳至设置→高级
+    // 绝不出现「与」字拼接入口
     expect(screen.queryByRole("link", { name: /与/ })).toBeNull()
-    expect(screen.queryByRole("link", { name: "插件" })).toBeNull()
   })
 
-  it("提供全局 Tina 伴读栏一键展开按钮（Ctrl+J）且无烟花彩蛋", async () => {
-    const user = userEvent.setup()
+  it("左侧栏不再重复渲染 Tina 伴读按钮（统一收口在右上角与 Ctrl+J）", () => {
     renderSidebar("/")
-
-    const tinaBtn = screen.getByRole("button", { name: "Tina 伴读" })
-    await user.hover(tinaBtn)
-    expect(document.querySelector("canvas")).toBeNull()
-    await user.click(tinaBtn)
-    expect(mocks.toggleTina).toHaveBeenCalledTimes(1)
-  })
-
-  it("单对话流铁律：在 /tina 主对话页隐藏侧栏重复的 Tina 伴读按钮", () => {
-    renderSidebar("/tina")
     expect(screen.queryByRole("button", { name: "Tina 伴读" })).toBeNull()
+    expect(document.querySelector("canvas")).toBeNull()
   })
 
   it("底部快捷明暗切换按钮可在亮/暗模式间切换", async () => {

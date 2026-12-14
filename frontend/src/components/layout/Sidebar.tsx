@@ -1,17 +1,20 @@
-import { useEffect } from "react"
+import { useEffect, useState } from "react"
 import { NavLink, useLocation, useNavigate } from "react-router-dom"
 import {
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  Puzzle,
   Search,
   Settings,
-  Sparkles,
   Sun,
 } from "lucide-react"
 import { useTheme } from "next-themes"
-import { hasDedicatedAiStream, isNavSectionActive, navGroups } from "@/data/nav"
+import { isNavSectionActive, navGroups } from "@/data/nav"
+import { getCachedPluginNav, refreshPluginNav } from "@/features/settings/pluginNavCache"
+import { PLUGINS_CHANGED_EVENT } from "@/features/settings/pluginEvents"
+import type { PluginNavResult } from "@/features/settings/pluginNav"
 import { useUI } from "@/context/UIContext"
 import { BRAND_CONFIG } from "@/lib/brand"
 import { cn } from "@/lib/utils"
@@ -60,17 +63,17 @@ function SidebarNavItem({
 }
 
 /**
- * 桌面端 254px 无框暖灰侧栏（02.05.03 冻结比例：Notion / Claude / Codex 基因）
- * - 5 大收敛主入口：今日 / 资料与试卷 / 错题与复测 / 学情与图谱 / 笔记
- * - 底部锚定同步状态、主题切换与设置（插件/提示词/本地引擎收纳至设置→高级）
+ * 桌面端 254px 无框暖石侧栏（02.05.03 冻结规范）：
+ * - 6 个纯 2 字主入口：今日 / 资料 / 刷题 / 笔记 / 学情 / 插件
+ * - 若已启用带独立页面的插件，下方动态渲染「插件页面」分组（最多 5 项 + 更多）
+ * - Tina 伴读仅由右上角（及 Ctrl+J）呼出，左侧栏不重复放置
  */
 export function Sidebar() {
-  const { sidebarCollapsed, toggleSidebar, setSidebarCollapsed, setMobileMenuOpen, tinaOpen, toggleTina } = useUI()
+  const { sidebarCollapsed, toggleSidebar, setSidebarCollapsed, setMobileMenuOpen } = useUI()
   const { resolvedTheme, setTheme } = useTheme()
-  const { pathname } = useLocation()
   const navigate = useNavigate()
   const isDark = resolvedTheme === "dark"
-  const dedicatedAi = hasDedicatedAiStream(pathname)
+  const [pluginNav, setPluginNav] = useState<PluginNavResult | null>(() => getCachedPluginNav())
 
   const handleNavClick = () => {
     setMobileMenuOpen(false)
@@ -91,7 +94,27 @@ export function Sidebar() {
     return () => window.removeEventListener("keydown", onKey)
   }, [navigate])
 
+  // 动态同步已启用插件的自定义页面（沿用 0.4.0 缓存 + 变更事件 + focus 刷新）
+  useEffect(() => {
+    let cancelled = false
+    const refresh = () => {
+      void refreshPluginNav().then((next) => {
+        if (!cancelled && next) setPluginNav(next)
+      })
+    }
+    refresh()
+    window.addEventListener("focus", refresh)
+    window.addEventListener(PLUGINS_CHANGED_EVENT, refresh)
+    return () => {
+      cancelled = true
+      window.removeEventListener("focus", refresh)
+      window.removeEventListener(PLUGINS_CHANGED_EVENT, refresh)
+    }
+  }, [])
+
   const navItems = navGroups.flatMap((g) => g.items)
+  const pluginItems = pluginNav?.items ?? []
+  const pluginTotal = pluginNav?.total ?? 0
 
   return (
     <aside
@@ -173,7 +196,7 @@ export function Sidebar() {
         </button>
       )}
 
-      {/* 5 大核心导航 */}
+      {/* 6 大纯 2 字主导航 + 动态已启用插件页面 */}
       <nav aria-label="主导航" className="ios-scroll min-h-0 flex-1 overflow-y-auto">
         <div className={cn("space-y-0.5", sidebarCollapsed && "flex flex-col items-center gap-1 space-y-0")}>
           {navItems.map((item) => (
@@ -186,33 +209,28 @@ export function Sidebar() {
           ))}
         </div>
 
-        {/* 快捷唤出右侧全局 Tina 伴读栏（单对话流铁律：内置对话/辅导页不重复显示） */}
-        {!dedicatedAi && (
-          <div className={cn("mt-5 pt-4 border-t border-line-light", sidebarCollapsed && "flex justify-center")}>
-            <button
-              type="button"
-              onClick={toggleTina}
-              title="Tina 上下文伴读（Ctrl+J）"
-              aria-label="Tina 伴读"
-              aria-pressed={tinaOpen}
-              className={cn(
-                "flex items-center rounded-[10px] text-[13.5px] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-sea/35 active:scale-[0.98]",
-                sidebarCollapsed
-                  ? "h-10 w-10 justify-center"
-                  : "h-[36px] w-full justify-between px-2.5",
-                tinaOpen
-                  ? "bg-sea-subtle font-medium text-sea"
-                  : "text-ink-soft hover:bg-hover-soft hover:text-ink",
+        {pluginItems.length > 0 && (
+          <div className={cn("mt-4 border-t border-line-light pt-3", sidebarCollapsed && "flex flex-col items-center gap-1")}>
+            {!sidebarCollapsed && (
+              <div className="mb-1.5 px-2.5 text-[11px] font-medium text-ink-disabled">插件页面</div>
+            )}
+            <div className={cn("space-y-0.5", sidebarCollapsed && "flex flex-col items-center gap-1 space-y-0")}>
+              {pluginItems.map((entry) => (
+                <SidebarNavItem
+                  key={entry.key}
+                  item={{ label: entry.label, to: entry.to, icon: entry.icon }}
+                  collapsed={sidebarCollapsed}
+                  onNavigate={handleNavClick}
+                />
+              ))}
+              {pluginTotal > pluginItems.length && (
+                <SidebarNavItem
+                  item={{ label: "更多", to: "/plugins", icon: Puzzle }}
+                  collapsed={sidebarCollapsed}
+                  onNavigate={handleNavClick}
+                />
               )}
-            >
-              <span className="flex items-center gap-2.5 truncate">
-                <Sparkles className="h-[16px] w-[16px] shrink-0 text-sea" strokeWidth={1.8} />
-                {!sidebarCollapsed && <span>Tina 伴读</span>}
-              </span>
-              {!sidebarCollapsed && (
-                <span className="font-mono text-[10.5px] text-ink-disabled">Ctrl+J</span>
-              )}
-            </button>
+            </div>
           </div>
         )}
       </nav>

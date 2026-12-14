@@ -5,17 +5,19 @@ import {
   PenLine,
   NotebookPen,
   BarChart3,
+  Puzzle,
 } from "lucide-react"
 
 /**
- * 新版冻结主导航（02.05.02 · 方案 1 纯 2 字闭环）：
+ * 新版冻结主导航（02.05.02 · 方案 1 纯 2 字闭环 + 插件生态入口）：
  * 1. 今日（/）         — 今日任务与居中 Tina 随时问
  * 2. 资料（/library）   — 讲义、教材、真题原件；单书内含阅读伴读与知识图谱
  * 3. 刷题（/practice）  — 统一做题大厅：开始刷题 / 错题本（含空白二刷）/ 薄弱专项
  * 4. 笔记（/notes）     — 个人沉淀笔记与题解摘录
  * 5. 学情（/analytics） — 活跃时长、正确率趋势、薄弱诊断与学习报告
+ * 6. 插件（/plugins）   — 本地客户端扩展插件中心与市场（已启用的带页插件动态挂载在侧栏下方）
  *
- * Tina 改为全站任意非对话页面右侧平级 14px 圆角白板伴读栏（Ctrl+J）。
+ * Tina 伴读仅由右上角单入口（及 Ctrl+J）呼出，左侧栏不再重复放置；
  * 在 /tina、/chat、/quiz/session、/companion 等自带专属对话流的页面自动隐藏全局 Tina 栏。
  */
 export const navGroups: NavGroup[] = [
@@ -27,6 +29,7 @@ export const navGroups: NavGroup[] = [
       { label: "刷题", to: "/practice", icon: PenLine, end: false },
       { label: "笔记", to: "/notes", icon: NotebookPen, end: false },
       { label: "学情", to: "/analytics", icon: BarChart3, end: false },
+      { label: "插件", to: "/plugins", icon: Puzzle, end: false },
     ],
   },
 ]
@@ -76,6 +79,9 @@ export function isNavSectionActive(sectionTo: string, pathname: string): boolean
   }
   if (sectionTo === "/analytics") {
     return pathname.startsWith("/analytics")
+  }
+  if (sectionTo === "/plugins") {
+    return pathname === "/plugins" || pathname === "/plugins/market"
   }
   return pathname.startsWith(sectionTo)
 }

@@ -1094,7 +1094,7 @@ export function SettingsPage() {
 
             <Row
               title="插件与扩展管理"
-              desc="安装、开关与管理本地客户端扩展插件（原侧栏插件页已收纳至此）"
+              desc="安装、开关与管理本地客户端扩展插件及插件市场"
               control={<ChevronRight className="w-4 h-4 text-ink-disabled" strokeWidth={1.9} />}
               onClick={() => navigate("/plugins")}
             />

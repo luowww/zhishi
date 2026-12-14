@@ -83,6 +83,7 @@ hiddenimports = [
     "src.plugins.builtin.english.wordbook.review_store",
     "src.plugins.builtin.english.wordbook.store",
     "src.plugins.builtin.english.wordbook.tools",
+    "src.plugins.builtin.doc_demo",
     "uvicorn.logging",
     "uvicorn.loops",
     "uvicorn.loops.auto",

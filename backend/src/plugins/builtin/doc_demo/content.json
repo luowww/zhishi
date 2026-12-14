@@ -1,0 +1,26 @@
+{
+  "heading": "文档演示插件",
+  "intro": "这是一页完全由插件声明、由宿主渲染的 C2 页面：插件不写前端代码，样式与主程序一致。\n\n页面上的统计与列表来自本插件自己的只读接口 GET /api/v1/plugins/doc_demo/board；点击下方按钮会调用 GET /api/v1/plugins/doc_demo/info，并把 JSON 回执显示在按钮下方。\n\n本插件只声明了 ui_page 权限，没有第三方依赖、没有外部网络请求，也没有写入用户数据。",
+  "tips": [
+    {
+      "title": "声明式页面",
+      "detail": "api.page(name, layout, title=..., icon=...) 声明组件树；本页用了 heading、text、stat、list、button 五种组件。",
+      "tag": "C2"
+    },
+    {
+      "title": "侧栏入口",
+      "detail": "插件加载成功后，页面摘要进入左侧「插件页面」分组；点开即 /plugins/doc_demo/page/demo。",
+      "tag": "导航"
+    },
+    {
+      "title": "动态数据绑定",
+      "detail": "stat 与 list 的 source 指向本插件已注册的 GET /board，宿主只在打开页面时取数。",
+      "tag": "数据"
+    },
+    {
+      "title": "最小权限",
+      "detail": "manifest 只声明 ui_page；不读取用户数据、不依赖插件数据目录，也没有外部服务。",
+      "tag": "安全"
+    }
+  ]
+}

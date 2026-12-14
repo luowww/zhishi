@@ -1,0 +1,11 @@
+{
+  "id": "doc_demo",
+  "name": "文档演示插件（内置）",
+  "version": "0.1.0",
+  "api_version": "1",
+  "entry": "__init__.py",
+  "official": true,
+  "description": "只依据文档实现的内置 C2 声明式页面演示插件",
+  "author": "doc-plugin-builder",
+  "permissions": ["ui_page"]
+}

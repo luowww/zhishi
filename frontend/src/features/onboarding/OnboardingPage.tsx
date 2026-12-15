@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input"
 import { useAuth } from "@/context/AuthContext"
 import { authApi, profileApi, tasksApi } from "@/lib/api"
 import { BRAND_CONFIG } from "@/lib/brand"
+import { useRouteTransitionKind } from "@/lib/routeMotion"
 import { cn } from "@/lib/utils"
 
 const PRESET_GOALS = [
@@ -22,6 +23,7 @@ const PRESET_GOALS = [
  * 仅 1 屏轻选目标，右上角支持一键跳过直达「今日」零阻力开始使用。
  */
 export function OnboardingPage() {
+  const routeTransition = useRouteTransitionKind()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const replay = searchParams.get("replay") === "1"
@@ -92,7 +94,7 @@ export function OnboardingPage() {
   }
 
   return (
-    <div className="flex min-h-dvh w-full flex-col bg-shell px-4 py-6 text-ink">
+    <div className={cn("flex min-h-dvh w-full flex-col bg-shell px-4 py-6 text-ink", routeTransition === "modal" && "animate-page-modal")}>
       <div className="mx-auto flex w-full max-w-[560px] items-center justify-between pb-6">
         <span className="text-[15px] font-semibold tracking-[-0.015em] text-ink">
           {BRAND_CONFIG.name}

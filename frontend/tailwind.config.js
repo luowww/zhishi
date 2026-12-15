@@ -196,6 +196,8 @@ module.exports = {
         "400": "400ms",
       },
       transitionTimingFunction: {
+        fluid: "var(--ease-fluid)",
+        "out-snappy": "var(--ease-out-snappy)",
         "ease-out-expo": "cubic-bezier(0.22, 1, 0.36, 1)",
         "ease-spring": "cubic-bezier(0.34, 1.56, 0.64, 1)",
       },

@@ -8,12 +8,14 @@ import { SyncStatusProvider } from "@/context/SyncStatusContext"
 import { TinaCrisisProvider } from "@/context/TinaCrisisContext"
 import { AppRoutes } from "@/routes"
 import { Toaster } from "@/components/ui/sonner"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import { DesktopTitlebar } from "@/components/layout/DesktopTitlebar"
 import { GlobalTipCapture } from "@/components/layout/GlobalTipCapture"
 import { useActiveTime } from "@/hooks/useActiveTime"
 import { achievementsApi, tasksApi } from "@/lib/api"
 import { BRAND_CONFIG } from "@/lib/brand"
 import { noticeTodayTasks } from "@/lib/taskNotify"
+import { RouteMotionProvider } from "@/lib/routeMotion"
 
 function ThemeMetaSync() {
   const { resolvedTheme } = useTheme()
@@ -116,7 +118,11 @@ function App() {
               <AuthProvider>
                 <SyncStatusProvider>
                   <TinaCrisisProvider>
-                    <AppRoutes />
+                    <TooltipProvider>
+                      <RouteMotionProvider>
+                        <AppRoutes />
+                      </RouteMotionProvider>
+                    </TooltipProvider>
                     <GlobalTipCapture />
                     <AuthenticatedWatchers />
                     <Toaster closeButton />

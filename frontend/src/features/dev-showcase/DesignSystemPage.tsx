@@ -1,3 +1,4 @@
+import { Link, useNavigate } from "react-router-dom"
 import { useState } from "react"
 import { useTheme } from "next-themes"
 import {
@@ -7,7 +8,6 @@ import {
   Camera,
   Check,
   CheckCircle2,
-  ChevronRight,
   Compass,
   ExternalLink,
   FileText,
@@ -17,8 +17,6 @@ import {
   Inbox,
   Monitor,
   Moon,
-  Play,
-  RefreshCw,
   Settings,
   Smartphone,
   Sparkles,
@@ -38,9 +36,13 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { EmptyState } from "@/components/ui/empty-state"
 import { BottomSheet } from "@/components/ui/bottom-sheet"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { LiquidTabPill } from "@/components/layout/MobileTabBar"
 import {
   Dialog,
   DialogContent,
+  DialogClose,
   DialogDescription,
   DialogFooter,
   DialogHeader,
@@ -75,6 +77,7 @@ import { InlineErrorCard } from "@/components/blocks/InlineErrorCard"
 import { MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
 import { ThinkingLabel } from "@/components/blocks/ThinkingLabel"
 import { StreamingInk } from "@/components/blocks/StreamingInk"
+import { classifyRouteTransition, type RouteTransitionKind } from "@/lib/routeMotion"
 import { cn } from "@/lib/utils"
 import type { HeatmapDay } from "@/types"
 
@@ -176,43 +179,107 @@ const TYPE_RAMP = [
   { role: "Micro / Overline", desktop: "11px / 1.3", mobile: "11px / 1.3", weight: "500–600", track: "+0.04em", use: "分组眉标、手机底部 Tab 标签" },
 ] as const
 
-const MOTION_SEMANTICS = [
-  {
-    semantic: "1 · 高频直达（零延迟）",
-    scene: "Ctrl+K / Ctrl+J 快捷键、连续 Hover 相邻 Tooltip（100+次/天）",
-    dur: "0ms (--dur-instant)",
-    curve: "无动画",
-    rule: "高频键盘动作严禁动画，传达「零阻碍、如臂使指」",
-  },
-  {
-    semantic: "2 · 触达确认（按压反馈）",
-    scene: "按钮、移动端 InsetRow、圆形拍照岛按压",
-    dur: "120ms (--dur-press)",
-    curve: "--ease-out-strong",
-    rule: "active:scale-[0.97] 轻按回弹，向手指确认系统已听见",
-  },
-  {
-    semantic: "3 · 状态切换（微反馈）",
-    scene: "Hover、Switch、SegmentedTab、Checkbox",
-    dur: "150ms (--dur-micro)",
-    curve: "--ease-out-strong",
-    rule: "禁止 transition: all 与 ease-in；快起缓落显干脆",
-  },
-  {
-    semantic: "4 · 空间连续（进退不对称）",
-    scene: "Popover（锚定触发点）、Dialog、Toast、侧栏折叠",
-    dur: "进 220ms / 退 160ms",
-    curve: "--ease-out-strong",
-    rule: "退场快于进场；严禁 scale(0) 凭空冒出（用 0.95→1）",
-  },
-  {
-    semantic: "5 · 物理抽屉（阻尼承托）",
-    scene: "移动端 BottomSheet 滑入滑出、手势中断",
-    dur: "260ms (--dur-sheet)",
-    curve: "--ease-drawer",
-    rule: "cubic-bezier(0.32, 0.72, 0, 1)，可随时中断反向",
-  },
-] as const
+const MOTION_TABS = [
+  { label: "今日", path: "/" },
+  { label: "资料", path: "/library" },
+  { label: "刷题", path: "/practice" },
+  { label: "伴读", path: "/tina" },
+]
+
+const MOTION_LABELS: Record<RouteTransitionKind, string> = {
+  none: "初始页面",
+  tab: "Tab · 0px · 90ms",
+  push: "Push · +12px · 200ms",
+  pop: "Pop · −10px · 170ms",
+  modal: "Modal · 0.985× · 200ms",
+}
+
+function MotionPreview() {
+  const [leftOpen, setLeftOpen] = useState(true)
+  const [rightOpen, setRightOpen] = useState(false)
+  const [reduced, setReduced] = useState(false)
+  const [route, setRoute] = useState<{ path: string; kind: RouteTransitionKind; label: string }>({
+    path: "/", kind: "none", label: "今日",
+  })
+  const inDetail = route.path === "/library/example"
+  const activeTab = MOTION_TABS.findIndex(({ path }) => path === (inDetail ? "/library" : route.path))
+
+  function navigatePreview(path: string, label: string) {
+    if (route.path === path) return
+    setRoute({ path, kind: classifyRouteTransition(route.path, path), label })
+  }
+
+  return (
+    <div className={cn("space-y-4", reduced && "motion-preview-reduced")}>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="secondary" size="sm" aria-pressed={leftOpen} onClick={() => setLeftOpen(!leftOpen)}>
+          左侧栏
+        </Button>
+        <Button type="button" variant="secondary" size="sm" aria-pressed={rightOpen} onClick={() => setRightOpen(!rightOpen)}>
+          右侧栏
+        </Button>
+        <Button type="button" variant="secondary" size="sm" aria-pressed={reduced} onClick={() => setReduced(!reduced)}>
+          模拟减弱动态效果
+        </Button>
+      </div>
+
+      <div className="flex min-h-36 overflow-hidden rounded-lg border border-line-light bg-shell">
+        <div className={cn(
+          "motion-panel-preview shrink-0 overflow-hidden transition-[width] ease-fluid",
+          leftOpen ? "w-20 [transition-duration:var(--dur-panel-open)]" : "w-8 [transition-duration:var(--dur-panel-close)]",
+        )}>
+          <div className="flex w-20 items-center gap-2 p-2 text-caption text-ink-soft">
+            <Compass className="size-4 shrink-0" />
+            <span className={cn("transition-opacity [transition-duration:var(--dur-tab-switch)]", !leftOpen && "opacity-0")}>导航</span>
+          </div>
+        </div>
+        <div className="flex min-w-0 flex-1 overflow-hidden rounded-tl-[14px] border-l border-t border-line-light bg-surface">
+          <div className="grid min-w-0 flex-1 place-items-center p-2">
+            <div key={route.path} className={cn("text-center", route.kind !== "none" && `animate-page-${route.kind}`)}>
+              <div className="text-body font-semibold text-ink">{route.label}</div>
+              <div aria-live="polite" className="mt-1 text-caption text-ink-soft">{MOTION_LABELS[route.kind]}</div>
+            </div>
+          </div>
+          <div
+            aria-hidden={!rightOpen}
+            className={cn(
+              "motion-panel-preview shrink-0 overflow-hidden border-line-light transition-[width] ease-fluid",
+              rightOpen ? "w-24 border-l [transition-duration:var(--dur-panel-open)]" : "w-0 [transition-duration:var(--dur-panel-close)]",
+            )}
+          >
+            <div className="w-24 p-2 text-caption text-ink-soft">Tina 伴读</div>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <div role="group" aria-label="动效预览标签" className="liquid-glass relative flex w-full max-w-[300px] rounded-full p-1.5">
+          <LiquidTabPill activeIndex={activeTab} />
+          {MOTION_TABS.map(({ path, label }, index) => (
+            <button
+              key={path}
+              type="button"
+              aria-pressed={index === activeTab}
+              onClick={() => navigatePreview(path, label)}
+              className={cn(
+                "relative min-h-9 flex-1 rounded-full text-caption transition-[color,transform] [transition-duration:var(--dur-micro)] ease-out-snappy active:scale-[0.96] motion-reduce:active:scale-100",
+                index === activeTab ? "text-sea" : "text-ink-soft",
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <Button type="button" size="sm" variant="outline" disabled={route.path !== "/library"} onClick={() => navigatePreview("/library/example", "资料详情")}>
+          打开详情
+        </Button>
+        <Button type="button" size="sm" variant="outline" disabled={!inDetail} onClick={() => navigatePreview("/library", "资料")}>
+          返回资料
+        </Button>
+      </div>
+    </div>
+  )
+}
 
 const PAGE_ARCHETYPES = [
   {
@@ -231,7 +298,7 @@ const PAGE_ARCHETYPES = [
     code: "模板 C",
     name: "左右分栏工作台",
     pages: "刷题答题、资料伴读、章节关卡、笔记编辑",
-    formula: "同一张 L1 贴底贴右纯白纸面内，主区与右侧栏以 1px 垂直细线分隔（零槽缝、44px 栏头、无气泡流）；手机切 Tab 或 BottomSheet。",
+    formula: "同一张 L1 贴底贴右纯白纸面内，主区与右侧栏以 1px 垂直细线分隔（零槽缝、44px 栏头、无气泡流）；移动端全局 Tina 伴读用 BottomSheet，资料伴读助手用右侧覆盖式抽屉。",
   },
   {
     code: "模板 D",
@@ -278,10 +345,10 @@ const REDLINES = [
   },
   {
     bad: "UI 动效写 transition: all、ease-in、scale(0) 进场或给 Ctrl+K 加慢动画",
-    good: "按动效语义表执行：高频 0ms、按压 120ms、进 220ms/退 160ms、强制降动效兜底",
+    good: "高频 0ms、按压 100ms、进退按组件使用对应令牌，并支持减弱动态效果",
   },
   {
-    bad: "页面手写裸 #HEX / rgba() 或残留「知序 / 智序 / 知拾」旧称",
+    bad: "组件内直接写颜色值或使用旧品牌名称",
     good: "全部消费 tokens.generated.css 语义类，术语严格遵守 CONTEXT.md",
   },
 ] as const
@@ -319,6 +386,7 @@ function ShowcaseSection({
 
 export function DesignSystemPage() {
   const { resolvedTheme, setTheme } = useTheme()
+  const navigate = useNavigate()
   const isDark = resolvedTheme === "dark"
 
   const [viewport, setViewport] = useState<ViewportPreset>("desktop")
@@ -328,8 +396,9 @@ export function DesignSystemPage() {
   const [switchDemo, setSwitchDemo] = useState(true)
   const [checkDemo, setCheckDemo] = useState(true)
   const [sheetOpen, setSheetOpen] = useState(false)
+  const [islandTab, setIslandTab] = useState(0)
   const [searchValue, setSearchValue] = useState("")
-  const [motionOpen, setMotionOpen] = useState(true)
+  const [taskLimit, setTaskLimit] = useState("")
 
   const containerMax =
     viewport === "mobile" ? "max-w-[390px]" : viewport === "tablet" ? "max-w-[900px]" : "max-w-[1140px]"
@@ -431,7 +500,7 @@ export function DesignSystemPage() {
         </aside>
 
         <main className="ios-scroll min-w-0 flex-1 overflow-y-auto rounded-tl-[14px] border-t border-l border-line-light bg-surface px-5 pb-20 pt-2 sm:px-8 lg:px-10">
-          <div className={cn("mx-auto w-full transition-all duration-200", containerMax)}>
+          <div className={cn("mx-auto w-full transition-[max-width] [transition-duration:var(--dur-push)] ease-fluid", containerMax)}>
             {/* 0. 同心几何与物理层级 */}
             <ShowcaseSection
               id="layers"
@@ -625,8 +694,8 @@ export function DesignSystemPage() {
                   <div className="grid grid-cols-1 overflow-hidden border-t border-line-light bg-surface md:grid-cols-[1fr_220px] md:rounded-tl-[14px] md:border-l">
                     <div className="p-4">
                       <PageHeader title="L1 主画布（仅左上 14px）" subtitle="贴右贴底连续白纸，内部内容流一律发丝线分隔">
-                        <Button size="sm" variant="primary" className="active:scale-[0.97]">
-                          主操作
+                        <Button size="sm" variant="primary" onClick={() => setSheetOpen(true)}>
+                          预览抽屉
                         </Button>
                       </PageHeader>
                       <div className="inline-flex items-center gap-1 rounded-full border border-line-light bg-paper-2 p-0.5">
@@ -679,30 +748,39 @@ export function DesignSystemPage() {
                   <span>含 prefers-reduced-transparency 纯色降级</span>
                 </div>
                 <div className="mx-auto flex max-w-[360px] items-center gap-2.5">
-                  <div className="liquid-glass flex h-[58px] flex-1 items-center justify-around rounded-full px-2">
+                  <div className="liquid-glass relative flex h-[58px] flex-1 items-center rounded-full px-1.5">
+                    <LiquidTabPill activeIndex={sheetOpen ? 3 : islandTab} />
                     {[
-                      { label: "今日", Icon: Home, active: true },
-                      { label: "资料", Icon: FolderOpen, active: false },
-                      { label: "刷题", Icon: History, active: false },
-                      { label: "伴读", Icon: Sparkles, active: false },
-                    ].map(({ label, Icon, active }) => (
-                      <div
-                        key={label}
-                        className={cn(
-                          "flex flex-col items-center justify-center rounded-full px-3.5 py-1.5 text-[10.5px] font-medium",
-                          active ? "bg-[var(--glass-pill-active)] text-sea" : "text-ink-soft",
-                        )}
-                      >
-                        <Icon className="h-[18px] w-[18px]" strokeWidth={active ? 2.1 : 1.7} />
-                        <span className="mt-0.5">{label}</span>
-                      </div>
-                    ))}
+                      { label: "今日", Icon: Home },
+                      { label: "资料", Icon: FolderOpen },
+                      { label: "刷题", Icon: History },
+                      { label: "伴读", Icon: Sparkles },
+                    ].map(({ label, Icon }, index) => {
+                      const active = index === (sheetOpen ? 3 : islandTab)
+                      return (
+                        <button
+                          key={label}
+                          type="button"
+                          aria-pressed={index < 3 ? active : undefined}
+                          aria-haspopup={index === 3 ? "dialog" : undefined}
+                          aria-expanded={index === 3 ? sheetOpen : undefined}
+                          onClick={() => index === 3 ? setSheetOpen(true) : setIslandTab(index)}
+                          className={cn(
+                            "relative flex h-[46px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-full text-[10.5px] font-medium transition-[color,transform] [transition-duration:var(--dur-micro)] ease-out-snappy active:scale-[0.96] motion-reduce:active:scale-100",
+                            active ? "text-sea" : "text-ink-soft",
+                          )}
+                        >
+                          <Icon className="h-[18px] w-[18px]" strokeWidth={active ? 2.1 : 1.7} />
+                          <span className="leading-none">{label}</span>
+                        </button>
+                      )
+                    })}
                   </div>
                   <button
                     type="button"
                     onClick={() => setSheetOpen(true)}
                     title="点击预览移动端 BottomSheet"
-                    className="liquid-glass-camera flex h-[58px] w-[58px] shrink-0 items-center justify-center rounded-full text-white transition-transform duration-150 active:scale-[0.95]"
+                    className="liquid-glass-camera flex h-[58px] w-[58px] shrink-0 items-center justify-center rounded-full text-action-foreground transition-transform [transition-duration:var(--dur-press-release)] ease-out-snappy active:scale-[0.93] active:[transition-duration:var(--dur-press)] motion-reduce:active:scale-100"
                   >
                     <Camera className="h-5 w-5" strokeWidth={2} />
                   </button>
@@ -713,95 +791,11 @@ export function DesignSystemPage() {
             {/* 3. Motion Semantics */}
             <ShowcaseSection
               id="motion"
-              eyebrow="SECTION 3 · MOTION SEMANTICS (APPLE FLUID × EMIL KOWALSKI)"
-              title="动效语义规范与实时曲线手感对比"
-              description="每条动效必须回答「表达什么物理/空间语义」。高频快捷键 0ms 零动画，常规 UI 永远 <300ms，退场快于进场，禁止 ease-in 与 scale(0)。"
+              eyebrow="SECTION 3 · MOTION"
+              title="静水流体 · Still Fluidity"
+              description="切到资料后打开详情并返回，可比较 Push、Pop 和 0px 的 Tab 切换。点击伴读可预览 Modal。"
             >
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left text-[13px]">
-                  <thead>
-                    <tr className="border-b border-line text-[12px] font-semibold text-ink-soft">
-                      <th className="py-2 pr-4">动效语义</th>
-                      <th className="py-2 pr-4">适用场景</th>
-                      <th className="py-2 pr-4">时长</th>
-                      <th className="py-2 pr-4">曲线</th>
-                      <th className="py-2">强制规则</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-line-light">
-                    {MOTION_SEMANTICS.map((m) => (
-                      <tr key={m.semantic}>
-                        <td className="whitespace-nowrap py-2.5 pr-4 font-semibold text-ink">{m.semantic}</td>
-                        <td className="py-2.5 pr-4 text-ink-soft">{m.scene}</td>
-                        <td className="whitespace-nowrap py-2.5 pr-4 font-mono text-[12px] text-sea">{m.dur}</td>
-                        <td className="whitespace-nowrap py-2.5 pr-4 font-mono text-[12px] text-ink-soft">{m.curve}</td>
-                        <td className="py-2.5 text-ink-soft">{m.rule}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* 交互式正反例手感对比器 */}
-              <div className="mt-6 rounded-lg border border-line-light p-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <p className="text-[13.5px] font-semibold text-ink">正例 vs 反例：点击切换直观感受响应速度差异</p>
-                    <p className="text-[12px] text-ink-soft">
-                      同样是浮层进出，正例用 ease-out-strong（220ms 进 / 160ms 退，scale 0.95→1），反例用 ease-in（420ms，scale 0→1）。
-                    </p>
-                  </div>
-                  <Button
-                    type="button"
-                    variant="primary"
-                    size="sm"
-                    className="active:scale-[0.97]"
-                    onClick={() => setMotionOpen((v) => !v)}
-                  >
-                    <Play className="h-3.5 w-3.5" />
-                    {motionOpen ? "收起对比演示" : "展开对比演示"}
-                  </Button>
-                </div>
-
-                <div className="mt-4 grid gap-4 md:grid-cols-2">
-                  <div className="flex h-28 flex-col justify-between rounded-md border border-line-light bg-surface-subtle p-3">
-                    <span className="text-[11.5px] font-medium text-success">
-                      ✓ 正例 · ease-out-strong · 220ms 进 / 160ms 退 · 0.95→1
-                    </span>
-                    <div
-                      style={{
-                        transitionProperty: "transform, opacity",
-                        transitionDuration: motionOpen ? "220ms" : "160ms",
-                        transitionTimingFunction: "var(--ease-out-strong)",
-                        transform: motionOpen ? "scale(1) translateY(0)" : "scale(0.95) translateY(6px)",
-                        opacity: motionOpen ? 1 : 0,
-                        transformOrigin: "top left",
-                      }}
-                      className="rounded-md border border-line bg-surface-elevated px-3 py-2 text-[12.5px] text-ink shadow-sm"
-                    >
-                      起步瞬间响应，收尾顺滑自然，随时可打断
-                    </div>
-                  </div>
-
-                  <div className="flex h-28 flex-col justify-between rounded-md border border-line-light bg-surface-subtle p-3">
-                    <span className="text-[11.5px] font-medium text-danger">
-                      ✕ 反例 · ease-in · 420ms · scale(0) 凭空冒出
-                    </span>
-                    <div
-                      style={{
-                        transitionProperty: "transform, opacity",
-                        transitionDuration: "420ms",
-                        transitionTimingFunction: "ease-in",
-                        transform: motionOpen ? "scale(1)" : "scale(0)",
-                        opacity: motionOpen ? 1 : 0,
-                      }}
-                      className="rounded-md border border-line bg-surface-elevated px-3 py-2 text-[12.5px] text-ink-soft"
-                    >
-                      起步延迟发粘，像界面卡顿掉帧
-                    </div>
-                  </div>
-                </div>
-              </div>
+              <MotionPreview />
             </ShowcaseSection>
 
             {/* 4. Core Primitives */}
@@ -815,13 +809,19 @@ export function DesignSystemPage() {
                 <div>
                   <p className="mb-2.5 text-[12px] font-medium text-ink-soft">Button 变体与按压反馈（active:scale-[0.97]）</p>
                   <div className="flex flex-wrap items-center gap-2.5">
-                    <Button variant="primary" size="md">主按钮 Primary</Button>
-                    <Button variant="secondary" size="md">次按钮 Secondary</Button>
-                    <Button variant="soft" size="md">柔和 Soft</Button>
-                    <Button variant="ghost" size="md">文字 Ghost</Button>
-                    <Button variant="danger" size="md">危险 Danger</Button>
-                    <Button variant="primary" size="sm">小号 32px</Button>
-                    <Button variant="primary" size="lg">大号 40px</Button>
+                    <Tooltip>
+                      <TooltipTrigger asChild><Button variant="primary" size="md" onClick={() => toast("已触发按钮反馈")}> 主按钮 Primary</Button></TooltipTrigger>
+                      <TooltipContent>主按钮 Primary</TooltipContent>
+                    </Tooltip>
+                    <Tooltip>
+                      <TooltipTrigger asChild><Button variant="secondary" size="md" onClick={() => toast("已触发按钮反馈")}> 次按钮 Secondary</Button></TooltipTrigger>
+                      <TooltipContent>次按钮 Secondary</TooltipContent>
+                    </Tooltip>
+                    <Button variant="soft" size="md" onClick={() => toast("已触发按钮反馈")}> 柔和 Soft</Button>
+                    <Button variant="ghost" size="md" onClick={() => toast("已触发按钮反馈")}> 文字 Ghost</Button>
+                    <Button variant="danger" size="md" onClick={() => toast("已触发按钮反馈")}> 危险 Danger</Button>
+                    <Button variant="primary" size="sm" onClick={() => toast("已触发按钮反馈")}> 小号 32px</Button>
+                    <Button variant="primary" size="lg" onClick={() => toast("已触发按钮反馈")}> 大号 40px</Button>
                     <Button variant="primary" size="md" disabled>禁用态</Button>
                   </div>
                 </div>
@@ -882,7 +882,7 @@ export function DesignSystemPage() {
                           </DialogDescription>
                         </DialogHeader>
                         <DialogFooter>
-                          <Button variant="primary" size="sm">确认</Button>
+                          <DialogClose asChild><Button variant="primary" size="sm">关闭预览</Button></DialogClose>
                         </DialogFooter>
                       </DialogContent>
                     </Dialog>
@@ -893,28 +893,33 @@ export function DesignSystemPage() {
                       </AlertDialogTrigger>
                       <AlertDialogContent>
                         <AlertDialogHeader>
-                          <AlertDialogTitle>确认清理本地图片缓存？</AlertDialogTitle>
+                          <AlertDialogTitle>结束确认框预览？</AlertDialogTitle>
                           <AlertDialogDescription>
-                            仅移除本地缓存图，不影响已提交的判分与错题记录。
+                            确认与取消都会关闭这次组件演示。
                           </AlertDialogDescription>
                         </AlertDialogHeader>
                         <AlertDialogFooter>
                           <AlertDialogCancel>取消</AlertDialogCancel>
-                          <AlertDialogAction>确认清理</AlertDialogAction>
+                          <AlertDialogAction>结束预览</AlertDialogAction>
                         </AlertDialogFooter>
                       </AlertDialogContent>
                     </AlertDialog>
+
+                    <Popover>
+                      <PopoverTrigger asChild><Button variant="secondary" size="sm">打开 Popover</Button></PopoverTrigger>
+                      <PopoverContent className="text-small">浮层以按钮为锚点展开。</PopoverContent>
+                    </Popover>
 
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button variant="secondary" size="sm">打开 Dropdown</Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="start">
-                        <DropdownMenuLabel>资料快捷操作</DropdownMenuLabel>
+                        <DropdownMenuLabel>展示页主题</DropdownMenuLabel>
                         <DropdownMenuSeparator />
-                        <DropdownMenuItem>进入精读伴读</DropdownMenuItem>
-                        <DropdownMenuItem>查看本书知识图谱</DropdownMenuItem>
-                        <DropdownMenuItem>开始空白二刷</DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => setTheme("light")}>浅色</DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => setTheme("dark")}>深色</DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => setTheme("system")}>跟随系统</DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
 
@@ -925,7 +930,7 @@ export function DesignSystemPage() {
                     <Button
                       variant="soft"
                       size="sm"
-                      onClick={() => toast.success("已同步 Apple HIG 视觉与动效令牌")}
+                      onClick={() => toast.success("操作已完成（预览）")}
                     >
                       触发 Toast
                     </Button>
@@ -945,10 +950,7 @@ export function DesignSystemPage() {
                 <div>
                   <p className="mb-2 text-[12px] font-medium text-ink-soft">桌面 L2 · 标准发丝线列表行</p>
                   <div className="divide-y divide-line-light border-y border-line-light">
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-3 rounded-sm px-2 py-3 text-left transition-colors duration-150 hover:bg-hover-soft active:scale-[0.99]"
-                    >
+                    <div className="flex w-full items-center gap-3 px-2 py-3">
                       <FileText className="h-4 w-4 shrink-0 text-sea" strokeWidth={1.8} />
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-[14px] font-medium text-ink">
@@ -957,13 +959,9 @@ export function DesignSystemPage() {
                         <p className="mt-0.5 text-[12px] text-ink-disabled">68 页 · 更新于今天 08:15</p>
                       </div>
                       <DocumentPipelineBadge question_gen_status="completed" questionCount={42} size="sm" />
-                      <ChevronRight className="h-4 w-4 text-ink-disabled" />
-                    </button>
+                    </div>
 
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-3 rounded-sm px-2 py-3 text-left transition-colors duration-150 hover:bg-hover-soft active:scale-[0.99]"
-                    >
+                    <div className="flex w-full items-center gap-3 px-2 py-3">
                       <Compass className="h-4 w-4 shrink-0 text-ember" strokeWidth={1.8} />
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-[14px] font-medium text-ink">
@@ -971,8 +969,8 @@ export function DesignSystemPage() {
                         </p>
                         <p className="mt-0.5 text-[12px] text-ink-disabled">独立复测达标后由服务端自动核销</p>
                       </div>
-                      <span className="text-[12.5px] font-medium text-sea">去完成</span>
-                    </button>
+                      <span className="text-[12.5px] font-medium text-sea">待完成</span>
+                    </div>
 
                     <div className="flex items-center gap-3 px-2 py-3">
                       <CheckCircle2 className="h-4 w-4 shrink-0 text-success" strokeWidth={1.8} />
@@ -980,7 +978,7 @@ export function DesignSystemPage() {
                         <p className="truncate text-[14px] font-medium text-ink-soft">
                           2025 数学一真题卷 · 选填限时测复盘
                         </p>
-                        <p className="mt-0.5 text-[12px] text-ink-disabled">已完成 3/3 道 · 独立复测正确率 100%</p>
+                        <p className="mt-0.5 text-[12px] text-ink-disabled">已完成 3/3 道 · 复测独立正确率 100%</p>
                       </div>
                       <Badge variant="success" size="sm">已核销</Badge>
                     </div>
@@ -993,14 +991,12 @@ export function DesignSystemPage() {
                       leading={<BookOpen className="h-4 w-4 text-sea" />}
                       title="微分中值定理讲义"
                       subtitle="第 2/5 关 · 42 题"
-                      onClick={() => toast("点击了移动端 InsetRow")}
                     />
                     <InsetRow
                       leading={<History className="h-4 w-4 text-ember" />}
                       title="错题空白二刷"
                       subtitle="4 道待复测"
                       trailing={<Badge variant="ember" size="sm">优先</Badge>}
-                      onClick={() => toast("打开错题空白二刷")}
                     />
                     <InsetRow
                       leading={<Settings className="h-4 w-4 text-ink-soft" />}
@@ -1059,21 +1055,27 @@ export function DesignSystemPage() {
 
                   <div className="flex items-center justify-between gap-4 py-3.5">
                     <div>
-                      <p className="text-[14px] font-medium text-ink">3. ActionLinkRow · 云端同步与插件管理</p>
-                      <p className="mt-0.5 text-[12.5px] text-ink-soft">已同步至最新 · 待上传 0 条</p>
+                      <p className="text-[14px] font-medium text-ink">3. ActionLinkRow · 插件管理</p>
+                      <p className="mt-0.5 text-[12.5px] text-ink-soft">查看客户端已安装的插件</p>
                     </div>
-                    <Button variant="secondary" size="sm">
-                      <RefreshCw className="h-3.5 w-3.5" />
-                      立即同步
+                    <Button asChild variant="secondary" size="sm">
+                      <Link to="/plugins">打开插件</Link>
                     </Button>
                   </div>
 
                   <div className="py-3.5">
                     <p className="text-[14px] font-medium text-ink">4. InlineFormRow · 每日任务上限</p>
-                    <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
-                      <Input className="max-w-[240px]" placeholder="例如 3；留空不限制" />
-                      <Button variant="primary" size="sm">保存</Button>
-                    </div>
+                    <form
+                      className="mt-2.5 flex flex-wrap items-center gap-2.5"
+                      onSubmit={(event) => {
+                        event.preventDefault()
+                        setTaskLimit(String(new FormData(event.currentTarget).get("task-limit") ?? ""))
+                      }}
+                    >
+                      <Input name="task-limit" type="number" min={1} aria-label="预览任务上限" className="max-w-[240px]" placeholder="例如 3；留空不限制" />
+                      <Button type="submit" variant="primary" size="sm">应用到预览</Button>
+                      <output aria-live="polite" className="text-caption text-ink-soft">预览上限 {taskLimit || "不限"}</output>
+                    </form>
                   </div>
                 </div>
               </div>
@@ -1084,7 +1086,7 @@ export function DesignSystemPage() {
                   size="sm"
                   title="暂无错题记录"
                   description="完成一次刷题后，错题会自动归档到这里"
-                  primaryAction={{ label: "去刷题", onClick: () => toast("跳转刷题大厅") }}
+                  primaryAction={{ label: "去刷题", onClick: () => navigate("/practice") }}
                 />
                 <div className="space-y-3">
                   <InlineErrorCard message="学习记录加载失败，请检查本地服务连接。" compact />
@@ -1099,7 +1101,10 @@ export function DesignSystemPage() {
                   <p className="mt-1.5 text-[12.5px] leading-relaxed text-ink-soft">
                     已隐藏本题历史辅导与提示，方便独立作答。提交答案后将自动展开解析。
                   </p>
-                  <Button variant="secondary" size="sm" className="mt-3">展开历史辅导</Button>
+                  <details className="mt-3 text-caption text-ink-soft">
+                    <summary className="cursor-pointer">查看示例辅导</summary>
+                    <p className="mt-2">先检查函数在闭区间上的连续性，再检查区间内部是否可导。</p>
+                  </details>
                 </div>
               </div>
             </ShowcaseSection>
@@ -1206,10 +1211,10 @@ export function DesignSystemPage() {
         open={sheetOpen}
         onClose={() => setSheetOpen(false)}
         title="L1 移动端原生 BottomSheet"
-        subtitle="基于 Radix Dialog（焦点陷阱 + 34px 顶部圆角 + --ease-drawer 260ms 阻尼）"
+        subtitle="基于 Radix Dialog（焦点陷阱 + 34px 顶部圆角 · Fluid 280ms 进 / 200ms 退）"
       >
         <div className="space-y-3 py-2 text-[14px] leading-relaxed text-ink-soft">
-          <p>移动端所有伴读、拍题与筛选面板统一走此组件，绝不在手机端弹出桌面居中 Modal。</p>
+          <p>移动端全局 Tina 伴读（TinaCompanionRail）使用此底部抽屉。资料伴读助手（ReadingAssistSidebar）使用从右侧覆盖正文的抽屉。</p>
           <div className="flex items-center gap-2 pt-2">
             <Button variant="primary" size="sm" onClick={() => setSheetOpen(false)}>
               知道了

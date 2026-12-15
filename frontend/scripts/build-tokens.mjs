@@ -113,6 +113,12 @@ function emitThemeLines(colors, shadows) {
 function buildCss(tokens) {
   const lightLines = emitThemeLines(tokens.color.light, tokens.shadow.light)
   const darkLines = emitThemeLines(tokens.color.dark, tokens.shadow.dark)
+  const kebabCase = (key) => key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
+  const motionLines = Object.entries(tokens.motion).map(([key, value]) => {
+    const name = kebabCase(key)
+    const property = key.startsWith("ease") ? name : `dur-${name}`
+    return `    --${property}: ${value};`
+  })
 
   return `/* AUTO-GENERATED FROM design-system/design-tokens.json — DO NOT EDIT BY HAND */
 /* Source: ${tokens.meta.name} (${tokens.meta.version}, ${tokens.meta.lockedAt}) */
@@ -134,26 +140,16 @@ ${lightLines.join("\n")}
     --radius-sheet: ${tokens.radius.sheet};
     --radius-full: ${tokens.radius.full};
 
-    /* Motion (Apple Fluid Interfaces × Emil Kowalski) */
-    --ease-standard: ${tokens.motion.easeStandard};
-    --ease-out-soft: ${tokens.motion.easeOutSoft};
-    --ease-out-strong: ${tokens.motion.easeOutStrong};
-    --ease-out-expo: ${tokens.motion.easeOutSoft};
-    --ease-in-out-move: ${tokens.motion.easeInOutMove};
-    --ease-drawer: ${tokens.motion.easeDrawer};
-    --ease-spring: ${tokens.motion.easeSpring};
-    --dur-instant: ${tokens.motion.instant};
-    --dur-press: ${tokens.motion.press};
-    --dur-micro: ${tokens.motion.micro};
-    --dur-enter: ${tokens.motion.enter};
-    --dur-exit: ${tokens.motion.exit};
-    --dur-sheet: ${tokens.motion.sheet};
-    --motion-press: ${tokens.motion.press};
-    --motion-fast: ${tokens.motion.fast};
-    --motion-normal: ${tokens.motion.normal};
-    --motion-page: ${tokens.motion.page};
-    --motion-panel: ${tokens.motion.panel};
+    /* Still Fluidity */
+${motionLines.join("\n")}
+    --ease-out-expo: var(--ease-out-soft);
+    --motion-press: var(--dur-press);
+    --motion-fast: var(--dur-fast);
+    --motion-normal: var(--dur-normal);
+    --motion-page: var(--dur-page);
+    --motion-panel: var(--dur-panel);
     --surface-elevated: var(--popover-bg);
+
 
     /* Emphasis & Scroll-Edge */
     --emphasis-color-light: ${tokens.color.light.sea};

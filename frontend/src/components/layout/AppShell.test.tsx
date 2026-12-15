@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react"
-import { MemoryRouter } from "react-router-dom"
+import { fireEvent, render, screen } from "@testing-library/react"
+import { MemoryRouter, useNavigate } from "react-router-dom"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
@@ -97,6 +97,44 @@ describe("AppShell · 双端无框壳层与移动端 iOS 26 悬浮导航", () =>
   it("常规页面挂载全局 Tina 伴读栏占位", () => {
     renderShell("/library")
     expect(screen.getByTestId("tina-companion-rail")).toBeInTheDocument()
+  })
+
+  it("路径切换保留正文节点，查询参数变化不重播动效", () => {
+    function Page() {
+      const navigate = useNavigate()
+      return (
+        <AppShell>
+          <input aria-label="草稿" />
+          <button onClick={() => navigate("/library/d1")}>打开资料</button>
+          <button onClick={() => navigate("?page=2")}>翻页</button>
+        </AppShell>
+      )
+    }
+
+    render(<MemoryRouter initialEntries={["/library"]}><Page /></MemoryRouter>)
+    const draft = screen.getByRole("textbox", { name: "草稿" })
+    const wrapper = draft.closest(".route-motion-content")
+    if (!wrapper) throw new Error("缺少页面动效容器")
+    fireEvent.change(draft, { target: { value: "待保存内容" } })
+
+    fireEvent.click(screen.getByRole("button", { name: "打开资料" }))
+    expect(screen.getByRole("textbox", { name: "草稿" })).toBe(draft)
+    expect(draft).toHaveValue("待保存内容")
+    expect(wrapper).toHaveClass("animate-page-push")
+
+    fireEvent.animationEnd(wrapper)
+    fireEvent.click(screen.getByRole("button", { name: "翻页" }))
+    expect(screen.getByRole("textbox", { name: "草稿" })).toBe(draft)
+    expect(wrapper).not.toHaveClass("animate-page-push")
+  })
+
+  it.each(["/library/d1", "/quiz/doc/d1", "/quiz/question/q1"])("%s 在移动端归入资料", (route) => {
+    renderShell(route)
+    expect(screen.getByRole("button", { name: "资料" })).toHaveAttribute("aria-current", "page")
+    const companion = screen.getByRole("button", { name: "伴读" })
+    expect(companion).toHaveAttribute("aria-haspopup", "dialog")
+    expect(companion).toHaveAttribute("aria-expanded", "false")
+    expect(companion).not.toHaveAttribute("aria-current")
   })
 
   it("软键盘弹起（keyboardInset > 80）时隐藏底栏并垫高底部避让键盘", () => {

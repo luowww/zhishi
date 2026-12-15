@@ -39,12 +39,10 @@ function SidebarNavItem({
       end={item.end}
       onClick={onNavigate}
       aria-current={active ? "page" : undefined}
+      aria-label={collapsed ? item.label : undefined}
       title={collapsed ? item.label : undefined}
       className={cn(
-        "group relative flex items-center rounded-[10px] text-[14px] transition-colors select-none outline-none focus-visible:ring-2 focus-visible:ring-sea/35 active:scale-[0.98]",
-        collapsed
-          ? "h-10 w-10 justify-center px-0"
-          : "h-[36px] w-full gap-2.5 px-2.5",
+        "group relative flex h-9 w-full items-center gap-2.5 overflow-hidden rounded-[10px] px-3 text-[14px] transition-[color,background-color,transform] [transition-duration:var(--dur-micro)] ease-out-snappy select-none outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sea/35 active:scale-[0.985] motion-reduce:active:scale-100",
         active
           ? "bg-active-nav font-medium text-ink"
           : "font-normal text-ink-soft can-hover:hover:bg-hover-soft can-hover:hover:text-ink",
@@ -57,7 +55,16 @@ function SidebarNavItem({
         )}
         strokeWidth={active ? 1.9 : 1.7}
       />
-      <span className={cn("truncate", collapsed && "hidden")}>{item.label}</span>
+      <span
+        className={cn(
+          "motion-slide-label w-[184px] shrink-0 truncate transition-[opacity,transform] ease-out-snappy",
+          collapsed
+            ? "pointer-events-none -translate-x-1 opacity-0 [transition-duration:var(--dur-tab-switch)]"
+            : "translate-x-0 opacity-100 [transition-delay:45ms] [transition-duration:var(--dur-press-release)]",
+        )}
+      >
+        {item.label}
+      </span>
     </NavLink>
   )
 }
@@ -123,33 +130,43 @@ export function Sidebar() {
     <aside
       data-no-tip
       className={cn(
-        "relative z-30 flex h-full max-h-full shrink-0 flex-col overflow-hidden bg-transparent select-none transition-[width] duration-200 ease-out-expo",
-        "pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]",
-        sidebarCollapsed ? "w-[60px] px-2 pb-3 pt-2.5" : "w-[254px] px-3 pb-3.5 pt-3",
+        "relative z-30 flex h-full max-h-full shrink-0 flex-col overflow-hidden bg-transparent px-2.5 pb-3.5 pt-3 select-none transition-[width] ease-fluid",
+        sidebarCollapsed
+          ? "w-[60px] [transition-duration:var(--dur-panel-close)]"
+          : "w-[254px] [transition-duration:var(--dur-panel-open)]",
       )}
     >
       {/* 顶部品牌标题 + 快速导入(+) + 折叠钮 */}
-      <div
-        className={cn(
-          "mb-3 flex shrink-0 items-center",
-          sidebarCollapsed ? "flex-col gap-2" : "justify-between px-1.5",
-        )}
-      >
-        {!sidebarCollapsed && (
+      <div className="mb-3 flex h-7 shrink-0 items-center px-1.5">
+        <div
+          inert={sidebarCollapsed}
+          className={cn(
+            "min-w-0 flex-1 overflow-hidden transition-opacity ease-out-snappy [transition-duration:var(--dur-tab-switch)]",
+            sidebarCollapsed ? "opacity-0" : "opacity-100",
+          )}
+        >
           <button
             type="button"
             onClick={() => {
               handleNavClick()
               navigate("/")
             }}
-            className="flex items-center gap-1.5 rounded-lg py-0.5 text-[15.5px] font-semibold tracking-[-0.015em] text-ink transition-opacity hover:opacity-80"
+            className="whitespace-nowrap rounded-lg py-0.5 text-[15.5px] font-semibold tracking-[-0.015em] text-ink transition-opacity hover:opacity-80"
           >
-            <span>{BRAND_CONFIG.name}</span>
+            {BRAND_CONFIG.name}
           </button>
-        )}
+        </div>
 
-        <div className={cn("flex items-center gap-1", sidebarCollapsed && "flex-col")}>
-          {!sidebarCollapsed && (
+        <div className="flex shrink-0 items-center">
+          <div
+            inert={sidebarCollapsed}
+            className={cn(
+              "overflow-hidden transition-[max-width,opacity] ease-fluid",
+              sidebarCollapsed
+                ? "max-w-0 opacity-0 [transition-duration:var(--dur-panel-close)]"
+                : "max-w-8 opacity-100 [transition-duration:var(--dur-panel-open)]",
+            )}
+          >
             <button
               type="button"
               onClick={() => {
@@ -158,11 +175,11 @@ export function Sidebar() {
               }}
               title="导入资料或试卷"
               aria-label="导入资料"
-              className="flex h-7 w-7 items-center justify-center rounded-md text-ink-soft transition-colors hover:bg-hover-soft hover:text-ink active:scale-95"
+              className="mr-1 flex h-7 w-7 items-center justify-center rounded-md text-ink-soft transition-colors hover:bg-hover-soft hover:text-ink active:scale-95"
             >
               <Plus className="h-[16px] w-[16px]" strokeWidth={1.85} />
             </button>
-          )}
+          </div>
           {!isElectron && (
             <button
               type="button"
@@ -181,29 +198,40 @@ export function Sidebar() {
         </div>
       </div>
 
-      {/* Notion 式 34px 轻搜索胶囊（真实接入 Ctrl+K） */}
-      {!sidebarCollapsed && (
-        <button
-          type="button"
-          onClick={() => {
-            handleNavClick()
-            navigate("/library?focus=search")
-          }}
-          className="mb-3.5 flex h-[34px] w-full shrink-0 items-center justify-between rounded-[10px] border border-line-light bg-surface/75 px-2.5 text-[13px] text-ink-disabled transition-colors hover:bg-surface active:scale-[0.99]"
+      {/* Notion 式 34px 轻搜索胶囊（折叠态保留等高搜索图标位，消除下方导航行垂直跳动） */}
+      <button
+        type="button"
+        onClick={() => {
+          handleNavClick()
+          navigate("/library?focus=search")
+        }}
+        title={sidebarCollapsed ? "搜索资料或提问（Ctrl+K）" : undefined}
+        aria-label="搜索资料或提问"
+        className={cn(
+          "mb-3.5 flex h-[34px] shrink-0 items-center overflow-hidden rounded-[10px] border border-line-light bg-surface/75 text-[13px] text-ink-disabled transition-[width,background-color,border-color,color,transform] [transition-duration:var(--dur-micro)] ease-out-snappy hover:bg-surface hover:text-ink-soft active:scale-[0.985] motion-reduce:active:scale-100",
+          sidebarCollapsed ? "w-[40px] px-[12px]" : "w-full px-2.5",
+        )}
+      >
+        <Search className="h-[14px] w-[14px] shrink-0" strokeWidth={1.75} />
+        <span
+          aria-hidden={sidebarCollapsed}
+          className={cn(
+            "ml-2 flex w-[184px] shrink-0 items-center justify-between whitespace-nowrap transition-[opacity,transform] ease-out-snappy motion-reduce:translate-x-0",
+            sidebarCollapsed
+              ? "pointer-events-none -translate-x-1 opacity-0 [transition-duration:90ms] [transition-delay:0ms]"
+              : "translate-x-0 opacity-100 [transition-duration:160ms] [transition-delay:45ms]",
+          )}
         >
-          <span className="flex items-center gap-2">
-            <Search className="h-[14px] w-[14px]" strokeWidth={1.75} />
-            <span>搜索资料或提问</span>
-          </span>
+          <span>搜索资料或提问</span>
           <span className="rounded bg-hover-soft px-1.5 py-[1px] font-mono text-[10.5px] text-ink-disabled">
             Ctrl+K
           </span>
-        </button>
-      )}
+        </span>
+      </button>
 
       {/* 6 大纯 2 字主导航 + 动态已启用插件页面 */}
       <nav aria-label="主导航" className="ios-scroll min-h-0 flex-1 overflow-y-auto">
-        <div className={cn("space-y-0.5", sidebarCollapsed && "flex flex-col items-center gap-1 space-y-0")}>
+        <div className="space-y-0.5">
           {navItems.map((item) => (
             <SidebarNavItem
               key={item.to}
@@ -215,11 +243,19 @@ export function Sidebar() {
         </div>
 
         {pluginItems.length > 0 && (
-          <div className={cn("mt-4 border-t border-line-light pt-3", sidebarCollapsed && "flex flex-col items-center gap-1")}>
-            {!sidebarCollapsed && (
-              <div className="mb-1.5 px-2.5 text-[11px] font-medium text-ink-disabled">插件页面</div>
-            )}
-            <div className={cn("space-y-0.5", sidebarCollapsed && "flex flex-col items-center gap-1 space-y-0")}>
+          <div className="mt-4 border-t border-line-light pt-3">
+            <div
+              aria-hidden={sidebarCollapsed}
+              className={cn(
+                "overflow-hidden whitespace-nowrap px-2.5 text-[11px] font-medium text-ink-disabled transition-[max-height,opacity] ease-fluid",
+                sidebarCollapsed
+                  ? "max-h-0 opacity-0 [transition-duration:var(--dur-panel-close)]"
+                  : "max-h-6 opacity-100 [transition-duration:var(--dur-panel-open)]",
+              )}
+            >
+              <div className="pb-1.5">插件页面</div>
+            </div>
+            <div className="space-y-0.5">
               {pluginItems.map((entry) => (
                 <SidebarNavItem
                   key={entry.key}

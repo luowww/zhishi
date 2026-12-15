@@ -53,10 +53,11 @@ export function isNavSectionActive(sectionTo: string, pathname: string): boolean
   if (sectionTo === "/") return pathname === "/" || pathname === "/home" || pathname === "/tina"
   if (sectionTo === "/library") {
     return (
-      pathname.startsWith("/library") ||
+      (pathname === "/library" || pathname.startsWith("/library/")) ||
       pathname.startsWith("/knowledge") ||
       pathname === "/quiz" ||
-      pathname.startsWith("/quiz/doc") ||
+      pathname.startsWith("/quiz/doc/") ||
+      pathname.startsWith("/quiz/question/") ||
       pathname.startsWith("/quiz/group") ||
       pathname.startsWith("/study/workspace") ||
       pathname.startsWith("/study/chapter") ||

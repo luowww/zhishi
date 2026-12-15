@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useId, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { ArrowUp, Camera, History, Maximize2, Plus, Sparkles, Trash2, X } from "lucide-react"
 import { toast } from "sonner"
@@ -409,6 +409,27 @@ export function TinaCompanionRail() {
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== "undefined" ? window.matchMedia("(min-width: 1024px)").matches : true,
   )
+  const [hasOpenedDesktop, setHasOpenedDesktop] = useState(false)
+
+  const railRef = useRef<HTMLElement>(null)
+  const previousFocusRef = useRef<HTMLElement | null>(null)
+
+  useLayoutEffect(() => {
+    const rail = railRef.current
+    if (!rail) return
+    const activeElement = document.activeElement
+    if (tinaOpen) {
+      if (activeElement instanceof HTMLElement && !rail.contains(activeElement)) {
+        previousFocusRef.current = activeElement
+      }
+    } else if (activeElement instanceof HTMLElement && rail.contains(activeElement)) {
+      const previousFocus = previousFocusRef.current
+      if (previousFocus?.isConnected) previousFocus.focus()
+      if (rail.contains(document.activeElement)) activeElement.blur()
+    }
+    rail.toggleAttribute("inert", !tinaOpen)
+    rail.setAttribute("aria-hidden", String(!tinaOpen))
+  }, [tinaOpen, isDesktop])
 
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 1024px)")
@@ -417,8 +438,6 @@ export function TinaCompanionRail() {
     mq.addEventListener("change", onChange)
     return () => mq.removeEventListener("change", onChange)
   }, [])
-
-  if (!tinaOpen) return null
 
   if (!isDesktop) {
     return (
@@ -436,12 +455,27 @@ export function TinaCompanionRail() {
     )
   }
 
+  if (tinaOpen && !hasOpenedDesktop) setHasOpenedDesktop(true)
+
   return (
     <aside
+      ref={railRef}
       data-testid="tina-companion-rail"
-      className="hidden h-full w-[368px] shrink-0 flex-col overflow-hidden border-l border-line-light bg-surface lg:flex"
+      className={cn(
+        "hidden h-full shrink-0 overflow-hidden bg-surface transition-[width,border-color] ease-fluid lg:flex",
+        tinaOpen
+          ? "w-[368px] border-l border-line-light [transition-duration:var(--dur-panel-open)]"
+          : "pointer-events-none w-0 border-l-0 border-transparent [transition-duration:var(--dur-panel-close)]",
+      )}
     >
-      <TinaRailBody onClose={() => setTinaOpen(false)} />
+      <div
+        className={cn(
+          "motion-rail-content flex h-full w-[368px] shrink-0 flex-col transition-[transform,opacity] ease-fluid",
+          tinaOpen ? "translate-x-0 opacity-100 [transition-duration:220ms]" : "translate-x-[14px] opacity-0 [transition-duration:130ms]",
+        )}
+      >
+        {hasOpenedDesktop && <TinaRailBody onClose={() => setTinaOpen(false)} />}
+      </div>
     </aside>
   )
 }

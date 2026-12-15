@@ -1075,7 +1075,7 @@ export function QuizPage() {
             {/* 顶部答题细进度条 */}
             <div className="h-[3px] w-full bg-paper-2 shrink-0 overflow-hidden">
               <div
-                className="h-full bg-sea-bright transition-all duration-300 ease-ease-out-expo"
+                className="h-full bg-sea-bright transition-[width] duration-300 ease-ease-out-expo"
                 style={{
                   width: `${
                     session.total_questions > 0

@@ -25,7 +25,7 @@
 | 层级 | 适用对象 | 背景 Token | 圆角（唯一允许值） | 边框 | 阴影 | Z-Index |
 |---|---|---|---|---|---|---|
 | **L0 无缝底盘与侧栏** | 桌面最外层暖石底盘 + 顶部 `40px` Electron 窗栏 + **无框贴边左侧导航栏**（`254px` / 平板 `60px`） | `bg-shell`（浅 `#F6F5F3` / 深 `#101216`），侧栏透明直落底盘 | **`0px`（`rounded-none`）** | 无 | 无 | `0` |
-| **L1 连续工作白纸** | ① 桌面主工作画布<br>② **所有右侧伴读/辅导栏**（全局 `TinaCompanionRail`、刷题 `TutorPanel`、伴读助手栏） | `bg-surface`（浅 `#FFFFFF` / 深 `#1A1D23`）；手机列表 `bg-ios-grouped`、精读 `bg-surface` | 桌面**贴右贴底 `0px`，仅左上角 `rounded-tl-[14px]`**（Electron 顶边 `0px` 紧贴窗栏；Web 预览顶留 `8px` 暖灰边）；右侧栏同居白纸内，无圆角浮框；手机右侧栏统一转 `BottomSheet`（顶部 `34px`） | 桌面仅顶/左 `1px line-light`；主画布与右侧栏之间用 **`1px` 垂直细线（`border-l`）**，右侧栏头 `44px` + `1px` 底线 | 无（靠暖石底盘与暗色明度差自然托出边界） | 桌面 `10` / 手机 Sheet `90` |
+| **L1 连续工作白纸** | ① 桌面主工作画布<br>② **所有右侧伴读/辅导栏**（全局 `TinaCompanionRail`、刷题 `TutorPanel`、伴读助手栏） | `bg-surface`（浅 `#FFFFFF` / 深 `#1A1D23`）；手机列表 `bg-ios-grouped`、精读 `bg-surface` | 桌面**贴右贴底 `0px`，仅左上角 `rounded-tl-[14px]`**（Electron 顶边 `0px` 紧贴窗栏；Web 预览顶留 `8px` 暖灰边）；右侧栏同居白纸内，无圆角浮框；移动端全局 Tina 伴读用 `BottomSheet`（顶部 `34px`），资料伴读助手用右侧覆盖式抽屉 | 桌面仅顶/左 `1px line-light`；主画布与右侧栏之间用 **`1px` 垂直细线（`border-l`）**，右侧栏头 `44px` + `1px` 底线 | 无（靠暖石底盘与暗色明度差自然托出边界） | 桌面 `10` / 移动端全局 Tina `90`、资料伴读助手 `70` |
 | **L2 内容流（桌面）** | 所有桌面列表、设置项、资料行、刷题/错题行、任务行、学情分区、笔记列表 | 透出 `bg-surface`（**禁止套大圆角卡片**） | 分区 `0px`；行 Hover 态 `8px`（`rounded-sm hover:bg-hover-soft`） | 行间 `1px` 水平发丝线（`divide-y divide-line-light`） | 无 | `10` |
 | **L2-M 分组卡（手机）** | 移动端 `grouped` 列表页（`InsetGroup` + `InsetRow`） | `bg-ios-card`（浅 `#FFFFFF` / 深 `#1A1D23`） | **`20px`**（`rounded-[20px]`） | 极细 `border-line-light` + 内部 `divide-y` | 无 | `10` |
 | **L3 交互容器** | ① 居中伴读大输入盒 / 聊天底栏胶囊<br>② Input / SearchInput / Select / Textarea<br>③ Button / SegmentedTab / Badge<br>④ Alert / InlineErrorCard / 空白二刷遮罩 | ①② `bg-surface`<br>③ 语义实心或浅底<br>④ 语义浅底（`surface-soft` / `warning-soft`） | ① 大框 `22px`（`rounded-2xl`）、底栏胶囊 `full`（`46px` 高）<br>② `8–10px`<br>③ 按钮 `8px`（`32/36/40px`），导航项 `10px`，胶囊/Tab/Badge `full`<br>④ `12px`（`rounded-lg`） | `1px border-line` 或语义色 `25%` 边 | **仅首页居中输入框允许 `shadow-xs`，其余无阴影** | `10` |
@@ -49,21 +49,27 @@
 
 ---
 
-## 四、动效与微交互语义规范（Apple Fluid Interfaces × `emil-design-eng` × `impeccable`）
+## 四、静水流体 · Still Fluidity
 
-动效不是装饰，而是**物理因果与空间连续性的语义表达**。在写任何动画前，必须先确认它表达以下 5 种语义中的哪一种：
+### 4.1 六条核心原则
 
-| 动效语义 | 适用场景与频率 | 时长 Token | 曲线 Token | 硬约束 |
-|---|---|---|---|---|
-| **1. 高频直达（零延迟）** | `Ctrl+K`、`Ctrl+J`、连续 Hover 相邻 Tooltip（100+ 次/天） | `0ms`（`--dur-instant`） | 无 | **高频键盘触发严禁动画**，避免迟钝感 |
-| **2. 触达确认（按压反馈）** | 按钮、移动端 `InsetRow`、相机岛点击 | `120ms`（`--dur-press`） | `--ease-out-strong` | 按下轻微 `active:scale-[0.97]`，松手回弹，向手指确认「系统已听见」 |
-| **3. 状态切换（微反馈）** | Hover、Switch、SegmentedTab、Checkbox | `150ms`（`--dur-micro`） | `--ease-out-strong` | 明确声明过渡属性，**严禁 `transition: all`** 与 **`ease-in`** |
-| **4. 空间连续（进退不对称）** | Popover（从触发源 `transform-origin` 展开）、Dialog、Toast、左侧栏折叠 | 进 `220ms`（`--dur-enter`）<br>退 `160ms`（`--dur-exit`） | `--ease-out-strong` / `--ease-in-out-move` | **退场快于进场**；**严禁从 `scale(0)` 凭空出现**（必须 `scale(0.95→1)` + `opacity`）；优先可中断 CSS Transition / Spring，避免不可中断 Keyframe |
-| **5. 物理抽屉（阻尼承托）** | 移动端 `BottomSheet` 进出、手势回弹 | `260ms`（`--dur-sheet`） | `--ease-drawer`（`cubic-bezier(0.32, 0.72, 0, 1)`） | 遵守 `translateY(100%)` 百分比位移，随时可手势/Esc 中断 |
+1. **先响应再完成。** 快捷键和连续经过相邻 Tooltip 即时生效。动效从交互发生时开始，焦点与可用状态同步更新。
+2. **位移表达位置关系。** 同级切换只改变透明度，进入下一级从右侧靠近，返回上一级从左侧靠近，沉浸界面以中心微缩入场。
+3. **移动有阻尼，反馈要干脆。** `--ease-fluid`（`cubic-bezier(0.32, 0.72, 0, 1)`）用于侧栏、抽屉、滑动胶囊和方向导航。`--ease-out-snappy`（`cubic-bezier(0.23, 1, 0.32, 1)`）用于按钮、Popover、Dialog 与微反馈。
+4. **退出短于进入。** 面板 `240/180ms`，抽屉 `280/200ms`，浮层按组件使用进入和退出时长。
+5. **允许中途反向。** 侧栏保持挂载，宽度过渡可反向，内部定宽。页面和浮层优先用 `transform` 和 `opacity`，控件只过渡明确改变的属性。
+6. **尊重系统偏好。** 减弱动态效果时空间变化立即到位，页面和浮层用 `120ms ease` 的透明度交替，颜色反馈保留。减弱透明度时玻璃降级为高不透明实底和 `1px` 描边。
 
-- **无障碍强制降级**（已内置 `src/index.css`）：
-  - `@media (prefers-reduced-motion: reduce)`：关闭空间位移动效，保留 `120ms` 淡入淡出确保状态变化清晰可辨；
-  - `@media (prefers-reduced-transparency: reduce)`：`.liquid-glass*` 自动降级为 `96%` 不透明实底 + `1px` 清晰描边。
+### 4.2 场景规格
+
+| 场景 | 行为 |
+|---|---|
+| 左侧栏 | `60 ↔ 254px`，Fluid 展开 `240ms`、折叠 `180ms`。导航图标保持左侧对齐，文字 `90ms` 淡出并左移 `4px`，展开延迟 `45ms` 后用 `160ms` 淡入。 |
+| 右侧分栏 | 全局 Tina `368px`，资料伴读助手 `380px`。与 Codex 工作区以 `1px` 细线相接，外层宽度 `240/180ms`，内层定宽并用 `220/130ms` 渐变和移动。关闭后退出焦点顺序。 |
+| 四级控件 | **直达** `0ms`，Tooltip 首次悬停 `250ms`，相邻提示共享 `300ms` 跳过延迟窗口。**按压** `100ms`，普通按钮缩至 `0.97`，底部标签 `0.96`、相机岛 `0.93`。**微反馈** `140ms`，移动选中胶囊以 Fluid 滑动 `200ms`。**空间过渡** Popover 从锚点 `0.96 → 1`（`180/130ms`），Dialog 从中心 `0.97 → 1`（`200/150ms`）；BottomSheet 按自身高度滑动 `280/200ms`，遮罩 `200/150ms`。抓住标题区下拉 `96px` 或向下甩动（速度超过 `0.11px/ms`）可关闭，向上拖动有阻力。 |
+| 三类页面过渡 | **Tab** `90ms` 渐显，位移 `0px`。**层级导航** Push `200ms / +12px`，Pop `170ms / −10px`。**沉浸 Modal** `200ms`，中心 `0.985 → 1`。首屏和只变查询参数时沿用当前画面。 |
+
+动效令牌以 `design-tokens.json` 为准。通过 `npm run tokens:build` 更新生成样式，并在开发环境的 `/dev/design-system` 操作预览。
 
 ---
 
@@ -75,7 +81,7 @@
 |---|---|---|---|
 | **模板 A** | 聚焦行动页 | `今日`（`/`） | 居中大伴读输入框（`rounded-2xl`）+ 快捷胶囊 + 下方 `divide-y` 发丝线任务流（手机切 Large Title + `InsetGroup`） |
 | **模板 B** | 列表管理大厅 | `资料`、`刷题大厅`、`笔记列表` | `PageHeader` + 顶部轻 `SegmentedTabs` + `SearchInput` + 桌面发丝线列表 4 种标准行（手机切 2 列置顶 + `InsetGroup`） |
-| **模板 C** | 左右分栏工作台 | `刷题答题`、`资料伴读`、`章节关卡`、`笔记编辑` | 同一张 L1 贴底贴右纯白工作纸面内，主工作区与右侧辅助栏以 **`1px` 垂直细线（`border-l`）**切分（零槽缝、无气泡流式正文、右侧 `44px` 栏头）；手机切顶部 Tab 或 `BottomSheet` |
+| **模板 C** | 左右分栏工作台 | `刷题答题`、`资料伴读`、`章节关卡`、`笔记编辑` | 同一张 L1 贴底贴右纯白工作纸面内，主工作区与右侧辅助栏以 **`1px` 垂直细线（`border-l`）**切分（零槽缝、无气泡流式正文、右侧 `44px` 栏头）；移动端可切顶部 Tab 或按组件使用对应抽屉（见第六节） |
 | **模板 D** | 全幅画布页 | `知识图谱`、`沉浸 PDF 精读` | `AppShell noPadding maxWidth={null}` 铺满 L1 纯白画布 + 顶部极简控条 + 全屏切换 |
 | **模板 E** | 数据复盘页 | `学情`、`学习报告` | 顶部发丝线指标带（`tabular-nums`）+ `Heatmap` 热力图 + `ProgressMeter` 发丝线薄弱排行 |
 | **模板 F** | 单栏配置页 | `设置`、`插件管理`、`账号档案` | `maxWidth={720}` 单栏 + `divide-y` 分节 + 4 种标准设置行（`SwitchRow` / `SegmentedRow` / `InlineFormRow` / `ActionLinkRow`） |
@@ -87,7 +93,7 @@
 
 - **基础原语（`src/components/ui/`）**：`Button`、`Input`、`SearchInput`、`Textarea`、`Select`、`Switch`、`Checkbox`、`RadioGroup`、`Slider`、`Badge`、`Chip`、`Kbd`、`Progress`、`Skeleton`、`Spinner`、`Alert`、`Dialog`、`AlertDialog`、`DropdownMenu`、`Popover`、`Tooltip`、`BottomSheet`（Radix Dialog）、`EmptyState`、`sonner`。
 - **通用业务块（`src/components/blocks/`）**：`PageHeader`、`SectionHeader`、`InsetGroup` / `InsetRow`、`ProgressMeter`、`Heatmap`、`DocumentPipelineBadge`、`InlineErrorCard`、`MarkdownWithMath`、`ThinkingLabel`、`StreamingInk`、`CitationCard`、`DictHover`、`TimelineStep`。
-- **AI 伴读与辅导唯一标准体（单对话流铁律）**：全局 `TinaCompanionRail`、刷题 `TutorPanel`、伴读助手栏均落于桌面 L1 连续白纸右侧，以 `1px` 垂直细线分隔 + `44px` 栏头 + 无气泡正文流 + 底部 `46px` 胶囊输入；移动端统一 `BottomSheet`。已有专属 AI 流的页面（`/tina`、`/chat`、`/quiz/session`、`/companion`）自动隐藏全局 `TinaCompanionRail`。
+- **AI 伴读与辅导唯一标准体（单对话流铁律）**：全局 `TinaCompanionRail`、刷题 `TutorPanel`、伴读助手栏均落于桌面 L1 连续白纸右侧，以 `1px` 垂直细线分隔 + `44px` 栏头 + 无气泡正文流 + 底部 `46px` 胶囊输入；移动端全局 `TinaCompanionRail` 使用 `BottomSheet`，资料伴读助手 `ReadingAssistSidebar` 使用右侧覆盖式抽屉。已有专属 AI 流的页面（`/tina`、`/chat`、`/quiz/session`、`/companion`）自动隐藏全局 `TinaCompanionRail`。
 
 **6 条强制红线（违者 Code Review / 测试直接拦截）**：
 1. 禁止桌面内容流套 `rounded-2xl border shadow-card` 大卡片，统一用 `divide-y divide-line-light` 发丝线。

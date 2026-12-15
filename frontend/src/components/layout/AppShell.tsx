@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react"
 import { useLocation } from "react-router-dom"
 
 import { Sidebar } from "./Sidebar"
@@ -9,6 +9,7 @@ import { hasDedicatedAiStream } from "@/data/nav"
 import { useUI } from "@/context/UIContext"
 import { useKeyboardInset } from "@/hooks/useKeyboardInset"
 import { useOverflowDebug } from "@/lib/overflowDebug"
+import { useRouteTransitionKind, type RouteTransitionKind } from "@/lib/routeMotion"
 import { cn } from "@/lib/utils"
 
 interface AppShellProps {
@@ -25,6 +26,44 @@ interface AppShellProps {
 
 const IMMERSIVE_ROUTES = ["/quiz/session", "/companion", "/tina", "/chat", "/onboarding", "/login", "/register", "/setup"]
 
+function RouteContent({ children, maxWidth, noPadding, pathname, transition }: {
+  children: ReactNode
+  maxWidth?: number | null
+  noPadding: boolean
+  pathname: string
+  transition: RouteTransitionKind
+}) {
+  const contentRef = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const content = contentRef.current
+    if (!content || transition === "none") return
+
+    const motionClass = `animate-page-${transition}`
+    const finish = (event: AnimationEvent) => {
+      // Release the filled transform so fixed descendants return to viewport positioning.
+      if (event.target === content) content.classList.remove(motionClass)
+    }
+    // Flush the previous class removal before applying the same animation on consecutive pushes.
+    void content.offsetWidth
+    content.classList.add(motionClass)
+    content.addEventListener("animationend", finish)
+    return () => {
+      content.classList.remove(motionClass)
+      content.removeEventListener("animationend", finish)
+    }
+  }, [pathname, transition, noPadding])
+  return (
+    <div
+      ref={contentRef}
+      className={cn("route-motion-content mx-auto w-full", noPadding && "h-full")}
+      style={maxWidth ? { maxWidth } : undefined}
+    >
+      {children}
+    </div>
+  )
+}
+
 /**
  * 竹渐双端自适应骨架（Codex 无缝壳体 × Apple iOS 26 移动端 · 02.05.03）：
  * - 桌面端（≥1200px）：bg-shell 暖灰无缝底盘 + 254px 无框贴边左侧栏 + 贴右贴底、仅左上角 rounded-tl-[14px] 的连续纯白工作区 + 右侧 368px 1px 细线分栏 Tina 伴读栏
@@ -40,6 +79,7 @@ export function AppShell({
 }: AppShellProps) {
   const { mobileMenuOpen, setMobileMenuOpen, sidebarCollapsed, setSidebarCollapsed, setTinaOpen } = useUI()
   const { pathname, search } = useLocation()
+  const routeTransition = useRouteTransitionKind(pathname)
   const keyboardInset = useKeyboardInset()
   const dedicatedAi = hasDedicatedAiStream(pathname)
   const isElectron =
@@ -68,12 +108,9 @@ export function AppShell({
   if (embedded) {
     return (
       <div className="h-full w-full overflow-y-auto scroll-thin bg-surface p-3">
-        <div
-          className={cn("mx-auto w-full animate-page-in", noPadding && "h-full")}
-          style={maxWidth ? { maxWidth } : undefined}
-        >
+        <RouteContent pathname={pathname} maxWidth={maxWidth} noPadding={noPadding} transition={routeTransition}>
           {children}
-        </div>
+        </RouteContent>
       </div>
     )
   }
@@ -85,16 +122,19 @@ export function AppShell({
   return (
     <div className="relative flex h-full overflow-hidden bg-shell text-ink">
       {/* 仅平板窄轨展开时的轻遮罩 */}
-      {!sidebarCollapsed && (
-        <div
-          className="fixed inset-0 z-[40] hidden bg-black/[0.08] md:max-lg:block"
-          onClick={() => setSidebarCollapsed(true)}
-          aria-hidden="true"
-        />
-      )}
+      <div
+        className={cn(
+          "fixed inset-0 z-[40] hidden bg-black/[0.08] transition-opacity ease-fluid md:max-lg:block",
+          sidebarCollapsed
+            ? "pointer-events-none opacity-0 [transition-duration:var(--dur-panel-close)]"
+            : "opacity-100 [transition-duration:var(--dur-panel-open)]",
+        )}
+        onClick={() => setSidebarCollapsed(true)}
+        aria-hidden="true"
+      />
 
       {/* 桌面/平板左侧无框贴边侧栏（直接落于 bg-shell 暖灰无缝底盘） */}
-      <div className="hidden h-full shrink-0 flex-col md:flex">
+      <div className="hidden h-full shrink-0 flex-col md:flex md:max-lg:relative md:max-lg:z-[41]">
         <Sidebar />
       </div>
 
@@ -123,12 +163,14 @@ export function AppShell({
               )}
               style={keyboardInset > 80 ? { paddingBottom: `${keyboardInset}px` } : undefined}
             >
-              <div
-                className={cn("mx-auto w-full animate-page-in", noPadding && "h-full")}
-                style={!noPadding && maxWidth ? { maxWidth } : undefined}
+              <RouteContent
+                pathname={pathname}
+                noPadding={noPadding}
+                maxWidth={noPadding ? null : maxWidth}
+                transition={routeTransition}
               >
                 {children}
-              </div>
+              </RouteContent>
             </main>
           </div>
 

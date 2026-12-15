@@ -31,8 +31,8 @@ function PopoverContent({
         sideOffset={sideOffset}
         className={cn(
           "z-[60] w-72 origin-[var(--radix-popover-content-transform-origin)] rounded-md border border-line bg-surface-elevated p-4 text-ink shadow-float outline-none",
-          "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:[animation-duration:var(--dur-enter)] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:[animation-duration:var(--dur-exit)] [animation-timing-function:var(--ease-out-strong)] motion-reduce:![animation-duration:var(--dur-press)]",
-          "motion-safe:data-[state=open]:zoom-in-95 motion-safe:data-[state=closed]:zoom-out-95",
+          "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:[animation-duration:var(--dur-normal)] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:[animation-duration:130ms] [animation-timing-function:var(--ease-out-snappy)] motion-reduce:![animation-duration:120ms] motion-reduce:[animation-timing-function:ease]",
+          "motion-safe:data-[state=open]:zoom-in-[0.96] motion-safe:data-[state=closed]:zoom-out-[0.96]",
           className
         )}
         {...props}

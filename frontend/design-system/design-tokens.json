@@ -139,6 +139,8 @@
     "full": "9999px"
   },
   "motion": {
+    "easeFluid": "cubic-bezier(0.32, 0.72, 0, 1)",
+    "easeOutSnappy": "cubic-bezier(0.23, 1, 0.32, 1)",
     "easeStandard": "cubic-bezier(0.32, 0.72, 0, 1)",
     "easeOutSoft": "cubic-bezier(0.23, 1, 0.32, 1)",
     "easeOutStrong": "cubic-bezier(0.23, 1, 0.32, 1)",
@@ -146,14 +148,22 @@
     "easeDrawer": "cubic-bezier(0.32, 0.72, 0, 1)",
     "easeSpring": "cubic-bezier(0.34, 1.56, 0.64, 1)",
     "instant": "0ms",
-    "press": "120ms",
-    "micro": "150ms",
+    "tabSwitch": "90ms",
+    "press": "100ms",
+    "pressRelease": "160ms",
+    "micro": "140ms",
     "fast": "150ms",
     "normal": "180ms",
-    "enter": "220ms",
-    "exit": "160ms",
+    "enter": "200ms",
+    "exit": "150ms",
+    "pop": "170ms",
+    "push": "200ms",
     "page": "180ms",
-    "panel": "220ms",
-    "sheet": "260ms"
+    "panelOpen": "240ms",
+    "panelClose": "180ms",
+    "panel": "240ms",
+    "sheetOpen": "280ms",
+    "sheetClose": "200ms",
+    "sheet": "280ms"
   }
 }

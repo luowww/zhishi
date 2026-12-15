@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils"
 
 /**
  * 竹渐按钮 · 方案 C 雾感学术冻结规范（02.05.03）
- * - primary   深化松雾青实心 + 纯白字（#55716F / Dark #5A8B77，5.54:1）
+ * - primary   深化松雾青实心 + 纯白字
  * - soft      浅雾青柔底 + 松雾青文字（次级高亮按钮）
  * - secondary 浅暖灰底 + 暖炭墨文字
  * - outline   纯白底 + 暖灰极细描边
@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils"
  * - danger    警示红底白字
  */
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium select-none rounded-full transition-fine disabled:pointer-events-none disabled:bg-paper-2 disabled:text-ink-disabled disabled:opacity-50 disabled:shadow-none [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-[16px] shrink-0 [&_svg]:shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-sea/35 focus-visible:ring-offset-2 focus-visible:ring-offset-surface active:scale-[0.97] motion-reduce:active:scale-100",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium select-none rounded-full transition-[transform,background-color,border-color,color,opacity] [transition-duration:var(--dur-micro)] ease-out-snappy disabled:pointer-events-none disabled:bg-paper-2 disabled:text-ink-disabled disabled:opacity-50 disabled:shadow-none [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-[16px] shrink-0 [&_svg]:shrink-0 outline-none focus-visible:ring-2 focus-visible:ring-sea/35 focus-visible:ring-offset-2 focus-visible:ring-offset-surface active:scale-[0.97] active:[transition-duration:var(--dur-press)] motion-reduce:active:scale-100",
   {
     variants: {
       variant: {

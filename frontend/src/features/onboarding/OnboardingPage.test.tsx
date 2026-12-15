@@ -10,7 +10,10 @@ const mocks = vi.hoisted(() => ({
   putProfile: vi.fn(),
   setNickname: vi.fn(),
   navigate: vi.fn(),
+  toastError: vi.fn(),
 }))
+
+vi.mock("sonner", () => ({ toast: { error: mocks.toastError } }))
 
 vi.mock("react-router-dom", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react-router-dom")>()
@@ -97,14 +100,35 @@ describe("OnboardingPage · 新版 1 屏极速冷启动（02.05.02）", () => {
     expect(mocks.putGoal).not.toHaveBeenCalled()
   })
 
-  it("显式 replay 时允许手动重走引导", () => {
-    mocks.getProfile.mockResolvedValue({ has_goal: true, onboarding_status: "completed" })
+  it("显式 replay 时加载现有档案，保存新目标时保留期限和属性", async () => {
+    const user = userEvent.setup()
+    const metadata = { valid_until: "2027-12-20", attributes: { target_score: 125 } }
+    mocks.getProfile.mockResolvedValue({
+      has_goal: true, onboarding_status: "completed",
+      goal: { id: "goal-1", text: "上次的目标", ...metadata },
+    })
     render(<MemoryRouter initialEntries={["/onboarding?replay=1"]}><OnboardingPage /></MemoryRouter>)
 
-    expect(screen.getByRole("button", { name: /进入工作台/ })).toBeInTheDocument()
-    expect(mocks.zhixuPull).not.toHaveBeenCalled()
-    expect(mocks.getProfile).not.toHaveBeenCalled()
+    await user.click(await screen.findByRole("button", { name: /考研数学三/ }))
+    expect(mocks.getProfile).toHaveBeenCalledOnce()
     expect(mocks.navigate).not.toHaveBeenCalled()
+    await user.click(screen.getByRole("button", { name: /进入工作台/ }))
+    expect(mocks.putGoal).toHaveBeenCalledExactlyOnceWith({ text: "考研数学三", ...metadata })
+  })
+
+  it("目标保存失败时停留在引导，允许用户显式跳过", async () => {
+    const user = userEvent.setup()
+    mocks.putGoal.mockRejectedValueOnce(new Error("离线"))
+    render(<MemoryRouter><OnboardingPage /></MemoryRouter>)
+
+    await user.click(await screen.findByRole("button", { name: /进入工作台/ }))
+    expect(mocks.toastError).toHaveBeenCalledWith("这次目标暂时没存上，再试一次，或先跳过开始学习")
+    expect(mocks.putProfile).not.toHaveBeenCalled()
+    expect(mocks.navigate).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole("button", { name: "跳过，直接开始" }))
+    expect(mocks.putGoal).toHaveBeenCalledOnce()
+    expect(mocks.putProfile).toHaveBeenCalledWith(expect.objectContaining({ onboarding_status: "completed" }))
   })
 
   it("同步失败后仍读取本地档案，读取失败时允许继续引导", async () => {

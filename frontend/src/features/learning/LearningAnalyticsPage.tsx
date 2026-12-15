@@ -276,7 +276,7 @@ export function LearningAnalyticsPage() {
                     <button
                       key={t.tag}
                       type="button"
-                      onClick={() => navigate("/practice?tab=weak")}
+                      onClick={() => navigate(`/practice?tab=weak&tag=${encodeURIComponent(t.tag)}`)}
                       className="flex w-full items-center justify-between px-3 py-3 text-left transition-colors hover:bg-hover-soft/70"
                     >
                       <div className="min-w-0 pr-4">

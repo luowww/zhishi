@@ -1487,7 +1487,7 @@ export const tasksApi = {
     } | null>("GET", "/api/v1/me/goal")
   },
 
-  putGoal(data: { text: string; attributes?: Record<string, unknown>; valid_until?: string | null }) {
+  putGoal(data: { text: string; attributes?: Record<string, unknown> | null; valid_until?: string | null }) {
     return request<any>("PUT", "/api/v1/me/goal", data)
   },
 
@@ -1520,7 +1520,13 @@ export type UserProfile = {
   role?: string | null
   onboarding_status: string
   has_goal: boolean
-  goal?: { id: string; text: string; status?: string } | null
+  goal?: {
+    id: string
+    text: string
+    status?: string
+    attributes?: Record<string, unknown> | null
+    valid_until?: string | null
+  } | null
   onboarding_session_id?: string | null
   tina_style?: "default" | "tsundere" | string
   /** 学习强度档位：gentle（温柔：少题）/ normal（标准）/ strict（严格：多题、多易错） */

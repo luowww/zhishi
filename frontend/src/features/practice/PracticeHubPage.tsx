@@ -4,16 +4,18 @@ import { BookOpen, ChevronRight, FileText, Loader2, Play, RotateCcw, Sparkles } 
 import { toast } from "sonner"
 import { AppShell } from "@/components/layout/AppShell"
 import { InsetGroup } from "@/components/blocks/InsetGroup"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { examPaperApi } from "@/features/exam-papers/examPaperApi"
 import { planStage, planTitle } from "@/features/study/studyPlanDisplay"
 import type { StudyPlanListItem } from "@/features/study/types"
 import { useKbDocuments } from "@/hooks/useKbDocuments"
+import { onPageSynced, usePageSync } from "@/hooks/usePageSync"
 import { analyticsApi, quizApi, studyPlanApi, trainingApi } from "@/lib/api"
 import { getBlankRedoPref, setBlankRedoPref } from "@/lib/blankRedo"
 import { cn, formatAccuracy } from "@/lib/utils"
-import type { DocumentProgress, KnowledgeDoc, QuizSessionSummary, TagStatsResult } from "@/types"
+import type { DocumentProgress, KnowledgeDoc, QuizResults, QuizSession, QuizSessionSummary, TagStatsResult } from "@/types"
 
 const PRACTICE_TABS = [
   { id: "start", label: "开始刷题" },
@@ -30,6 +32,10 @@ const MATERIAL_FILTERS = [
 const CONTINUE_PREVIEW_COUNT = 3
 // 会话摘要接口最多返回 100 场，未提供游标。
 const SESSION_HISTORY_LIMIT = 100
+const RETEST_SESSION_LIMIT = 8
+const RETEST_QUESTION_LIMIT = 10
+const NO_WRONG_QUESTIONS = "太棒了，目前没有待复测的错题，先去做一组新题吧"
+const PRACTICE_SYNC_TABLES = ["quiz_answers", "chapter_study_plans", "chapter_study_plan_progress"]
 const ROW_CLASS = "flex min-h-[54px] w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-hover-soft md:min-h-0 md:rounded-sm md:px-3"
 const LINK_ACTION = "hidden shrink-0 items-center gap-1 text-[12.5px] font-medium text-sea md:inline-flex"
 
@@ -46,7 +52,17 @@ function sessionUrl(sessionId: string, blank = false) {
 
 function isWrongReview(session: QuizSessionSummary) {
   // 旧会话没有保存筛选类型，已有的错题复测入口会写入标题。
-  return /错题.*(?:复测|二刷|重做|重练|重刷)/.test(session.title ?? "")
+  return /错题.*(?:复测|二刷|重做|重练|重刷)| · 空白二刷$/.test(session.title ?? "")
+}
+
+type ResultItem = { question_id: string; status?: string; is_correct?: boolean | null }
+type PracticeResults = Omit<QuizResults, "items"> & { items?: ResultItem[]; question_ids?: string[] }
+
+function wrongQuestionIds(result: PracticeResults): string[] {
+  return (result.items ?? [])
+    .filter((item) => item.is_correct === false || item.status === "wrong" || item.status === "partial" || item.status === "unknown")
+    .map((item) => item.question_id)
+    .filter(Boolean)
 }
 
 function FilterPills<T extends string>({
@@ -80,7 +96,12 @@ function PracticeRows({ children }: { children: ReactNode }) {
   )
 }
 
-function RowLabel({ title, detail, icon }: { title: string; detail: string; icon?: ReactNode }) {
+function RowLabel({ title, detail, icon, fromAnalytics }: {
+  title: string
+  detail: string
+  icon?: ReactNode
+  fromAnalytics?: boolean
+}) {
   return (
     <div className="flex min-w-0 items-center gap-3">
       {icon && (
@@ -89,7 +110,12 @@ function RowLabel({ title, detail, icon }: { title: string; detail: string; icon
         </span>
       )}
       <div className="min-w-0">
-        <div className="truncate text-[15.5px] font-medium text-ink md:text-[14px]">{title}</div>
+        <div className="flex items-center gap-2">
+          <span className={cn("truncate text-[15.5px] text-ink md:text-[14px]", fromAnalytics ? "font-semibold" : "font-medium")}>
+            {title}
+          </span>
+          {fromAnalytics && <Badge variant="primary" className="shrink-0">来自学情</Badge>}
+        </div>
         <div className="mt-0.5 truncate text-[12px] tabular-nums text-ink-disabled">{detail}</div>
       </div>
     </div>
@@ -101,6 +127,7 @@ export function PracticeHubPage() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const tab = parseTab(searchParams.get("tab"))
+  const selectedTag = tab === "weak" ? searchParams.get("tag") : null
 
   const {
     collections, selectedCollectionId, setSelectedCollectionId,
@@ -109,6 +136,7 @@ export function PracticeHubPage() {
 
   const [blankRedo, setBlankRedo] = useState(() => getBlankRedoPref())
   const [sessions, setSessions] = useState<QuizSessionSummary[]>([])
+  const [activeSessions, setActiveSessions] = useState<QuizSessionSummary[] | null>(null)
   const [plans, setPlans] = useState<StudyPlanListItem[]>([])
   const [tagStats, setTagStats] = useState<TagStatsResult | null>(null)
   const [examDocIds, setExamDocIds] = useState<Set<string>>(new Set())
@@ -124,9 +152,16 @@ export function PracticeHubPage() {
   const [showAllHistory, setShowAllHistory] = useState(false)
   const [wrongHistory, setWrongHistory] = useState<{
     source: QuizSessionSummary[]
-    sessions: QuizSessionSummary[]
+    questionIdsBySession: Map<string, string[]>
     incomplete: boolean
   } | null>(null)
+
+  usePageSync(PRACTICE_SYNC_TABLES)
+  useEffect(() => onPageSynced(({ tables }) => {
+    if (tables.some((table) => PRACTICE_SYNC_TABLES.includes(table) || table === "quiz_sessions" || table === "study_plans")) {
+      setReloadTick((n) => n + 1)
+    }
+  }), [])
 
   const setTab = (next: PracticeTab) => {
     const params = new URLSearchParams(searchParams)
@@ -148,6 +183,11 @@ export function PracticeHubPage() {
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
+      })
+
+    void quizApi.listActiveSessions().catch(() => null)
+      .then((res) => {
+        if (!cancelled) setActiveSessions(res?.sessions ?? null)
       })
 
     void Promise.all([
@@ -172,25 +212,24 @@ export function PracticeHubPage() {
     if (tab !== "errors" || loading || wrongHistory?.source === sessions) return
     let cancelled = false
     const classify = async () => {
-      const answered = sessions.filter((session) => !isWrongReview(session) && session.answered_count > 0)
-      const wrongIds = new Set<string>()
-      let incomplete = false
-      // 摘要没有作答结果，只在进入错题本时分批查询有作答的会话。
-      for (let offset = 0; offset < answered.length && !cancelled; offset += 8) {
-        await Promise.all(answered.slice(offset, offset + 8).map(async (session) => {
-          try {
-            const result = await quizApi.getResults(session.id)
-            if (result.wrong_count > 0 || result.partial_count > 0 || result.unknown_count > 0) wrongIds.add(session.id)
-          } catch {
-            incomplete = true
-          }
-        }))
+      // 历史接口按开场时间倒序返回，最多读取最近八个已作答场次。
+      const recent = sessions.filter((session) => session.answered_count > 0).slice(0, RETEST_SESSION_LIMIT)
+      const results = await Promise.allSettled(recent.map((session) => quizApi.getResults(session.id)))
+      const questionIdsBySession = new Map<string, string[]>()
+      for (const [index, entry] of results.entries()) {
+        if (entry.status !== "fulfilled") continue
+        const result: PracticeResults = entry.value
+        const ids = wrongQuestionIds(result)
+        if (ids.length > 0 || (result.wrong_count ?? 0) > 0 || (result.partial_count ?? 0) > 0 ||
+          (result.unknown_count ?? 0) > 0) {
+          questionIdsBySession.set(recent[index].id, ids)
+        }
       }
       if (!cancelled) {
         setWrongHistory({
           source: sessions,
-          sessions: sessions.filter((session) => isWrongReview(session) || wrongIds.has(session.id)),
-          incomplete,
+          questionIdsBySession,
+          incomplete: results.some((entry) => entry.status === "rejected"),
         })
       }
     }
@@ -222,18 +261,48 @@ export function PracticeHubPage() {
     }
   }
 
-  const startWrongRedo = async () => {
+  const startWrongRedo = async (original?: QuizSessionSummary) => {
     if (startingWrong) return
     setStartingWrong(true)
     try {
-      const res = await quizApi.createSession({
-        filter: "wrong",
-        title: blankRedo ? "错题空白二刷" : "错题复测",
-        count: 10,
-      })
+      let questionIds: string[]
+      if (original) {
+        const result: PracticeResults = await quizApi.getResults(original.id)
+        questionIds = wrongQuestionIds(result)
+        const hasFlags = result.items?.some((item) => Boolean(item.status) || typeof item.is_correct === "boolean")
+        if (!questionIds.length && !hasFlags && result.items?.length !== 0) {
+          if (result.question_ids?.length) {
+            questionIds = result.question_ids
+          } else {
+            const session: QuizSession = await quizApi.getSession(original.id)
+            questionIds = (session.questions ?? []).map((question) => question.question_id)
+          }
+        }
+      } else {
+        questionIds = [...(wrongHistory?.questionIdsBySession.values() ?? [])].flat()
+        if (!questionIds.length && (loadError || wrongHistory?.incomplete)) {
+          throw new Error("暂时没能读取错题记录，请稍后再试")
+        }
+      }
+      questionIds = [...new Set(questionIds.filter(Boolean))]
+      if (!original) questionIds = questionIds.slice(0, RETEST_QUESTION_LIMIT)
+      if (questionIds.length === 0) {
+        toast.info(NO_WRONG_QUESTIONS)
+        return
+      }
+
+      const useBlank = Boolean(original) || blankRedo
+      const originalTitle = original?.title || "错题练习"
+      const res = await quizApi.createSession(original
+        ? {
+            question_ids: questionIds,
+            resume: false,
+            title: originalTitle.endsWith(" · 空白二刷") ? originalTitle : `${originalTitle} · 空白二刷`,
+          }
+        : { question_ids: questionIds, resume: false, count: questionIds.length, title: "错题空白二刷" })
       const sid = res?.session_id ?? res?.id ?? res?.session?.id
-      if (sid) navigate(sessionUrl(String(sid), blankRedo))
-      else toast.info("目前没有待重做的历史错题")
+      if (!sid) throw new Error("暂时无法创建错题复测，请稍后再试")
+      navigate(sessionUrl(String(sid), useBlank))
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "暂时没有可重做的错题记录")
     } finally {
@@ -264,7 +333,12 @@ export function PracticeHubPage() {
     }
   }
 
-  const ongoingSessions = sessions.filter((session) => session.status === "active")
+  const ongoingById = new Map((activeSessions ?? []).map((session) => [session.id, session]))
+  for (const session of sessions) {
+    if (session.status === "active" && !ongoingById.has(session.id)) ongoingById.set(session.id, session)
+  }
+  const ongoingSessions = [...ongoingById.values()]
+    .sort((a, b) => (b.started_at ?? "").localeCompare(a.started_at ?? ""))
   const activePlans = plans.filter((plan) => {
     const stage = planStage(plan)
     return stage !== "completed" && stage !== "failed"
@@ -287,26 +361,35 @@ export function PracticeHubPage() {
   ]
 
   const weakTags = useMemo(() => {
-    return (tagStats?.by_tag ?? [])
+    const ranked = (tagStats?.by_tag ?? [])
       .map((item) => {
         const total = item.correct_count + item.wrong_count + item.unknown_count
         return { tag: item.tag, total, accuracy: total ? item.correct_count / total : 1 }
       })
       .filter((item) => item.accuracy < 1)
       .sort((a, b) => a.accuracy - b.accuracy)
-      .slice(0, 10)
-  }, [tagStats])
+    if (!selectedTag) return ranked.slice(0, 10)
+    const selected = ranked.find((item) => item.tag === selectedTag) ?? { tag: selectedTag, total: 0, accuracy: 1 }
+    return [selected, ...ranked.filter((item) => item.tag !== selectedTag).slice(0, 9)]
+  }, [selectedTag, tagStats])
 
   const visibleCollections = collections.filter((collection) => collection.zone !== "life")
   const visibleDocuments = documents.filter((doc) =>
     materialFilter === "all" || isExamPaper(doc) === (materialFilter === "paper"),
   )
+  const reviewSessions = tab === "errors"
+    ? sessions.filter((session) => isWrongReview(session) || wrongHistory?.questionIdsBySession.has(session.id))
+    : []
 
-  const renderHistoryRow = (session: QuizSessionSummary, review: boolean) => (
-    <Link key={session.id} to={sessionUrl(session.id, review && blankRedo)} className={ROW_CLASS}>
-      <RowLabel title={session.title || "练习会话"}
-        detail={`${session.document_name || "综合题库"} · 已答 ${session.answered_count}/${session.total_questions} 题`} />
-      <span className={LINK_ACTION}>{review ? (blankRedo ? "空白二刷" : "进入复测") : "查看练习"}</span>
+  const historyLabel = (session: QuizSessionSummary) => (
+    <RowLabel title={session.title || "练习会话"}
+      detail={`${session.document_name || "综合题库"} · 已答 ${session.answered_count}/${session.total_questions} 题`} />
+  )
+
+  const renderHistoryRow = (session: QuizSessionSummary) => (
+    <Link key={session.id} to={sessionUrl(session.id)} className={ROW_CLASS}>
+      {historyLabel(session)}
+      <span className={LINK_ACTION}>查看练习</span>
       <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-ink-disabled md:hidden" />
     </Link>
   )
@@ -436,14 +519,14 @@ export function PracticeHubPage() {
         {tab === "errors" && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center gap-2">
-              <Button type="button" disabled={startingWrong} onClick={() => void startWrongRedo()}
+              <Button type="button" disabled={startingWrong || loading || wrongHistory?.source !== sessions} onClick={() => void startWrongRedo()}
                 className="min-h-[44px] md:min-h-0">
                 {startingWrong ? <Loader2 className="animate-spin" /> : <RotateCcw />}
                 {blankRedo ? "一键空白二刷错题" : "一键错题复测"}
               </Button>
               <Button type="button" variant={blankRedo ? "soft" : "ghost"} aria-pressed={blankRedo}
                 className="min-h-[44px] md:min-h-0" onClick={() => toggleBlankRedo(!blankRedo)}>
-                空白二刷
+                默认空白二刷
               </Button>
             </div>
 
@@ -453,12 +536,27 @@ export function PracticeHubPage() {
                 <p role="status" className="px-1 py-3 text-[13px] text-ink-disabled">正在汇总错题记录…</p>
               ) : (
                 <>
-                  {wrongHistory.sessions.length > 0 && (
-                    <PracticeRows>{wrongHistory.sessions.map((session) => renderHistoryRow(session, true))}</PracticeRows>
+                  {reviewSessions.length > 0 && (
+                    <PracticeRows>
+                      {reviewSessions.map((session) => (
+                        <div key={session.id} className={cn(ROW_CLASS, "flex-wrap hover:bg-transparent")}>
+                          {historyLabel(session)}
+                          <div className="ml-auto flex shrink-0 flex-wrap items-center gap-1">
+                            <Button asChild variant="ghost" size="sm" className="min-h-[44px] md:min-h-0">
+                              <Link to={sessionUrl(session.id)}>回看原卷</Link>
+                            </Button>
+                            <Button type="button" size="sm" disabled={startingWrong}
+                              className="min-h-[44px] md:min-h-0" onClick={() => void startWrongRedo(session)}>
+                              空白二刷
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </PracticeRows>
                   )}
                   {wrongHistory.incomplete ? (
                     <p className="px-1 py-3 text-[13px] text-ink-soft">部分场次的结果无法读取，可在全部历史练习中查看。</p>
-                  ) : wrongHistory.sessions.length === 0 && !loadError && (
+                  ) : reviewSessions.length === 0 && !loadError && (
                     <p className="px-1 py-3 text-[13px] text-ink-soft">暂无错题场次或复测记录。</p>
                   )}
                 </>
@@ -471,7 +569,7 @@ export function PracticeHubPage() {
                   全部历史练习（{sessions.length} 场）
                 </summary>
                 {showAllHistory && (
-                  <PracticeRows>{sessions.map((session) => renderHistoryRow(session, false))}</PracticeRows>
+                  <PracticeRows>{sessions.map(renderHistoryRow)}</PracticeRows>
                 )}
               </details>
             )}
@@ -494,7 +592,9 @@ export function PracticeHubPage() {
                   <button key={item.tag} type="button" disabled={startingTargeted}
                     className={cn(ROW_CLASS, "disabled:opacity-60")}
                     onClick={() => void startTargetedTraining(item.tag)}>
-                    <RowLabel title={item.tag} detail={`已作答 ${item.total} 题 · 正确率 ${formatAccuracy(item.accuracy)}`} />
+                    <RowLabel title={item.tag} fromAnalytics={item.tag === selectedTag} detail={item.total > 0
+                      ? `已作答 ${item.total} 题 · 正确率 ${formatAccuracy(item.accuracy)}`
+                      : "已选考点"} />
                     <span className={LINK_ACTION}>专项练</span>
                     <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-ink-disabled md:hidden" />
                   </button>

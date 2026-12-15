@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react"
-import { MemoryRouter } from "react-router-dom"
+import userEvent from "@testing-library/user-event"
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { LearningAnalyticsPage } from "./LearningAnalyticsPage"
@@ -10,6 +11,10 @@ const listReportsMock = vi.fn()
 const getLatestReportMock = vi.fn()
 const getReportMock = vi.fn()
 const listAchievementsMock = vi.fn()
+
+function PracticeDestination() {
+  return <output>{useLocation().search}</output>
+}
 
 vi.mock("@/components/layout/AppShell", () => ({
   AppShell: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
@@ -45,6 +50,22 @@ describe("LearningAnalyticsPage · 进度页学习报告与容错回归", () => 
     vi.clearAllMocks()
   })
 
+  it("点击薄弱考点时把完整考点名称传给刷题页", async () => {
+    getStatsMock.mockResolvedValue({ questions: { total: 3, answered: 3 } })
+    getTagStatsMock.mockResolvedValue({ by_tag: [{ tag: "概率 & 统计", correct_count: 1, wrong_count: 2, unknown_count: 0 }] })
+    listReportsMock.mockResolvedValue({})
+    getLatestReportMock.mockResolvedValue({})
+    listAchievementsMock.mockResolvedValue({})
+
+    render(<MemoryRouter initialEntries={["/analytics"]}>
+      <Routes>
+        <Route path="/analytics" element={<LearningAnalyticsPage />} />
+        <Route path="/practice" element={<PracticeDestination />} />
+      </Routes>
+    </MemoryRouter>)
+    await userEvent.setup().click(await screen.findByRole("button", { name: /概率 & 统计/ }))
+    expect(screen.getByRole("status")).toHaveTextContent(/\?tab=weak&tag=%E6%A6%82%E7%8E%87%20%26%20%E7%BB%9F%E8%AE%A1/)
+  })
   it("接口返回空对象或缺少数组/正文子字段时不白屏崩溃，安全降级渲染", async () => {
     getStatsMock.mockResolvedValue({
       questions: { answered: 10, total: 20, accuracy_rate: 0.8 },
@@ -60,9 +81,9 @@ describe("LearningAnalyticsPage · 进度页学习报告与容错回归", () => 
       </MemoryRouter>,
     )
 
-    expect(await screen.findByRole("heading", { name: "进度" })).toBeInTheDocument()
+    expect(await screen.findByRole("heading", { name: "学情" })).toBeInTheDocument()
     expect(
-      screen.getByText("暂无报告，点击「生成学习报告」获取薄弱点分析与训练建议。"),
+      screen.getByText("暂无报告，点击右上角「生成学习报告」获取薄弱点分析与训练建议。"),
     ).toBeInTheDocument()
     expect(screen.getByText("暂无会话记录")).toBeInTheDocument()
     expect(screen.getByText("暂无作答记录")).toBeInTheDocument()

@@ -1,6 +1,42 @@
-import { describe, expect, it } from "vitest"
+import { createElement } from "react"
+import { fireEvent, render, screen } from "@testing-library/react"
+import { MemoryRouter } from "react-router-dom"
+import { describe, expect, it, vi } from "vitest"
 
-import { terminalErrorMessage } from "./UploadPage"
+import { terminalErrorMessage, UploadPage } from "./UploadPage"
+
+const upload = vi.hoisted(() => vi.fn())
+
+vi.mock("@/components/layout/AppShell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => children }))
+vi.mock("@/lib/api", () => ({
+  kbApi: { upload, getConfig: async () => ({}), listCollections: async () => ({ collections: [] }) },
+  systemApi: { getPlugins: async () => ({ kinds: [] }) },
+}))
+
+describe("UploadPage 解析进度", () => {
+  it("全部上传失败时，解析/索引显示错误且不会显示成功", async () => {
+    upload.mockRejectedValue(new Error("文件损坏"))
+    render(createElement(MemoryRouter, null, createElement(UploadPage)))
+    fireEvent.drop(screen.getByRole("button", { name: /拖拽文件到这里/ }), {
+      dataTransfer: { files: [new File(["data"], "one.txt"), new File(["data"], "two.txt")] },
+    })
+
+    expect(await screen.findAllByText("文件损坏")).toHaveLength(2)
+    expect(screen.getByText("解析/索引失败")).toHaveClass("text-danger")
+  })
+
+  it("批次有重复文件且全部结束时，解析/索引显示完成", async () => {
+    upload.mockRejectedValueOnce(new Error("文件损坏"))
+      .mockResolvedValueOnce({ status: "duplicate", batch_id: "existing", document_id: "doc-1" })
+    render(createElement(MemoryRouter, null, createElement(UploadPage)))
+    fireEvent.drop(screen.getByRole("button", { name: /拖拽文件到这里/ }), {
+      dataTransfer: { files: [new File(["data"], "one.txt"), new File(["data"], "existing.txt")] },
+    })
+
+    await screen.findByText("existing.txt")
+    expect(screen.getByText("解析/索引")).toHaveClass("text-success")
+  })
+})
 
 /**
  * 上传任务状态判定：只有 processing/pending/queued 算「还在处理」。

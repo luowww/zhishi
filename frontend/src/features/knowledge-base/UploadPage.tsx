@@ -540,6 +540,8 @@ export function UploadPage() {
   const busyText = isPackageMode ? importStage?.message || "导入中…" : "正在上传..."
   const errorCount = tasks.filter((t) => t.status === "error").length
   const duplicateCount = tasks.filter((t) => t.status === "duplicate").length
+  const recognitionDone = processingCount === 0 && completedCount + duplicateCount > 0
+  const recognitionFailed = errorCount > 0 && errorCount === tasks.length
 
   return (
     <AppShell maxWidth={1180}>
@@ -615,7 +617,13 @@ export function UploadPage() {
         <div className="flex items-center justify-between max-w-2xl mx-auto">
           {[
             { label: "上传", icon: UploadCloud, done: tasks.length > 0 },
-            { label: "解析/索引", icon: Loader2, done: processingCount === 0 && tasks.length > 0, active: processingCount > 0 },
+            {
+              label: recognitionFailed ? "解析/索引失败" : "解析/索引",
+              icon: recognitionFailed ? XCircle : Loader2,
+              done: recognitionDone,
+              active: processingCount > 0,
+              failed: recognitionFailed,
+            },
             { label: "摘要/标签", icon: FileText, done: completedCount > 0 },
             { label: "加入知识库", icon: CheckCircle2, done: completedCount > 0 },
           ].map((step, i, arr) => (
@@ -624,7 +632,9 @@ export function UploadPage() {
                 <div
                   className={cn(
                     "w-10 h-10 rounded-full flex items-center justify-center transition-colors",
-                    step.done
+                    step.failed
+                      ? "bg-surface-soft text-danger border border-line-soft"
+                      : step.done
                       ? "bg-success text-primary-foreground"
                       : step.active
                         ? "bg-primary text-primary-foreground"
@@ -639,7 +649,7 @@ export function UploadPage() {
                 <span
                   className={cn(
                     "text-small font-medium",
-                    step.done ? "text-success" : step.active ? "text-primary" : "text-ink-tertiary"
+                    step.failed ? "text-danger" : step.done ? "text-success" : step.active ? "text-primary" : "text-ink-tertiary"
                   )}
                 >
                   {step.label}

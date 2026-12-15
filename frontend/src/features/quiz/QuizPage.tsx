@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import {
   AlertCircle,
@@ -111,7 +111,7 @@ export function QuizPage() {
   // 嵌在 Tina 画布 iframe 里时，左侧已有 Tina，不再渲染旧辅导面板/手机辅导 tab
   const embedded = typeof window !== "undefined" && window.self !== window.top
   const navigate = useNavigate()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const {
     collections,
     selectedCollectionId,
@@ -135,6 +135,9 @@ export function QuizPage() {
 
   const [phase, setPhase] = useState<Phase>("setup")
   const [session, setSession] = useState<QuizSession | null>(null)
+  const sessionRequestRef = useRef(0)
+  const [sessionLoadError, setSessionLoadError] = useState<string | null>(null)
+  const [sessionLoadAttempt, setSessionLoadAttempt] = useState(0)
   const [currentIndex, setCurrentIndex] = useState(0)
   const [selectedOption, setSelectedOption] = useState<string | null>(null)
   const [textAnswer, setTextAnswer] = useState("")
@@ -145,6 +148,7 @@ export function QuizPage() {
   // 统一结算模式：本题答案已记录，等用户点「下一题」
   const [deferredSaved, setDeferredSaved] = useState<QuizAnswerResult | null>(null)
   const attachments = useImageAttachments()
+  const clearAttachments = attachments.clear
   // 手机：题目 / 辅导 二选一（桌面两栏并排）
   const [mobilePane, setMobilePane] = useState<"question" | "tutor">("question")
   const [reviewItems, setReviewItems] = useState<QuizReviewItem[]>([])
@@ -166,13 +170,15 @@ export function QuizPage() {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [deletingQuestions, setDeletingQuestions] = useState(false)
   const [streakDialog, setStreakDialog] = useState<{ open: boolean; streak: number }>({ open: false, streak: 0 })
-  const [blankRedo, setBlankRedo] = useState<boolean>(() => {
-    const param = searchParams.get("blank")
-    if (param === "1") return true
-    if (param === "0") return false
-    return getBlankRedoPref()
-  })
+  const blankFromUrl = searchParams.get("blank")
+  const sessionIdFromUrl = searchParams.get("session_id")
+  const [blankRedo, setBlankRedo] = useState(() => blankFromUrl === "1" || (blankFromUrl !== "0" && getBlankRedoPref()))
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({})
+
+  useEffect(() => {
+    setBlankRedo(blankFromUrl === "1" || (blankFromUrl !== "0" && getBlankRedoPref()))
+    setRevealedIds({})
+  }, [blankFromUrl, sessionIdFromUrl, sessionLoadAttempt])
 
   const toggleBlankRedo = () => {
     setBlankRedo((prev) => {
@@ -182,15 +188,35 @@ export function QuizPage() {
     })
   }
 
-  // 如果 URL 中有 session_id，直接加载该会话（从 /quiz/doc/:docId 跳转过来）
-  const sessionIdFromUrl = searchParams.get("session_id")
+  // 在新地址显示前清理旧会话，并使上一场仍在途的请求失效。
+  useLayoutEffect(() => {
+    setSession(null)
+    setPhase("setup")
+    setSessionLoadError(null)
+    setError(null)
+    setSetupAlert(null)
+    setStarting(false)
+    setSubmitting(false)
+    setLastResult(null)
+    setDeferredSaved(null)
+    setReviewItems([])
+    setResultsSummary(null)
+    setStreakDialog({ open: false, streak: 0 })
+    setMobilePane("question")
+    clearAttachments()
+    return () => { sessionRequestRef.current += 1 }
+  }, [clearAttachments, sessionIdFromUrl, sessionLoadAttempt])
+
   useEffect(() => {
     if (!sessionIdFromUrl) return
+    const request = sessionRequestRef.current
     quizApi
       .getSession(sessionIdFromUrl)
       .then((res) => {
+        if (request !== sessionRequestRef.current) return
         const s = res as unknown as QuizSession
         setSession(s)
+        setQuestionStartTime(Date.now())
         // 定位到「最后答过的那题之后」：progress_index 记的是最后一次作答的位置，
         // 回看旧题会让它倒退，看起来像进度丢了。这里改用「已答题的最大下标 + 1」，
         // 无论中间回看过哪几题，都停在「接着往下做」的位置。
@@ -204,9 +230,9 @@ export function QuizPage() {
         setPhase("quiz")
       })
       .catch(() => {
-        setSetupAlert("会话加载失败，请重新选择资料开始练习")
+        if (request === sessionRequestRef.current) setSessionLoadError("练习会话加载失败")
       })
-  }, [sessionIdFromUrl])
+  }, [sessionIdFromUrl, sessionLoadAttempt])
 
   const questionIdsFromUrl = searchParams.get("question_ids")
   useEffect(() => {
@@ -215,6 +241,7 @@ export function QuizPage() {
     if (!ids.length) return
     const documentId = searchParams.get("document_id") || undefined
     const taskId = searchParams.get("task_id") || undefined
+    const request = sessionRequestRef.current
     let cancelled = false
     quizApi
       .createSession({
@@ -225,7 +252,7 @@ export function QuizPage() {
         task_id: taskId,
       })
       .then((res) => {
-        if (cancelled) return
+        if (cancelled || request !== sessionRequestRef.current) return
         const s = res as unknown as QuizSession
         setSession(s)
         setCurrentIndex(s.answered_count)
@@ -235,7 +262,7 @@ export function QuizPage() {
         navigate(`/quiz/session?session_id=${encodeURIComponent(s.id)}${blankQuery}`, { replace: true })
       })
       .catch(() => {
-        if (!cancelled) setSetupAlert("任务题目加载失败，请从首页再进一次")
+        if (!cancelled && request === sessionRequestRef.current) setSetupAlert("任务题目加载失败，请从首页再进一次")
       })
     return () => {
       cancelled = true
@@ -410,7 +437,9 @@ export function QuizPage() {
   const handleSessionExpired = () => {
     setSession(null)
     setPhase("setup")
-    setSetupAlert("练习会话已失效（可能因后端重启或数据变更），请重新选择资料并开始练习。")
+    const message = "练习会话已失效，请重新选择练习。"
+    if (sessionIdFromUrl) setSessionLoadError(message)
+    else setSetupAlert(message)
   }
 
   const addReviewItem = useCallback(
@@ -452,7 +481,7 @@ export function QuizPage() {
     setTextAnswer("")
     setSelectedOption(null)
     setCustomAnswers({})
-  }, [currentQuestion?.question_id])
+  }, [session?.id, currentQuestion?.question_id])
 
   const docReadyForQuiz =
     selectedDocument &&
@@ -480,8 +509,10 @@ export function QuizPage() {
     setStarting(true)
     setError(null)
     setSetupAlert(null)
+    const request = sessionRequestRef.current
     try {
       const res = await quizApi.createSession({ document_id: selectedDocumentId })
+      if (request !== sessionRequestRef.current) return
       const s = res as unknown as QuizSession
       setSession(s)
       setCurrentIndex(0)
@@ -495,6 +526,7 @@ export function QuizPage() {
       setQuestionStartTime(Date.now())
       setPhase("quiz")
     } catch (err: unknown) {
+      if (request !== sessionRequestRef.current) return
       const msg = err instanceof Error ? err.message : "创建练习会话失败"
       if (msg.includes("尚未出题") || msg.includes("没有可用题目") || msg.includes("409")) {
         setSetupAlert(msg)
@@ -502,7 +534,7 @@ export function QuizPage() {
         setError(msg)
       }
     } finally {
-      setStarting(false)
+      if (request === sessionRequestRef.current) setStarting(false)
     }
   }
 
@@ -534,13 +566,16 @@ export function QuizPage() {
     (questionListData?.total ?? selectedDocument?.questionCount ?? 0) > 0
 
   const finishSession = async (sessionId: string) => {
+    const request = sessionRequestRef.current
     try {
       await quizApi.completeSession(sessionId)
     } catch {
       /* ignore */
     }
+    if (request !== sessionRequestRef.current) return
     try {
       const res = await quizApi.getResults(sessionId)
+      if (request !== sessionRequestRef.current) return
       setResultsSummary({
         correct: Number(res.correct_count) || 0,
         wrong: Number(res.wrong_count) || 0,
@@ -554,6 +589,7 @@ export function QuizPage() {
     } catch {
       /* ignore */
     }
+    if (request !== sessionRequestRef.current) return
     setPhase("done")
     if (selectedDocumentId) loadQuestionList(selectedDocumentId)
   }
@@ -572,6 +608,7 @@ export function QuizPage() {
 
   const advanceOrFinish = async (result: QuizAnswerResult) => {
     if (!session) return
+    const request = sessionRequestRef.current
     const nextIndex = currentIndex + 1
     if (result.session_status === "completed" || nextIndex >= session.total_questions) {
       // 统一结算模式：先把 pending 的答案判出来，再出结果
@@ -582,6 +619,7 @@ export function QuizPage() {
           /* 结算失败也要让用户看到页面，finishSession 会再拉结果 */
         }
       }
+      if (request !== sessionRequestRef.current) return
       await finishSession(session.id)
       return
     }
@@ -615,6 +653,7 @@ export function QuizPage() {
     setError(null)
     const timeSpent = Math.round((Date.now() - questionStartTime) / 1000)
     const isDeferred = (session.mode || "instant") === "deferred"
+    const request = sessionRequestRef.current
     try {
       const res = await quizApi.submitAnswer(session.id, {
         question_id: currentQuestion.question_id,
@@ -625,6 +664,7 @@ export function QuizPage() {
         // 统一结算：只记答案，判题留到最后
         defer_grade: isDeferred || undefined,
       })
+      if (request !== sessionRequestRef.current) return
       const result = res as unknown as QuizAnswerResult
       notifyCompletedTasks(result)
       setSession((prev) =>
@@ -647,11 +687,12 @@ export function QuizPage() {
       }
       addReviewItem(result, currentQuestion.stem, payload)
     } catch (err: unknown) {
+      if (request !== sessionRequestRef.current) return
       const msg = err instanceof Error ? err.message : "提交失败"
       if (isSessionExpiredError(msg)) handleSessionExpired()
       else setError(msg)
     } finally {
-      setSubmitting(false)
+      if (request === sessionRequestRef.current) setSubmitting(false)
     }
   }
 
@@ -668,12 +709,14 @@ export function QuizPage() {
     setSubmitting(true)
     setError(null)
     const timeSpent = Math.round((Date.now() - questionStartTime) / 1000)
+    const request = sessionRequestRef.current
     try {
       const res = await quizApi.submitAnswer(session.id, {
         question_id: currentQuestion.question_id,
         status: "unknown",
         time_spent_seconds: timeSpent,
       })
+      if (request !== sessionRequestRef.current) return
       const result = res as unknown as QuizAnswerResult
       notifyCompletedTasks(result)
       setSession((prev) =>
@@ -697,11 +740,12 @@ export function QuizPage() {
         tutorPanelRef.current?.sendMessage("我不会做这道题，请给我一些提示")
       }
     } catch (err: unknown) {
+      if (request !== sessionRequestRef.current) return
       const msg = err instanceof Error ? err.message : "标记失败"
       if (isSessionExpiredError(msg)) handleSessionExpired()
       else setError(msg)
     } finally {
-      setSubmitting(false)
+      if (request === sessionRequestRef.current) setSubmitting(false)
     }
   }
 
@@ -709,11 +753,13 @@ export function QuizPage() {
     if (!session || !currentQuestion || submitting) return
     setSubmitting(true)
     setError(null)
+    const request = sessionRequestRef.current
     try {
       const res = await quizApi.submitAnswer(session.id, {
         question_id: currentQuestion.question_id,
         status: "unknown",
       })
+      if (request !== sessionRequestRef.current) return
       const result = res as unknown as QuizAnswerResult
       notifyCompletedTasks(result)
       setLastResult(result)
@@ -725,11 +771,12 @@ export function QuizPage() {
         tutorPanelRef.current?.sendMessage("这道题我做错了，请帮我讲解一下")
       }
     } catch (err: unknown) {
+      if (request !== sessionRequestRef.current) return
       const msg = err instanceof Error ? err.message : "标记失败"
       if (isSessionExpiredError(msg)) handleSessionExpired()
       else setError(msg)
     } finally {
-      setSubmitting(false)
+      if (request === sessionRequestRef.current) setSubmitting(false)
     }
   }
 
@@ -806,6 +853,25 @@ export function QuizPage() {
     correct: questionListData?.correct_count ?? 0,
     wrong: questionListData?.wrong_count ?? 0,
     unknown: questionListData?.unknown_count ?? 0,
+  }
+
+  if (sessionIdFromUrl && session?.id !== sessionIdFromUrl) {
+    return (
+      <AppShell maxWidth={1180}>
+        {sessionLoadError ? (
+          <Alert variant="destructive">
+            <AlertCircle className="size-4" />
+            <AlertTitle>{sessionLoadError}</AlertTitle>
+            <AlertDescription className="mt-2 flex flex-wrap gap-2">
+              <Button size="sm" onClick={() => setSessionLoadAttempt((attempt) => attempt + 1)}>重试</Button>
+              <Button asChild size="sm" variant="secondary"><Link to="/practice">返回刷题</Link></Button>
+            </AlertDescription>
+          </Alert>
+        ) : (
+          <p role="status" className="py-4 text-small text-ink-soft">正在加载练习会话…</p>
+        )}
+      </AppShell>
+    )
   }
 
   return (
@@ -1338,7 +1404,7 @@ export function QuizPage() {
               ) : null}
               <TutorPanel
                 ref={tutorPanelRef}
-                key={currentQuestion.question_id}
+                key={`${session.id}:${currentQuestion.question_id}`}
                 questionId={currentQuestion.question_id}
                 quizSessionId={session.id}
                 className={cn(
@@ -1397,7 +1463,15 @@ export function QuizPage() {
               </div>
             )}
             <div className="mt-4 flex justify-center gap-3">
-              <Button variant="secondary" size="md" onClick={() => setPhase("setup")}>
+              <Button variant="secondary" size="md" onClick={() => {
+                if (sessionIdFromUrl) {
+                  const params = new URLSearchParams(searchParams)
+                  params.delete("session_id")
+                  setSearchParams(params, { replace: true })
+                } else {
+                  setPhase("setup")
+                }
+              }}>
                 <ChevronLeft className="w-4 h-4" />
                 返回文档列表
               </Button>

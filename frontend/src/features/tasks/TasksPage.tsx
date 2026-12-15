@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { toast } from "sonner"
 import { AppShell } from "@/components/layout/AppShell"
@@ -82,47 +82,53 @@ export function DailyTaskRow({
 }
 
 export function TasksPage() {
-  const [tasks, setTasks] = useState<DailyTaskItem[]>([])
+  const [historyTasks, setHistoryTasks] = useState<DailyTaskItem[]>([])
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
   const [restoringId, setRestoringId] = useState<string | null>(null)
   const [todaySnapshot, setTodaySnapshot] = useState<TodayTasksResult | null>(null)
+  const todayEventSeq = useRef(0)
 
   useEffect(() => {
     let cancelled = false
     const onTasks = (ev: Event) => {
       const res = (ev as CustomEvent<TodayTasksResult>).detail
       if (!isTodayTasksSnapshot(res) || !res.tasks) return
+      todayEventSeq.current += 1
       setTodaySnapshot(res)
-      const today = taskDayISO()
-      const taskIds = new Set(res.tasks.map((task) => task.id))
-      setTasks((prev) => [
-        ...prev.filter((task) => task.for_date?.slice(0, 10) !== today && !taskIds.has(task.id)),
-        ...res.tasks,
-      ])
     }
     window.addEventListener(TASKS_EVENT, onTasks)
 
-    tasksApi.getHistory(60)
-      .then((hist) => {
-        if (cancelled) return
-        setTasks(hist.tasks ?? [])
-        seedCompletedTasks(hist.tasks)
-        return tasksApi.getToday().then((today) => {
-          if (!cancelled) noticeTodayTasks(today)
-        }).catch(() => null)
-      })
-      .catch(() => {
-        if (!cancelled) setLoadError(true)
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
+    const initialTodaySeq = todayEventSeq.current
+    void tasksApi.getToday().then((res) => {
+      if (!cancelled && todayEventSeq.current === initialTodaySeq) noticeTodayTasks(res)
+    }, () => {
+      // 今日接口不可用时，仍可显示历史记录和后续实时快照。
+    })
+    void tasksApi.getHistory(60).then((res) => {
+      if (cancelled) return
+      setHistoryTasks(res.tasks ?? [])
+      seedCompletedTasks(res.tasks)
+    }, () => {
+      if (!cancelled) setLoadError(true)
+    }).finally(() => {
+      if (!cancelled) setLoading(false)
+    })
     return () => {
       cancelled = true
       window.removeEventListener(TASKS_EVENT, onTasks)
     }
   }, [])
+
+  const tasks = useMemo(() => {
+    if (!todaySnapshot) return historyTasks
+    const today = taskDayISO()
+    const taskIds = new Set(todaySnapshot.tasks.map((task) => task.id))
+    return [
+      ...historyTasks.filter((task) => task.for_date?.slice(0, 10) !== today && !taskIds.has(task.id)),
+      ...todaySnapshot.tasks,
+    ]
+  }, [historyTasks, todaySnapshot])
 
   const groups = useMemo(() => {
     const map = new Map<string, DailyTaskItem[]>()
@@ -143,7 +149,7 @@ export function TasksPage() {
     setRestoringId(task.id)
     try {
       const res = await tasksApi.restore(task.id)
-      setTasks((prev) => prev.map((row) => (row.id === res.task.id ? res.task : row)))
+      setHistoryTasks((prev) => prev.map((row) => (row.id === res.task.id ? res.task : row)))
       noticeTodayTasks({ tasks: [res.task], completed_tasks: res.completed_tasks })
       setTodaySnapshot((prev) => prev ? {
         ...prev,
@@ -165,15 +171,20 @@ export function TasksPage() {
           <Link to="/">返回今日</Link>
         </Button>
       </PageHeader>
-      {loading || loadError || tasks.length === 0 ? (
-        <p role={loadError ? "alert" : "status"} className="border-t border-line-light py-8 text-[13.5px] text-ink-soft">
-          {loading ? "正在加载任务记录…" : loadError ? "任务记录加载失败" : "近 60 天还没有任务记录"}
+      {loadError && (
+        <p role="status" className="border-t border-line-light py-3 text-[13.5px] text-ink-soft">
+          {todaySnapshot ? "历史任务暂时没拉取到，今天的学习安排不受影响" : "任务记录暂时没拉取到，请稍后再试"}
+        </p>
+      )}
+      {tasks.length === 0 ? (
+        (!loadError || loading) && <p role="status" className="border-t border-line-light py-8 text-[13.5px] text-ink-soft">
+          {loading ? "正在加载任务记录…" : "近 60 天还没有任务记录"}
         </p>
       ) : (
         <>
-          <p className="mb-4 text-[13px] tabular-nums text-ink-soft">
+          {!loading && !loadError && <p className="mb-4 text-[13px] tabular-nums text-ink-soft">
             近 60 天 {tasks.length} 项 · 已核销 {doneCount} · 已超时 {expiredCount}
-          </p>
+          </p>}
           <div className="md:divide-y md:divide-line-light">
             {groups.map(([day, items]) => {
               const title = dayLabel(day)

@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { useAuth } from "@/context/AuthContext"
 import { useSyncStatus } from "@/context/SyncStatusContext"
-import { authApi, getStoredApiBase, profileApi, systemApi, tasksApi, uploadsApi, type LlmSettings, type MineruSettings, type ZhixuStatus, type ZhixuSyncStatus } from "@/lib/api"
+import { authApi, getStoredApiBase, profileApi, systemApi, tasksApi, uploadsApi, type LlmSettings, type MineruSettings, type UserProfile, type ZhixuStatus, type ZhixuSyncStatus } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { humanizeError } from "@/lib/errors"
 import { MSG_UNSUPPORTED, reportSyncFailure, resumeSyncEndpoint } from "@/lib/syncFailure"
@@ -65,6 +65,7 @@ export function SettingsPage() {
   const [nickname, setNicknameDraft] = useState("")
   const [role, setRole] = useState("")
   const [goalText, setGoalText] = useState("")
+  const [existingGoal, setExistingGoal] = useState<UserProfile["goal"]>(undefined)
   const [tinaStyle, setTinaStyle] = useState<"default" | "tsundere">("default")
   /** 学习强度档位：影响「学这一章」排关卡时每关放几道题 */
   const [studyTier, setStudyTier] = useState<"gentle" | "normal" | "strict">("normal")
@@ -267,6 +268,7 @@ export function SettingsPage() {
         setNicknameDraft(p.nickname || "")
         setRole(p.role || "")
         setGoalText(p.goal?.text || "")
+        setExistingGoal(p.goal ?? null)
         setTinaStyle(p.tina_style === "tsundere" ? "tsundere" : "default")
         setStudyTier(
           p.study_tier === "gentle" || p.study_tier === "strict" ? p.study_tier : "normal",
@@ -380,7 +382,12 @@ export function SettingsPage() {
       setNickname(name)
       const goal = goalText.trim()
       if (goal) {
-        await tasksApi.putGoal({ text: goal })
+        const currentGoal = existingGoal === undefined ? await tasksApi.getGoal() : existingGoal
+        const savedGoal = await tasksApi.putGoal({
+          text: goal,
+          ...(currentGoal && { valid_until: currentGoal.valid_until, attributes: currentGoal.attributes }),
+        })
+        setExistingGoal(savedGoal)
       }
       toast.success("已保存")
     } catch (err: unknown) {

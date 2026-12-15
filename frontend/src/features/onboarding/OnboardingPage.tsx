@@ -5,7 +5,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useAuth } from "@/context/AuthContext"
-import { authApi, profileApi, tasksApi } from "@/lib/api"
+import { authApi, profileApi, tasksApi, type UserProfile } from "@/lib/api"
 import { BRAND_CONFIG } from "@/lib/brand"
 import { useRouteTransitionKind } from "@/lib/routeMotion"
 import { cn } from "@/lib/utils"
@@ -34,13 +34,10 @@ export function OnboardingPage() {
     user?.nickname && user.nickname !== "学习者" ? user.nickname : "",
   )
   const [saving, setSaving] = useState(false)
-  const [checkingProfile, setCheckingProfile] = useState(!replay)
+  const [checkingProfile, setCheckingProfile] = useState(true)
+  const [existingGoal, setExistingGoal] = useState<UserProfile["goal"]>(undefined)
 
   useEffect(() => {
-    if (replay) {
-      setCheckingProfile(false)
-      return
-    }
     let cancelled = false
     setCheckingProfile(true)
     authApi.zhixuPull(["user_profiles", "goals"])
@@ -48,9 +45,11 @@ export function OnboardingPage() {
       .then(() => profileApi.get())
       .then((profile) => {
         if (cancelled) return
-        if (profile.has_goal || profile.onboarding_status === "completed") {
+        if (!replay && (profile.has_goal || profile.onboarding_status === "completed")) {
           navigate("/", { replace: true })
         } else {
+          setExistingGoal(profile.goal ?? null)
+          if (replay && profile.goal?.text) setCustomGoal(profile.goal.text)
           setCheckingProfile(false)
         }
       })
@@ -67,11 +66,20 @@ export function OnboardingPage() {
     setSaving(true)
     try {
       const trimmedName = nicknameDraft.trim()
-      if (trimmedName) setNickname(trimmedName)
       const goalText = customGoal.trim() || selected
       if (!skip && goalText) {
-        await tasksApi.putGoal({ text: goalText }).catch(() => null)
+        try {
+          const goal = existingGoal === undefined ? await tasksApi.getGoal() : existingGoal
+          await tasksApi.putGoal({
+            text: goalText,
+            ...(goal && { attributes: goal.attributes, valid_until: goal.valid_until }),
+          })
+        } catch {
+          toast.error("这次目标暂时没存上，再试一次，或先跳过开始学习")
+          return
+        }
       }
+      if (trimmedName) setNickname(trimmedName)
       await profileApi.put({
         nickname: trimmedName || undefined,
         onboarding_status: "completed",
@@ -85,7 +93,7 @@ export function OnboardingPage() {
     }
   }
 
-  if (checkingProfile && !replay) {
+  if (checkingProfile) {
     return (
       <div role="status" className="grid min-h-dvh place-items-center bg-shell text-[13px] text-ink-soft">
         正在检查学习档案…

@@ -1,7 +1,7 @@
 # 官方插件分发 · 对抗式审计（预装常驻 + 可勾选 + 市场 official）
 
 > 审计对象：工作区未提交改动（HEAD `15c8ca5`）+ 新增 `backend/official_plugins/`、
-> `scripts/build_official_plugin.py`、`docs/official-plugin-distribution.md`、
+> `scripts/build_official_plugin.py`、`docs/plugins/official-plugin-distribution.md`、
 > `backend/tests/test_plugin_official_distribution.py`、`plugin-server/tests/test_official.py`。
 > 方式：只读代码 + 只读命令；`pytest` 与临时目录探针（不写仓库文件）。
 > 已跑：`cd backend && python -m pytest tests/test_plugin_official_distribution.py -q`
@@ -24,7 +24,7 @@
 ## 1. P1（交付阻断 / 安全边界不成立）
 
 ### P1-1 `official`/`verified` 没有密码学锚点，且两者能力等价
-- **位置**：`backend/src/plugins/market_client.py:24,76-117`；`backend/src/plugins/external.py:1237-1251,865-877`；`backend/src/plugins/host_ui.py:40`；`backend/src/api/system.py:846`；`docs/official-plugin-distribution.md:209-216,288`
+- **位置**：`backend/src/plugins/market_client.py:24,76-117`；`backend/src/plugins/external.py:1237-1251,865-877`；`backend/src/plugins/host_ui.py:40`；`backend/src/api/system.py:846`；`docs/plugins/official-plugin-distribution.md:209-216,288`
 - **触发条件**（任一）：
   1. 默认市场地址是 **`http://127.0.0.1:8790`**（`market_client.py:24`），`plugins.market_url`/环境变量可改成任意地址；official 仅取市场 JSON 的 `info["official"]`，sha256 也来自**同一个响应**（`x-plugin-sha256` / download-url 返回），中间人或被控市场可以换包 + 换哈希 + 打开 official，客户端「校验」全部自洽通过。
   2. `POST /system/plugins/install` 的 multipart 接受用户自填 `sha256`（`system.py:846`），本地 zip 自算哈希即写 `trust="verified"`（`external.py:1237-1240`）。
@@ -39,7 +39,7 @@
 - **建议修法**：`install_from_zip(..., expected_plugin_id=plugin_id)`，在 `install_package` 里断言 `manifest["id"] == expected_plugin_id` 否则 400；目标 id 已有 preinstalled official 台账时，非 official 包拒绝安装（或前端强制二次确认）；市场侧把 official 插件 id 与 owner/官方账号绑定（见 P2-7）。
 
 ### P1-3 预装不自愈：台账丢失 / 半删除 / 写台账失败 = 官方插件永久失效，且文档声称会重试
-- **位置**：`backend/src/plugins/external.py:770-776`（`_record_install` 吞 `OSError` 只 warning）、`:1103-1134`（target 存在就 skip，只有「本次复制」才写台账）；`docs/official-plugin-distribution.md:98`（「复制/写台账失败 … 下一次启动重试」）、`:101`（「手工删掉目录 → 重新预装」）
+- **位置**：`backend/src/plugins/external.py:770-776`（`_record_install` 吞 `OSError` 只 warning）、`:1103-1134`（target 存在就 skip，只有「本次复制」才写台账）；`docs/plugins/official-plugin-distribution.md:98`（「复制/写台账失败 … 下一次启动重试」）、`:101`（「手工删掉目录 → 重新预装」）
 - **触发条件**：首次预装 `copytree/os.replace` 成功后台账写失败（磁盘满/ACL）；`.trust.json` 损坏/被清；用户在两次启动之间只删代码留 `data/`（或进程/杀毒留下半删目录）；进程在 replace 与 ledger 之间崩溃。
 - **探针实测**：
   - 删掉条台账后再次预装：`installed=[] skipped=["安装目录已存在…"]`，`trust_of=(False,"untrusted")` → 官方插件被当成未签名插件 blocked，永远不会恢复。
@@ -182,7 +182,7 @@ probe（临时目录，monkeypatch plugins_root，不碰真实 storage）：
 - **强烈建议同批修**：P2-1（加载校验哈希/fail-closed 文档）、P2-2/P2-3（official 版本级 + revoke 清 official）、P2-6（前端 official/preinstalled 展示与卸载按钮——否则本轮「可勾选/官方可见」验收不过）、P2-8（admin CSRF）。
 - **可接受的风险登记**：P2-4/P2-5、P3 系列可排期，但需在文档 §9「未实现项/边界」里写实：official 不是密码学保证、本地写权限=完全信任、下架不联动已安装客户端。
 
-报告文件：`docs/review-official-dist-adversarial.md`（唯一写入文件；未改动代码，未执行 git 操作）。
+报告文件：`docs/archive/reviews/review-official-dist-adversarial.md`（唯一写入文件；未改动代码，未执行 git 操作）。
 
 ---
 

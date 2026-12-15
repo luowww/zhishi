@@ -19,7 +19,7 @@
              → 发 material.processed（stored_questions 恒为 0）
 ```
 
-安全/可靠性边界（与 docs/plugin-material-pipeline.md 一致）：
+安全/可靠性边界（与 docs/plugins/plugin-material-pipeline.md 一致）：
 
 - **不阻塞业务**：``schedule`` 只做一次幂等认领 + 有界入队（专用 daemon worker，
   不与解析共用 jobs 线程池），解析/上传线程立刻返回。

@@ -6,7 +6,7 @@
 > `backend/src/api/system.py`、`backend/src/main.py`、`backend/src/services/chat.py`、
 > `frontend/src/components/plugin/{PluginPage,PluginLayoutRenderer}.tsx`、
 > 测试 `backend/tests/test_plugin_english_wordbook.py`、文档
-> `docs/english-wordbook-plugin.md`。
+> `docs/plugins/english-wordbook-plugin.md`。
 >
 > 审计方式：**只读代码 + 只读测试 + 一次性探针**（探针走 `python -` 标准输入，临时目录
 > 用系统临时目录并在结束时删除；不碰 `storage/` 和真实库）。**没有 git 操作；除本文件
@@ -38,9 +38,9 @@
 | **P1** | P1-1 | `on_install` 播种在内置插件上**永不执行**：内置插件开机加载不走 `install` 生命周期，内置又不能卸载；文档/测试却宣称“安装自动播种 3 个示例词”，测试靠直接调 `run_lifecycle` 造出假绿 | `__init__.py:186-202,216`；`registry.py:254-288`；`api/system.py:397-405,1118-1119,1122`；`tests/test_plugin_english_wordbook.py:448-509` |
 | **P1** | P1-2 | `MAX_LISTED_WORDS = 500` 让 `due/stats/uninstall` 只扫前 500 条：第 501 个词起**永远不会被安排复习**，`stats` 少报词数，而 `GET /words` 又能列出全部 → 同一份数据两套答案，且全程无告警 | `store.py:51,201-224,261-273,313-333`；`routes.py` 走 `page_words`（无此上限） |
 | P2 | P2-1 | `record_id` 归一化用 `.strip("_")` 把尾部非 ASCII/标点“吃掉”：`café`/`cafè` 都变成 `caf`、`C++` 变 `c`、`OK!` 变 `ok`。两个不同单词静默合并成一条，后加的覆盖前者（返回“已更新生词”、保留前者的复习进度），旧词等于丢失 | `store.py:113`、`store.py:92-119` |
-| P2 | P2-2 | `on_uninstall` 日志“保留 N 条词”与真实卸载语义相反：卸载接口在钩子之后会删本地**和**云端全部数据（回执写“数据均已删除”）；而且内置插件根本不允许卸载，这个钩子在产品里同样永不执行 | `__init__.py:204-214`；`api/system.py:1122,1077-1078,1137`；`docs/english-wordbook-plugin.md:17,243,322-323` |
-| P2 | P2-3 | “未登录时路由返回 `{ok:false,error}`”是假口径：`/api/v1` 的鉴权中间件在路由前就 401 `{"detail":"未登录"}`，插件的 fallback 只有直接调 handler 才看得到；测试恰好测的就是这条**不可达路径**，没有 HTTP 层测试 | `main.py:113-145`；`routes.py:11-13,24-26`；`tests/test_plugin_english_wordbook.py:435-443`；`docs/english-wordbook-plugin.md:273` |
-| P2 | P2-4 | `learned_today` 用**进程本地时区**算“今天”，hosted 部署（`python:3.12-slim`，未设 TZ）是 UTC：中国用户 00:00–08:00 新增的词不算“今天”，且与 `tracking/analytics` 的 UTC 日界两套口径；`due_today` 字段名实际是“所有已逾期”（不限于今天），名不副实 | `store.py:313-333`；`services/tracking.py:43`；`services/analytics.py:28`；`docs/english-wordbook-plugin.md:95-96` |
+| P2 | P2-2 | `on_uninstall` 日志“保留 N 条词”与真实卸载语义相反：卸载接口在钩子之后会删本地**和**云端全部数据（回执写“数据均已删除”）；而且内置插件根本不允许卸载，这个钩子在产品里同样永不执行 | `__init__.py:204-214`；`api/system.py:1122,1077-1078,1137`；`docs/plugins/english-wordbook-plugin.md:17,243,322-323` |
+| P2 | P2-3 | “未登录时路由返回 `{ok:false,error}`”是假口径：`/api/v1` 的鉴权中间件在路由前就 401 `{"detail":"未登录"}`，插件的 fallback 只有直接调 handler 才看得到；测试恰好测的就是这条**不可达路径**，没有 HTTP 层测试 | `main.py:113-145`；`routes.py:11-13,24-26`；`tests/test_plugin_english_wordbook.py:435-443`；`docs/plugins/english-wordbook-plugin.md:273` |
+| P2 | P2-4 | `learned_today` 用**进程本地时区**算“今天”，hosted 部署（`python:3.12-slim`，未设 TZ）是 UTC：中国用户 00:00–08:00 新增的词不算“今天”，且与 `tracking/analytics` 的 UTC 日界两套口径；`due_today` 字段名实际是“所有已逾期”（不限于今天），名不副实 | `store.py:313-333`；`services/tracking.py:43`；`services/analytics.py:28`；`docs/plugins/english-wordbook-plugin.md:95-96` |
 | P2 | P2-5 | 测试的“登录态”是假的：`monkeypatch(current_user_key)` 只骗过 `_require_login`，`SessionLocal()` 仍按 `user_context.current_user_key()` 走**匿名测试库**；`switch_user`/多账号/真实 HTTP 鉴权/路由挂载都没覆盖。测试全绿不能证明这些路径成立 | `tests/conftest.py:44-56`；`test_plugin_english_wordbook.py:42-47,50-63` |
 | P3 | 见 §4 | 事件日志刷屏、prompt 片段进 crisis/onboarding、页面看不到词表、UTC ISO 直接给模型、坏数据 `int()` 抛未捕获异常、字段截断不一致、`_ensure_plugin` reload 全局 registry 等 | — |
 
@@ -74,7 +74,7 @@
 - 也就是说：`english_wordbook` 既不会收到 `install`（它是内置），也不会收到 `enable`
   （插件没注册 enable 钩子；且启动不算 enable），更收不到 `uninstall`（内置不可卸载）。
   两个生命周期钩子都是**死代码**。
-- 文档与测试的宣称：`docs/english-wordbook-plugin.md:17`（“安装时自动播种 3 个示例词”）、
+- 文档与测试的宣称：`docs/plugins/english-wordbook-plugin.md:17`（“安装时自动播种 3 个示例词”）、
   `:55-56`（API 表）、`:254-260`；测试
   `tests/test_plugin_english_wordbook.py:448-484`（直接
   `plugin_registry.run_lifecycle(PLUGIN_ID, "install", ...)`）与 `:499-509`。
@@ -135,7 +135,7 @@ seed_words called during startup: []
   （`__init__.py:207`）全部基于 `all_words`。
 - 对比：`GET /words` 走的是 `store.page_words()`（`:227-249`），**没有** 500 上限，可以翻页
   列出全部词；数据层 `api.data.list` 也支持无限游标翻页（`data_store.py:272-301`）。
-- 设计文档/插件文档完全没有提到这个上限（`docs/english-wordbook-plugin.md:306-323`
+- 设计文档/插件文档完全没有提到这个上限（`docs/plugins/english-wordbook-plugin.md:306-323`
   “未实现项/已知边界”里没有）。
 
 **实测（600 词探针）**
@@ -243,7 +243,7 @@ due queue can never include w0550: True
   `plugin_data`、`outbox` 以及 `users/<key>/storage/plugins/<id>`、设备级目录；
   回执 message 在云端删成功时写“本地与云端数据均已删除”（`system.py:1077-1078`）。
 - 文档仍然教“卸载时在插件日志里记『保留 N 条词』”
-  （`docs/english-wordbook-plugin.md:17,243`；§10 `:322-323` 只说“数据清理由宿主在钩子之后执行”，
+  （`docs/plugins/english-wordbook-plugin.md:17,243`；§10 `:322-323` 只说“数据清理由宿主在钩子之后执行”，
   没纠正“保留”措辞）。
 - 测试 `tests/test_plugin_english_wordbook.py:487-496` 只调 `run_lifecycle("uninstall")`，
   断言“保留 3 条词”且 `data.list` 仍有 3 条——验证的是**清理前**的中间态，不是真实卸载结果。
@@ -282,7 +282,7 @@ due queue can never include w0550: True
 - 测试 `tests/test_plugin_english_wordbook.py:435-443`：
   `_route(loaded, "/words")(limit=10, cursor="")` / `_route(loaded, "/stats")()` 直接调 handler，
   验证的正是不可达路径；并没有 `TestClient`、没有 HTTP 状态码断言。
-- 文档测试清单 `docs/english-wordbook-plugin.md:273` 写“路由 … 未登录返回 `{ok:false,error}`”，
+- 文档测试清单 `docs/plugins/english-wordbook-plugin.md:273` 写“路由 … 未登录返回 `{ok:false,error}`”，
   与真实 API 契约不符。
 
 **触发条件**
@@ -316,7 +316,7 @@ due queue can never include w0550: True
   `datetime.now(timezone.utc).date().isoformat()`（UTC 日），
   `backend/src/services/analytics.py:28` 也是 UTC 日。产品内两套“今天”口径。
 - `store.py:313-333` 的 `due_today` 实为 `due_at <= now`（所有已逾期，**不限于今天**）；
-  `docs/english-wordbook-plugin.md:95-96` 已写明语义，但字段名/JSON 名仍叫 `due_today`，
+  `docs/plugins/english-wordbook-plugin.md:95-96` 已写明语义，但字段名/JSON 名仍叫 `due_today`，
   工具文案叫“待复习”（这个文案是对的，容易误导的是字段名与未来消费方）。
 - Docker 运行环境 `Dockerfile:14` 用 `python:3.12-slim`，`docker-compose.prod.yml` 未设置 `TZ`；
   容器默认 UTC。
@@ -514,7 +514,7 @@ users dir exists (account db): False
   事件订阅 / 路由都真实存在，P0 没有；22 个用例和全量 727 个用例能过。
 - **按“官方 reference 插件 + 文档宣称的行为 + 测试验收点”标准：不能按现状交付。**
   两条 P1 是“承诺存在但生产路径不成立/静默丢数据”，且测试没有能力发现它们；继续按
-  `docs/english-wordbook-plugin.md` 教别人照抄会把错误模式复制出去。
+  `docs/plugins/english-wordbook-plugin.md` 教别人照抄会把错误模式复制出去。
 
 **必须修（按顺序）：**
 
@@ -629,7 +629,7 @@ cd backend && python -m pytest tests -q -p no:cacheprovider
 | P1-2 >500 截断 | ✅ **关闭** | 600 词：`stats={total:600,due_today:600,learned_today:600}`、`due` 能返回最早的 `w0550`、`GET /words` 分页 600 条无重复无遗漏 |
 | P2-1 hash record_id | ✅ **关闭（仅新数据）** | `café`/`cafè`、`C++`/`c` 不再合并；NFC 组合与大小写仍合并；**旧 key 数据兼容性问题见 10.3 N1（条件性 P1）** |
 | P2-2 卸载日志 | ✅ **关闭** | 日志改为“将在清理阶段由宿主删除（不会保留）”（`__init__.py:206`）；`test_uninstall_log_matches_real_cleanup`（测试文件 `:726-746`）验证调用真实 `_purge_plugin_local_data` 后数据为空 |
-| P2-3 路由未登录契约 | ✅ **关闭** | 文档/测试改为 HTTP 401 `{"detail":"未登录"}`（`docs/english-wordbook-plugin.md:293-303`）；HTTP 用例 `test_http_returns_401_when_logged_out` / `test_http_authenticated_routes_and_lazy_seeding`（测试文件 `:673-706`）通过；handler fallback 明确标注仅进程内 |
+| P2-3 路由未登录契约 | ✅ **关闭** | 文档/测试改为 HTTP 401 `{"detail":"未登录"}`（`docs/plugins/english-wordbook-plugin.md:293-303`）；HTTP 用例 `test_http_returns_401_when_logged_out` / `test_http_authenticated_routes_and_lazy_seeding`（测试文件 `:673-706`）通过；handler fallback 明确标注仅进程内 |
 | P2-4 UTC 日界 | ✅ **关闭** | 固定 UTC 时钟探针：UTC 昨天 23:30 不计入、今天 00:10Z/00:20 naive 计入，`learned_today=2`；测试 `:578-612` 通过；`due_today` 历史命名已文档说明 |
 | P2-5 真实登录态 | ✅ **关闭** | 测试改为真实 `switch_user`（`user` fixture `:79-91`）；`test_real_user_context_writes_to_account_db`/`test_accounts_are_isolated`（`:618-643`）通过；独立账号 A/B 探针隔离成立 |
 | **新 N1（条件性 P1）** | ⚠️ **未阻塞本环境，发布前需确认** | 旧 key 记录仍被 `/words`、`due`、`stats` 读到，但 `review` 失败、`add` 产生重复卡；若存在任何旧版数据即升级为 P1，见 10.3 |
@@ -705,7 +705,7 @@ stats: {'total': 3, 'due_today': 3, 'learned_today': 2}
 - `backend/src/plugins/builtin/english_wordbook/store.py:125-133`（`record_id_for` 直接
   hash）、`:236-252`（`add_word` 只按 hash key `get`）、`:345-350`（`review_word` 只按
   hash key `get`）；`all_words`（`:255-279`）仍会把**所有** record 读出来。
-- 文档自述：`docs/english-wordbook-plugin.md:128-129`（“旧版本写下的记录不会被新版本读到”）、
+- 文档自述：`docs/plugins/english-wordbook-plugin.md:128-129`（“旧版本写下的记录不会被新版本读到”）、
   `:364-365`（“没有旧数据迁移”）。
 
 **独立复现**（旧版 key=`abandon` 的 payload；新版本入口）
@@ -811,7 +811,7 @@ final words: ['abandon']
 |---|---|---|---|
 | N1（条件 P1） | ✅ 已修（兼容迁移） | `store` 新增 `legacy_record_id_for()` / `find_legacy_record()` / `_load_for_mutation()`：hash key 未命中时先按旧 key 快速查、再按 `payload["word"]`（NFC+casefold）全量扫描兜底；`review` / `add` / `get_word` 命中旧记录后**迁移写回 hash key、删旧 key**（幂等，保留 `added_at/ease/due_at/reviews/last_result`），并写一条插件日志「迁移旧记录」。旧记录在迁移前在 `/words`/due/stats 里仍可见。 | `test_review_migrates_legacy_record_id`、`test_add_migrates_legacy_record_id`（手工造旧 key 记录 → review/add 后只剩一条 hash 记录） |
 | N3（P3） | ✅ 已修 | 懒播种改为两阶段标记：写入前先 `api.state["seed"] = {done: false, seeding: true}`，**逐词补播全部成功后**才写 `done`；下次入口看到 `seeding=True` 时按 `only_missing` 补齐缺少的示例词（不覆盖已有词）。中途失败不会再留下「半套数据 + existing_words 永久不补」的死状态。 | `test_lazy_seed_retries_after_partial_failure`（monkeypatch `_PluginDataAPI.set` 在第二词抛错：第一次只有 1 词 + `seeding=True`；第二次补齐 3 词并写 `done`） |
-| N4（文档） | ✅ 已修 | `docs/english-wordbook-plugin.md` §3 升级说明改为「旧记录仍可见，但 hash key 查不到；`review`/`add`/`get_word` 会按旧 key/word 字段找回并迁移（保留进度、删旧 key、幂等）」；§11 同步更新。 | 文档；对应代码测试见 N1 |
+| N4（文档） | ✅ 已修 | `docs/plugins/english-wordbook-plugin.md` §3 升级说明改为「旧记录仍可见，但 hash key 查不到；`review`/`add`/`get_word` 会按旧 key/word 字段找回并迁移（保留进度、删旧 key、幂等）」；§11 同步更新。 | 文档；对应代码测试见 N1 |
 | N2（可选文档） | ✅ 已补边界说明 | 文档 §11 写明 casefold 的已知边界：`Straße`/`Strasse`（ß→ss）、土耳其语 `İ` 会被视为同一个词；当前按「跨端/大小写稳定优先」，要按语言精确区分需把 locale 纳入 record_id 规则（不改行为）。 | 文档 |
 
 **复核结果**：

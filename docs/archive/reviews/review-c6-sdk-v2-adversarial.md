@@ -70,7 +70,7 @@ POST /api/v1/plugins-ui/c6/rpc  Transfer-Encoding: chunked  约 28MB
   1. **第三方页面拿到 RPC token**。iframe 的 `sandbox="allow-scripts"` 对后续加载的文档同样生效，所以这个第三方页面本身就是 opaque origin，它 `fetch(POST /c6/rpc)` 时浏览器发 `Origin: null`，而端点回 `Access-Control-Allow-Origin: null`（`api/plugin_ui.py:190-209`）→ **能读响应**；再用自身 `location` 导航把数据带出去（自导航不受 CSP 限制）。
   2. **不是 300s 窗口，而是可无限续期**：第三方页面发 `postMessage({type:"c6.token"})`，宿主会用用户会话重新 `c6Index`（复用一个 sid）并把新 token 回给它。只要宿主页面还开着、iframe 没被卸载，攻击者页面就持续持有该插件全部 RPC 能力（读+写该插件注册的接口）。
   3. 由于 handler 运行在宿主的**当前账号**上下文（见 P1-3），拿到的不是"攻击者自己的数据"，而是**当前登录用户的插件数据**。
-- 与作者声明的冲突：`c6.py:665-673`、`c6.py:682-684`、`docs/plugin-c6-sdk.md` §7 均声称"不暴露 RPC token（token 只在闭包里）"、"RPC token 只经 c6.init 注入、不写 URL/日志"。**实际上任何 bundle 内脚本（以及任何被导航进 iframe 的页面）都能通过 `message` 监听拿到它**——`postMessage` 不是保密通道。
+- 与作者声明的冲突：`c6.py:665-673`、`c6.py:682-684`、`docs/plugins/plugin-c6-sdk.md` §7 均声称"不暴露 RPC token（token 只在闭包里）"、"RPC token 只经 c6.init 注入、不写 URL/日志"。**实际上任何 bundle 内脚本（以及任何被导航进 iframe 的页面）都能通过 `message` 监听拿到它**——`postMessage` 不是保密通道。
 - 建议修法（按优先级）：
   1. **只在首次 load 注入 token**：用 `loadCountRef` / `expectedLoadRef` 记录"这次 load 是不是宿主自己触发的重载"；第二次及以后的非预期 load 一律视为被导航 → `setStatus("error")` 并**卸载/重建 iframe**（重建时重新 index，换新 token；旧 token 在 TTL 内仍有效，但不会再交给入侵文档，且第三方页面无法再续期）。
   2. **`c6.token` 刷新只在"预期文档"上响应**：用一个宿主生成的一次性 `nonce` 放进初始化握手——例如宿主第一次 load 前生成 `nonce`，只在收到"带 `nonce` 的 ready"后才允许后续 token 刷新；nonce 只发给首个文档（可通过 `srcdoc` 注入第一段脚本、或 bundle 约定 `c6.hello` 时回传 `document.currentScript` 里的 nonce）。被导航的第三方页面拿不到 nonce，刷新被拒。

@@ -7,7 +7,7 @@
 - 没有 C6 路由：v1 不给 iframe 调宿主接口，页面内的 ``fetch`` 也由 CSP
   ``connect-src 'none'`` 拦住；要数据和宿主交互请继续用 C2 页面/组件。
 
-前端协议见 ``docs/plugin-c6-sdk.md``。
+前端协议见 ``docs/plugins/plugin-c6-sdk.md``。
 """
 
 PLUGIN = {

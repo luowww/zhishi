@@ -125,7 +125,7 @@ trusted= False
 ```
 
 同时 `api.prompt` 的信任门被架空：explicit 插件 `api.prompt` 被丢弃 + warning，但它用 `prompt_section` 达到同样效果。
-文档 `docs/plugin-prompt-skill-api.md:21-31` 只写了 `api.prompt/api.skill` 的门，没写这个旧口子。
+文档 `docs/plugins/plugin-prompt-skill-api.md:21-31` 只写了 `api.prompt/api.skill` 的门，没写这个旧口子。
 
 **行首标题转义也挡不住（不是"伪造不出 `## SYSTEM`"）**
 
@@ -337,7 +337,7 @@ if not self.ai_trusted:                            # ← 后判信任
 
 **触发/影响**：`explicit`/`allow_unsigned` 插件写一条 >4KB 或带控制符的 `api.prompt(...)` → 抛
 `AppError(PLUGIN_PROMPT_INVALID)` → loader 把**整个插件**标 failed（其它功能全挂），而不是按文档
-`docs/plugin-prompt-skill-api.md:62-63` "信任不足 → 丢弃 + warning（不失败）"。
+`docs/plugins/plugin-prompt-skill-api.md:62-63` "信任不足 → 丢弃 + warning（不失败）"。
 （实测：`api.prompt(..., "a"*5000)` 在 `trust_basis="explicit"` 上抛错，`ai_warnings` 为空。）
 
 **修法**：把信任判定提到 `build_fragment` 之前（和 `api.skill` 一致），或在 `build_fragment` 抛错分支里
@@ -355,7 +355,7 @@ P4 前这段文本是任意长度/字符直接拼的，升级后没有兼容层�
 这条路径既没门禁、又突然变严格，两头都错。
 
 **修法**：对历史 API 的消毒失败走"丢弃 + warning"（不失败），保留新 `api.prompt` 的强校验；
-在 `docs/plugin-prompt-skill-api.md` 增加"P4 起 prompt_section 会过滤字符/限长"的迁移说明。
+在 `docs/plugins/plugin-prompt-skill-api.md` 增加"P4 起 prompt_section 会过滤字符/限长"的迁移说明。
 
 ---
 
@@ -405,7 +405,7 @@ else if (prevKey === "__new__" && selectedSkillRef.current) {
 **触发**：在"新对话"里选过技能 → 发出第一条消息创建会话（`__new__` → `s-new`，同时**保留** `__new__` 记录）
 → 之后每次点"新对话"，`activeSessionId=null` → 读到旧 `__new__` → 自动选中上次技能并随消息发送。
 
-**影响**：与文档 `docs/plugin-prompt-skill-api.md:138` "按会话持续 / 切换会话恢复该会话的选择"不符：
+**影响**：与文档 `docs/plugins/plugin-prompt-skill-api.md:138` "按会话持续 / 切换会话恢复该会话的选择"不符：
 新会话本无选择，却静默继承旧技能 instruction（影响模型行为的"隐式注入"），用户可能完全没注意。
 另外 `__new__` 是跨账号共享的 localStorage 键（同一浏览器换账号后仍生效）。
 
@@ -554,7 +554,7 @@ P4-12（`__new__` 清理）；以及 P3-1/2/3/9 的文档/示例修正（demo �
 ## 8. 修复状态（2026-12，第二轮）
 
 > 修复实现见 `docs/plugin-implementation-plan.md` §10.1；接口/迁移说明见
-> `docs/plugin-prompt-skill-api.md`。以下测试均为本轮新增/更新：
+> `docs/plugins/plugin-prompt-skill-api.md`。以下测试均为本轮新增/更新：
 > `backend/tests/test_plugin_p4_fixes.py`（安装信任往返、prompt_section 门禁）、
 > `test_plugin_prompt_fragments.py`（消毒/保留标记/人设/预算/一次组装）、
 > `test_plugin_ai_api.py`（信任门顺序/非法文本降级/不可见字符）、
@@ -653,7 +653,7 @@ P4-12（`__new__` 清理）；以及 P3-1/2/3/9 的文档/示例修正（demo �
 | P4-7 | P2 | ✅ 关闭 | `_apiError` 保留 `code` → `TinaPanel` 403 清选择+重拉+友好提示+可继续发送；`listSkills` 失败保留列表/选择；请求序号防旧覆盖 |
 | P4-8 | P2 | ✅ 关闭 | 不可信插件坏文本/非法枚举 drop+warning，可信仍 fail-fast |
 | P4-9 | P2 | ✅ 关闭 | 历史 API 消毒失败/超限 drop+warning；内置 english 实跑正常 |
-| P4-10 | P2 | ✅ 关闭（有已知边界） | persona 实测 + 代码；`prompt_section` 仍进三套人设，已在 `docs/plugin-prompt-skill-api.md` §4.1「已知边界」明确写出 |
+| P4-10 | P2 | ✅ 关闭（有已知边界） | persona 实测 + 代码；`prompt_section` 仍进三套人设，已在 `docs/plugins/plugin-prompt-skill-api.md` §4.1「已知边界」明确写出 |
 | P4-11 | P2 | ✅ 按"已明确"关闭 | 文档 §3 + `test_skill_tools_are_metadata_only_not_tool_filtering` 锁定语义 |
 | P4-12 | P2 | ✅ 关闭 | 迁移真实会话后 `__new__` 被删除；前端用例覆盖；清理/自愈路径也删 `__new__` |
 | P3-3/7/8/9/10/11/12 | P3 | ✅ 按 §8 关闭 | 文档 422 说明、多 override warning、warning 上限、demo 工具名、顺序约定、prompt_section 排序、自封 official 失效 |

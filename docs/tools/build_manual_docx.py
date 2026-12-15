@@ -1,7 +1,7 @@
 """把《知拾使用说明书.md》渲染成同风格的 Word 文档。
 
 用法（仓库根目录）：
-    .venv/Scripts/python docs/build_manual_docx.py
+    .venv/Scripts/python docs/tools/build_manual_docx.py
 
 沿用 Web 端「纸本设定集」配色：纸色底、墨色字、青绿强调、赭石点缀。
 """

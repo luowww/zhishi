@@ -525,4 +525,4 @@ if (res.ok) {
   （`english_exam_paper`，见 §11）
 - 定向测试：`backend/tests/test_plugin_material_pipeline.py`、
   `backend/tests/test_plugin_english_material.py`
-- 对抗审查报告：`docs/review-material-pipeline-adversarial.md`
+- 对抗审查报告：`docs/archive/reviews/review-material-pipeline-adversarial.md`

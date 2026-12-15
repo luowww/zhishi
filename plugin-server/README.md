@@ -3,7 +3,7 @@
 一个**独立部署**的最小插件市场：上传 zip → 审核队列 → 通过后才能被下载安装。
 不依赖 zhixu；**数据库用 PostgreSQL**，包体走本地内容寻址目录（以后可换 S3）。
 
-设计来源见 [../docs/zhixu-plugin-management.md](../docs/zhixu-plugin-management.md)：
+设计来源见 [../docs/plugins/zhixu-plugin-management.md](../docs/plugins/zhixu-plugin-management.md)：
 - 状态机抄 **Modrinth**（pending / approved / rejected / withdrawn / revoked）
 - 四眼原则抄 **Verdaccio**（上传者不能审自己的包）
 - 存储用**内容寻址**（`blobs/<sha256[:2]>/<sha256>.zip`，天然去重）

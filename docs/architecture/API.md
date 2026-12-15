@@ -576,7 +576,7 @@ Content-Type: application/json
 
 ## 6. 云同步 sync
 
-前缀 `/api/v1/sync`。契约见 `docs/zhixu-sync-contract.md`。离线优先：本地永远先写库，同步失败只记 outbox。
+前缀 `/api/v1/sync`。契约见 `docs/architecture/zhixu-sync-contract.md`。离线优先：本地永远先写库，同步失败只记 outbox。
 
 ### 6.1 `GET /sync/status`
 

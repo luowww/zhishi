@@ -127,7 +127,7 @@ class ZhixuAccount(Base):
 > **多用户隔离（B 方案）之后**：`user_id` 仍然恒为 1，但「1」的含义变成
 > 「**当前这个本地库里唯一的那个人**」——每个 zhixu 账号一个独立本地库
 > （`data/users/<email_sha256[:16]>/zhishi.db`），所以凭据也只属于那个库。
-> 登录/退出 zhixu 会把整个进程切到对应库，详见 `docs/多用户隔离.md`。
+> 登录/退出 zhixu 会把整个进程切到对应库，详见 `docs/architecture/多用户隔离.md`。
 > 这一层不影响同步逻辑：`sync.py` 仍然只跟「当前库」打交道。
 
 ---

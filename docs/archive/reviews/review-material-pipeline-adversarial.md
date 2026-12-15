@@ -1,7 +1,7 @@
 # 对抗式代码审计：资料类型流水线（领域表 + 宿主分类 + 插件 handler）
 
 - 审计对象：`backend/src/plugins/{material_kinds,api,registry,events}.py`、`backend/src/services/{material_pipeline,kb}.py`、
-  `backend/tests_plugins/material-demo`、`backend/tests/test_plugin_material_pipeline.py`、`docs/plugin-material-pipeline.md`
+  `backend/tests_plugins/material-demo`、`backend/tests/test_plugin_material_pipeline.py`、`docs/plugins/plugin-material-pipeline.md`
 - 方式：只读代码 + 只读命令（pytest、一次性 python 片段验证行为），未改任何代码，未执行 git 操作。
 - 基线与证据：
   - `python -m pytest backend/tests/test_plugin_material_pipeline.py -q` → **52 passed in 4.78s**（Windows 本机，2026-12-07）。
@@ -26,7 +26,7 @@ P1-3（worker 可被插件打死且不再补充）、P1-4（失败/安装前资�
   7800 字文本 → 8038 > 8000）。英语试卷/PDF 讲义绝大多数超过该长度。
 - 影响：`ctx.llm` 抛 `PLUGIN_MATERIAL_INVALID`，demo 不捕获 → handler 抛异常 → 本次处理 `handler_error`；
   而 `_plugin_log`/`record_plugin_error` 会为每篇长资料累积一条错误（见 P2-3）。
-  文档快速开始（`docs/plugin-material-pipeline.md:58` 的 `ctx.llm("……" + ctx.text)`）也是同一个必然踩坑的写法。
+  文档快速开始（`docs/plugins/plugin-material-pipeline.md:58` 的 `ctx.llm("……" + ctx.text)`）也是同一个必然踩坑的写法。
   52 个测试全绿是因为端到端用例文本只有 73 字（`test_plugin_material_pipeline.py:770-773`），**对旗舰路径零覆盖**。
 - 证据：动态执行 `_extract_paper`：7000 字 → 7238；7800 字 → 8038（超限）。
 - 修法：`ctx.llm` 的 8000 上限调到与 `ctx.text` 一致或提供宿主侧分片/截断 helper（如 `ctx.llm_with_doc(...)` 自动分块）；
@@ -145,13 +145,13 @@ P1-3（worker 可被插件打死且不再补充）、P1-4（失败/安装前资�
 - 触发条件：任一 verified/official 第三方插件先加载并声明了 `english_exam_paper`（或官方插件将来要用的 id）→
   官方插件后加载时 `register()` 抛错 → **整包 failed**（不是只丢这个 kind），其页面/工具/技能全部不可用。
 - 影响：供应链式 DoS；错误信息在 `status.errors` 里，用户/前端无法自愈（需卸载正常插件）。
-  文档（`docs/plugin-material-pipeline.md:94-96`）把这当成预期行为，但没评估"抢占者能顺带干掉官方插件"。
+  文档（`docs/plugins/plugin-material-pipeline.md:94-96`）把这当成预期行为，但没评估"抢占者能顺带干掉官方插件"。
 - 修法：撞名只丢弃**这一个 kind** 并记 warning（与信任门降级一致），或改成 `plugin_id:kind_id` 的命名空间；
   至少让官方/内置 kind 在冲突时优先。
 
 ### P2-5 数据面表述与实现不符：分类正文/示例 handler 的正文会进远端 LLM；事件 reason 与插件日志摘要会带文档内容
 
-- 位置：`material_pipeline.py:31` 模块 docstring 写"**数据不出宿主**"；`docs/plugin-material-pipeline.md:259` 同样措辞；
+- 位置：`material_pipeline.py:31` 模块 docstring 写"**数据不出宿主**"；`docs/plugins/plugin-material-pipeline.md:259` 同样措辞；
   实际 `material_pipeline.py:444` 把正文前 4000 字、`material_pipeline.py:636-644` 把插件 prompt（demo 里含 ~7800 字正文）
   发给宿主 LLM 网关（云端 provider）；`material_pipeline.py:733-752` 把 `structured.questions[0]` 前 200 字写进插件日志；
   `material_pipeline.py:758-773` 把模型 `reason`（≤500）广播给所有声明 `events` 权限的插件。
@@ -208,7 +208,7 @@ P1-3（worker 可被插件打死且不再补充）、P1-4（失败/安装前资�
    `_coerce_timeout`（`:888-895`）把 `timeout<=0` 静默改成 60s，调用方传 0 期望"立即失败"时行为不符。
 7. **handler 返回无上限**：`_structured_summary`（`:733-752`）对 `structured` 整体 `json.dumps` 只为算字节数，
    questions 任意长列表会造成内存/CPU 尖峰（插件本来就能吃内存，但宿主不该再放大一次）。
-8. **文档陈旧**：`docs/plugin-material-pipeline.md:151` 仍写"jobs.spawn 丢进后台线程池"，实现是专用 daemon worker（更优，
+8. **文档陈旧**：`docs/plugins/plugin-material-pipeline.md:151` 仍写"jobs.spawn 丢进后台线程池"，实现是专用 daemon worker（更优，
    但文档与代码不一致）；`:58` 的快速开始写法本身会踩 P1-1 的 8000 字上限。
 9. **`_SEEN` 的 debug 日志/`schedule` 返回值**：失败与重复都返回 False，调用方无法区分"已处理/入队失败/被淘汰"，
    排查体验差。

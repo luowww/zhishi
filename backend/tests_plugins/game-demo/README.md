@@ -46,7 +46,7 @@ api.route("/score", post_score, methods=("POST",))    # POST 写最高分
 未登录时 `api.data` 抛 401，`_guard` 把它转成 `{ok:false,error:"插件数据需要先登录"}`，
 C6 页面显示 0 分并继续可玩（不 500、不白屏）。
 
-协议与安全边界见 `docs/plugin-c6-sdk.md`。
+协议与安全边界见 `docs/plugins/plugin-c6-sdk.md`。
 
 ## 本地试装
 

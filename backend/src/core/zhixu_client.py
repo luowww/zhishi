@@ -3,7 +3,7 @@
 只做一件事：把请求打到 zhixu，并把失败翻译成 :class:`ZhixuError`，
 由 API 层（``api/auth.py``）再翻译成 zhishi 的统一错误格式 ``AppError``。
 
-约定（见 docs/zhixu-sync-contract.md §2.1）：
+约定（见 docs/architecture/zhixu-sync-contract.md §2.1）：
 
 - ``POST /api/v1/auth/token`` 是 **OAuth2 password 流程 → form-data**，不是 JSON；
 - ``/auth/register``、``/auth/send-verification`` 是 JSON；

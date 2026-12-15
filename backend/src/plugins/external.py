@@ -27,7 +27,7 @@
 - ``explicit`` / ``allow_unsigned``（不可信）：代码在**独立子进程**里运行
   （``plugins/sandbox/``），不 import 宿主模块、拿不到 DB/Session，``api.data`` 等
   走 JSON-RPC 回宿主执行；单次调用 5s 超时直接杀子进程。详见
-  ``docs/plugin-sandbox-isolation.md``。
+  ``docs/plugins/plugin-sandbox-isolation.md``。
 
 所以默认只加载安装台账可信的插件：安装时 sha256 校验通过（``verified``）或
 用户通过安装接口显式安装（``explicit``）；手动拷进 ``storage/plugins/`` 的目录

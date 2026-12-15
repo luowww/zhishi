@@ -7,7 +7,7 @@
 - 选中后聊天请求带 ``skills: [{plugin_id: "skill-demo", name: "词汇精讲"}]``，
   后端把技能的 instruction 注入**本轮** system prompt（不写库、不伪造用户消息）；
 - ``api.prompt`` 注册的 chat 片段每轮注入；question_gen 片段只登记（该 target
-  本轮还没有 agent 接线，见 docs/plugin-prompt-skill-api.md「未实现项」）。
+  本轮还没有 agent 接线，见 docs/plugins/plugin-prompt-skill-api.md「未实现项」）。
 
 注意：
 

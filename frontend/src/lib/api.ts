@@ -147,7 +147,7 @@ export interface AuthStatus {
 export const UNAUTHORIZED_EVENT = "zhishi-unauthorized"
 
 // ─── 云端账号（zhixu）─────────────────────────────────────
-// 前端只跟本地后端说话，本地后端再代理到 zhixu 服务器（见 docs/zhixu-sync-contract.md）。
+// 前端只跟本地后端说话，本地后端再代理到 zhixu 服务器（见 docs/architecture/zhixu-sync-contract.md）。
 // 所以这里的请求地址都是本地后端，只是语义上是「云端账号」。
 
 /** GET /api/v1/auth/zhixu/status */

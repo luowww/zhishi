@@ -1,6 +1,6 @@
 """zhixu 同步引擎的表：同步游标 + 待发队列（outbox）。
 
-契约见 docs/zhixu-sync-contract.md §3.1。
+契约见 docs/architecture/zhixu-sync-contract.md §3.1。
 
 - SyncState：每张表一条游标，记录上次 pull 的 server_time / 上次 push 的时间
 - SyncOutbox：本地变更「先落队、再推送」的待发队列（离线优先，发不出去也不丢）

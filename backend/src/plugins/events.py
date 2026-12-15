@@ -129,7 +129,7 @@ EVENT_SCHEMAS: dict[str, dict[str, Any]] = {
         },
     },
     "material.processed": {
-        "description": "资料处理钩子执行完成（宿主题库默认不写入，见 docs/plugin-material-pipeline.md）",
+        "description": "资料处理钩子执行完成（宿主题库默认不写入，见 docs/plugins/plugin-material-pipeline.md）",
         "fields": {
             "document_id": {"type": str, "required": True},
             "kind_id": {"type": str, "required": True, "max_len": 32},

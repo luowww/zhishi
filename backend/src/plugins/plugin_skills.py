@@ -11,7 +11,7 @@
 注入**本轮** system prompt。它不需要写文件、不需要模型额外调工具，跟着插件启停。
 
 两者都叫「skill」但来源、生命周期、注入路径不同，所以没有合并；插件作者看到的
-入口是 ``api.skill(...)``，接口文档见 ``docs/plugin-prompt-skill-api.md``。
+入口是 ``api.skill(...)``，接口文档见 ``docs/plugins/plugin-prompt-skill-api.md``。
 
 校验规则（注册期执行，失败即 ``AppError(PLUGIN_SKILL_INVALID, 400)``）
 --------------------------------------------------------------------
@@ -25,7 +25,7 @@
 - ``tools`` 可选，最多 10 个，必须引用**本插件已注册**的工具名
   （``api.tools.tools_names``，即 ``<plugin_id>_<func>``；也接受省略插件前缀的短名）。
   **仅声明/展示用，不收敛本轮可用工具集**（所有插件工具本来就一起挂给 Agent），
-  见 ``docs/plugin-prompt-skill-api.md`` §3。
+  见 ``docs/plugins/plugin-prompt-skill-api.md`` §3。
 - ``icon`` 可选，复用页面的 ``[a-z0-9-]{1,40}`` 白名单
 - 一轮选中的技能 instruction 合计 ≤10KB（P4-6 注入体量预算）
 

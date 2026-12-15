@@ -25,7 +25,7 @@
 **不能做什么（别谎报"完全隔离"）**：子进程与宿主同一 OS 用户、同一文件系统，
 插件仍能读写用户文件、读环境变量（宿主只传最小 env）、起自己的进程。没有
 seccomp / AppContainer / 网络与文件系统访问控制。真正的 OS 级沙箱是后续工作。
-详见 ``docs/plugin-sandbox-isolation.md``。
+详见 ``docs/plugins/plugin-sandbox-isolation.md``。
 """
 
 from __future__ import annotations

@@ -5,7 +5,7 @@
  * 里每个插件的 ``pages`` 摘要（``{name, title, icon}``）。侧栏不需要、
  * 也不应该为了一个入口去拉完整页面树（组件树走 ``/api/v1/plugins-ui/pages/...``）。
  *
- * 规则概要（详见 docs/plugin-nav.md）：
+ * 规则概要（详见 docs/plugins/plugin-nav.md）：
  * 1. 只保留「启用且没有加载失败」的插件；一个页面 = 一个条目；
  * 2. 官方（builtin）在前、外部插件在后；同来源按插件名（再按 id）排，
  *    同一插件内保持页面声明顺序；

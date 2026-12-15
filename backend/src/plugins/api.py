@@ -20,7 +20,7 @@
 
 插件**不碰前端代码**：要出界面就用声明式页面/扩展槽，
 前端用内置的通用渲染器和槽位组件画。插件自带任意 JS/HTML 是 C6（沙箱 iframe），
-本轮没做，见 ``docs/plugin-development.md`` C6。
+本轮没做，见 ``docs/plugins/plugin-development.md`` C6。
 """
 
 from __future__ import annotations
@@ -793,7 +793,7 @@ class PluginAPI:
         - ``fn(ctx)`` 同步或 ``async def`` 均可；宿主在解析完成后**后台线程**里调用，
           单次处理总预算 120s、单次 handler 超时 120s，异常/超时只记插件日志 +
           registry errors，不影响资料入库；
-        - ctx 字段与 ``ctx.llm`` 配额见 ``docs/plugin-material-pipeline.md``。
+        - ctx 字段与 ``ctx.llm`` 配额见 ``docs/plugins/plugin-material-pipeline.md``。
 
         需要 ``material`` 权限 + 同一套信任门（不满足时丢弃 + warning）。
         """

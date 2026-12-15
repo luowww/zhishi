@@ -1,6 +1,6 @@
 """zhixu 同步引擎：本地变更入队 → 推送；服务器变更 → 写回本地表。
 
-契约见 docs/zhixu-sync-contract.md §3。
+契约见 docs/architecture/zhixu-sync-contract.md §3。
 
 设计要点：
 - **离线优先**：未登录 zhixu 时所有入口都安全返回（`{"error": "未登录 zhixu"}`），

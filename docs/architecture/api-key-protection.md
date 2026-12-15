@@ -31,13 +31,13 @@
 | 登录把 zhixu 返回的 `api_key` 写入本地；本地没有 key 时还会主动**新建一把** | `backend/src/api/auth.py:206-238`；`backend/src/core/zhixu_client.py:254-265` | 每次登录/每台设备都可能多一把长期 key，泄露面扩大；且 `POST /api-keys` 用 access token 就能铸新 key，撤销单把 key 不够 |
 | LLM / OCR 用这把 key 以 `Authorization: Bearer` 直连网关 | `backend/src/services/gateway.py:113-122`、`:214-248`、`:282-303`；`backend/src/core/llm.py:359-387` | key 在进程内存中（tina `BaseAPI` 持有），可被内存 dump、调试器、Frida、`py-spy` 观察 |
 | access token 被同步服务直接当 Bearer 用，且有裸 SQL 读取 | `backend/src/services/sync.py:252-280`、`:301` | token 明文落库 + 多线程读取；没有统一刷新/吊销入口 |
-| 客户端配置默认 `http://127.0.0.1:8765`，也可配局域网地址 | `backend/src/core/config.py:287-294`；`docs/zhixu-sync-contract.md:29-35` | 自部署用户常先走 HTTP/USB 反代；同网段可被中间人或嗅探 |
+| 客户端配置默认 `http://127.0.0.1:8765`，也可配局域网地址 | `backend/src/core/config.py:287-294`；`docs/architecture/zhixu-sync-contract.md:29-35` | 自部署用户常先走 HTTP/USB 反代；同网段可被中间人或嗅探 |
 | 本地后端在非桌面模式下监听 `0.0.0.0` | `backend/src/main.py:412` | 局域网可直连；本地会话是唯一门禁，Cookie 共享/反代暴露会放大“一台客户端多人用” |
 | 本地 API 只有同源 CSRF 与本地会话，没有按设备的强认证 | `backend/src/main.py:113-145` | 反代把本地后端暴露出去后，拿到一个浏览器会话的人可共用同一份网关凭据 |
-| 受信任插件（内置/official/verified）是**进程内 Python**，可读整个数据库；`explicit` 插件走子进程沙箱但并非 OS 级隔离 | [plugin-development.md](./plugin-development.md)、[plugin-sandbox-isolation.md](./plugin-sandbox-isolation.md) | 内置/受信插件是本地 key 的直接读取面；沙箱只降低风险，不能把插件当安全边界 |
+| 受信任插件（内置/official/verified）是**进程内 Python**，可读整个数据库；`explicit` 插件走子进程沙箱但并非 OS 级隔离 | [plugin-development.md](../plugins/plugin-development.md)、[plugin-sandbox-isolation.md](../plugins/plugin-sandbox-isolation.md) | 内置/受信插件是本地 key 的直接读取面；沙箱只降低风险，不能把插件当安全边界 |
 | 客户端不跟踪 token 过期时间，也不刷新 | `backend/src/core/zhixu_client.py:168-210`；`backend/tests/test_zhixu_auth.py:83-90` | 现状默认 access token 与 api_key 都按“长期有效”对待；无法做短 TTL 下的自动续期 |
 | APK 有 Capacitor 远程壳与 Chaquopy 内嵌 Python 两种形态；内嵌 probe 的 debug 构建 `minifyEnabled false`，Python `src` 直接打进 APK | `apk生成技术方案/README.md:1-32`；`android-probe/app/build.gradle` | 客户端代码可逆向；key 虽非硬编码，但登录/存储/调用流程可被完整还原 |
-| zhixu 已有 `auth_sessions.device_id/platform/last_seen_at` 与平台限额（安卓 2 / 桌面 1） | `docs/zhishi-cloud-architecture.md:35-42`；`docs/zhixu-plugin-management.md:46` | 设备绑定不是从零开始，可以复用会话表与踢人逻辑 |
+| zhixu 已有 `auth_sessions.device_id/platform/last_seen_at` 与平台限额（安卓 2 / 桌面 1） | `docs/architecture/zhishi-cloud-architecture.md:35-42`；`docs/plugins/zhixu-plugin-management.md:46` | 设备绑定不是从零开始，可以复用会话表与踢人逻辑 |
 
 > 补充：zhixu 服务端签发 token 的 TTL/刷新实现不在本仓库，客户端也不解析 `exp`；因此**现状必须按“access token 也可能是长期可用”来设计**，不能假设“只要 api_key 短期就安全”。
 
@@ -688,7 +688,7 @@ X-Zhixu-Signature: base64url(HMAC-SHA256(session_sig_key, canonical))
 
 #### 4.6.5 设备数量/换设备策略
 
-- 复用现有平台限额（安卓 2 / 桌面 1，`docs/zhishi-cloud-architecture.md:35-42`）；新设备登录踢掉同平台最旧会话，并给旧设备一个 `revoked` 提示（现有逻辑）。
+- 复用现有平台限额（安卓 2 / 桌面 1，`docs/architecture/zhishi-cloud-architecture.md:35-42`）；新设备登录踢掉同平台最旧会话，并给旧设备一个 `revoked` 提示（现有逻辑）。
 - **换设备默认需要重新授权**：新设备 = 新 `device_id` + 新公钥 + 重新登录；不允许把旧设备的 token/DB 直接拷过去继续用（DPoP/设备绑定会拒绝）。
 - 新增设备列表（`GET /auth/sessions`）：显示设备名/平台/最后活跃/IP 地区/当前设备，可单独下线；新设备登录给用户发通知（防账号被盗用）。
 - 改密/疑似泄露 → `revoke-all`；新设备首次登录可要求邮箱验证码/设备证明（按风险）。
@@ -1013,7 +1013,7 @@ X-Zhixu-Signature: base64url(HMAC-SHA256(session_sig_key, canonical))
 - **不做“设备指纹唯一 ID”**：Android/Windows 的稳定硬件 ID 受隐私限制且可伪造；用服务端注册 + 公钥/证明。
 - **不对自部署/侧载用户一刀切封禁**：提供低保证模式 + 降额；否则伤害开源/自部署体验。
 - **不做每请求 Play Integrity**：配额 10k/天且耗电/耗时；按登录/挑战/每日验证。
-- **不把插件当可信边界**：内置/official/verified 插件进程内完全信任；explicit 子进程沙箱也不是 OS 级隔离（见 [plugin-sandbox-isolation.md](./plugin-sandbox-isolation.md)）。key 保护不能依赖“插件不会读”；长期要 OS 级隔离（P2）。
+- **不把插件当可信边界**：内置/official/verified 插件进程内完全信任；explicit 子进程沙箱也不是 OS 级隔离（见 [plugin-sandbox-isolation.md](../plugins/plugin-sandbox-isolation.md)）。key 保护不能依赖“插件不会读”；长期要 OS 级隔离（P2）。
 - **不在日志/审计中记录 prompt/response 原文**：隐私风险；只记元数据/哈希/用量。
 - **不在客户端内置任何长期上游 key**（包括“混淆后的”）。
 
@@ -1103,9 +1103,9 @@ X-Zhixu-Signature: base64url(HMAC-SHA256(session_sig_key, canonical))
 - `backend/src/core/llm.py`（key 进入 tina `BaseAPI`）
 - `backend/src/services/sync.py`（裸 SQL 读 access_token、Bearer 调用）
 - `backend/src/core/config.py` / `backend/src/main.py`（默认 HTTP、`0.0.0.0` 监听）
-- `docs/zhixu-sync-contract.md`（§2.3 明确 v1 明文存 token）
-- `docs/zhishi-cloud-architecture.md`（设备/会话现状）
-- [plugin-development.md](./plugin-development.md) / [plugin-sandbox-isolation.md](./plugin-sandbox-isolation.md)（插件信任与隔离边界）
+- `docs/architecture/zhixu-sync-contract.md`（§2.3 明确 v1 明文存 token）
+- `docs/architecture/zhishi-cloud-architecture.md`（设备/会话现状）
+- [plugin-development.md](../plugins/plugin-development.md) / [plugin-sandbox-isolation.md](../plugins/plugin-sandbox-isolation.md)（插件信任与隔离边界）
 - `apk生成技术方案/README.md`、`android-probe/app/build.gradle`（APK/Chaquopy 形态与可逆性）
 
 ---

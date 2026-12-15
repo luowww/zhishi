@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 /**
  * C6 自定义界面宿主：``<iframe sandbox="allow-scripts" src=...>`` + postMessage 握手。
  *
- * 安全边界（与后端 ``plugins/c6.py`` / ``docs/plugin-c6-sdk.md`` 对齐）：
+ * 安全边界（与后端 ``plugins/c6.py`` / ``docs/plugins/plugin-c6-sdk.md`` 对齐）：
  *
  * - iframe 只开 ``allow-scripts``，**不加** ``allow-same-origin``：插件文档是
  *   opaque origin，拿不到宿主的 cookie/localStorage/DOM；

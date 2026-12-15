@@ -2,8 +2,8 @@
 
 > **读者**：需要在本仓库里加 API / 页面 / 落库能力的开发者  
 > **与 IMPLEMENTATION.md 的分工**：`IMPLEMENTATION.md` 按 S0–S8 阶段描述「做什么、验收什么」；**本文描述「按现有代码怎么写」**  
-> **数据模型真源**：[`backend/docs/DATABASE.md`](../backend/docs/DATABASE.md)  
-> **接口契约**：[`backend/docs/API.md`](../backend/docs/API.md)（实现后回写）
+> **数据模型真源**：`backend/src/models/`  
+> **接口契约**：[architecture/API.md](../architecture/API.md)（实现后回写）
 
 ---
 
@@ -737,5 +737,5 @@ async def lifespan(app: FastAPI):
 |------|------|
 | [IMPLEMENTATION.md](./IMPLEMENTATION.md) | S0–S8 任务分解与验收 |
 | [PLAN.md](./PLAN.md) | 产品方向 |
-| [backend/docs/DATABASE.md](../backend/docs/DATABASE.md) | 表名、字段、ER |
-| [backend/docs/API.md](../backend/docs/API.md) | 已有接口契约 |
+| `backend/src/models/` | 表名、字段、ER |
+| [architecture/API.md](../architecture/API.md) | 已有接口契约 |

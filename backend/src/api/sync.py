@@ -1,6 +1,6 @@
 """zhixu 同步 API：手动触发 push / pull / run，查询同步状态。
 
-契约见 docs/zhixu-sync-contract.md §3.3。
+契约见 docs/architecture/zhixu-sync-contract.md §3.3。
 路由前缀 ``/api/v1/sync``（注册在 main.py）。
 """
 

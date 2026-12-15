@@ -3,7 +3,7 @@
 这个插件不是一个"演示壳"，而是把 P2（``api.data``）、P3（``api.page`` / host
 组件 / C2 动态数据绑定）、P4（``api.prompt`` / ``api.skill`` / 生命周期 /
 业务事件）**拼成一个真实可用的小产品**，同时作为开发者照抄的范本。
-逐行讲解见 ``docs/english-wordbook-plugin.md``。
+逐行讲解见 ``docs/plugins/english-wordbook-plugin.md``。
 
 用了哪些面（对照 ``plugins/api.py``）：
 

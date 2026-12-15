@@ -2,8 +2,8 @@
 
 > **目标读者**：接手开发的自己 / 协作者  
 > **产品方向**：见 [PLAN.md](./PLAN.md)（王晨）  
-> **数据模型**：见 [backend/docs/DATABASE.md](../backend/docs/DATABASE.md)  
-> **接口契约**：见 [backend/docs/API.md](../backend/docs/API.md)（现有）+ 本文各阶段新增约定
+> **数据模型**：见 `backend/src/models/`  
+> **接口契约**：见 [architecture/API.md](../architecture/API.md)（现有）+ 本文各阶段新增约定
 
 ---
 
@@ -23,11 +23,11 @@ PLAN 描述「做什么」；本文描述「怎么按依赖顺序做出来」。
 
 | 文档 | 职责 |
 |------|------|
-| `docs/PLAN.md` | 产品动机、用户故事、难点标注 |
+| `docs/guides/PLAN.md` | 产品动机、用户故事、难点标注 |
 | `backend/docs/DATABASE.md` | 表结构、字段、ER、去重与 zone 规则 |
-| `backend/docs/API.md` | 已实现接口的契约（auth/chat/kb/kt…） |
-| **`docs/DEV_GUIDE.md`** | **开发新功能实操**：models/crud/service/router、前端 api.ts/features 怎么写 |
-| **`docs/IMPLEMENTATION.md`（本文）** | 分阶段可执行步骤、文件路径、验收标准 |
+| `backend/docs/architecture/API.md` | 已实现接口的契约（auth/chat/kb/kt…） |
+| **`docs/guides/DEV_GUIDE.md`** | **开发新功能实操**：models/crud/service/router、前端 api.ts/features 怎么写 |
+| **`docs/guides/IMPLEMENTATION.md`（本文）** | 分阶段可执行步骤、文件路径、验收标准 |
 
 > 按 S1–S8 做新能力时：**IMPLEMENTATION 定任务与验收，DEV_GUIDE 定代码写法与范本路径**。
 
@@ -692,10 +692,10 @@ frontend/src/routes/index.tsx
 
 | 事件 | 更新 |
 |------|------|
-| 新增端点 | `backend/docs/API.md` |
+| 新增端点 | `backend/docs/architecture/API.md` |
 | 表结构变更 | `backend/docs/DATABASE.md` + Alembic revision |
 | 阶段完成 | 本文档对应阶段验收打勾 |
-| 产品范围变更 | `docs/PLAN.md` |
+| 产品范围变更 | `docs/guides/PLAN.md` |
 
 ---
 

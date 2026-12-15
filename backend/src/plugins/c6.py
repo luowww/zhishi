@@ -1007,7 +1007,7 @@ def resolve_media_file(plugin_id: Any, rel_path: Any) -> Optional[Path]:
 
 #: C6 SDK（v3）：由 ``GET /api/v1/plugins-ui/c6/sdk.js`` 原样下发（无构建、无依赖）。
 #:
-#: 设计约束（与 ``docs/plugin-c6-sdk.md`` 对齐）：
+#: 设计约束（与 ``docs/plugins/plugin-c6-sdk.md`` 对齐）：
 #: - 只暴露 ``window.zhishi``（``call/mediaUrl/reportError/refreshToken/toast/
 #:   openRoute/context``）；RPC token 放在闭包里、不挂到 ``window.zhishi``，但
 #:   **postMessage 不是保密通道**：iframe 文档内任意脚本都能监听 ``message`` 拿到

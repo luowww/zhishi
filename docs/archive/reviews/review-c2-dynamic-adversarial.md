@@ -81,7 +81,7 @@ npx tsc -b                                                                      
   （第 1720 行），并把插件返回的 `detail` 直接作为错误文案。
 - `frontend/src/components/plugin/PluginLayoutRenderer.tsx:327-334`：`loading` 态只有转圈、**没有重试按钮**；
   一旦 body 挂起，用户既等不到错误态也点不了重试。
-- 文档承诺：`docs/plugin-c2-page-api.md:217-219`（「8s 超时、256KB 响应上限」）、`:431`（同）。
+- 文档承诺：`docs/plugins/plugin-c2-page-api.md:217-219`（「8s 超时、256KB 响应上限」）、`:431`（同）。
 
 **触发条件**
 
@@ -130,7 +130,7 @@ headers received, timer cleared; body read after 3s: STILL_HANGING_AFTER_3s elap
 - 插件 handler 是任意 ASGI/FastAPI 响应：`backend/src/plugins/registry.py:1008-1017`
   用 `router.add_api_route(path, handler, ...)` 挂载，`register()` 里就能 `return RedirectResponse(...)`
   （或 `HTTPException(307/302)`）。
-- 文档承诺：`docs/plugin-c2-page-api.md:206-209`（「前端把它拼成同源的 `/api/v1/plugins/<plugin_id><route>`，
+- 文档承诺：`docs/plugins/plugin-c2-page-api.md:206-209`（「前端把它拼成同源的 `/api/v1/plugins/<plugin_id><route>`，
   **不跟随跳转、不跨域、不能借插件身份调别的插件接口**」）。
 
 **触发条件**
@@ -178,7 +178,7 @@ body: {"secret":"HOST_DATA", ...}
   `route/method/items_path` 传给组件，**`cursor_path` 被直接丢弃**；`:385-389` 渲染时最多 100 条；
   `:382,433`：stat 与 list 各自 `useDynamicSource`、**各发一次请求**，无页级缓存/合并。
 - `frontend/src/lib/api.ts:1683-1751`：请求 URL 不带任何 query/分页参数（`source` 也没有该字段）。
-- 文档：`docs/plugin-c2-page-api.md:190`（「v1 只取第一页」）、`:217-220`。
+- 文档：`docs/plugins/plugin-c2-page-api.md:190`（「v1 只取第一页」）、`:217-220`。
 
 **触发条件**
 
@@ -282,7 +282,7 @@ list 只显示 `/words` 第一页的 20 条（且按 `record_id` hash 排序，�
   建议静态分支对 `empty`/`item` 直接报错（或校验后忽略并文档说明）。
 
 - **P3-10 文档与实现/测试口径不一致（汇总，逐条对齐本报告）**
-  - `docs/plugin-c2-page-api.md:217-219`、`:431`：8s/256KB 不成立（P1-1）；
+  - `docs/plugins/plugin-c2-page-api.md:217-219`、`:431`：8s/256KB 不成立（P1-1）；
   - `:206-209`：不跟随跳转/不跨域不成立（P2-1）；
   - `:190`：`cursor_path` “v1 只取第一页”本身诚实，但官方页面声明了它、UI 无任何截断提示（P2-2）；
   - `:223-224`：动态请求“不改插件状态”，与生词本懒播种矛盾（P2-2 补充）；
@@ -487,7 +487,7 @@ npx tsc -b                                               → exit 0
    - P3-5：`build_page` 仍接受 `/api/v1/...` 形式 route，之后由 registry 以「页面被降级」处理（不是漏洞，错误信息可更早给出）。
    - P3-7 部分：卸载 abort/字段路径长度上限已补；渲染器仍不自行限制动态组件数量（后端每页 ≤3 已限制）。
    - P3-9：静态 `list` 仍会静默忽略 `empty`/`item` 键（不参与渲染，无安全影响）。
-2. 文档残留（非 C2 主文档）：`docs/english-wordbook-plugin.md:224,303,379-380` 仍写「页面不做动态数据绑定」、`/words` 响应示例缺 `total`；`docs/plugin-implementation-plan.md:305` 仍把「页面动态数据」列为后续增强。属文档口径落后，不影响功能与安全，建议随下轮文档清理。
+2. 文档残留（非 C2 主文档）：`docs/plugins/english-wordbook-plugin.md:224,303,379-380` 仍写「页面不做动态数据绑定」、`/words` 响应示例缺 `total`；`docs/plugin-implementation-plan.md:305` 仍把「页面动态数据」列为后续增强。属文档口径落后，不影响功能与安全，建议随下轮文档清理。
 3. 体验小点：`redirect:"error"` 时浏览器抛的是 TypeError，用户看到的是「加载插件数据失败，请检查网络后重试」而非「不允许重定向」（错误态本身正确）；`params` 键名 `__proto__` 后端放行、前端对象赋值会静默丢参（无安全影响）。
 4. P1-1 的流式分支依赖 `res.body.getReader()`；没有 `ReadableStream` 的极老环境会退回 `arrayBuffer()`（代码有上限检查但无法边读边中止），现代浏览器/WebView 不走该分支。
 

@@ -132,14 +132,18 @@ zhishi/
 │   └── config.yml.example     # 复制为 config.yml，勿提交密钥
 ├── frontend/                  # Vite + React
 ├── data/                      # SQLite（本地生成，不入库）
-└── docs/                      # 笔记（部分可能落后于代码）
+└── docs/                      # 文档索引见 docs/README.md
 ```
 
 `data/`、`backend/storage/`、`.venv/`、`node_modules/` 都是本机文件，不要提交。
 
+## 文档
+
+完整文档索引：[docs/README.md](docs/README.md)。
+
 ## 插件开发
 
-插件开发入口：[docs/plugin-development.md](docs/plugin-development.md)。
+插件开发入口：[docs/plugins/plugin-development.md](docs/plugins/plugin-development.md)。
 
 先看当前限制：普通外部 zip 插件（explicit）只在带 Python 的开发后端可运行；Windows 安装包和 Android 目前 `fail-closed`。内置插件、official/verified 分发路径见文档。
 

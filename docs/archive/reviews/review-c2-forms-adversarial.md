@@ -20,7 +20,7 @@
 | 前端 | `frontend/src/components/plugin/PluginForm.tsx`、`PluginLayoutRenderer.tsx`、`PluginPage.tsx`、`frontend/src/lib/api.ts`（`submitPluginForm`） |
 | 示例插件 | `backend/tests_plugins/page-demo/{main.py,plugin.json}` |
 | 测试 | `backend/tests/test_plugin_c2_forms.py`、`backend/tests/test_plugin_page_demo.py`、`frontend/src/components/plugin/{PluginForm.test.tsx,pluginSubmit.test.ts}` |
-| 文档 | `docs/plugin-c2-page-api.md` §1.6 |
+| 文档 | `docs/plugins/plugin-c2-page-api.md` §1.6 |
 
 ### 0.2 已执行的只读命令
 
@@ -62,8 +62,8 @@
 - `backend/src/plugins/pages.py:109-110`：`MAX_FORM_BODY_BYTES = 16 * 1024` —— **全仓库只有定义、没有任何引用**（`grep MAX_FORM_BODY_BYTES` 仅 pages.py:110）
 - `backend/src/main.py:166-204`：会话中间件只做鉴权 + Origin 比较，**没有任何请求体大小/Content-Type 校验**
 - `backend/src/plugins/registry.py:1273-1283`：插件 handler 直接 `add_api_route`，没有包一层 body 校验
-- `docs/plugin-c2-page-api.md:378-381`："`text`/`textarea`/`select` 值为字符串（**前后端都会 trim 后校验**）"（后端没有 trim/校验）
-- `docs/plugin-c2-page-api.md:400-401`：把"≤10 字段、单值 ≤2000 字符、序列化 ≤16KB"写成**安全边界**
+- `docs/plugins/plugin-c2-page-api.md:378-381`："`text`/`textarea`/`select` 值为字符串（**前后端都会 trim 后校验**）"（后端没有 trim/校验）
+- `docs/plugins/plugin-c2-page-api.md:400-401`：把"≤10 字段、单值 ≤2000 字符、序列化 ≤16KB"写成**安全边界**
 
 **触发条件**
 任意已登录客户端绕过浏览器（curl/脚本/改过的客户端）直接 `POST /api/v1/plugins/<id>/<submit.route>`。前端 `buildPluginFormBody`（`frontend/src/lib/api.ts:1982-2014`）的限制完全在客户端，不构成服务端边界。
@@ -93,8 +93,8 @@
 - `frontend/src/components/plugin/PluginForm.tsx:236-238`：非必选 select 初始值 = `field.options?.[0] ?? ""`
 - `frontend/src/components/plugin/PluginForm.tsx:441-459`：只有 `field.required` 才渲染空选项（`placeholder || "请选择"`），非必选 select **既没有空选项、也不使用 placeholder**
 - `frontend/src/components/plugin/PluginForm.tsx:288-331`：`collectPayload` 只会省略"空字符串"的文本类字段；上面的初始值让 select 永远非空
-- `docs/plugin-c2-page-api.md:380`："可选字段为空时**不发送该键**（checkbox 例外）"
-- `docs/plugin-c2-page-api.md:306-308`：文档示例的 `kind` select 就是非必选
+- `docs/plugins/plugin-c2-page-api.md:380`："可选字段为空时**不发送该键**（checkbox 例外）"
+- `docs/plugins/plugin-c2-page-api.md:306-308`：文档示例的 `kind` select 就是非必选
 
 **触发条件**
 页面声明 `{"type":"select","options":[...]}`（不写 `required`）→ 用户不碰下拉框直接提交。
@@ -136,7 +136,7 @@
 **位置**
 - `backend/src/plugins/registry.py:786-832`：`_apply_page_source_guard` 直接把缺 route 的页面从 `api.pages` **永久删除**
 - `backend/src/plugins/registry.py:656-727`：读路径 `_visible_pages` 只会**再过滤**，不会把被删页面恢复
-- `docs/plugin-c2-page-api.md:398`："读路径会再过滤一次（兜住加载完成后延迟注册/畸形页面）"
+- `docs/plugins/plugin-c2-page-api.md:398`："读路径会再过滤一次（兜住加载完成后延迟注册/畸形页面）"
 
 **触发条件**
 插件在 `register()` 返回后的线程/异步回调里注册 `submit.route` 对应的 POST 路由（或页面/路由注册顺序跨线程竞态）。
@@ -187,7 +187,7 @@
 - `backend/src/plugins/pages.py:181-202`（`_FORBIDDEN_FORMAT_CHARS` 白名单集合）
 - `backend/src/plugins/pages.py:271-316`（`_reject_forbidden_chars` / `_clean_text`）
 - `frontend/src/components/plugin/PluginForm.tsx:117-122`（`sanitizeText`，用于服务端 `detail`）
-- `docs/plugin-c2-page-api.md:348,411`：声称拒绝控制字符/双向字符
+- `docs/plugins/plugin-c2-page-api.md:348,411`：声称拒绝控制字符/双向字符
 
 **证据（探针）**
 在 form `title`/字段 `label` 中插入：`U+202E/200E/2028/200B/2066/FEFF` → 拒绝；`U+061C`（ARABIC LETTER MARK，双向控制）、`U+2060`（WORD JOINER）、`U+00AD`（软连字符）、`U+180E` → **全部被接受**。前端 `sanitizeText` 的区间（`200B-200F/2028-202E/2066-2069/FEFF`）同样漏掉这些。
@@ -203,7 +203,7 @@
 **位置**
 - `backend/src/main.py:194-203`：仅当 `Origin` 和 `Host` **都存在**时才比较；缺 Origin 直接放行
 - `backend/src/api/auth.py:54-63`：真正的主防线是 `SameSite=Lax`
-- `docs/plugin-c2-page-api.md:405-406,423`：把"JSON-only 请求体"写成 CSRF 防护
+- `docs/plugins/plugin-c2-page-api.md:405-406,423`：把"JSON-only 请求体"写成 CSRF 防护
 
 **证据（真实 app 探针）**
 - 无 Origin 的 POST（真实 `src.main.app` + 会话）→ 200；
@@ -221,7 +221,7 @@
 **位置**
 - `frontend/src/lib/api.ts:2068-2081`：超时/取消/网络失败文案
 - `frontend/src/components/plugin/PluginForm.tsx:354-358`：错误原样展示
-- `docs/plugin-c2-page-api.md` §1.6：未提 at-least-once 语义
+- `docs/plugins/plugin-c2-page-api.md` §1.6：未提 at-least-once 语义
 
 **触发条件**
 服务端已写入成功，但响应超过 8s / 连接中断；用户按提示再点提交。
@@ -255,7 +255,7 @@
 ### P3-8 文档"form 是插件页面唯一的写能力"与既有 `button` route action 支持 POST 矛盾
 
 **位置**
-- `docs/plugin-c2-page-api.md:20-22`："**这是插件页面唯一的写能力**"
+- `docs/plugins/plugin-c2-page-api.md:20-22`："**这是插件页面唯一的写能力**"
 - `backend/src/plugins/pages.py:665-670`：`_validate_route_action` 允许 `GET/POST`
 - `frontend/src/components/plugin/PluginLayoutRenderer.tsx:229-246,705-710`：按钮 route 动作支持 POST（无请求体）
 
@@ -283,7 +283,7 @@ manifest `name`/`description` 走与 `pages._clean_text` 同级校验（长度 +
 **位置**
 - `backend/tests_plugins/page-demo/main.py:33-38,73-107`：`form_items` 闭包列表，`POST /form/add|delete` 直接改它
 - `backend/src/plugins/registry.py`：账号切换（`core/database.py::switch_user`）不会 reload 插件，插件内存状态进程级
-- `docs/plugin-c2-page-api.md` §1.6：未提示"路由/内存状态跨账号共享，业务数据请用 `api.data`"
+- `docs/plugins/plugin-c2-page-api.md` §1.6：未提示"路由/内存状态跨账号共享，业务数据请用 `api.data`"
 
 **触发条件**
 同一设备 A 账号用表单写入 → 退出 → B 账号登录 → 打开同一个 form 页，`GET /form/items` 仍是 A 写入的数据（插件内存未清）；reload 后数据清空。
@@ -376,7 +376,7 @@ manifest `name`/`description` 走与 `pages._clean_text` 同级校验（长度 +
 | 提交中重复点击/并发提交 | 排除 | `busy` state + 按钮 `disabled` + `handleSubmit` 的 `busy` 守卫；再次提交前 `abort` 旧 controller（`PluginForm.tsx:333-345,367,481-500`） |
 | 卸载/切页丢失 abort / 迟到响应 setState | 排除 | 卸载 `abort` + `mounted` ref（`PluginForm.tsx:275-282,345,355,359-362`）；宿主 `submitPluginForm` 外层 signal 会真正 abort fetch（`api.ts:2052-2067`） |
 | "切页后表单残留上一页的值" | **误报** | `PluginPage.load()` 在每次切页先 `setPage(null)` + `setLoading(true)`（`PluginPage.tsx:59-66,223-232`），`PluginLayoutRenderer` 整体卸载 → `PluginForm` 重挂载、`useState` 重新初始化；跨页实例复用不成立 |
-| 成功后不刷新动态列表 | 文档已承认（`docs/plugin-c2-page-api.md:413-415`），列为已知限制，不是缺陷 | 同页 `list/stat` 是独立只读请求 |
+| 成功后不刷新动态列表 | 文档已承认（`docs/plugins/plugin-c2-page-api.md:413-415`），列为已知限制，不是缺陷 | 同页 `list/stat` 是独立只读请求 |
 | `reset` 语义 | 排除 | 成功且 `reset=true` 才清空（`PluginForm.tsx:350-353`），失败不清空 |
 | 页面降级后残留表单 | 排除 | 页面从 `api.pages` 删除、端点 404（探针 D/F） |
 

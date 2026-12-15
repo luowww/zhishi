@@ -3,7 +3,7 @@
 插件用 ``api.material_kind(...)`` 声明「我的插件认识哪类资料」（例如
 ``english_exam_paper`` / 「英语试卷」）。宿主在文档解析完成后拿**所有启用插件**
 声明的类型去问 LLM「这份资料属于哪类」，命中后把活交给该类型的 handler
-（``api.material_handler``）。完整时序见 ``docs/plugin-material-pipeline.md``。
+（``api.material_handler``）。完整时序见 ``docs/plugins/plugin-material-pipeline.md``。
 
 本模块只做三件事（不碰数据库、不碰 LLM）：
 

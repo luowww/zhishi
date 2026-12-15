@@ -14,7 +14,7 @@
 插件仍能读写用户文件、读环境变量（宿主已尽量只传最小 env）、起自己的进程。
 本运行器保证的是「插件代码不在宿主机进程里执行，拿不到宿主 DB/Session，
 不 import 宿主业务模块」；OS 级沙箱（seccomp / AppContainer / 权限降级）是后续
-工作，见 ``docs/plugin-sandbox-isolation.md``。
+工作，见 ``docs/plugins/plugin-sandbox-isolation.md``。
 
 协议（JSON-lines，stdin/stdout 各一行一个 JSON 对象）
 ------------------------------------------------------

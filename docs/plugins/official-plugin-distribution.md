@@ -1,6 +1,6 @@
 # 官方插件分发：预装常驻 + 可勾选 + 市场 official（签名版）
 
-> 相关：[plugin-development.md](./plugin-development.md)、[zhixu-plugin-management.md](./zhixu-plugin-management.md)、[english-wordbook-plugin.md](./english-wordbook-plugin.md)、[review-official-dist-adversarial.md](./review-official-dist-adversarial.md)。
+> 相关：[plugin-development.md](./plugin-development.md)、[zhixu-plugin-management.md](./zhixu-plugin-management.md)、[english-wordbook-plugin.md](./english-wordbook-plugin.md)、[review-official-dist-adversarial.md](../archive/reviews/review-official-dist-adversarial.md)。
 
 本轮把「官方插件」从**内置 Python 包**改成**随主程序预装的外部插件**，并给它加上
 **Ed25519 签名**的密码学锚点：

@@ -14,7 +14,7 @@
 
 安全边界：子进程和宿主同 OS 用户、同文件系统，插件仍能读写用户文件；本模块
 保证的是「不在宿主进程里跑、拿不到宿主 Session/DB、不 import 宿主业务模块」。
-不是 OS 级沙箱，见 ``docs/plugin-sandbox-isolation.md``。
+不是 OS 级沙箱，见 ``docs/plugins/plugin-sandbox-isolation.md``。
 """
 
 from __future__ import annotations

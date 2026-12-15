@@ -1,6 +1,6 @@
 """插件加载队列：依赖拓扑排序 + 状态机 + 超时 + 失败隔离。
 
-设计要点（对应 docs/plugin-development.md F2）：
+设计要点（对应 docs/plugins/plugin-development.md F2）：
 
 - **顺序**：先按依赖拓扑（被依赖的先加载），同层保持调用方给的原始顺序。
 - **状态**：``queued → loading → loaded → ready``；异常 ``failed``；

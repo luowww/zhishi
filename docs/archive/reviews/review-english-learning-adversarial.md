@@ -1,14 +1,14 @@
 # 英语生词本「每日学习闭环」对抗式审计（第四轮）
 
 > 审计对象：`backend/src/plugins/builtin/english_wordbook/`（store / tools / routes / `__init__.py`）+
-> `backend/tests/test_plugin_english_wordbook.py` + `docs/english-wordbook-plugin.md`
+> `backend/tests/test_plugin_english_wordbook.py` + `docs/plugins/english-wordbook-plugin.md`
 > 本轮改动：状态分类、每日 goal/new_limit、复习会话（session）、`/words?status=`、8 工具、两页、60 测试、文档重写。
 >
 > 审计方式：只读代码 + 跑只读命令（pytest 通过）；另外用**内存 FakeApi**（实现 `api.data` / `api.state` / `api.log`，
 > 直接驱动真实 `store` / `tools` 模块）做定向探针复现，探针脚本只放 `%TEMP%`，**没有改仓库任何代码**、没有 `git` 操作。
 >
 > 基线：`python -m pytest backend/tests/test_plugin_english_wordbook.py -q` → **60 passed, 60.41s**。
-> 上一轮报告 `docs/review-english-wordbook-adversarial.md` 的 P1/P2 已确认关闭；上一轮 P3 遗留项见 §8。
+> 上一轮报告 `docs/archive/reviews/review-english-wordbook-adversarial.md` 的 P1/P2 已确认关闭；上一轮 P3 遗留项见 §8。
 >
 > **唯一写入文件：本报告。** 结论先行：**P0 无；P1 3 条；P2 4 条；P3 13 条。**
 > 作为「每日学习闭环」交付：**不能**（P1-1/P1-2 会直接让用户/模型看到互相矛盾的状态）；
@@ -31,7 +31,7 @@
 | 9 | `__init__.py` 两页（wordbook 2 stat+全量词表；review 2 stat+due 列表+host tina） | **属实且合法**：两页都是 1 host + 3 动态组件（2 stat + 1 list），`source.route` 均为已注册路由，`total_path` 是真实字段 | `__init__.py:93-285`；`pages.py:79-85,1052-1058`；`test_pages_respect_dynamic_component_and_host_caps` |
 | 10 | 提示词/技能更新 | **基本属实**；「背单词」技能 instruction 提到 `english_wordbook_stats`，但技能 `tools` 列表没有 stats（框架只展示不收敛，无功能影响，属文案不一致） | `__init__.py:305-321` |
 | 11 | 测试 60 例 | **属实**：60 个 `def test_`，实跑 60 passed；但本轮 3 条 P1 恰恰都在测试盲区（见 §7） | 测试文件；pytest 输出 |
-| 12 | 文档全量重写 | **属实（464 行）**，但至少 4 处与实现不符：`:148`「已掌握后被评 hard/again 会重新参与复习」（实际无入口）、`:190`「同一轮取过的词不会重复取」（>200 会重复）、`:202`「迁移后只剩一条记录」（hash+旧 key 双记录不清理）、`:167`「new_remaining=今天还可学新词数」（未扣已介绍未复习） | `docs/english-wordbook-plugin.md:148,167,190,202`；§4/§5 |
+| 12 | 文档全量重写 | **属实（464 行）**，但至少 4 处与实现不符：`:148`「已掌握后被评 hard/again 会重新参与复习」（实际无入口）、`:190`「同一轮取过的词不会重复取」（>200 会重复）、`:202`「迁移后只剩一条记录」（hash+旧 key 双记录不清理）、`:167`「new_remaining=今天还可学新词数」（未扣已介绍未复习） | `docs/plugins/english-wordbook-plugin.md:148,167,190,202`；§4/§5 |
 
 ---
 
@@ -153,7 +153,7 @@ review 页「今日新学」stat 走 `stats.new_today`，所以介绍完 5 个�
 ### P1-3 `mastered` 实际是终态；文档却宣称「被评 hard/again 会掉出并重新参与复习」
 
 **位置**：`store.py:387-392`（`reviews>=5 且 easy_streak>=2` → mastered，判定优先于 due）、`store.py:602`（`due_words` 只取 `due`）、
-`store.py:881-886`（session 只收 `due`/`new`）；`docs/english-wordbook-plugin.md:148`。
+`store.py:881-886`（session 只收 `due`/`new`）；`docs/plugins/english-wordbook-plugin.md:148`。
 
 **触发条件**：任何词达到 mastered（正常路径：easy 间隔 3 天，第 5 次复习后 2 连续 easy；约 12+ 天）。
 之后：
@@ -191,7 +191,7 @@ review 页「今日新学」stat 走 `stats.new_today`，所以介绍完 5 个�
 
 **位置**：`store.py:303-319`（`_load_for_mutation`：hash 命中就直接返回，**不去看旧 key**）、`store.py:685-705`（`remove_word`：
 只有 hash 未命中才返回 `legacy_key`，命中时只删 hash）、`store.py:287-300`（`_migrate_legacy_record` 删旧 key 只 catch `AppError`）、
-`docs/english-wordbook-plugin.md:202`（「迁移后只剩一条记录」）。
+`docs/plugins/english-wordbook-plugin.md:202`（「迁移后只剩一条记录」）。
 
 **触发条件**（不需要用户做错事）：
 - 跨版本设备混跑：旧版设备仍按旧 key 写词，新版设备已把同词迁移成 hash key，同步回放后两条记录并存；
@@ -423,7 +423,7 @@ D:\development\projects\zhishi\.venv\Scripts\python.exe -m pytest \
 ## 10. 修复状态（修复 agent 回填，第二轮）
 
 > 修复范围：`backend/src/plugins/builtin/english_wordbook/**`（store/tools/routes/`__init__`）、
-> `backend/tests/test_plugin_english_wordbook.py`、`docs/english-wordbook-plugin.md`、本报告 §10。
+> `backend/tests/test_plugin_english_wordbook.py`、`docs/plugins/english-wordbook-plugin.md`、本报告 §10。
 > 复跑：`cd backend && python -m pytest tests/test_plugin_english_wordbook.py -q -p no:cacheprovider`
 > → **83 passed**；全量 `python -m pytest tests -q -p no:cacheprovider` 见交付报告
 > （其余失败仅为环境缺少 `pypdf` 的既有问题，与本插件无关）。
@@ -453,5 +453,5 @@ D:\development\projects\zhishi\.venv\Scripts\python.exe -m pytest \
 | P3-11 页面长卡响应体积 | 📝 文档标注 | 文档 §11 记录 256KB 上限/裁剪方向（需改接口契约，本轮不动） |
 | P3-12 会话并发非原子 | 📝 文档标注 | 文档 §3.5/§11 声明「尽力去重、非分布式一致」 |
 
-**仍未修（明确边界）**：完整 SM-2（`interval *= ease`）、按用户本地时区展示/重置、按账号同步的每日设置、跨端会话并发一致性、列表接口长字段裁剪、前端「今日新学」实时推送。修复后 `docs/english-wordbook-plugin.md` 的承诺已与实现逐条对齐。
+**仍未修（明确边界）**：完整 SM-2（`interval *= ease`）、按用户本地时区展示/重置、按账号同步的每日设置、跨端会话并发一致性、列表接口长字段裁剪、前端「今日新学」实时推送。修复后 `docs/plugins/english-wordbook-plugin.md` 的承诺已与实现逐条对齐。
 

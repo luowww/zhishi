@@ -3,7 +3,7 @@
 > 审计对象（本轮两个交付）：
 > - **A. 插件页面侧栏动态入口（前端）**：`frontend/src/features/settings/pluginNav.ts`、
 >   `frontend/src/components/layout/Sidebar.tsx`、`frontend/src/features/settings/pluginNav.test.ts`、
->   `frontend/src/components/layout/Sidebar.pluginNav.test.tsx`、`docs/plugin-nav.md`
+>   `frontend/src/components/layout/Sidebar.pluginNav.test.tsx`、`docs/plugins/plugin-nav.md`
 > - **B. 插件市场审核后台（plugin-server）**：`plugin-server/app/admin.py`、`plugin-server/app/main.py`、
 >   `plugin-server/tests/test_admin.py`
 >
@@ -120,7 +120,7 @@ python -m pytest tests/test_admin.py -q
 - `frontend/src/routes/index.tsx:104-127`：每个路由元素都是「`RequireServer` + 具体页面组件」，
   `AppShell`/`Sidebar` 在页面组件内部渲染（如 `frontend/src/components/layout/AppShell.tsx:90`，
   `PluginPage.tsx:164`，`PluginsPage.tsx:736`，全仓 38 处 `<AppShell`）。
-- `docs/plugin-nav.md:109`（「组件挂载时一次」）、`:115`（「请求失败静默，保留上一次成功的条目」）。
+- `docs/plugins/plugin-nav.md:109`（「组件挂载时一次」）、`:115`（「请求失败静默，保留上一次成功的条目」）。
 
 **触发条件**：用户正常点侧栏切换任意页面。路由元素类型不同 → React 必然卸载旧页面子树、
 挂载新页面子树 → `Sidebar` 新实例、`pluginNav` 回到空初值 → 再发一次请求。
@@ -143,7 +143,7 @@ python -m pytest tests/test_admin.py -q
 
 ### A-P2-2 同页内启停/卸载不刷新，「残留入口」点击只有错误页兜底
 
-**位置**：`Sidebar.tsx:195-198`（只监听 `window focus`）；`docs/plugin-nav.md:104-122`（刷新时机）；
+**位置**：`Sidebar.tsx:195-198`（只监听 `window focus`）；`docs/plugins/plugin-nav.md:104-122`（刷新时机）；
 `frontend/src/features/settings/PluginsPage.tsx:182`（`setPluginEnabled` 成功后只改本页 state）、
 `:210`（`uninstallPlugin` 同上）、全仓无 `plugin*` 变更后 `window.dispatchEvent`。
 
@@ -169,7 +169,7 @@ Sidebar 监听同一事件（文档 `plugin-nav.md:119-121` 已经写出这个�
 |---|---|---|---|
 | A-P3-1 | `pluginNav.ts:131-140` | `isPluginUsable` 只排除 `enabled===false`、`state` 为 `failed/blocked`；`state==="loading"/"queued"` 且 `enabled` 缺失/true 时仍会生成条目。当前后端 `enabled` 由 `_apis` 派生、加载中为 false，所以只是「依赖后端不变量」的防御缺口 | 明确只放行 `enabled===true`（旧后端兼容改为 `enabled !== false && state !== "loading" && state !== "queued"`），并把不变量写进注释 |
 | A-P3-2 | `pluginNav.ts:201-212` + `Sidebar.tsx:213-217` | 两个不同插件同名（或同插件两页同 `title`）时，`label` 完全相同、折叠态 `title` 也相同，用户无法区分；`label` 不包含 `plugin_id`/来源 | 同名冲突时追加 `plugin_id` 后缀或 `title` 工具提示；`NavItem` 加 `title` 字段 |
-| A-P3-3 | `pluginNav.ts:111-114`（注释「都编码，防止特殊字符把路径带歪」）、`docs/plugin-nav.md:99` | **声明不准确**：`encodeURIComponent("..") === ".."`，本来就不会编码 `..`；真正拦住 `/plugins/../../x` 的是 `isSafePluginId` 与 `PAGE_NAME_RE`（`pluginNav.ts:74,134`）以及后端 `external._ID_RE`/`pages.PAGE_NAME_RE`。函数本身被单独复用时没有防护 | 要么在 `pluginPagePath` 内再断言 id/pageName 合法（不合法抛错/返回 null），要么把注释与文档改成「调用方必须先过滤，编码只防 `/`、空格、中文」 |
+| A-P3-3 | `pluginNav.ts:111-114`（注释「都编码，防止特殊字符把路径带歪」）、`docs/plugins/plugin-nav.md:99` | **声明不准确**：`encodeURIComponent("..") === ".."`，本来就不会编码 `..`；真正拦住 `/plugins/../../x` 的是 `isSafePluginId` 与 `PAGE_NAME_RE`（`pluginNav.ts:74,134`）以及后端 `external._ID_RE`/`pages.PAGE_NAME_RE`。函数本身被单独复用时没有防护 | 要么在 `pluginPagePath` 内再断言 id/pageName 合法（不合法抛错/返回 null），要么把注释与文档改成「调用方必须先过滤，编码只防 `/`、空格、中文」 |
 | A-P3-4 | `pluginNav.ts:127` | `title.includes(plugin)` 用子串判断「已包含插件名」；插件名很短（如 `a`、`AI`）时会误吞前缀，`生词本` vs `生词本进阶` 这类正常组合也可能展示成不像预期 | 改成 `title === plugin \|\| title.startsWith(plugin + " ") \|\| title.startsWith(plugin + "·")` 之类的白名单式判断 |
 | A-P3-5 | `Sidebar.tsx:175-186` | 请求不可取消；`seq` 只决定「接不接受结果」——先发的请求若在后发请求失败后返回，会被丢弃（成功结果白扔）；`focus` 连续触发无去抖；卸载清理后微任务里仍会发一次请求 | 加 `AbortController`（`request()` 目前不支持 signal，可给 `getPlugins` 加可选参数）或 300ms 去抖；失败时不要无条件丢弃更早的成功响应 |
 | A-P3-6 | `Sidebar.tsx:176-182` + `PluginPage.tsx:66` + `PluginsPage.tsx:73` | 同一会话里侧栏、插件页、插件设置页各自 `getPlugins()`，无共享缓存；插件页一次打开会打两次同一接口 | 与 A-P2-1 的模块级缓存合并解决（`useSyncExternalStore` 或 SWR 式封装） |

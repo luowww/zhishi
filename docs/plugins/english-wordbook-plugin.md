@@ -2,8 +2,8 @@
 
 > 代码：`backend/src/plugins/builtin/english_wordbook/`
 > 测试：`backend/tests/test_plugin_english_wordbook.py`（83 个用例，含真实登录态/HTTP 层）
-> 审计与修复状态：`docs/review-english-wordbook-adversarial.md` §9（历史）、
-> `docs/review-english-learning-adversarial.md`（第四轮，修复状态见该文 §10）
+> 审计与修复状态：`docs/archive/reviews/review-english-wordbook-adversarial.md` §9（历史）、
+> `docs/archive/reviews/review-english-learning-adversarial.md`（第四轮，修复状态见该文 §10）
 > 定位：把 **P2 数据（A1）**、**P3 页面（C2 动态数据绑定 + host 组件）**、
 > **P4 技能/提示词/生命周期/事件** 拼成一个**真实可用的每日背单词小产品**：
 > 加词 → 复习会话取词 → 逐词考你 → 按评分推进 SRS → 统计每日闭环 → 页面展示进度。
@@ -282,7 +282,7 @@ record_id 从旧的「归一化字符串」改成 hash 后，旧版写下的记�
 
 ## 5. 页面（`api.page`）：两个页面，每页动态组件 ≤3
 
-框架硬约束（见 `docs/plugin-c2-page-api.md` §1.4）：**每页最多 3 个动态数据组件
+框架硬约束（见 `docs/plugins/plugin-c2-page-api.md` §1.4）：**每页最多 3 个动态数据组件
 （带 `source` 的 `list`/`stat`）、最多 1 个 host 节点**。所以拆成两页：
 
 ### 5.1 `wordbook`（生词本，默认页）
@@ -528,7 +528,7 @@ cd backend && python -m pytest tests -q -p no:cacheprovider
   两个词（hash 不同）；大小写与 NFC 组合形式仍合并。`casefold` 的德语 `ß→ss` 等
   边界同样保留（跨端/大小写稳定优先）。
 - **跨端同步依赖 A1/M5**：本插件只负责 `api.data` / `api.state` 读写，同步由框架层
-  完成；断网/冲突策略见 [zhixu-sync-contract.md](./zhixu-sync-contract.md)。
+  完成；断网/冲突策略见 [zhixu-sync-contract.md](../architecture/zhixu-sync-contract.md)。
 - **事件只记日志**：没有按判题结果自动改词（刻意不做业务耦合）。
 - **Tina→插件反向事件**仍未实现：按钮只能单向给 Tina 发消息，Tina 不能主动刷新插件页面。
 - **卸载钩子只记日志**：数据清理由宿主 `_purge_plugin_local_data` 在钩子之后执行；

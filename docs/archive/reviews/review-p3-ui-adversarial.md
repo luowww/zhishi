@@ -139,7 +139,7 @@ normalize_plugin_context({"plugin_id":"english","page":"split","context":{...带
 ```
 
 即默认配置下，`_normalize_plugin_context` 的 403 分支**永远走不到**；而文档
-（`docs/plugin-c2-page-api.md:214-216`）声称这道门是"防止本机任意进程往 Tina 提示词里塞内容"。
+（`docs/plugins/plugin-c2-page-api.md:214-216`）声称这道门是"防止本机任意进程往 Tina 提示词里塞内容"。
 
 **影响**
 - 任何能发已登录请求的来源（本机进程拿到会话 cookie、被 XSS 的同源脚本、用户 devtools）
@@ -168,7 +168,7 @@ normalize_plugin_context({"plugin_id":"english","page":"split","context":{...带
 - `backend/src/services/chat.py:535-562`（`_save_message` → `_enqueue_chat_message`）：进入聊天消息同步队列，会上云。
 - 另外它会成为会话标题（`services/chat.py:1233-1239`）。
 
-**文档自相矛盾**：`docs/plugin-c2-page-api.md:203-204`、`:220-224` 明确写
+**文档自相矛盾**：`docs/plugins/plugin-c2-page-api.md:203-204`、`:220-224` 明确写
 "不写库、不伪造用户消息、不污染对话历史"，理由是"历史里会出现用户从没说过的话"。
 `initialMessage` 恰好就是"历史里出现用户从没说过的话"，只是换了个字段名。
 
@@ -186,7 +186,7 @@ normalize_plugin_context({"plugin_id":"english","page":"split","context":{...带
 2. 作为 assistant/系统欢迎语展示，不写 `user` 角色、不进同步；
 3. 若产品明确要自动发，必须显式标记来源（如 payload 里 `plugin_initiated=true`），
    并且**不许作为 user 消息进历史/标题/云端**。
-并同步改 `docs/plugin-c2-page-api.md` 的承诺，补 PluginPage 测试断言"打开页面不会自动调 `sendStream`"（或新语义）。
+并同步改 `docs/plugins/plugin-c2-page-api.md` 的承诺，补 PluginPage 测试断言"打开页面不会自动调 `sendStream`"（或新语义）。
 
 ---
 

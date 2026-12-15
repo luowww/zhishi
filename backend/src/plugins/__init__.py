@@ -1,6 +1,6 @@
 """插件系统。
 
-一个收口，三个来源（详见 :mod:`src.plugins.external` 与 ``docs/plugin-development.md``）：
+一个收口，三个来源（详见 :mod:`src.plugins.external` 与 ``docs/plugins/plugin-development.md``）：
 
 1. **外部插件**（``storage/plugins/<id>/``，含 ``plugin.json`` + 代码）：**主推形态**。
    官方插件（bundled）、用户本地装的（local）、以后从插件服务器下的（remote）都走这条路。

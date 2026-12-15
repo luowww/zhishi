@@ -10,7 +10,7 @@
 > - 客户端 `D:\development\projects\zhishi`，`feature/plugin-core`，`def552a feat(plugin): P3 界面层… + P1 数据层收尾`
 > - zhixu `D:\development\projects\tinacode\zhixu-backend`，`test-merge`，`7e53199 feat(sync): 插件数据单调 seq 游标 + schema_version/base_rev + 幂等重试`
 > - 契约：`docs/plugin-a1-contract.md`、`docs/plugin-extension-design.md §12.6`（§ 编号下同）
-> - 上一轮审计：`docs/review-p2-adversarial.md`（本轮声称修掉其中的 P0/P1 项，下文会对照）
+> - 上一轮审计：`docs/archive/reviews/review-p2-adversarial.md`（本轮声称修掉其中的 P0/P1 项，下文会对照）
 >
 > 行号说明：**所有 `file:line` 以上面两个基线 commit 为准**。审计期间其它并行改动仍在工作区进行
 > （例如 `backend/src/plugins/api.py` 的 `data_dir` 已被并行的 P3 改动后移约 6 行），核对时以代码内容为准。

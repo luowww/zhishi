@@ -9,7 +9,7 @@
 - ``api.prompt_section``：告诉 Tina 英语题的讲法
 - ``api.material_kind`` / ``api.material_handler``：声明「英语试卷」资料类型，宿主解析完成
   后用宿主 LLM 分类，命中后交给本插件用 LLM 抽取结构化卷子，结果存 ``api.data``
-  （见 ``exam_paper.py`` 与 ``docs/plugin-material-pipeline.md``）
+  （见 ``exam_paper.py`` 与 ``docs/plugins/plugin-material-pipeline.md``）
 
 发音**不依赖任何外部服务**：交给浏览器 / 系统 TTS（Web Speech API），插件只给
 ``{text, lang}``；以后要接真人录音或云端 TTS，把 ``audio.src`` 填上，前端会自动优先用 src。

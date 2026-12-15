@@ -245,8 +245,9 @@ stdin/stdout 各一行一个 JSON 对象，UTF-8。**stdout 是协议通道**，
 - 需要真实的 Python 解释器：开发态 / 桌面端（带 Python）可用；**PyInstaller
   打包 exe 与 Android/Chaquopy 没有子进程解释器 → 不可信插件 fail-closed 不加载**。
   这两类端要支持社区插件，必须把「解释器 + runner」作为资源带进包（后续工作）。
-  注意：当前正式 Android APK 是 Capacitor 远程壳，插件运行在后端，不是手机内 Python；
-  这里的 Android/Chaquopy 指内嵌 Python 的实验包。
+  注意：当前正式 Android APK 是 Chaquopy 独立包（内嵌 FastAPI/前端/WebView）；
+  它虽然有内嵌 Python，但不提供沙箱所需的独立子进程解释器，所以 explicit 仍 fail-closed；
+  内置/受信插件随内嵌后端运行。旧 Capacitor 远程壳已废弃。
 - runner 用 `python -I` 启动；宿主只传最小环境变量（不传 token/config/PYTHONPATH）。
 - 保证契约：标准库 + 插件自己的目录。开发环境里宿主 venv 的第三方库（如 `fastapi`）
   可能因 Python 环境而可见，但**不要依赖**；换宿主/打包环境不保证存在。

@@ -19,17 +19,19 @@
 
 ### 0.1 APK 要不要重打？（经常被问）
 
-**不用**。`frontend/capacitor.config.ts` 用的是 `server.url`（同源模式）：APK 只是个壳，WebView 打开的是**服务器上的页面**。
-CI（`.github/workflows/android-apk.yml`）强制要求后端地址，没配就直接失败退出，所以不会出现「包里塞了一份旧 dist」。
+**要重打。** 当前正式 Android APK 是 **Chaquopy 独立包**：后端、前端 `dist`、提示词/技能、ONNX
+都内嵌在 APK 里，WebView 加载手机本机后端；它不连接服务器上的页面。旧的 Capacitor `server.url`
+远程壳已废弃（归档在 `docs/archive/android-capacitor/`）。
 
 | 改了什么 | 要重打 APK 吗 |
 | --- | --- |
-| 前端页面 / 样式 / 文案 | ❌ 不用（但要**重建并部署** `dist`，否则手机上还是旧的） |
-| 后端接口 | ❌ 不用 |
-| **服务器地址**（换域名 / 换端口） | ✅ **必须** —— 地址是打 APK 时注入写死的，旧 APK 会指向老地址打不开 |
-| `capacitor.config.ts` / 应用名 / 图标 / 启动图 / 明文 HTTP 权限 | ✅ 必须 |
+| 前端页面 / 样式 / 文案 | ✅ 要（构建时内嵌 `dist`）；同时照常部署后端 `dist` 给浏览器端 |
+| 后端接口 / 后端逻辑 | ✅ 要（后端也在 APK 内） |
+| 云端地址（`zhixu_base_url`） | ✅ 要（构建时注入） |
+| 应用名 / 图标 / 启动图 | ✅ 要 |
 
-两个副作用要记住：① 一份 APK 服务所有已装用户，服务器一更新就是全员新版（没有灰度、没有"旧版 APK"可退）→ 部署前务必先备份 `dist`；② 手机 WebView 里也有 Service Worker，换完前端若还是旧界面，先访问一次 `/api/v1/pwa-reset`。
+构建入口：`.github/workflows/android-chaquopy-probe.yml`，输入 `zhixu_base_url`；产物在
+`chaquopy-probe-apk` artifact 的 `app-debug.apk`。旧 `ZHISHI_SERVER_URL` / Capacitor 步骤已废弃。
 
 ---
 
@@ -133,6 +135,6 @@ mv dist.bak-<刚才备份的后缀> dist
 1. Let's Encrypt **IP 证书 160 小时续期** + deploy-hook 里 reload 服务；
 2. 反代透传 **`X-Forwarded-Proto: https`**；
 3. **80 端口**只用于 ACME；
-4. 若提供 HTTPS 且要跑 APK（Capacitor 壳），`ZHISHI_SERVER_URL` 必须用 `https://`。
+4. 当前 Android APK 是 Chaquopy 独立包，云端地址通过构建输入 `zhixu_base_url` 注入；改地址需重打 APK。
 
 > 这些都是「已经在服务器上配过、但需要在续期/变更时别踩坑」的项，不属于本次前端部署范围。

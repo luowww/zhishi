@@ -37,7 +37,8 @@ docs/
 ├─ archive/
 │  ├─ reviews/               # 历史对抗审查报告
 │  ├─ qa/                    # 历史 QA 验收记录
-│  └─ english/               # English 合并前文档/早期规划
+│  ├─ english/               # English 合并前文档/早期规划
+│  └─ android-capacitor/     # 已废弃的 Capacitor 远程壳方案
 ```
 
 ## guides/ — 开发与运维
@@ -121,6 +122,7 @@ docs/
 - [archive/reviews/](./archive/reviews/)：历史对抗审查/审计报告（`review-*.md`）。
 - [archive/qa/](./archive/qa/)：历史 QA 验收记录（`QA_*.md`）。
 - [archive/english/](./archive/english/)：English 合并前文档/早期规划。
+- [archive/android-capacitor/](./archive/android-capacitor/)：已废弃的 Capacitor 远程壳方案（旧 APK CI）。
 
 这些文档里可能还在引用已删除的旧文档、旧行号或旧 API；它们保留用于追溯，**不要作为当前开发依据**。当前依据是上面的 guides / plugins / architecture / design 和代码本身。
 

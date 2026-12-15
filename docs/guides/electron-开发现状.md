@@ -109,7 +109,7 @@ dev 时页面 origin 是 `http://localhost:5173`，而后端在 `http://127.0.0.
 2. **登录态拿不到**：会话 Cookie 是 `samesite="lax"`（`backend/src/api/auth.py:27-36`），前端 `fetch` 带 `credentials: "include"`（`api.ts:183-186`）。`localhost:5173 → 127.0.0.1:7777` 属于**跨站**（localhost ≠ 127.0.0.1），Lax Cookie 不会发送 → `/api/v1/*` 一律 401（`backend/src/main.py:104-105`）。填 `localhost:7777` 才算同站，但仍是跨源。
 3. **写请求 403**：后端有 CSRF 同源校验，`backend/src/main.py:107-115`：`POST/PUT/PATCH/DELETE` 时 `urlparse(origin).netloc != host` 就 403「跨站请求被拒绝」。dev 下 `origin = localhost:5173`、`host = localhost:7777` → 必然不等 → **所有写操作 403**。
 
-这正是 `frontend/capacitor.config.ts:3-18` 里写过的同一个坑（Android 壳为此改用 `server.url` 让页面与后端同源，「否则 cookie 不发送、写请求 403」）。Electron dev 模式**没有对应方案**。
+旧 Capacitor 壳曾为此改用 `server.url`（已废弃）；当前 Android APK 用 Chaquopy 内嵌后端，WebView 加载本机同源页面。Electron dev 模式**没有对应方案**。
 
 → 结论：**Electron dev 模式目前只能当「纯 UI 预览」用**（看布局、跑 HMR），任何要登录/写数据的操作都会失败。日常开发实际上还是「浏览器开 17777」（`start.bat` + `frontend npm run build`）或「浏览器开 5173 + 手填地址看界面」。
 
@@ -276,7 +276,7 @@ env ZHISHI_BACKEND_EXE
 | 🟡 低 | 开发时图标路径 `desktop/app/public/logo.png` 不存在 → 默认 Electron 图标 | `main.js:56-62` |
 | 🟡 低 | `npm run icon` 依赖仓库根 `.venv` + PIL，本 worktree 直接失败（实测） | `package.json:10`、§6.2 |
 | 🟡 低 | 无菜单（只有 `autoHideMenuBar`，Alt 出默认 Electron 菜单）、无托盘、无自动更新（无 electron-updater）、无 crashReporter | grep `Menu|Tray|updater|crash` 零命中 |
-| 🟡 低 | 只有 win 配置，无 mac/linux；无桌面端 CI（只有 `.github/workflows/android-apk.yml`） | `electron-builder.yml`、`.github/workflows/` |
+| 🟡 低 | 只有 win 配置，无 mac/linux；无桌面端 CI；Android 当前构建是 `.github/workflows/android-chaquopy-probe.yml`（旧 `android-apk.yml` 已删除） | `electron-builder.yml`、`.github/workflows/` |
 | 🟡 低 | 文档缺失：`docs/` 全库 grep `electron` **零命中**；`frontend/run.bat` 提示了不存在的 `npm run electron:dev` | `docs/*.md`、`frontend/run.bat`、`frontend/package.json:6-16` |
 | 🟡 低 | 打包后日志文件双写：Electron 与后端都写 `zhishi-backend.log`（打包时 cwd == runtime_dir） | `main.js:63-65` ↔ `backend/src/main.py:278` |
 | 🟡 低 | 无 `will-navigate` 拦截、无权限请求处理 | `main.js:362-367` 只处理 window.open |

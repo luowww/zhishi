@@ -36,7 +36,7 @@
 | 本地 API 只有同源 CSRF 与本地会话，没有按设备的强认证 | `backend/src/main.py:113-145` | 反代把本地后端暴露出去后，拿到一个浏览器会话的人可共用同一份网关凭据 |
 | 受信任插件（内置/official/verified）是**进程内 Python**，可读整个数据库；`explicit` 插件走子进程沙箱但并非 OS 级隔离 | [plugin-development.md](../plugins/plugin-development.md)、[plugin-sandbox-isolation.md](../plugins/plugin-sandbox-isolation.md) | 内置/受信插件是本地 key 的直接读取面；沙箱只降低风险，不能把插件当安全边界 |
 | 客户端不跟踪 token 过期时间，也不刷新 | `backend/src/core/zhixu_client.py:168-210`；`backend/tests/test_zhixu_auth.py:83-90` | 现状默认 access token 与 api_key 都按“长期有效”对待；无法做短 TTL 下的自动续期 |
-| APK 有 Capacitor 远程壳与 Chaquopy 内嵌 Python 两种形态；内嵌 probe 的 debug 构建 `minifyEnabled false`，Python `src` 直接打进 APK | `apk生成技术方案/README.md:1-32`；`android-probe/app/build.gradle` | 客户端代码可逆向；key 虽非硬编码，但登录/存储/调用流程可被完整还原 |
+| 当前正式 APK 是 Chaquopy 独立包（内嵌 Python + WebView；debug 构建 `minifyEnabled false`，Python `src` 直接打进 APK）；旧 Capacitor 远程壳已废弃 | `docs/archive/android-capacitor/README.md`；`android-probe/app/build.gradle` | 客户端代码可逆向；key 虽非硬编码，但登录/存储/调用流程可被完整还原 |
 | zhixu 已有 `auth_sessions.device_id/platform/last_seen_at` 与平台限额（安卓 2 / 桌面 1） | `docs/architecture/zhishi-cloud-architecture.md:35-42`；`docs/plugins/zhixu-plugin-management.md:46` | 设备绑定不是从零开始，可以复用会话表与踢人逻辑 |
 
 > 补充：zhixu 服务端签发 token 的 TTL/刷新实现不在本仓库，客户端也不解析 `exp`；因此**现状必须按“access token 也可能是长期可用”来设计**，不能假设“只要 api_key 短期就安全”。
@@ -812,7 +812,7 @@ X-Zhixu-Signature: base64url(HMAC-SHA256(session_sig_key, canonical))
 | `backend/src/core/llm.py` | `resolve_llm_config()` 返回短期 token；`create_llm()` 不感知 key 来源；不需要改 tina 协议 | `359-387` 只改凭据来源 |
 | `backend/src/core/config.py` | 非 loopback 强制 `https://`；新增 `security` 开关（legacy key 接受、attestation 要求）；默认地址仅 dev | 自部署 HTTP 给明确警告/拒绝；避免 MITM 直接拿 token |
 | `backend/src/main.py` | 本地模式 `host=127.0.0.1`；需要公网托管时显式 `ZHISHI_HOST` + 反代 + 认证；本地 API 加并发/速率限制；安全响应头 | `412` 现在非桌面绑 `0.0.0.0`；`135-143` 仅 CSRF，不够 |
-| `backend/src/core/device_info.py` + Android 工程 | 增加设备公钥/Play Integrity 桥（P1）；上报 App 签名证书摘要；DPAPI/Keystore 辅助 | Chaquopy 调 Java Keystore；Capacitor 壳可走原生插件 |
+| `backend/src/core/device_info.py` + Android 工程 | 增加设备公钥/Play Integrity 桥（P1）；上报 App 签名证书摘要；DPAPI/Keystore 辅助 | Chaquopy 调 Java Keystore；旧 Capacitor 壳已废弃 |
 | `frontend` | 设置页显示“当前设备/活跃会话/网关到期/今日用量”；“下线其他设备”；不展示 token/key | 只调本地后端新端点 |
 | 测试 | 更新 `backend/tests/test_gateway_client.py`、`test_zhixu_auth.py`、`test_gateway_stream_guard.py` 的 fixture/断言；新增 refresh 轮换、重用、设备不一致、配额、401 重试 | 现有测试明确断言 `api_key` 保存/脱敏（`test_gateway_client.py:455-533`），需要同步改 |
 
@@ -1106,7 +1106,7 @@ X-Zhixu-Signature: base64url(HMAC-SHA256(session_sig_key, canonical))
 - `docs/architecture/zhixu-sync-contract.md`（§2.3 明确 v1 明文存 token）
 - `docs/architecture/zhishi-cloud-architecture.md`（设备/会话现状）
 - [plugin-development.md](../plugins/plugin-development.md) / [plugin-sandbox-isolation.md](../plugins/plugin-sandbox-isolation.md)（插件信任与隔离边界）
-- `apk生成技术方案/README.md`、`android-probe/app/build.gradle`（APK/Chaquopy 形态与可逆性）
+- `android-probe/app/build.gradle`、`docs/archive/android-capacitor/README.md`（当前 APK 与旧 Capacitor 方案）
 
 ---
 

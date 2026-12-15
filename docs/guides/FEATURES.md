@@ -44,13 +44,14 @@
 ### 2.1 安装/打开
 
 - Windows：运行 `Zhishi-Setup-0.4.0.exe`；安装后从开始菜单打开「知拾」。
-- Android：当前正式 APK 是 **Capacitor 远程壳**，需要连接后端；它不把插件运行在手机里。
+- Android：当前正式 APK 是 **Chaquopy 独立包**：内嵌 FastAPI 后端、前端和 ONNX 模型，WebView 加载本机后端；旧 Capacitor 远程壳已废弃。
 - 浏览器/开发：`frontend` 通过 Vite 代理到本地后端；具体见 [DEV_GUIDE.md](./DEV_GUIDE.md)。
 
 ### 2.2 连接服务器
 
-首次启动需要填写后端地址（本机默认 `http://127.0.0.1:7777`；测试环境为
-`http://111.231.255.88:8769`）。设置后可健康检查连接。
+桌面/浏览器首次启动需要填写后端地址（本机默认 `http://127.0.0.1:7777`；测试环境为
+`http://111.231.255.88:8769`）。Android 独立包无需填后端地址：后端已内嵌，云端地址由构建时
+`zhixu_base_url` 注入。
 
 ### 2.3 登录与引导
 
@@ -329,7 +330,7 @@ PDF/阅读：
 ### 4.4 技术架构
 
 ```text
-Electron 桌面壳 / 浏览器 / Android Capacitor 远程壳
+Electron 桌面壳 / 浏览器 / Android APK（Chaquopy 内嵌后端 + WebView）
                     │
                     ▼
           React + Vite 前端（SPA/PWA）
@@ -350,7 +351,7 @@ Electron 桌面壳 / 浏览器 / Android Capacitor 远程壳
 
 - 桌面端：Electron 外壳 + PyInstaller 打包的 Python 后端；
 - 开发端：直接运行 Python 后端 + Vite 前端；
-- 移动端：当前正式 APK 是远程壳；Chaquopy 是实验性的内嵌 Python 包；
+- 移动端：当前正式 APK 是 Chaquopy 独立包（后端 + 前端 + WebView 内嵌）；旧 Capacitor 远程壳是已废弃方案；
 - 数据默认本地优先，登录后同步；每账号独立 SQLite；资料文件落本地 storage/云存储。
 
 ### 4.5 AI 与数据管线
@@ -384,7 +385,7 @@ Electron 桌面壳 / 浏览器 / Android Capacitor 远程壳
 - **不把本地 tina.env 作为 LLM 兜底**：未登录/网关 Key 未就绪时明确返回 `LLM_NOT_READY`，不静默降级；
 - **会话安全**：`device-session` 需要有效本地会话；退出登录清凭据/会话/续期线程；
 - **插件信任**：manifest 的 `official` 不参与信任；本地 sha256 → verified 是当前实现，需按受信包对待；
-- **沙箱边界**：explicit 只是进程隔离 + API 收窄，不是 OS 级沙箱；安装版/Chaquopy 无 Python 解释器时 fail-closed；
+- **沙箱边界**：explicit 只是进程隔离 + API 收窄，不是 OS 级沙箱；安装版/Android Chaquopy 不提供沙箱所需的独立子进程解释器时 fail-closed；
 - **上传/解析限制**：当前上传/预览/zip 仍有全量读内存问题，已知风险，见 KNOWN_ISSUES。
 
 ---
@@ -392,10 +393,10 @@ Electron 桌面壳 / 浏览器 / Android Capacitor 远程壳
 ## 5. 当前限制与已知问题
 
 1. **AI 需要登录/网关 Key**：没有本地 LLM 兜底；未登录或 Key 过期时 AI 功能不可用。
-2. **外部 explicit 插件在 Windows 安装版/Chaquopy 上不可用**：会装进去但 `state=failed`；内置插件和受信路径可用。
+2. **外部 explicit 插件在 Windows 安装版/Android APK 上不可用**：会装进去但 `state=failed`；内置插件和受信路径可用。
 3. **official 市场当前没有随包 official 插件**：需要另行部署 `plugin-server` 和签名/分发链路。
 4. **上传/预览/zip 导入 OOM 风险**：大文件/zip 炸弹可能拖垮后端，尚未修复。
-5. **Android 当前是远程壳**：插件运行在后端；Chaquopy 是实验形态。
+5. **Android 当前是 Chaquopy 独立包**：后端/前端内嵌在 APK；插件随包运行；AI 仍需联网访问 zhixu 网关；旧 Capacitor 远程壳已废弃。
 6. **单账号/进程级当前账号**：多用户部署需要“退出再登录”，不能并行切多个账号。
 7. **旧版 0.3.x 不再适配测试服务器**：旧长期 Key 被短效 Key 机制拒绝，需使用 0.4.0。
 8. 其它 P2/P3 见 [KNOWN_ISSUES.md](./KNOWN_ISSUES.md)。

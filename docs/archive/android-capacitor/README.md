@@ -1,3 +1,8 @@
+> **历史归档（2026-12 核对）**：这是已废弃的 **Capacitor 远程壳**方案（旧 CI `.github/workflows/android-apk.yml`，已删除）。
+> 当前正式 Android APK 是 **Chaquopy 独立包**：内嵌 FastAPI 后端、前端和 ONNX，WebView 加载本机后端；
+> 构建入口是 `.github/workflows/android-chaquopy-probe.yml`，当前说明见 [README.md](../../../README.md) 的「打包成 Android APK」。
+> 本文仅用于追溯旧方案，不要按它构建当前 APK。
+>
 # 知拾 Android APK 生成技术方案
 
 > 版本：v1（对应仓库当前实现）

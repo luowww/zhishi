@@ -157,42 +157,29 @@ zhishi/
 - 未安装时**不报错**——该资料会置为「等待 OCR」排队；到「设置 → MinerU 文档解析」可**一键安装到独立环境**（`~/.zhishi/mineru`），装好后自动重试排队资料；
 - 也可改用**云端 mineru.net**（免安装，填 Token 即可）。
 
-## 打包成 Android APK（可选）
+## 打包成 Android APK
 
-不想装 Android Studio？仓库自带 GitHub Actions 工作流，**在网页上点一下就出 APK**。
-
-**为什么是「同源壳」**：知拾登录用的是 `SameSite=Lax` 的 cookie，且写请求有同源校验
-（`backend/src/main.py`）。所以 APK 用 Capacitor 的 `server.url` **直接加载后端地址**——
-页面 origin 就是后端 origin，登录与写操作全部照常、**后端零改动**；后端更新后打开 APK
-即最新版，不必重新打包。
+当前正式 Android APK 是 **Chaquopy 独立包**：FastAPI 后端、前端 `dist`、提示词/技能、ONNX 模型都内嵌在 APK 里，
+WebView 加载手机上的本机后端（`127.0.0.1`）。它**不是** Capacitor 远程壳；旧的远程壳方案和 CI 已废弃，归档在
+[docs/archive/android-capacitor/](docs/archive/android-capacitor/)。
 
 **步骤**
-1. 仓库 `Settings → Secrets and variables → Actions → Variables` 新增
-   `ZHISHI_SERVER_URL` = 你后端的地址，例如 `https://1.2.3.4:17777`
-   （https 用 Let's Encrypt 的 **IP 证书**即可，公开信任、**不需要备案**；
-   若后端是 http，写成 `http://1.2.3.4:17777` 也能用，CI 会自动放行明文）
-2. `Actions → Build Android APK → Run workflow`
-3. 跑完后在该次运行的 **Artifacts** 下载 `zhishi-apk`（`app-debug.apk`），传到手机安装
 
-**本地自建（可选，需 JDK 21 + Android SDK）**
-```bash
-cd frontend
-CAP_SERVER_URL=https://1.2.3.4:17777 npm run build
-npm run cap:add && npm run cap:sync
-# 仅当后端是 http:// 时才需要：
-# node scripts/enable-android-cleartext.mjs android/app/src/main/AndroidManifest.xml
-cd android && ./gradlew assembleDebug
-```
+1. 打开 GitHub `Actions → Android Chaquopy 探测 → Run workflow`；
+2. 输入 `zhixu_base_url`（测试环境填 `http://111.231.255.88:8769`；留空则用本机默认）；
+3. 跑完后在该次运行 **Artifacts** 下载 `chaquopy-probe-apk` 里的 `app-debug.apk`，传到手机/平板安装。
 
-**注意**
-- **https 后端**：`cleartext` 自动为 false，无需内置 CA（公开信任的证书 WebView 直接认）
-- **http 后端**：`capacitor.config.ts` 会自动开 `cleartext`，CI 再补
-  `usesCleartextTraffic`（API 28+ 默认禁明文，不加会白屏）。**明文只适合内网/Tailscale**，
-  公网请务必用 https
-- 用 **Let's Encrypt IP 证书**要注意：有效期只有 **160 小时（约 6.7 天）**，必须配好
-  自动续期 + deploy-hook reload；一旦续期失败，App 会直接报证书错误打不开
-- APK 必须能访问到该地址（同一网络或公网可达）；地址/协议变了要重跑一次 workflow
-- `frontend/android/` 是 CI 现场生成的，不入库
+**当前实际值**
+
+- 构建工作流：`.github/workflows/android-chaquopy-probe.yml`（名字里的 `probe` 是历史命名，实际就是当前正式 APK 构建）；
+- 应用名：竹渐；applicationId：`com.zhishi.probe`；versionName：`0.1`（仍是历史命名）；
+- 登录/云端同步/AI 走构建时注入的 `zhixu_base_url`（测试服务器），所以**换云端地址需要重新打 APK**；
+- 本地资料/学习/笔记在手机内嵌后端；AI 仍需联网访问 zhixu 网关；
+- 旧 `.github/workflows/android-apk.yml`（Capacitor 远程壳）已删除，不要再用它出包。
+
+**本地构建（可选，需要 JDK 21、Python 3.13 和 Android SDK）**
+
+参考 `android-probe/` 与 workflow；本地构建同样会把 `backend/src`、`frontend/dist` 等打进 APK。
 
 ## 常见问题
 

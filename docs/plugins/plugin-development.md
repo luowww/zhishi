@@ -10,9 +10,9 @@
 
 | 你要做的插件 | 应该走哪条路 | 为什么 |
 |---|---|---|
-| 随知拾一起发布、需要进 Windows 安装包、或要用 Tina 提示词、技能、C6 自定义 UI、资料流水线 | **内置插件** | 主进程内运行，随包编译；安装版可用，Android 远程壳也使用后端内置插件 |
+| 随知拾一起发布、需要进 Windows 安装包/Android APK、或要用 Tina 提示词、技能、C6 自定义 UI、资料流水线 | **内置插件** | 主进程内运行，随包编译；Windows 安装版与 Android APK 均可用 |
 | 官方/市场分发的插件 | **official / verified 外部插件** | 受信任外部插件走进程内；机制在，但当前仓库没有随包 official 包，需分发/签名链路（见 §5） |
-| 自己或测试人员本地试装的社区 zip | **external explicit 插件** | 子进程沙箱；**目前只在带真实 Python 的开发后端可用，安装版和 Chaquopy 实验包会拒载** |
+| 自己或测试人员本地试装的社区 zip | **external explicit 插件** | 子进程沙箱；**目前只在带真实 Python 的开发后端可用，Windows 安装版和 Android APK 会拒载** |
 
 > **最重要的当前限制：普通外部 zip 插件（explicit）在 0.4.0 安装包里 `fail-closed`，装进去也不会加载。**
 > 这不是 bug，是沙箱缺少 Python 解释器的既有约束。见 [plugin-sandbox-isolation.md](./plugin-sandbox-isolation.md)。
@@ -22,16 +22,17 @@
 
 ## 1. 运行环境与信任矩阵
 
-> **Android 先说明**：当前正式 Android APK 是 Capacitor 远程壳，插件实际运行在配置的后端
-> （桌面/服务器）；仓库里的 `android-chaquopy-probe` 才是内嵌 Python 的实验包。
-> 所以不要把 Android 客户端当成独立的“插件运行端”。`platforms` 按**后端运行环境**判断
-> （`backend/src/core/zhixu_client.py`），不是按手机 OS 判断。
+> **Android 先说明**：当前正式 Android APK 是 **Chaquopy 独立包**：FastAPI 后端、前端和 ONNX
+> 都内嵌在 APK 里，WebView 加载手机上的本机后端；插件运行在这个内嵌后端中，不是连远程页面壳。
+> 构建入口是 `.github/workflows/android-chaquopy-probe.yml`（名字里的 probe 是历史命名）。
+> 旧的 Capacitor 远程壳方案已废弃，归档在 `docs/archive/android-capacitor/`。
+> `platforms` 仍按**后端运行环境**判断（`backend/src/core/zhixu_client.py`），APK 内是 android。
 
-| 形态 | 运行宿主/信任 | 开发 Python 后端 | Windows PyInstaller 后端 | Chaquopy 实验包 | 能用什么 |
+| 形态 | 运行宿主/信任 | 开发 Python 后端 | Windows PyInstaller 后端 | Android APK（Chaquopy） | 能用什么 |
 |---|---|---|---|---|---|
-| `builtin` 内置插件 | 主进程，全权限，official | ✅ | ✅ | 需随该包重新编译 | 全部 API，含 host UI、prompt、skill、C6、material |
-| 外部 `official` / `verified` | 主进程，受信任 | 机制可用；当前仓库 `official_plugins/` 为空，需要市场/签名链路 | 同左，取决于安装台账/分发构建 | 需单独验证 | 受信能力；`official` 由服务端/预装台账决定，**不是 manifest 自声明** |
-| 外部 `explicit`（手装 zip） | 子进程沙箱，不可信 | ✅ | ❌ `fail-closed`：无 Python 解释器，拒载 | ❌ `fail-closed` | routes、tools、hooks、data/state、C2 页面等；不能用 host UI、prompt、skill、C6、material 等受信能力 |
+| `builtin` 内置插件 | 主进程，全权限，official | ✅ | ✅ | ✅（构建时随 backend/src 打入） | 全部 API，含 host UI、prompt、skill、C6、material |
+| 外部 `official` / `verified` | 主进程，受信任 | 机制可用；当前仓库 `official_plugins/` 为空，需要市场/签名链路 | 同左，取决于安装台账/分发构建 | 需随构建带 official_plugins/台账；当前未随包 official | 受信能力；`official` 由服务端/预装台账决定，**不是 manifest 自声明** |
+| 外部 `explicit`（手装 zip） | 子进程沙箱，不可信 | ✅ | ❌ `fail-closed`：无独立沙箱解释器，拒载 | ❌ `fail-closed`：无子进程 runner | routes、tools、hooks、data/state、C2 页面等；不能用 host UI、prompt、skill、C6、material 等受信能力 |
 | `allow_unsigned`（手拷目录） | 子进程沙箱，不可信 | ✅（仅开发） | ❌ | ❌ | 同 `explicit` |
 
 当前仓库实际状态：
@@ -55,7 +56,7 @@
   error: 沙箱隔离加载失败：当前是打包运行（没有可用的 Python 解释器）……
   ```
 
-- 开发版能跑 external explicit，不代表安装版也能跑；Android 远程壳的插件运行在它连接的后端上。
+- 开发版能跑 external explicit，不代表安装版/Android APK 也能跑：Android 是内嵌后端，但 explicit 仍缺独立沙箱子进程。
 
 ---
 
@@ -165,7 +166,7 @@ def register(api):
 
    目录下的 `plugin.json` / `content.json` 会随 spec 中的 `builtin` 数据目录一起打进包；确认你的数据文件确实在 `_internal/src/plugins/builtin/<id>/`。
 
-3. 如需要 Android：确认 Android/Chaquopy 的打包配置也收集该模块；内置插件会被随包编译。
+3. 如需要 Android：当前 Chaquopy workflow 会把整个 `backend/src` 复制进 APK 的 Python 资源；新增内置模块随 `src` 一起打包，确认构建日志/APK 内文件存在。
 
 ### 3.3 测试
 
@@ -447,6 +448,15 @@ pages: [{name: home, ...}]
 5. 先停掉占用 `win-unpacked` 的应用/后端，否则 electron-builder 会 `EBUSY`。
 6. 用打包后的 `zhishi-backend.exe` 再验证插件（内置插件直接测；explicit 会 fail-closed）。
 7. 安装版本号与测试人员确认；不要在不必要时反复 bump 小版本。
+
+### Android APK（当前正式路径）
+
+- 当前正式 APK 是 Chaquopy 独立包：`backend/src`、`prompts`、`skills`、`frontend/dist`、ONNX 模型都打进 APK；
+  WebView 加载本机 `127.0.0.1` 后端；AI/登录走构建时注入的 `zhixu_base_url`。
+- GitHub Actions：`.github/workflows/android-chaquopy-probe.yml` → Run workflow → 输入 `zhixu_base_url`
+  （测试环境 `http://111.231.255.88:8769`）→ artifact `chaquopy-probe-apk` → `app-debug.apk`。
+- 当前 applicationId 仍是历史命名 `com.zhishi.probe`，应用名「竹渐」，versionName `0.1`；这是当前构建的实际值。
+- 旧 Capacitor 远程壳方案（原 `.github/workflows/android-apk.yml`、旧 `apk生成技术方案/`）已废弃并归档到 `docs/archive/android-capacitor/`，不再作为正式构建。
 
 `electron-builder.yml` 已用 `extraFiles` 把 `backend-clean` 放进安装目录；`assemble_desktop.ps1` 仍主要用于开发目录（`win-unpacked`），不是 NSIS 安装包的完整替代。
 

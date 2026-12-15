@@ -6,9 +6,11 @@
 > 实现：`frontend/src/features/settings/pluginNav.ts`（纯函数）+
 > `frontend/src/components/layout/Sidebar.tsx`（渲染 + 刷新）。
 
-插件用 `api.page(name, layout, title=..., icon=...)` 声明的页面，会自动出现在左侧导航的
-**「插件页面」**分组里；不需要改前端代码，也不需要前端知道页面长什么样。点条目直接进
+插件用 `api.page(name, layout, title=..., icon=..., nav=...)` 声明的页面，会自动出现在左侧导航里；
+不需要改前端代码，也不需要前端知道页面长什么样。点条目直接进
 `/plugins/<plugin_id>/page/<page_name>`。
+
+`nav` 决定分组：默认 `plugins`（「插件页面」），也可选 `main`（「主要」）或 `learning`（「学习」）。
 
 ---
 
@@ -20,13 +22,13 @@
 
 ```json
 {
-  "plugin_id": "english-wordbook",
-  "name": "英语生词本",
+  "plugin_id": "english",
+  "name": "英语",
   "enabled": true,
   "state": "ready",
   "pages": [
-    { "name": "wordbook", "title": "生词本", "icon": "book" },
-    { "name": "review", "title": "背单词", "icon": "repeat" }
+    { "name": "listening", "title": "听力", "icon": "headphones", "nav": "learning" },
+    { "name": "review", "title": "背单词", "icon": "repeat", "nav": "plugins" }
   ]
 }
 ```
@@ -52,9 +54,10 @@
 
 ## 3. 分组与位置
 
-- 分组标题：**「插件页面」**；没有可用页面时**整个分组不渲染**。
-- 位置：在「学习」分组之后、**「个人」分组之前**；原有分组顺序（首页 / 主要 / 学习 / 个人）
-  与条目顺序语义不变。
+- 按页面摘要的 `nav` 分组：`plugins`（默认）→**「插件页面」**，`main` →**「主要」**，
+  `learning` →**「学习」**；对应分组没有可用页面时**整个分组不渲染**。
+- 「插件页面」分组位置在「学习」之后、**「个人」之前**；`main`/`learning` 页面与原有分组条目
+  使用同一套分组顺序和排序规则。
 - 侧栏折叠（图标栏）与移动端抽屉复用同一套分组：折叠时按现有规则隐藏文字、用 `title`
   展示名称，不新增移动端专属逻辑。
 
@@ -83,7 +86,7 @@
 
   | icon | 图标 | icon | 图标 |
   |---|---|---|---|
-  | `book` | BookOpen | `layout` | LayoutGrid |
+  | `book` / `wordbook` / `english` | BookOpen | `layout` | LayoutGrid |
   | `check` | Check | `repeat` | Repeat |
   | `list` | List | `table` | Table2 |
   | `chart` / `stats` | BarChart3 | `file` | FileText |
@@ -92,7 +95,8 @@
   | `globe` | Globe | `star` | Star |
   | `home` | Home | `settings` | Settings |
   | `chat` | MessageSquare | `puzzle` | Puzzle |
-  | `zap` | Zap | 其它/未知/空 | **Puzzle（默认）** |
+  | `zap` | Zap | `headphones` / `audio` / `listening` | Headphones |
+  | `gamepad` / `game` | Gamepad2 | 其它/未知/空 | **Puzzle（默认）** |
 
 ## 7. 路由与高亮
 

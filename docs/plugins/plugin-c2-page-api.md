@@ -55,7 +55,7 @@ def register(api):
                     "label": "刷新",
                     "action": {
                         "type": "route",
-                        "path": "/api/v1/plugins/english-wordbook/stats",
+                        "path": "/api/v1/plugins/english/stats",
                     },
                 },
             ],
@@ -733,7 +733,7 @@ P4 又加了两个向后兼容字段（见 [plugin-prompt-skill-api.md](./plugin
 > （进程内所有账号共享、reload/卸载清空、不跨端同步）。真实插件请用 `api.data`
 > 并按用户隔离，见 §1.6 第 10 条。
 
-官方参考插件 `english_wordbook` 的生词本页也用了动态绑定：
+当前内置 `english` 插件（生词本已合并进 `english/wordbook/`）的页面也用了动态绑定：
 `split` 左栏 host Tina，右栏 `stat`（总词数，`GET /stats`）+ `list`
 （`params.limit=100`、`GET /words` 返回 `total`，页面提示「共 N 条，已显示前 M 条」）
 + 两个 host 动作按钮。（表单版生词本页由另一任务落地，本文件只描述框架能力。）
@@ -743,7 +743,7 @@ P4 又加了两个向后兼容字段（见 [plugin-prompt-skill-api.md](./plugin
 上限/提交行为）、`test_plugin_c2_forms_http.py`（真实 `src.main.app`：401/403、
 Content-Type/体积/扁平标量 400/413、10×2000 合法组合、普通 POST 不受影响、
 POST-only 路由 GET 的生产状态码）、`test_plugin_extensions.py`、
-`test_plugin_page_demo.py`、`test_plugin_host_ui.py`、`test_plugin_english_wordbook.py`；
+`test_plugin_page_demo.py`、`test_plugin_host_ui.py`、`test_english_plugin_merged.py`；
 前端测试：`PluginLayoutRenderer.test.tsx`（动态成功/空/错误/重试/截断/总数提示/
 控制符净化/卸载 abort/脏数据、表单注入）、`PluginForm.test.tsx`（字段渲染/必填/
 长度/非必选 select 不发送未选项/提交成功失败/重置/禁用/脏数据/卸载 abort/

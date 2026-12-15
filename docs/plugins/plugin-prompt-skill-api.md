@@ -239,6 +239,7 @@ tina 的 strip 正则吞掉它之后、真正关键词块之前的所有注入�
   `create_agent(tools=...)`" 留待后续（会改变插件工具可见性语义，需要单独评审）。
 - **设置页暂无技能/片段展示**：`GET /system/plugins` 已返回 `skills` / `prompt_fragments`
   摘要，但设置页插件详情还没渲染这两栏（P3 记录项，前端设置页不在本轮范围）。
-- **official 签发未实现**：`trust_of` 认服务端写入、带签发标记（`official_source="server"`/`signed_by`）
-  的 official，但当前没有服务端签发/签名校验路径；P4-1 只保证用户安装路径不写 official，
-  旧台账的无标记 official 自动失效。
+- **official 当前不可开箱使用**：`trust_of` 认服务端台账里带签发标记
+  （`official_source="server"`/`signed_by`）的 official，但当前仓库 `official_plugins/` 为空，
+  官方签发/市场签名链路需要另行部署 `plugin-server`（见 [official-plugin-distribution.md](./official-plugin-distribution.md)）。
+  P4-1 只保证用户本地安装路径不写 official；旧台账的无标记 official 自动失效。

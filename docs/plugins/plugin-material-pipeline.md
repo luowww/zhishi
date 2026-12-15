@@ -1,3 +1,8 @@
+> **当前状态（2026-12 核对）**：流水线框架仍在；但「官方真业务示例 `english/exam_paper.py` /
+> `english_exam_paper`」已随 English 合并删除，当前内置 `english` 没有注册 material 类型。
+> 现在唯一示例是 `backend/tests_plugins/material-demo`（`demo_english_paper`，需 verified 安装）。
+> 本文 §11 保留为历史设计说明，不要照它找当前代码/测试。
+>
 # 资料类型流水线（插件领域表 + 宿主分类 + 插件处理）
 
 > 状态：**✅ 已实现（2026-12）**。代码：
@@ -7,7 +12,7 @@
 > `backend/src/services/material_pipeline.py`、
 > `backend/src/services/kb.py`（解析完成点触发）。
 > 示例插件：`backend/tests_plugins/material-demo`（演示类型 `demo_english_paper`）。
-> 官方真业务示例：内置 `english` 插件（`english_exam_paper` → 英语卷子抽取，见 §11）。
+> 官方真业务示例：当前仓库没有（旧 `english_exam_paper` 已删除，见 §11 的历史说明）。
 
 ## 1. 它解决什么问题
 

@@ -1,3 +1,8 @@
+> **历史快照说明（2026-12 核对）**：本文是早期 Electron 审计记录，其中「electron-builder
+> 没有 extraFiles / NSIS 安装包装上跑不起来」等结论已过时：当前 `desktop/app/electron-builder.yml`
+> 已用 `extraFiles` 把 `backend-clean` 打进安装包。当前打包步骤以
+> [plugin-development.md §9](../plugins/plugin-development.md) 和 `desktop/app/README.md` 为准。
+>
 # Electron 桌面端开发现状
 
 > 调研对象：worktree `feature/electron-dev`（HEAD `c8bd8c4`），目录 `desktop/app/`（仓库里只有 8 个文件）。

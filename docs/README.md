@@ -36,8 +36,8 @@ docs/
 ├─ tina/                     # Tina/LLM/Agent 参考手册
 ├─ archive/
 │  ├─ reviews/               # 历史对抗审查报告
-│  └─ qa/                    # 历史 QA 验收记录
-└─ tools/                    # 文档构建脚本
+│  ├─ qa/                    # 历史 QA 验收记录
+│  └─ english/               # English 合并前文档/早期规划
 ```
 
 ## guides/ — 开发与运维
@@ -75,8 +75,8 @@ docs/
 | [plugin-prompt-skill-api.md](./plugins/plugin-prompt-skill-api.md) | 提示词槽位/技能 API |
 | [official-plugin-distribution.md](./plugins/official-plugin-distribution.md) | 官方插件预装/市场/签名分发 |
 | [zhixu-plugin-management.md](./plugins/zhixu-plugin-management.md) | 云端插件管理与市场服务端 |
-| [english-wordbook-plugin.md](./plugins/english-wordbook-plugin.md) | 英语生词本参考实现 |
-| [english-as-reference-plugin.md](./plugins/english-as-reference-plugin.md) | 英语插件作为参考实现 |
+| [english-plugin.md](./plugins/english-plugin.md) | 当前 English 内置插件结构（生词本已合并） |
+| 旧 English 文档 | 归档在 [archive/english/](./archive/english/) |
 
 ## architecture/ — 架构与协议
 
@@ -120,6 +120,7 @@ docs/
 
 - [archive/reviews/](./archive/reviews/)：历史对抗审查/审计报告（`review-*.md`）。
 - [archive/qa/](./archive/qa/)：历史 QA 验收记录（`QA_*.md`）。
+- [archive/english/](./archive/english/)：English 合并前文档/早期规划。
 
 这些文档里可能还在引用已删除的旧文档、旧行号或旧 API；它们保留用于追溯，**不要作为当前开发依据**。当前依据是上面的 guides / plugins / architecture / design 和代码本身。
 

@@ -1,3 +1,6 @@
+> **历史引用说明**：本文部分段落提到旧 `DATABASE.md`，该文件已不在仓库；当前表结构以
+> `backend/src/models/` 为准，接口清单以 [architecture/API.md](../architecture/API.md) 为准。
+>
 # 知拾 — 开发新功能实操指南
 
 > **读者**：需要在本仓库里加 API / 页面 / 落库能力的开发者  

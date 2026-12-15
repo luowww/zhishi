@@ -41,10 +41,11 @@ v1 **能保证**：
 
 1. **代码不在宿主进程里跑**：插件模块由子进程 `import`，宿主的 `sys.modules`
    里没有插件模块；插件线程崩溃/`os._exit` 不会带走宿主。
-2. **不 import 宿主业务模块、拿不到 Session/DB**：子进程 `sys.path` 只有标准库、
-   插件自己的目录和注入的 shim；`import src.core.database` / `src.core.config` /
-   `src.plugins.registry` 一律 `ModuleNotFoundError`。`api.data` / `api.state` /
-   `api.data_dir` 必须经 RPC 回宿主、由宿主用当前账号执行。
+2. **不 import 宿主业务模块、拿不到 Session/DB**：子进程不把宿主 `src` 加进 `sys.path`；
+   `import src.core.database` / `src.core.config` / `src.plugins.registry` 一律
+   `ModuleNotFoundError`。`api.data` / `api.state` / `api.data_dir` 必须经 RPC 回宿主、
+   由宿主用当前账号执行。注意：子进程由 venv 的 Python 启动，venv `site-packages`
+   中的第三方库在开发环境可能仍可 import；这**不是保证契约**（见 §7）。
 3. **可硬中断**：单次调用 5s 超时 → 宿主杀子进程并标 `failed`；之前进程内插件
    "卡死线程杀不掉"的问题在这里有兜底。
 
@@ -244,9 +245,12 @@ stdin/stdout 各一行一个 JSON 对象，UTF-8。**stdout 是协议通道**，
 - 需要真实的 Python 解释器：开发态 / 桌面端（带 Python）可用；**PyInstaller
   打包 exe 与 Android/Chaquopy 没有子进程解释器 → 不可信插件 fail-closed 不加载**。
   这两类端要支持社区插件，必须把「解释器 + runner」作为资源带进包（后续工作）。
+  注意：当前正式 Android APK 是 Capacitor 远程壳，插件运行在后端，不是手机内 Python；
+  这里的 Android/Chaquopy 指内嵌 Python 的实验包。
 - runner 用 `python -I` 启动；宿主只传最小环境变量（不传 token/config/PYTHONPATH）。
-- 插件若带了 venv 里的第三方纯 Python 库（如 `fastapi`）可以直接 import；
-  原生扩展/系统命令仍受设计文档 §9.5 的约束（社区插件禁止）。
+- 保证契约：标准库 + 插件自己的目录。开发环境里宿主 venv 的第三方库（如 `fastapi`）
+  可能因 Python 环境而可见，但**不要依赖**；换宿主/打包环境不保证存在。
+  原生扩展/系统命令仍不允许作为社区插件依赖。
 
 ---
 
@@ -270,9 +274,8 @@ stdin/stdout 各一行一个 JSON 对象，UTF-8。**stdout 是协议通道**，
 | 生命周期 / 业务事件在沙箱里可用 | `test_sandbox_lifecycle_and_events` |
 | 沙箱不可用时 fail-closed | `test_sandbox_unavailable_fails_closed` |
 
-回归：`pytest tests -k plugin` 全绿（1110 passed / 3 skipped，含原有
-explicit/verified/official 信任门用例；`test_plugin_p4_fixes.py` 覆盖安装信任注入）。
-完整后端全量：`pytest tests` = **1375 passed / 3 skipped**（6:36，2026-12-08）。
+回归命令：`pytest tests -k plugin`（测试数随代码变化，不在此写死通过数）。
+安装信任注入相关用例在 `tests/test_plugin_p4_fixes.py` 等文件中。
 
 ---
 

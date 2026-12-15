@@ -43,12 +43,13 @@ zhixu:
   timeout_seconds: 15
 
 # ── 插件 ──────────────────────────────────────────────────
-# 两种来源，都是本机单用户、不做沙箱（等同于自己 pip install）：
-#
-# 1) 内置插件（plugins/builtin/<id>/）：主推形态。能注册后端接口、Agent 工具、
-#    钩子、提示词补充；给实体挂 extensions 后前端用内置渲染器画（发音按钮、
-#    生词 chip、词典卡）。改完 POST /api/v1/system/plugins/reload 生效。
-# 2) MCP server：逃生口，默认空。想接 Notion / Obsidian / 某个学校服务时加一行。
+# 当前插件信任模型（详见 docs/plugins/plugin-development.md）：
+# - 内置插件（plugins/builtin/<id>/）：主进程、全权限；随包发布，安装版可用。
+# - 外部 official/verified：主进程受信；official 需服务端/市场签发，当前仓库无随包 official。
+# - 外部 explicit / allow_unsigned：子进程沙箱；开发 Python 后端可用，安装版/Chaquopy 会 fail-closed。
+# - 本地手装 zip 不传 sha256 才是 explicit；传匹配 sha256 会记为 verified（受信，仅用于可信包）。
+# 改完内置插件可用 POST /api/v1/system/plugins/reload 重载。
+# 另：MCP server 是独立扩展方式，默认空。
 plugins:
   builtin:
     # 英语：英文题挂发音按钮（浏览器 TTS，离线可用）和生词 chip

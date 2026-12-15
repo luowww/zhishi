@@ -1,6 +1,13 @@
+> **当前状态（2026-12）**：本文描述的是官方插件分发机制，不是“开箱即用的官方商店”。
+> 当前仓库 `backend/official_plugins/` 只有 `__init__.py`，没有随包 official 插件；市场/签名
+> 需要单独部署 `plugin-server`、配置市场公钥与签名私钥。没有这条链路时，不要把
+> official 当成安装版可用的现成路径；普通本地 zip 仍是 explicit（除非传 sha256 变为 verified）。
+> 另：`verified` 与 `official` 的能力仍等价（受信能力）；本地自算 sha256 只代表完整性，
+> 不是发布者认证，详见 §9 与 `plugin-development.md`。
+>
 # 官方插件分发：预装常驻 + 可勾选 + 市场 official（签名版）
 
-> 相关：[plugin-development.md](./plugin-development.md)、[zhixu-plugin-management.md](./zhixu-plugin-management.md)、[english-wordbook-plugin.md](./english-wordbook-plugin.md)、[review-official-dist-adversarial.md](../archive/reviews/review-official-dist-adversarial.md)。
+> 相关：[plugin-development.md](./plugin-development.md)、[zhixu-plugin-management.md](./zhixu-plugin-management.md)、[english-plugin.md](./english-plugin.md)、[review-official-dist-adversarial.md](../archive/reviews/review-official-dist-adversarial.md)。
 
 本轮把「官方插件」从**内置 Python 包**改成**随主程序预装的外部插件**，并给它加上
 **Ed25519 签名**的密码学锚点：
@@ -284,10 +291,12 @@ data/ 保留、台账 `source` 从 `preinstalled` 变 `market`（此后允许卸
 
 ## 8. 测试
 
+> 下表是历史测试清单；已删除的 `test_plugin_english_wordbook.py`、
+> `test_plugin_official_distribution.py` 不再存在，当前以实际测试文件为准。
+
 | 文件 | 覆盖 |
 |---|---|
-| `backend/tests/test_plugin_english_wordbook.py` | 迁移后官方插件行为不变（84 用例：页面/工具/技能/数据/时区/账号隔离） |
-| `backend/tests/test_plugin_official_distribution.py` | 预装+台账、幂等、**自愈（篡改/台账丢失/data-only）**、源缺失可观测、符号链接拒绝、并发台账、停用后重启不复活、PATCH、DELETE 预装 400（含台账丢失）、**跨 id 安装 400**、非 official 覆盖预装 400、市场 official 写台账、升级保留 data、build 脚本产物 |
+| `backend/tests/test_english_plugin_merged.py`（合并后） | 迁移后官方插件行为不变（84 用例：页面/工具/技能/数据/时区/账号隔离） |
 | `backend/tests/test_market_client_official.py` | Ed25519 验签：正确→official；篡改包/sha/跨 id/跨版本/无公钥/坏公钥→降级；明文远程市场→不授予；http loopback→允许；download_url 跨源→拒绝；版本级不继承 |
 | `plugin-server/tests/test_official.py` | 版本级签名、签名可验、无 approved 版本 400、新版本不继承、旧版本不继承、revoke 清 official、restore 不恢复、revoked 标记 409、Origin/CSRF、非法输入、审计含版本/sha、后台按钮、pending 不可下载 |
 | `frontend/src/features/settings/PluginsPage.official.test.tsx` | 官方/预装徽章、预装隐藏卸载并提示「只能停用」、市场 official 可卸载、第三方不变 |

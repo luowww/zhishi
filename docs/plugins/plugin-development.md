@@ -10,28 +10,42 @@
 
 | 你要做的插件 | 应该走哪条路 | 为什么 |
 |---|---|---|
-| 随知拾一起发布、需要进 Windows 安装包/Android、或要用 Tina 提示词、技能、C6 自定义 UI、资料流水线 | **内置插件** | 主进程内运行，随包编译，安装版/Android 可用 |
-| 官方/市场分发的插件 | **official / verified 外部插件** | 受信任外部插件仍走进程内；需要服务端签发/安装台账 |
-| 自己或测试人员本地试装的社区 zip | **external explicit 插件** | 子进程沙箱；**目前只在带真实 Python 的开发后端可用，安装版和 Android 会拒载** |
+| 随知拾一起发布、需要进 Windows 安装包、或要用 Tina 提示词、技能、C6 自定义 UI、资料流水线 | **内置插件** | 主进程内运行，随包编译；安装版可用，Android 远程壳也使用后端内置插件 |
+| 官方/市场分发的插件 | **official / verified 外部插件** | 受信任外部插件走进程内；机制在，但当前仓库没有随包 official 包，需分发/签名链路（见 §5） |
+| 自己或测试人员本地试装的社区 zip | **external explicit 插件** | 子进程沙箱；**目前只在带真实 Python 的开发后端可用，安装版和 Chaquopy 实验包会拒载** |
 
 > **最重要的当前限制：普通外部 zip 插件（explicit）在 0.4.0 安装包里 `fail-closed`，装进去也不会加载。**
 > 这不是 bug，是沙箱缺少 Python 解释器的既有约束。见 [plugin-sandbox-isolation.md](./plugin-sandbox-isolation.md)。
-> 安装版要真正跑插件，请走内置插件（当前 `doc_demo` 示例）或 official/verified 分发路径。
+> 安装版确定可跑的是内置插件（当前 `doc_demo` 示例）；official/verified 机制存在，但当前仓库不提供开箱 official 包，需要分发/签名链路。
 
 ---
 
 ## 1. 运行环境与信任矩阵
 
-| 形态 | 运行位置/信任 | 开发版（Python 后端） | Windows 安装版 | Android | 能用什么 |
+> **Android 先说明**：当前正式 Android APK 是 Capacitor 远程壳，插件实际运行在配置的后端
+> （桌面/服务器）；仓库里的 `android-chaquopy-probe` 才是内嵌 Python 的实验包。
+> 所以不要把 Android 客户端当成独立的“插件运行端”。`platforms` 按**后端运行环境**判断
+> （`backend/src/core/zhixu_client.py`），不是按手机 OS 判断。
+
+| 形态 | 运行宿主/信任 | 开发 Python 后端 | Windows PyInstaller 后端 | Chaquopy 实验包 | 能用什么 |
 |---|---|---|---|---|---|
-| `builtin` 内置插件 | 主进程，全权限，official | ✅ | ✅ | ✅（随包内置） | 全部 API，含 host UI、prompt、skill、C6、material |
-| 外部 `official` / `verified` | 主进程，受信任 | ✅ | 取决于安装台账/分发链；当前不应由用户手装 zip 模拟 official | 需按 Android 分发验证 | 受信能力；`official` 由服务端/预装台账决定，**不是 manifest 自声明** |
+| `builtin` 内置插件 | 主进程，全权限，official | ✅ | ✅ | 需随该包重新编译 | 全部 API，含 host UI、prompt、skill、C6、material |
+| 外部 `official` / `verified` | 主进程，受信任 | 机制可用；当前仓库 `official_plugins/` 为空，需要市场/签名链路 | 同左，取决于安装台账/分发构建 | 需单独验证 | 受信能力；`official` 由服务端/预装台账决定，**不是 manifest 自声明** |
 | 外部 `explicit`（手装 zip） | 子进程沙箱，不可信 | ✅ | ❌ `fail-closed`：无 Python 解释器，拒载 | ❌ `fail-closed` | routes、tools、hooks、data/state、C2 页面等；不能用 host UI、prompt、skill、C6、material 等受信能力 |
 | `allow_unsigned`（手拷目录） | 子进程沙箱，不可信 | ✅（仅开发） | ❌ | ❌ | 同 `explicit` |
+
+当前仓库实际状态：
+
+- 内置插件：`english`、`doc_demo`；
+- `backend/official_plugins/`：当前只有 `__init__.py`，没有随包 official 插件；
+- 外部示例：`backend/tests_plugins/*`（多数是受信能力示例，需要 verified 安装或内置）。
 
 几个容易误解的点：
 
 - manifest 里写 `"official": true` **不会**让插件变成 official；official 只来自内置插件或服务端写入的台账/签发标记。
+- **本地 zip + 传入匹配的 sha256 会被记为 `verified`**，与 official 一样在进程内运行、可使用受信能力。
+  自算 sha256 只是完整性校验，不是发布者认证；不受信的包不要传 `sha256`（不传才是 `explicit` 沙箱）。
+  市场 official 验签失败也可能降级为 `verified`，见 §5 与 [plugin-sandbox-isolation.md](./plugin-sandbox-isolation.md)。
 - 外部插件安装成功 ≠ 加载成功。安装后看插件 `state` 和日志；打包版 explicit 会出现：
 
   ```text
@@ -41,7 +55,7 @@
   error: 沙箱隔离加载失败：当前是打包运行（没有可用的 Python 解释器）……
   ```
 
-- 开发版能跑 external explicit，不代表安装版和 Android 也能跑。
+- 开发版能跑 external explicit，不代表安装版也能跑；Android 远程壳的插件运行在它连接的后端上。
 
 ---
 
@@ -68,7 +82,7 @@
 
 ### 2.3 页面/UI 能力
 
-- C2 声明式页面：插件不写前端代码，由主程序渲染；入口在左侧「插件页面」分组。详细组件/数据源/表单/动作见 [plugin-c2-page-api.md](./plugin-c2-page-api.md)。
+- C2 声明式页面：插件不写前端代码，由主程序渲染；`nav` 决定左侧分组（`plugins` 默认 / `main` / `learning`）。详细组件/数据源/表单/动作见 [plugin-c2-page-api.md](./plugin-c2-page-api.md)。
 - C6 sandbox iframe：需要 `ui_c6` 权限和 verified/official/内置信任；external explicit 不可用。见 [plugin-c6-sdk.md](./plugin-c6-sdk.md)。
 - `api.extensions`（宿主 slot）与旧的 `.set` API 不是一回事；**使用当前 C2 文档里的 `api.extensions(slot, items)` 形式**。需要 `ui_slot` 权限。
 - 插件不能直接改主程序前端；如果要新 UI，选 C2，确有必要再选 C6。
@@ -162,13 +176,18 @@ cd backend
 ```
 
 ```powershell
+# 先登录拿 Cookie；页面摘要和插件接口都需要本地会话
+curl.exe -c cookies.txt -X POST "http://127.0.0.1:17793/api/v1/auth/zhixu/login" `
+  -H "Content-Type: application/json" `
+  -d '{"username":"你@example.com","password":"你的密码"}'
+
 # 页面摘要（应返回 source: builtin）
-curl.exe "http://127.0.0.1:17793/api/v1/plugins-ui/pages?plugin_id=hello"
+curl.exe -b cookies.txt "http://127.0.0.1:17793/api/v1/plugins-ui/pages?plugin_id=hello"
 # 插件接口
-curl.exe "http://127.0.0.1:17793/api/v1/plugins/hello/ping"
+curl.exe -b cookies.txt "http://127.0.0.1:17793/api/v1/plugins/hello/ping"
 ```
 
-页面地址：`/plugins/hello/page/home`。
+页面地址：`/plugins/hello/page/home`（浏览器里需要已登录）。
 
 ### 3.4 常见错误
 
@@ -338,29 +357,37 @@ pages: [{name: home, ...}]
 
 ## 7. 权限与信任门
 
-权限在 manifest 的 `permissions` 中声明；**现在会实际检查**，不再只是展示。
+权限在 manifest 的 `permissions` 中声明；**会实际检查**，不再只是展示。
+
+### 7.1 当前已接线的权限
 
 | 权限 | 用途 | 额外信任门 |
 |---|---|---|
-| `plugin_data` | `api.data` / `api.state` | 无 |
+| `plugin_data` | `api.data` / `api.state`；也满足 `api.data_dir` 要求 | 无 |
 | `storage:write` | `api.data_dir`，写插件数据目录 | 无 |
-| `kb:read` | 读取资料/分段 | 无 |
 | `ui_page` | C2 `api.page` 声明式页面 | 无 |
 | `ui_slot` | `api.extensions` 宿主 slot 扩展 | 无 |
 | `events` | 业务事件订阅 `api.on_event` | 无 |
-| `microphone` | 录音等媒体权限 | 无 |
-| `network` | 网络访问声明（当前不是强隔离） | 无 |
 | `host_ui` | C2 host 组件（Tina 对话） | 内置 / verified / official |
 | `prompt` | `api.prompt` 提示词槽位 | 内置 / verified / official |
 | `skill` | `api.skill` 技能 | 内置 / verified / official |
 | `material` | `api.material_kind` / `material_handler` | 内置 / verified / official |
 | `ui_c6` | C6 sandbox iframe 自定义 UI | 内置 / verified / official |
-| `kb:write` / `parser` / `upload_source` | 官方扩展能力 | 受信/官方路径；不要在社区 explicit 插件里依赖 |
+
+### 7.2 仅保留枚举 / 当前没有公开可用 API 的权限
+
+以下名字仍在 `ALL_PERMISSIONS` 常量里，但目前没有消费点或公开 API；**不要在插件里依赖**：
+
+- `kb:read` / `kb:write` — 没有 `api.kb` 入口；
+- `microphone` — 没有 `api.media.record` 入口；
+- `parser` / `upload_source` — 没有对应公开 API；
+- `network` — 只是声明，不是网络隔离；
+- `ui_bundle` — 历史占位，已被 `ui_c6` 取代。
 
 注意：
 
+- `api.data_dir` 允许 `storage:write` **或** `plugin_data`（`api.py` 里 `require_any`）；本文旧版本只写了 `storage:write`，不完整。
 - 外部 explicit 声明了受信能力，注册时会被**丢弃并记 warning**，不是整个插件失败；请检查插件日志/状态。
-- `network` 当前只是声明，不是网络隔离；不要用它当安全边界。
 - 插件是本地 Python 代码，安装插件等于信任其代码；沙箱只是降低风险，不是 OS 级隔离。
 
 ---
@@ -370,7 +397,7 @@ pages: [{name: home, ...}]
 | API | 作用 | 关键限制 |
 |---|---|---|
 | `api.route(path, handler, methods=...)` | 注册插件 HTTP 接口，自动前缀 `/api/v1/plugins/<id>` | 路由必须在 `register()` 里同步注册；页面数据源/按钮目标必须是本插件已注册路由 |
-| `api.page(name, layout, *, title=..., icon=...)` | C2 声明式页面 | 需要 `ui_page`；组件/数据绑定见 C2 文档 |
+| `api.page(name, layout, *, title=..., icon=..., nav=...)` | C2 声明式页面 | 需要 `ui_page`；`nav` 可为 `plugins`（默认）/`main`/`learning`；组件/数据绑定见 C2 文档 |
 | `api.tool` | 注册 Tina 工具 | 工具调用跨沙箱；注意 5s 限制 |
 | `api.on` / `api.on_event` | 同步钩子/事件订阅 | 钩子不得阻塞；事件能力需 `events` |
 | `api.extensions(slot, items)` | 向宿主 slot 注入数据 | 用当前形式，不要用旧 `.set` |
@@ -410,12 +437,18 @@ pages: [{name: home, ...}]
 4. PyInstaller + Electron 重建安装包；用打包后的 `zhishi-backend.exe` 再测一次。
 5. Android 包单独验证，不要把桌面测试当移动端测试。
 
-### 打包注意
+### Windows 安装包（当前实际流程）
 
-- 先停掉占用 `win-unpacked` 的应用/后端，否则 electron-builder 会 `EBUSY`。
-- 确认安装包内 `config.yml` 指向正确云端地址（测试环境为 `http://111.231.255.88:8769`）；没有 config 时会落到 `127.0.0.1:8765`。
-- 确认内置插件的 `plugin.json`/`content.json` 在 `_internal` 内。
-- 安装版本号与测试人员确认；不要在不必要时反复 bump 小版本。
+1. `frontend` 执行 `npm run build`（产物被后端托管）。
+2. 在仓库根执行 PyInstaller，输出 `desktop/_newbackend/zhishi-backend/{zhishi-backend.exe,_internal}`：
+   `python -m PyInstaller backend/packaging/zhishi-backend.spec --noconfirm --distpath desktop/_newbackend --workpath desktop/build`。
+3. 准备 `desktop/app/backend-clean/`：放 `zhishi-backend.exe`、`_internal/`，并放运行 `config.yml`（测试环境 `zhixu.base_url: http://111.231.255.88:8769`）。不要放 `data/`、`storage/`、`tina.env`。
+4. `cd desktop/app && npm run dist`，生成 `release/Zhishi-Setup-<version>.exe`。
+5. 先停掉占用 `win-unpacked` 的应用/后端，否则 electron-builder 会 `EBUSY`。
+6. 用打包后的 `zhishi-backend.exe` 再验证插件（内置插件直接测；explicit 会 fail-closed）。
+7. 安装版本号与测试人员确认；不要在不必要时反复 bump 小版本。
+
+`electron-builder.yml` 已用 `extraFiles` 把 `backend-clean` 放进安装目录；`assemble_desktop.ps1` 仍主要用于开发目录（`win-unpacked`），不是 NSIS 安装包的完整替代。
 
 ---
 
@@ -433,10 +466,10 @@ pages: [{name: home, ...}]
 | [plugin-prompt-skill-api.md](./plugin-prompt-skill-api.md) | 提示词槽位/技能 API |
 | [official-plugin-distribution.md](./official-plugin-distribution.md) | 官方插件预装/市场/签名分发 |
 | [zhixu-plugin-management.md](./zhixu-plugin-management.md) | 云端插件管理与市场服务端 |
-| [english-wordbook-plugin.md](./english-wordbook-plugin.md) | 英语生词本官方参考实现 |
-| [english-as-reference-plugin.md](./english-as-reference-plugin.md) | 英语插件作为参考实现 |
+| [english-plugin.md](./english-plugin.md) | 当前 English 内置插件结构（生词本已合并） |
+| 旧 English 文档（已归档） | [archive/english/](../archive/english/)，不再作为当前参考 |
 
-> `docs/review-*.md` 和 `docs/QA_*.md` 是历史审查/验收记录，可能引用已删除文档；不作为当前开发依据。
+> `docs/archive/reviews/review-*.md` 和 `docs/archive/qa/QA_*.md` 是历史审查/验收记录，可能引用已删除文档；不作为当前开发依据。
 
 已删除的旧文档：`plugin-developer-guide.md`、`插件开发手册.md`、`plugin-dev-playbook.md`、`plugin-extension-design.md`、`plugin-implementation-plan.md`、`plugin-m1-player.md`、`plugin-server-research.md`、`plugin-system-acceptance.md`、`plugin-a1-contract.md`、`plugin-skills/`、`skills开发指南.md`、`english-plugin-assessment.md`、`插件系统调研-最新.md`、`插件系统现状评估.md`、`插件能力清单.md`、`插件能力扩展方案.md`。
 如果旧文章/PR 里引用了这些名字，按本文档和上面的现存参考文档更新；不要把旧内容重新拷回仓库。

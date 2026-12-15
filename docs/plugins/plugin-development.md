@@ -14,7 +14,7 @@
 | 官方/市场分发的插件 | **official / verified 外部插件** | 受信任外部插件走进程内；机制在，但当前仓库没有随包 official 包，需分发/签名链路（见 §5） |
 | 自己或测试人员本地试装的社区 zip | **external explicit 插件** | 子进程沙箱；**目前只在带真实 Python 的开发后端可用，Windows 安装版和 Android APK 会拒载** |
 
-> **最重要的当前限制：普通外部 zip 插件（explicit）在 0.4.0 安装包里 `fail-closed`，装进去也不会加载。**
+> **最重要的当前限制：普通外部 zip 插件（explicit）在 0.4.1 安装包里 `fail-closed`，装进去也不会加载。**
 > 这不是 bug，是沙箱缺少 Python 解释器的既有约束。见 [plugin-sandbox-isolation.md](./plugin-sandbox-isolation.md)。
 > 安装版确定可跑的是内置插件（当前 `doc_demo` 示例）；official/verified 机制存在，但当前仓库不提供开箱 official 包，需要分发/签名链路。
 

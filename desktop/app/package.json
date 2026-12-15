@@ -1,6 +1,6 @@
 {
   "name": "zhishi-desktop",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "description": "知拾 桌面端：Electron 外壳，Python 后端放在 zhishi-backend/ 旁路目录",
   "main": "electron/main.js",

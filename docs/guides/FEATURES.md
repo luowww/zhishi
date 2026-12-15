@@ -1,6 +1,6 @@
 # 知拾功能说明：有什么、怎么用、为什么这样设计
 
-> 适用版本：0.4.0（preview，2026-12）。
+> 适用版本：0.4.1（preview，2026-12）。
 > 本文说明**当前可用功能**、**用户怎么操作**、以及**产品/技术设计背后的取舍**。
 > 实现细节和已知问题分别见 [api-key-protection.md](../architecture/api-key-protection.md)、
 > [plugin-development.md](../plugins/plugin-development.md)、[KNOWN_ISSUES.md](./KNOWN_ISSUES.md)。
@@ -43,7 +43,7 @@
 
 ### 2.1 安装/打开
 
-- Windows：运行 `Zhishi-Setup-0.4.0.exe`；安装后从开始菜单打开「知拾」。
+- Windows：运行 `Zhishi-Setup-0.4.1.exe`；安装后从开始菜单打开「知拾」。
 - Android：当前正式 APK 是 **Chaquopy 独立包**：内嵌 FastAPI 后端、前端和 ONNX 模型，WebView 加载本机后端；旧 Capacitor 远程壳已废弃。
 - 浏览器/开发：`frontend` 通过 Vite 代理到本地后端；具体见 [DEV_GUIDE.md](./DEV_GUIDE.md)。
 
@@ -398,10 +398,10 @@ Electron 桌面壳 / 浏览器 / Android APK（Chaquopy 内嵌后端 + WebView�
 4. **上传/预览/zip 导入 OOM 风险**：大文件/zip 炸弹可能拖垮后端，尚未修复。
 5. **Android 当前是 Chaquopy 独立包**：后端/前端内嵌在 APK；插件随包运行；AI 仍需联网访问 zhixu 网关；旧 Capacitor 远程壳已废弃。
 6. **单账号/进程级当前账号**：多用户部署需要“退出再登录”，不能并行切多个账号。
-7. **旧版 0.3.x 不再适配测试服务器**：旧长期 Key 被短效 Key 机制拒绝，需使用 0.4.0。
+7. **旧版 0.3.x 不再适配测试服务器**：旧长期 Key 被短效 Key 机制拒绝，需使用 0.4.1。
 8. 其它 P2/P3 见 [KNOWN_ISSUES.md](./KNOWN_ISSUES.md)。
 
-> 版本：0.4.0 安装包是当前测试包；内置 `doc_demo` 是演示插件。不要把测试包当最终发布包。
+> 版本：0.4.1 安装包是当前测试包；内置 `doc_demo` 是演示插件。不要把测试包当最终发布包。
 
 ---
 

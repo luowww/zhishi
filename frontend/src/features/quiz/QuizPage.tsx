@@ -1033,12 +1033,12 @@ export function QuizPage() {
       {phase === "quiz" && session && currentQuestion && (
         <div
           className={cn(
-            "flex flex-col gap-3 lg:grid lg:gap-6 lg:h-[calc(100dvh-9rem)] min-h-0",
+            "flex flex-col gap-3 lg:grid lg:gap-0 lg:h-[calc(100dvh-9rem)] min-h-0",
             embedded && "h-[calc(100dvh-24px)] lg:h-[calc(100dvh-24px)]",
             // 统一结算模式不需要辅导（没有即时反馈，问了也没意义），题目占满宽度
             embedded || (session.mode || "instant") === "deferred"
               ? "lg:grid-cols-1"
-              : "lg:grid-cols-[1fr_340px]",
+              : "lg:grid-cols-[1fr_368px]",
           )}
           data-tip-doc={selectedDocumentId || undefined}
           data-tip-doc-name={selectedDocument?.name || undefined}
@@ -1067,7 +1067,7 @@ export function QuizPage() {
           )}
           <div
             className={cn(
-              "bg-surface border border-line-light rounded-workspace flex-col min-h-0 overflow-hidden",
+              "bg-surface flex-col min-h-0 overflow-hidden",
               embedded && "flex-1",
               mobilePane === "question" ? "flex" : "hidden lg:flex",
             )}
@@ -1313,12 +1313,12 @@ export function QuizPage() {
           {!embedded && (session.mode || "instant") !== "deferred" && (
             <div
               className={cn(
-                "flex-col min-h-0 overflow-hidden",
+                "flex-col min-h-0 overflow-hidden lg:border-l lg:border-line-light",
                 mobilePane === "tutor" ? "flex h-[65dvh]" : "hidden lg:flex lg:h-full",
               )}
             >
               {blankRedo && !lastResult && !revealedIds[currentQuestion.question_id] ? (
-                <div className="flex flex-1 flex-col items-center justify-center rounded-workspace border border-line-light bg-surface px-6 py-8 text-center">
+                <div className="flex flex-1 flex-col items-center justify-center bg-surface px-6 py-8 text-center">
                   <p className="text-[14px] font-medium text-ink-primary">空白二刷模式</p>
                   <p className="mt-1.5 text-[12.5px] leading-relaxed text-ink-secondary">
                     已隐藏本题历史辅导与提示，方便独立作答。提交答案后将自动展开解析。

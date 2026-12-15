@@ -85,7 +85,7 @@ type ViewportPreset = "desktop" | "tablet" | "mobile"
 const NAV_SECTIONS = [
   { id: "layers", label: "0 · 同心几何与物理层级" },
   { id: "foundations", label: "1 · 色彩、明度与双端字阶" },
-  { id: "shell", label: "2 · Apple 三岛壳层与导航" },
+  { id: "shell", label: "2 · Codex 无缝壳层与导航" },
   { id: "motion", label: "3 · 动效语义与曲线实测" },
   { id: "primitives", label: "4 · 基础交互原语" },
   { id: "patterns", label: "5 · 列表与设置模式" },
@@ -95,9 +95,9 @@ const NAV_SECTIONS = [
 ] as const
 
 const COLOR_SWATCHES = [
-  { name: "Shell 暖石底盘", token: "--shell", className: "bg-shell", note: "L0 最外层 8px 细槽底盘" },
-  { name: "Surface Subtle 侧栏", token: "--surface-subtle", className: "bg-surface-subtle", note: "L1 左侧悬浮圆角侧栏" },
-  { name: "Surface 纯白画布", token: "--surface", className: "bg-surface", note: "L1 主画布与右侧 Tina 板" },
+  { name: "Shell 暖石底盘", token: "--shell", className: "bg-shell", note: "L0 无缝外框与无框左侧栏底面" },
+  { name: "Surface Subtle 轻灰面", token: "--surface-subtle", className: "bg-surface-subtle", note: "内嵌轻灰态与辅助背景" },
+  { name: "Surface 纯白画布", token: "--surface", className: "bg-surface", note: "L1 连续贴边工作白纸与右侧分栏" },
   { name: "Surface Elevated 浮层", token: "--popover-bg", className: "bg-surface-elevated", note: "L4 浮层（暗色更高明度）" },
   { name: "iOS Grouped 底面", token: "--ios-grouped", className: "bg-ios-grouped", note: "手机列表页深浅底面" },
   { name: "Action 主操作绿", token: "--action-bg", className: "bg-action", note: "唯一主焦动作（白字 AA）" },
@@ -111,8 +111,8 @@ const COLOR_SWATCHES = [
 
 const LAYER_RULES = [
   {
-    layer: "L0 窗口底盘",
-    target: "桌面最外层暖石底盘（提供 8px 面板细槽）",
+    layer: "L0 无缝底盘与侧栏",
+    target: "桌面暖石外框 + 40px 窗栏 + 无框贴边左侧导航栏",
     bg: "bg-shell",
     radius: "0px (贴窗直角)",
     border: "无",
@@ -120,12 +120,12 @@ const LAYER_RULES = [
     z: "0",
   },
   {
-    layer: "L1 悬浮工作板",
-    target: "左导航栏 / 主工作画布 / 右侧 Tina 与辅导栏",
-    bg: "bg-surface-subtle / bg-surface",
-    radius: "全员统一 14px 四角圆角",
-    border: "四周 1px line-light",
-    shadow: "无（靠 8px 底盘缝隙分离）",
+    layer: "L1 连续工作白纸",
+    target: "桌面主工作画布 + 右侧 Tina / 辅导 / 伴读分栏",
+    bg: "bg-surface",
+    radius: "贴右贴底 0px，仅左上角 14px",
+    border: "顶/左 1px line-light；分栏 1px 垂线",
+    shadow: "无（靠暖石底盘明度差分离）",
     z: "10 / Sheet 90",
   },
   {
@@ -231,7 +231,7 @@ const PAGE_ARCHETYPES = [
     code: "模板 C",
     name: "左右分栏工作台",
     pages: "刷题答题、资料伴读、章节关卡、笔记编辑",
-    formula: "左侧 L1 14px 圆角白板 + 8px 暖石细槽 + 右侧同级 L1 14px 圆角白板（无气泡流）；手机切 Tab 或 BottomSheet。",
+    formula: "同一张 L1 贴底贴右纯白纸面内，主区与右侧栏以 1px 垂直细线分隔（零槽缝、44px 栏头、无气泡流）；手机切 Tab 或 BottomSheet。",
   },
   {
     code: "模板 D",
@@ -269,8 +269,8 @@ const REDLINES = [
     good: "二选一：平铺容器只用 1px 线，L4 浮层只用 shadow-float",
   },
   {
-    bad: "桌面三块工作板（左栏 / 主画布 / 右栏）直角与圆角混搭，或出现双 Tina 栏",
-    good: "三板全员统一 14px 同心圆角面板 + 8px 暖石细槽，全屏严格单对话流",
+    bad: "桌面壳体把左侧栏/右侧栏拆成多个圆角浮卡，或出现双 Tina 栏",
+    good: "Codex 无缝底盘（无框左栏）+ 仅左上 14px 圆角的贴边白纸 + 右侧 1px 垂直细线分栏，全屏单对话流",
   },
   {
     bad: "在页面内容流标题或按钮上滥用 .liquid-glass 毛玻璃",
@@ -335,10 +335,10 @@ export function DesignSystemPage() {
     viewport === "mobile" ? "max-w-[390px]" : viewport === "tablet" ? "max-w-[900px]" : "max-w-[1140px]"
 
   return (
-    /* 活展板自身严格示范 Apple macOS 26 三岛同心圆角壳层：L0 暖石底盘 p-2 gap-2 + L1 14px 圆角悬浮面板 */
-    <div className="flex h-full flex-col overflow-hidden bg-shell p-2 gap-2 text-ink">
-      {/* 顶部 L1 14px 悬浮工具条 */}
-      <header className="flex h-13 shrink-0 items-center justify-between gap-3 rounded-workspace border border-line-light bg-surface px-4">
+    /* 活展板自身严格示范 Codex 无缝底盘壳层：L0 顶部条 + 无框左侧目录 + L1 贴右贴底、仅左上 14px 圆角的纯白展板 */
+    <div className="flex h-full flex-col overflow-hidden bg-shell text-ink">
+      {/* 顶部无缝工具条（与左栏共居 bg-shell） */}
+      <header className="flex h-12 shrink-0 items-center justify-between gap-3 bg-shell px-4">
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-action text-[13px] font-bold text-white">
             竹
@@ -353,7 +353,7 @@ export function DesignSystemPage() {
               </Badge>
             </div>
             <p className="hidden text-[11.5px] text-ink-disabled sm:block">
-              同心圆角 × 暗色明度阶梯 × 动效语义 · 与飞书 02.05.03 双向同步
+              Codex 无缝壳体 × 暗色明度阶梯 × 动效语义 · 与飞书 02.05.03 双向同步
             </p>
           </div>
         </div>
@@ -405,11 +405,11 @@ export function DesignSystemPage() {
         </div>
       </header>
 
-      {/* 下方 L1 同级双圆角悬浮面板：左侧 14px 圆角目录板 + 右侧 14px 圆角主展板 */}
-      <div className="flex min-h-0 flex-1 gap-2 overflow-hidden">
-        <aside className="ios-scroll hidden w-[238px] shrink-0 flex-col overflow-y-auto rounded-workspace border border-line-light bg-surface-subtle p-2.5 lg:flex">
+      {/* 下方 Codex 无缝架构：左侧无框目录 + 右侧贴右贴底、仅左上 14px 圆角的连续纯白主展板 */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <aside className="ios-scroll hidden w-[238px] shrink-0 flex-col overflow-y-auto bg-transparent px-3 pb-4 pt-1 lg:flex">
           <p className="px-2.5 pb-2 pt-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-disabled">
-            展板目录（14px 同心侧栏）
+            展板目录（无框底盘侧栏）
           </p>
           <nav className="space-y-0.5">
             {NAV_SECTIONS.map((s) => (
@@ -430,7 +430,7 @@ export function DesignSystemPage() {
           </div>
         </aside>
 
-        <main className="ios-scroll min-w-0 flex-1 overflow-y-auto rounded-workspace border border-line-light bg-surface px-5 pb-20 pt-2 sm:px-8 lg:px-10">
+        <main className="ios-scroll min-w-0 flex-1 overflow-y-auto rounded-tl-[14px] border-t border-l border-line-light bg-surface px-5 pb-20 pt-2 sm:px-8 lg:px-10">
           <div className={cn("mx-auto w-full transition-all duration-200", containerMax)}>
             {/* 0. 同心几何与物理层级 */}
             <ShowcaseSection
@@ -604,68 +604,70 @@ export function DesignSystemPage() {
             {/* 2. Apple Three-Island Shell */}
             <ShowcaseSection
               id="shell"
-              eyebrow="SECTION 2 · APPLE MACOS 26 THREE-ISLAND SHELL & IOS 26 NAV"
-              title="桌面三块 14px 同心圆角悬浮板 × 移动端 iOS 26 液态玻璃双岛"
-              description="所有桌面一级板块（左栏 / 主画布 / 右侧 Tina 栏）统一为 14px 四角圆角悬浮面板，放于 8px 暖石细槽底盘上，彻底消除直角/圆角混搭。"
+              eyebrow="SECTION 2 · CODEX SEAMLESS SHELL & IOS 26 NAV"
+              title="桌面 Codex 无缝壳体（1px 细线分栏）× 移动端 iOS 26 液态玻璃双岛"
+              description="桌面顶栏与左侧栏无缝贴窗落于暖灰底盘（无框）；主画布与右侧 Tina/辅导栏共居同一张贴右贴底纯白纸面，仅左上角做 14px 单角圆角，内部用 1px 垂直细线切分。"
             >
-              <div className="rounded-lg bg-shell p-2">
-                <div className="grid min-h-[220px] grid-cols-1 gap-2 md:grid-cols-[184px_1fr_220px]">
-                  <div className="flex flex-col justify-between rounded-workspace border border-line-light bg-surface-subtle p-2.5 text-[12px]">
+              <div className="overflow-hidden rounded-lg border border-line-light bg-shell pt-2">
+                <div className="grid min-h-[220px] grid-cols-1 md:grid-cols-[184px_1fr]">
+                  <div className="flex flex-col justify-between bg-transparent p-2.5 text-[12px]">
                     <div className="space-y-1">
-                      <div className="px-2 py-1 font-semibold text-ink">L1 左侧栏（14px）</div>
+                      <div className="px-2 py-1 font-semibold text-ink">L0 无框左侧栏</div>
                       <div className="rounded-[10px] bg-active-nav px-2.5 py-1.5 font-medium text-ink">今日</div>
                       <div className="rounded-[10px] px-2.5 py-1.5 text-ink-soft">资料</div>
                       <div className="rounded-[10px] px-2.5 py-1.5 text-ink-soft">刷题</div>
                     </div>
                     <div className="border-t border-line-light pt-2 text-[11px] text-ink-disabled">
-                      bg-surface-subtle · 14px
+                      bg-shell · 无框贴边
                     </div>
                   </div>
 
-                  <div className="rounded-workspace border border-line-light bg-surface p-4">
-                    <PageHeader title="L1 主画布（14px）" subtitle="三板等高同心圆角，内部内容流一律发丝线分隔">
-                      <Button size="sm" variant="primary" className="active:scale-[0.97]">
-                        主操作
-                      </Button>
-                    </PageHeader>
-                    <div className="inline-flex items-center gap-1 rounded-full border border-line-light bg-paper-2 p-0.5">
-                      {(
-                        [
-                          { id: "all", label: "全部资料" },
-                          { id: "papers", label: "真题试卷" },
-                          { id: "plans", label: "章节计划" },
-                        ] as const
-                      ).map((t) => (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => setSegTab(t.id)}
-                          className={cn(
-                            "h-7 rounded-full px-3 text-[12px] font-medium transition-colors duration-150",
-                            segTab === t.id ? "bg-surface text-ink shadow-xs" : "text-ink-soft hover:text-ink",
-                          )}
-                        >
-                          {t.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-col justify-between rounded-workspace border border-line-light bg-surface p-3">
-                    <div>
-                      <div className="flex items-center justify-between border-b border-line-light pb-2">
-                        <span className="text-[12.5px] font-semibold text-ink">L1 Tina 栏（14px）</span>
-                        <X className="h-3.5 w-3.5 text-ink-disabled" />
+                  <div className="grid grid-cols-1 overflow-hidden border-t border-line-light bg-surface md:grid-cols-[1fr_220px] md:rounded-tl-[14px] md:border-l">
+                    <div className="p-4">
+                      <PageHeader title="L1 主画布（仅左上 14px）" subtitle="贴右贴底连续白纸，内部内容流一律发丝线分隔">
+                        <Button size="sm" variant="primary" className="active:scale-[0.97]">
+                          主操作
+                        </Button>
+                      </PageHeader>
+                      <div className="inline-flex items-center gap-1 rounded-full border border-line-light bg-paper-2 p-0.5">
+                        {(
+                          [
+                            { id: "all", label: "全部资料" },
+                            { id: "papers", label: "真题试卷" },
+                            { id: "plans", label: "章节计划" },
+                          ] as const
+                        ).map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => setSegTab(t.id)}
+                            className={cn(
+                              "h-7 rounded-full px-3 text-[12px] font-medium transition-colors duration-150",
+                              segTab === t.id ? "bg-surface text-ink shadow-xs" : "text-ink-soft hover:text-ink",
+                            )}
+                          >
+                            {t.label}
+                          </button>
+                        ))}
                       </div>
-                      <p className="mt-2.5 text-[12px] leading-relaxed text-ink-soft">
-                        同级 14px 圆角白板，无气泡纯白正文流，单对话流铁律。
-                      </p>
                     </div>
-                    <div className="mt-4 flex h-9 items-center justify-between rounded-full border border-line px-3 text-[11.5px] text-ink-disabled">
-                      <span>问 Tina…</span>
-                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-action text-white">
-                        <ArrowUp className="h-3 w-3" />
-                      </span>
+
+                    <div className="flex flex-col justify-between border-t border-line-light bg-surface p-3 md:border-l md:border-t-0">
+                      <div>
+                        <div className="flex items-center justify-between border-b border-line-light pb-2">
+                          <span className="text-[12.5px] font-semibold text-ink">L1 Tina 栏（1px 垂线）</span>
+                          <X className="h-3.5 w-3.5 text-ink-disabled" />
+                        </div>
+                        <p className="mt-2.5 text-[12px] leading-relaxed text-ink-soft">
+                          与主画布共居同一张白纸，零槽缝 1px 垂线分隔，无气泡纯白正文流。
+                        </p>
+                      </div>
+                      <div className="mt-4 flex h-9 items-center justify-between rounded-full border border-line px-3 text-[11.5px] text-ink-disabled">
+                        <span>问 Tina…</span>
+                        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-action text-white">
+                          <ArrowUp className="h-3 w-3" />
+                        </span>
+                      </div>
                     </div>
                   </div>
                 </div>

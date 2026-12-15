@@ -283,11 +283,11 @@ export const TutorPanel = forwardRef<TutorPanelHandle, TutorPanelProps>(function
   return (
     <div
       className={cn(
-        "flex flex-col h-full min-h-0 overflow-hidden bg-surface border border-line-light rounded-workspace",
+        "flex flex-col h-full min-h-0 overflow-hidden bg-surface",
         className,
       )}
     >
-      <div className="flex h-[54px] items-center gap-2 px-5 border-b border-line-light shrink-0">
+      <div className="flex h-[44px] items-center gap-2 px-5 border-b border-line-light shrink-0">
         <div className="flex-1 min-w-0 text-[14.5px] font-semibold tracking-[-0.01em] text-ink">
           Tina 辅导
         </div>

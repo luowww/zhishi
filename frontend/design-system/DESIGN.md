@@ -1,6 +1,6 @@
 # 竹渐（Zhujian）前端设计系统强制规范（DESIGN.md）
 
-> **双向同步正本（Single Source of Truth · Apple iOS 26 / macOS 26 HIG × 雾感学术）**
+> **双向同步正本（Single Source of Truth · Codex 无缝壳体 × Apple iOS 26 移动端 × 雾感学术）**
 > - **原则与决策正本（飞书空间 B）**：[02.05.03 视觉规范、Design Token 与组件系统](https://icnkr8sz2ulf.feishu.cn/wiki/EbxFwgvBJijT9jk23IxcWFV2nwf)
 > - **唯一数值源码（Git）**：`zhishi/frontend/design-system/design-tokens.json`（编译产物：`src/styles/tokens.generated.css`，校验命令：`npm run tokens:check`）
 > - **所见即所得活展板（本地开发态）**：`http://127.0.0.1:5173/dev/design-system`（源码：`src/features/dev-showcase/DesignSystemPage.tsx`，仅 `import.meta.env.DEV` 挂载，生产构建自动剔除）
@@ -8,14 +8,13 @@
 
 ---
 
-## 一、圆角与直角的空间语义法则（Apple Concentricity 同心几何）
+## 一、圆角与直角的空间语义法则（Codex 贴边壳体 × 同心几何）
 
 圆角与直角不是审美随意选择，而是表达**空间附着关系**的物理语言：
 
-1. **直角（`0px`）= 物理附着 / 内部线性切分**：仅用于最外层贴窗底盘（L0 Shell）与内容区内部水平发丝线分割（`divide-y`）、表格行边界。
-2. **圆角（`>0px`）= 独立浮起 / 有边界的可操作对象**：凡是四周留有呼吸缝（Margin / Padding）的独立工作面板、容器、按钮与浮层，**一律使用圆角**，并严格遵守 Apple iOS 26 / macOS 26 同心圆角公式：
-   - `R_inner = max(0, R_outer - padding)`
-   - 例：桌面 L1 三块悬浮面板均为 **`14px` 四角圆角（`rounded-workspace`）**，置于 `8px` 暖石细槽底盘上；内部导航选中项 / 按钮缩进 `4–6px` 后自然收敛为 **`10px` / `8px`**；移动端 `InsetGroup` 外框 `20px`，内嵌操作按钮收敛为 `12–14px` 或 `full`。
+1. **直角（`0px`）= 物理附着 / 内部线性切分**：用于最外层贴窗底盘（L0 Shell）、贴底/贴右的工作区外缘、工作区内部 `1px` 垂直分栏线（主画布 ↔ 右侧伴读/辅导栏）与内容区水平发丝线分割（`divide-y`）。
+2. **单角切入（`rounded-tl-[14px]`）= 连续白纸与无缝底盘的交界**：桌面端 L0 顶部窗栏与左侧栏无缝共居 `bg-shell` 暖石底盘（左侧栏无圆角框），右侧主工作区与所有右侧栏共用一整张贴右贴底（`0px`）的纯白工作纸面，**仅在左上角与底盘交界处做 `14px` 单角圆角（`rounded-tl-[14px]` + 顶/左 `1px` 细线）**。
+3. **四角圆角（`>0px`）= 独立可操作对象与浮层**：导航选中项、按钮、输入框、移动端 `InsetGroup` 与 L4 浮层使用圆角，并遵守同心圆角公式 `R_inner = max(0, R_outer - padding)`（例：移动端 `InsetGroup` 外框 `20px` → 内嵌操作 `12–14px` 或 `full`；桌面导航项 `10px`，控件 `8–10px`）。
 
 ---
 
@@ -25,8 +24,8 @@
 
 | 层级 | 适用对象 | 背景 Token | 圆角（唯一允许值） | 边框 | 阴影 | Z-Index |
 |---|---|---|---|---|---|---|
-| **L0 窗口底盘** | 桌面最外层暖石底盘（提供 `8px` 面板细槽 `p-2 gap-2`） | `bg-shell`（浅 `#F6F5F3` / 深 `#101216`） | **`0px`（`rounded-none`）** | 无 | 无 | `0` |
-| **L1 悬浮工作板** | ① 左侧导航栏（`254px` / 平板 `60px`）<br>② 桌面主工作画布<br>③ **所有右侧伴读/辅导栏**（全局 `TinaCompanionRail`、刷题 `TutorPanel`、伴读助手栏） | 左栏 `bg-surface-subtle`；主画布与右栏 `bg-surface`；手机列表 `bg-ios-grouped`、精读 `bg-surface` | 桌面**三板全员统一 `14px` 四角圆角**（`rounded-workspace`），板间留 `8px` 暖石缝隙；手机画布 `0px`，右侧栏统一转 `BottomSheet`（顶部 `34px`） | 桌面四周 `1px line-light` | 无（靠暖石底盘与暗色明度差自然托出边界） | 桌面 `10` / 手机 Sheet `90` |
+| **L0 无缝底盘与侧栏** | 桌面最外层暖石底盘 + 顶部 `40px` Electron 窗栏 + **无框贴边左侧导航栏**（`254px` / 平板 `60px`） | `bg-shell`（浅 `#F6F5F3` / 深 `#101216`），侧栏透明直落底盘 | **`0px`（`rounded-none`）** | 无 | 无 | `0` |
+| **L1 连续工作白纸** | ① 桌面主工作画布<br>② **所有右侧伴读/辅导栏**（全局 `TinaCompanionRail`、刷题 `TutorPanel`、伴读助手栏） | `bg-surface`（浅 `#FFFFFF` / 深 `#1A1D23`）；手机列表 `bg-ios-grouped`、精读 `bg-surface` | 桌面**贴右贴底 `0px`，仅左上角 `rounded-tl-[14px]`**（Electron 顶边 `0px` 紧贴窗栏；Web 预览顶留 `8px` 暖灰边）；右侧栏同居白纸内，无圆角浮框；手机右侧栏统一转 `BottomSheet`（顶部 `34px`） | 桌面仅顶/左 `1px line-light`；主画布与右侧栏之间用 **`1px` 垂直细线（`border-l`）**，右侧栏头 `44px` + `1px` 底线 | 无（靠暖石底盘与暗色明度差自然托出边界） | 桌面 `10` / 手机 Sheet `90` |
 | **L2 内容流（桌面）** | 所有桌面列表、设置项、资料行、刷题/错题行、任务行、学情分区、笔记列表 | 透出 `bg-surface`（**禁止套大圆角卡片**） | 分区 `0px`；行 Hover 态 `8px`（`rounded-sm hover:bg-hover-soft`） | 行间 `1px` 水平发丝线（`divide-y divide-line-light`） | 无 | `10` |
 | **L2-M 分组卡（手机）** | 移动端 `grouped` 列表页（`InsetGroup` + `InsetRow`） | `bg-ios-card`（浅 `#FFFFFF` / 深 `#1A1D23`） | **`20px`**（`rounded-[20px]`） | 极细 `border-line-light` + 内部 `divide-y` | 无 | `10` |
 | **L3 交互容器** | ① 居中伴读大输入盒 / 聊天底栏胶囊<br>② Input / SearchInput / Select / Textarea<br>③ Button / SegmentedTab / Badge<br>④ Alert / InlineErrorCard / 空白二刷遮罩 | ①② `bg-surface`<br>③ 语义实心或浅底<br>④ 语义浅底（`surface-soft` / `warning-soft`） | ① 大框 `22px`（`rounded-2xl`）、底栏胶囊 `full`（`46px` 高）<br>② `8–10px`<br>③ 按钮 `8px`（`32/36/40px`），导航项 `10px`，胶囊/Tab/Badge `full`<br>④ `12px`（`rounded-lg`） | `1px border-line` 或语义色 `25%` 边 | **仅首页居中输入框允许 `shadow-xs`，其余无阴影** | `10` |
@@ -76,7 +75,7 @@
 |---|---|---|---|
 | **模板 A** | 聚焦行动页 | `今日`（`/`） | 居中大伴读输入框（`rounded-2xl`）+ 快捷胶囊 + 下方 `divide-y` 发丝线任务流（手机切 Large Title + `InsetGroup`） |
 | **模板 B** | 列表管理大厅 | `资料`、`刷题大厅`、`笔记列表` | `PageHeader` + 顶部轻 `SegmentedTabs` + `SearchInput` + 桌面发丝线列表 4 种标准行（手机切 2 列置顶 + `InsetGroup`） |
-| **模板 C** | 左右分栏工作台 | `刷题答题`、`资料伴读`、`章节关卡`、`笔记编辑` | 左侧 L1 `14px` 圆角白板 + `8px` 暖石缝隙 + 右侧同级 **L1 `14px` 圆角白板**（无气泡流式正文；手机切顶部 Tab 或 `BottomSheet`） |
+| **模板 C** | 左右分栏工作台 | `刷题答题`、`资料伴读`、`章节关卡`、`笔记编辑` | 同一张 L1 贴底贴右纯白工作纸面内，主工作区与右侧辅助栏以 **`1px` 垂直细线（`border-l`）**切分（零槽缝、无气泡流式正文、右侧 `44px` 栏头）；手机切顶部 Tab 或 `BottomSheet` |
 | **模板 D** | 全幅画布页 | `知识图谱`、`沉浸 PDF 精读` | `AppShell noPadding maxWidth={null}` 铺满 L1 纯白画布 + 顶部极简控条 + 全屏切换 |
 | **模板 E** | 数据复盘页 | `学情`、`学习报告` | 顶部发丝线指标带（`tabular-nums`）+ `Heatmap` 热力图 + `ProgressMeter` 发丝线薄弱排行 |
 | **模板 F** | 单栏配置页 | `设置`、`插件管理`、`账号档案` | `maxWidth={720}` 单栏 + `divide-y` 分节 + 4 种标准设置行（`SwitchRow` / `SegmentedRow` / `InlineFormRow` / `ActionLinkRow`） |
@@ -88,12 +87,12 @@
 
 - **基础原语（`src/components/ui/`）**：`Button`、`Input`、`SearchInput`、`Textarea`、`Select`、`Switch`、`Checkbox`、`RadioGroup`、`Slider`、`Badge`、`Chip`、`Kbd`、`Progress`、`Skeleton`、`Spinner`、`Alert`、`Dialog`、`AlertDialog`、`DropdownMenu`、`Popover`、`Tooltip`、`BottomSheet`（Radix Dialog）、`EmptyState`、`sonner`。
 - **通用业务块（`src/components/blocks/`）**：`PageHeader`、`SectionHeader`、`InsetGroup` / `InsetRow`、`ProgressMeter`、`Heatmap`、`DocumentPipelineBadge`、`InlineErrorCard`、`MarkdownWithMath`、`ThinkingLabel`、`StreamingInk`、`CitationCard`、`DictHover`、`TimelineStep`。
-- **AI 伴读与辅导唯一标准体（单对话流铁律）**：全局 `TinaCompanionRail`、刷题 `TutorPanel`、伴读助手栏均为桌面同级 L1 `14px` 圆角白板 + 无气泡正文流 + 底部 `46px` 胶囊输入；移动端统一 `BottomSheet`。已有专属 AI 流的页面（`/tina`、`/chat`、`/quiz/session`、`/companion`）自动隐藏全局 `TinaCompanionRail`。
+- **AI 伴读与辅导唯一标准体（单对话流铁律）**：全局 `TinaCompanionRail`、刷题 `TutorPanel`、伴读助手栏均落于桌面 L1 连续白纸右侧，以 `1px` 垂直细线分隔 + `44px` 栏头 + 无气泡正文流 + 底部 `46px` 胶囊输入；移动端统一 `BottomSheet`。已有专属 AI 流的页面（`/tina`、`/chat`、`/quiz/session`、`/companion`）自动隐藏全局 `TinaCompanionRail`。
 
 **6 条强制红线（违者 Code Review / 测试直接拦截）**：
 1. 禁止桌面内容流套 `rounded-2xl border shadow-card` 大卡片，统一用 `divide-y divide-line-light` 发丝线。
 2. 禁止 Ghost Card（边框与阴影双叠）：平铺用 `1px` 线，L4 浮层用 `shadow-float`。
-3. 禁止桌面工作板圆角/直角混搭或双 Tina 叠加：桌面左栏、主画布、右栏全员统一 `14px` 圆角面板 + `8px` 暖石细槽。
+3. 禁止桌面壳体圆角/直角混搭或双 Tina 叠加：桌面统一采用 Codex 无缝底盘（无框左侧栏）+ 仅左上角 `14px` 圆角的贴底贴右白纸 + 右侧 `1px` 垂直细线分栏，严禁把右侧栏再包成独立圆角浮卡或叠加双 Tina。
 4. 禁止在内容流中滥用 `.liquid-glass*`（仅限移动端悬浮双岛与相机岛，严禁玻璃叠玻璃）。
 5. 禁止手写裸 `#HEX` / `rgba()`、手改 `tokens.generated.css`、写 `transition: all` / `ease-in` / `scale(0)` 进场动画。
 6. 禁止出现旧术语（`知序`、`智序`、`知拾`、`竹生科技`）或无真实后端支撑的假按钮。

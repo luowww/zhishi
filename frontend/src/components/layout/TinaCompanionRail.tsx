@@ -141,7 +141,7 @@ function TinaRailBody({
     <div className={cn("flex h-full min-h-0 flex-col", compactHeader ? "bg-transparent" : "bg-surface")}>
       <div className={cn(
         "flex shrink-0 items-center border-b border-line-light px-5",
-        compactHeader ? "justify-end" : "h-[54px] justify-between",
+        compactHeader ? "justify-end" : "h-[44px] justify-between",
       )}>
         {!compactHeader && (
           <div className="flex min-w-0 items-center gap-2">
@@ -439,7 +439,7 @@ export function TinaCompanionRail() {
   return (
     <aside
       data-testid="tina-companion-rail"
-      className="hidden h-full w-[368px] shrink-0 flex-col overflow-hidden rounded-workspace border border-line-light bg-surface lg:flex"
+      className="hidden h-full w-[368px] shrink-0 flex-col overflow-hidden border-l border-line-light bg-surface lg:flex"
     >
       <TinaRailBody onClose={() => setTinaOpen(false)} />
     </aside>

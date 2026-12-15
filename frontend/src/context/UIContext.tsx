@@ -1,7 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react"
 import { hasDedicatedAiStream } from "@/data/nav"
 
+export type AiRailSide = "right" | "left"
+
+const AI_RAIL_SIDE_KEY = "zhujian.aiRailSide"
+
 interface UIState {
+  aiRailSide: AiRailSide
+  toggleAiRailSide: () => void
   sidebarCollapsed: boolean
   rightPanelOpen: boolean
   mobileMenuOpen: boolean
@@ -38,6 +44,23 @@ export function UIProvider({ children }: { children: ReactNode }) {
     // 平板（768–1199）默认收起窄图标轨，桌面 ≥1200 默认展开 254px 无框侧栏
     return w >= 768 && w < 1200
   })
+  const [aiRailSide, setAiRailSide] = useState<AiRailSide>(() => {
+    try {
+      return localStorage.getItem(AI_RAIL_SIDE_KEY) === "left" ? "left" : "right"
+    } catch {
+      return "right"
+    }
+  })
+  const toggleAiRailSide = useCallback(() => {
+    setAiRailSide((side) => side === "right" ? "left" : "right")
+  }, [])
+  useEffect(() => {
+    try {
+      localStorage.setItem(AI_RAIL_SIDE_KEY, aiRailSide)
+    } catch {
+      // The preference still applies for this session when storage is unavailable.
+    }
+  }, [aiRailSide])
   const [rightPanelOpen, setRightPanelOpen] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [hasCustomRightPanel, setHasCustomRightPanel] = useState(false)
@@ -132,6 +155,8 @@ export function UIProvider({ children }: { children: ReactNode }) {
   return (
     <UIContext.Provider
       value={{
+        aiRailSide,
+        toggleAiRailSide,
         sidebarCollapsed,
         rightPanelOpen,
         mobileMenuOpen,

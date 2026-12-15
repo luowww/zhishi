@@ -202,7 +202,8 @@ export function LibraryHubPage() {
   const [statsVersion, setStatsVersion] = useState(0)
   const [deletedIds, setDeletedIds] = useState<Set<string>>(() => new Set())
   const [materialFilter, setMaterialFilter] = useState<Exclude<LibraryFilter, "真题试卷">>("全部")
-  const filter = searchParams.get("tab") === "papers" ? "真题试卷" : materialFilter
+  const tab = searchParams.get("tab")
+  const filter = tab === "papers" ? "真题试卷" : tab === "studying" ? "正在学习" : materialFilter
   const [query, setQuery] = useState("")
   const [showAllPlans, setShowAllPlans] = useState(false)
   const [panel, setPanel] = useState<Panel | null>(null)
@@ -463,9 +464,10 @@ export function LibraryHubPage() {
 
   function changeFilter(nextFilter: LibraryFilter) {
     if (nextFilter !== "真题试卷") setMaterialFilter(nextFilter)
-    if ((nextFilter === "真题试卷") === (filter === "真题试卷")) return
+    if (nextFilter === filter) return
     const next = new URLSearchParams(searchParams)
     if (nextFilter === "真题试卷") next.set("tab", "papers")
+    else if (nextFilter === "正在学习") next.set("tab", "studying")
     else next.delete("tab")
     setSearchParams(next, { replace: true })
   }
@@ -536,18 +538,17 @@ export function LibraryHubPage() {
         </PageHeader>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="basis-full md:mr-auto md:basis-[240px]">
+          <div className="w-full md:mr-auto md:w-auto">
             <SearchInput
               ref={searchRef}
               aria-label="搜索资料"
               placeholder="搜索讲义、真题…"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              className="min-h-[44px] rounded-full transition-colors md:min-h-0"
             />
           </div>
           <Button asChild variant="ghost" size="sm" className={cn(TOUCH_TARGET, "tabular-nums")}>
-            <Link to="/study/practice">
+            <Link to="/practice">
               <History aria-hidden />
               {ongoingCount > 0 ? `继续刷题 · ${ongoingCount} 场` : "刷题记录"}
             </Link>

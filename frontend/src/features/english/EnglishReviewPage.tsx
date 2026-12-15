@@ -376,7 +376,7 @@ export function EnglishReviewPage() {
           ) : (
             <div
               className={cn(
-                "w-full max-w-2xl rounded-3xl border border-line-soft bg-paper p-6 shadow-card transition-all duration-300 sm:p-10",
+                "w-full max-w-2xl border-t border-line-light bg-paper p-6 transition-[transform,opacity] duration-300 ease-fluid sm:p-10",
                 revealed && "bg-paper",
               )}
             >

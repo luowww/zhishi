@@ -1,3 +1,4 @@
+import { useUI } from "@/context/UIContext"
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import {
@@ -111,6 +112,7 @@ export function QuizPage() {
   // 嵌在 Tina 画布 iframe 里时，左侧已有 Tina，不再渲染旧辅导面板/手机辅导 tab
   const embedded = typeof window !== "undefined" && window.self !== window.top
   const navigate = useNavigate()
+  const { aiRailSide } = useUI()
   const [searchParams, setSearchParams] = useSearchParams()
   const {
     collections,
@@ -958,7 +960,7 @@ export function QuizPage() {
 
                 <div className="flex flex-col min-h-0">
                   {!selectedDocument ? (
-                    <div className="bg-surface border border-line-light rounded-2xl shadow-card flex-1 flex items-center justify-center p-8">
+                    <div className="bg-surface border-t border-line-light flex-1 flex items-center justify-center p-8">
                       <EmptyState
                         icon={FileText}
                         title="选择一份文档"
@@ -967,7 +969,7 @@ export function QuizPage() {
                       />
                     </div>
                   ) : (
-                    <div className="bg-surface border border-line-light rounded-2xl shadow-card flex flex-col flex-1 min-h-0 overflow-hidden">
+                    <div className="bg-surface border-t border-line-light flex flex-col flex-1 min-h-0 overflow-hidden">
                       <div className="px-5 py-4 border-b border-line-soft shrink-0">
                         <div className="text-body font-medium text-ink-primary truncate mb-2">
                           {selectedDocument.name}
@@ -1099,12 +1101,12 @@ export function QuizPage() {
       {phase === "quiz" && session && currentQuestion && (
         <div
           className={cn(
-            "flex flex-col gap-3 lg:grid lg:gap-0 lg:h-[calc(100dvh-9rem)] min-h-0",
-            embedded && "h-[calc(100dvh-24px)] lg:h-[calc(100dvh-24px)]",
+            "flex flex-col gap-3 md:grid md:gap-0 md:h-[calc(100dvh-9rem)] min-h-0",
+            embedded && "h-[calc(100dvh-24px)] md:h-[calc(100dvh-24px)]",
             // 统一结算模式不需要辅导（没有即时反馈，问了也没意义），题目占满宽度
             embedded || (session.mode || "instant") === "deferred"
-              ? "lg:grid-cols-1"
-              : "lg:grid-cols-[1fr_368px]",
+              ? "md:grid-cols-1"
+              : aiRailSide === "left" ? "md:grid-cols-[368px_minmax(0,1fr)]" : "md:grid-cols-[minmax(0,1fr)_368px]",
           )}
           data-tip-doc={selectedDocumentId || undefined}
           data-tip-doc-name={selectedDocument?.name || undefined}
@@ -1113,7 +1115,7 @@ export function QuizPage() {
         >
           {/* 手机：题目 / 辅导 二选一，避免「题目 + 420px 辅导」上下堆叠 */}
           {!embedded && (session.mode || "instant") !== "deferred" && (
-            <div role="tablist" className="lg:hidden flex items-center gap-1 rounded-full border border-line-light bg-paper-2 p-1 shrink-0">
+            <div role="tablist" className="md:hidden flex items-center gap-1 rounded-full border border-line-light bg-paper-2 p-1 shrink-0">
               {([["question", "题目"], ["tutor", "辅导"]] as const).map(([key, label]) => (
                 <button
                   key={key}
@@ -1122,7 +1124,7 @@ export function QuizPage() {
                   aria-selected={mobilePane === key}
                   onClick={() => setMobilePane(key)}
                   className={cn(
-                    "flex-1 h-8 rounded-full text-caption font-medium transition-fine focus-ring",
+                    "flex-1 h-8 min-h-[44px] lg:min-h-0 rounded-full text-caption font-medium transition-fine focus-ring",
                     mobilePane === key ? "bg-black/[0.06] dark:bg-white/[0.08] text-ink shadow-none" : "text-ink-soft",
                   )}
                 >
@@ -1135,7 +1137,7 @@ export function QuizPage() {
             className={cn(
               "bg-surface flex-col min-h-0 overflow-hidden",
               embedded && "flex-1",
-              mobilePane === "question" ? "flex" : "hidden lg:flex",
+              mobilePane === "question" ? "flex" : "hidden md:flex",
             )}
           >
             {/* 顶部答题细进度条 */}
@@ -1379,8 +1381,9 @@ export function QuizPage() {
           {!embedded && (session.mode || "instant") !== "deferred" && (
             <div
               className={cn(
-                "flex-col min-h-0 overflow-hidden lg:border-l lg:border-line-light",
-                mobilePane === "tutor" ? "flex h-[65dvh]" : "hidden lg:flex lg:h-full",
+                "flex-col min-h-0 overflow-hidden transition-[opacity,transform] duration-[220ms] ease-[var(--ease-fluid)] md:border-line-light",
+                aiRailSide === "left" ? "md:order-first md:border-r" : "md:border-l",
+                mobilePane === "tutor" ? "flex h-[65dvh] md:h-full" : "hidden md:flex md:h-full",
               )}
             >
               {blankRedo && !lastResult && !revealedIds[currentQuestion.question_id] ? (
@@ -1447,7 +1450,7 @@ export function QuizPage() {
 
       {phase === "done" && session && (
         <div className="space-y-6">
-          <div className="bg-surface border border-line-light rounded-2xl shadow-card p-6 text-center">
+          <div className="bg-surface border-t border-line-light p-6 text-center">
             <CheckCircle2 className="w-12 h-12 text-success mx-auto mb-3" strokeWidth={1.5} />
             <div className="text-card-title font-semibold text-ink-primary mb-2">本轮练习完成</div>
             {resultsSummary && (
@@ -1479,7 +1482,7 @@ export function QuizPage() {
           </div>
 
           {reviewItems.length > 0 && (
-            <div className="bg-surface border border-line-light rounded-2xl shadow-card p-5">
+            <div className="bg-surface border-t border-line-light p-5">
               <div className="text-card-title font-semibold text-ink-primary mb-4">错题汇总</div>
               <QuizReviewPanel items={reviewItems} />
             </div>

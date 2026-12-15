@@ -1,3 +1,5 @@
+import { Link } from "react-router-dom"
+import { Button } from "@/components/ui/button"
 ﻿/**
  * 知识图谱画布（Tina 工作台 · graph mode）。
  *
@@ -55,9 +57,13 @@ import {
 } from "./graph/layout"
 import type { CanvasCommonProps, DocLite } from "./types"
 
-export type GraphCanvasProps = CanvasCommonProps & {
+export type GraphCanvasProps = Omit<CanvasCommonProps, "onAskTina" | "full" | "onMaximize"> & {
+  onAskTina?: CanvasCommonProps["onAskTina"]
+  full?: boolean
+  onMaximize?: CanvasCommonProps["onMaximize"]
   /** 壳层可直接指定初始资料（例如从资料卡跳到图谱） */
   initialDocId?: string
+  onAskAboutNode?: (context: { documentName: string; nodeTitle: string; prompt: string }) => void
   /** 独立页面：高度填满父容器，而不是固定 720px */
   fill?: boolean
 }
@@ -558,7 +564,7 @@ function DocPicker(props: {
                 onClick={() => props.onPick(doc.id)}
                 className="group flex items-center gap-2.5 rounded-xl border border-line-soft bg-surface px-3 py-2.5 text-left transition-colors hover:border-sea/40 hover:bg-surface-soft/40"
               >
-                <span className="flex h-10 w-8 shrink-0 items-end justify-center rounded-md bg-gradient-to-br from-[#dce7e4] to-[#b9ccc7] pb-1 text-[9px] text-[#5e7a76]">
+                <span className="flex h-10 w-8 shrink-0 items-end justify-center rounded-md bg-gradient-to-br from-sea-subtle to-mist pb-1 text-[9px] text-sea">
                   {doc.type?.toUpperCase() || "DOC"}
                 </span>
                 <span className="min-w-0 flex-1">
@@ -1025,7 +1031,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
   const askNode = useCallback(
     async (node: GraphNode, rawQuestion: string) => {
       const question = rawQuestion.trim()
-      if (!question || busyRef.current) return
+      if (!question || busyRef.current || !onAskTina) return
       busyRef.current = true
       setBusyNodeId(node.id)
       setFollowUp("")
@@ -1183,7 +1189,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
       <div ref={wrapRef} className="relative min-h-0 flex-1 overflow-hidden">
         {loading ? (
           <div className="flex h-full items-center justify-center p-4">
-            <div className="flex items-center gap-2 rounded-xl border border-line-soft bg-surface px-4 py-3 text-caption text-ink-secondary shadow-sm">
+            <div className="flex items-center gap-2 bg-surface px-4 py-3 text-caption text-ink-secondary">
               <Loader2 className="h-4 w-4 animate-spin text-sea" />
               正在把《{activeDocName}》拆成知识图谱…
             </div>
@@ -1208,7 +1214,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
                     onClick={() => props.onOpenMode?.("learn")}
                     className="rounded-full border border-line bg-surface px-3 py-1.5 text-caption text-ink transition-colors hover:border-sea/40"
                   >
-                    去学习画布看目录
+                    返回资料
                   </button>
                 )}
                 <button
@@ -1267,7 +1273,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
                   />
                 ))}
                 {/* 选中节点右侧的「和 Tina 一起展开」：画在图里，随缩放一起变 */}
-                {selectedNode && !panelOpen && selectedThread.length === 0 ? (() => {
+                {!props.onAskAboutNode && selectedNode && !panelOpen && selectedThread.length === 0 ? (() => {
                   const w = 132
                   const h = 26
                   const gap = 28
@@ -1339,7 +1345,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
                 })() : null}
 
                 {/* 有过 Tina 追问的节点：直接长出带正文的对话子节点，不点也能看到回复 */}
-                {graph.nodes.map((node) => {
+                {!props.onAskAboutNode && graph.nodes.map((node) => {
                   const messages = threads[node.id] ?? []
                   if (messages.length === 0 || (panelOpen && selectedNodeId === node.id)) return null
                   const lines = tinaCardLines(messages)
@@ -1429,8 +1435,28 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
               <span className="hidden text-ink-disabled sm:inline">滚轮缩放 · 拖拽平移</span>
             </div>
 
-            {/* 知识点气泡：Tina 追问 */}
-            {selectedNode && panelOpen && panelLayout ? (
+            {props.onAskAboutNode && selectedNode && (
+              <section aria-label="节点详情" className="absolute right-3 top-3 z-20 w-64 max-w-[calc(100%-1.5rem)] rounded-md border border-line bg-surface p-3">
+                <div className="flex items-start justify-between gap-2">
+                  <h2 className="break-words pt-2 text-[14px] font-semibold text-ink">{selectedNode.fullText}</h2>
+                  <Button type="button" variant="ghost" size="icon-sm" aria-label="关闭节点详情" onClick={() => setSelectedNodeId(null)}><X /></Button>
+                </div>
+                <p className="mb-3 text-caption text-ink-soft">{nodeKindLabel(selectedNode.kind)} · {selectedNode.learned ? "已学习" : "掌握情况待确认"}</p>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" size="sm" onClick={() => props.onAskAboutNode?.({
+                    documentName: activeDocName,
+                    nodeTitle: selectedNode.fullText,
+                    prompt: `正在阅读《${activeDocName}》的知识图谱，选中了「${selectedNode.fullText}」。${defaultQuestionFor(selectedNode, activeDocName)}`,
+                  })}>问 Tina</Button>
+                  {!props.docsAreDemo && <Button asChild variant="ghost" size="sm">
+                    <Link to={`/companion/doc/${encodeURIComponent(selectedDocId)}`}>打开原文</Link>
+                  </Button>}
+                </div>
+              </section>
+            )}
+
+            {/* 图谱内嵌模式的节点对话 */}
+            {!props.onAskAboutNode && selectedNode && panelOpen && panelLayout ? (
               <svg
                 className="pointer-events-none absolute inset-0 z-10 h-full w-full"
                 aria-hidden="true"
@@ -1446,9 +1472,9 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
               </svg>
             ) : null}
 
-            {selectedNode && panelOpen && panelLayout && (
+            {!props.onAskAboutNode && selectedNode && panelOpen && panelLayout && (
               <div
-                className="absolute z-20 flex animate-page-in flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-lg"
+                className="absolute z-20 flex animate-page-in flex-col overflow-hidden rounded-xl bg-surface-elevated shadow-float"
                 style={{
                   left: panelLayout.left,
                   top: panelLayout.top,

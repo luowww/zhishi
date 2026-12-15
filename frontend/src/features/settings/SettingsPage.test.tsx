@@ -118,7 +118,7 @@ describe("设置页 · 云端同步卡片", () => {
 
   it("显示云端账号、上次同步时间、待同步条数", async () => {
     renderSettings()
-    expect(await screen.findByText("云端同步")).toBeInTheDocument()
+    expect(await screen.findByText("账号与云同步")).toBeInTheDocument()
     expect(await screen.findByText("me@example.com")).toBeInTheDocument()
     expect(await screen.findByText("2026-01-02 09:30")).toBeInTheDocument()
     expect(await screen.findByText("3 条等待上传")).toBeInTheDocument()
@@ -175,19 +175,26 @@ describe("设置页 · 云端同步卡片", () => {
     zhixuStatusMock.mockRejectedValue(new Error("404"))
     zhixuSyncStatusMock.mockRejectedValue(new Error("404"))
     renderSettings()
-    expect(await screen.findByText("云端同步")).toBeInTheDocument()
+    expect(await screen.findByText("账号与云同步")).toBeInTheDocument()
     expect(await screen.findByText("后端暂不支持云端账号")).toBeInTheDocument()
     expect(await screen.findByText("同步状态不可用")).toBeInTheDocument()
   })
 
-  it("采用无边框开放式分段排版，不渲染旧式灰底卡片顶栏", async () => {
-    const { container } = renderSettings()
-    expect(await screen.findByRole("heading", { name: "外观" })).toBeInTheDocument()
-    expect(screen.getByRole("heading", { name: "个人信息" })).toBeInTheDocument()
-    expect(screen.getByRole("heading", { name: "模型（LLM）" })).toBeInTheDocument()
-    expect(screen.getByRole("heading", { name: "云端同步" })).toBeInTheDocument()
-    expect(screen.getByRole("heading", { name: "数据与系统" })).toBeInTheDocument()
-    expect(container.querySelector(".bg-paper-2\\/50")).toBeNull()
+  it("展示四个日常分区，并按需展开高级工具", async () => {
+    const user = userEvent.setup()
+    renderSettings()
+    expect(await screen.findByRole("heading", { name: "外观与阅读" })).toBeInTheDocument()
+    for (const name of ["常规与学习", "账号与云同步", "服务与空间"]) {
+      expect(screen.getByRole("heading", { name })).toBeInTheDocument()
+    }
+    expect(screen.getByText("Tina 服务运行正常")).toBeInTheDocument()
+    expect(screen.queryByText("插件与扩展管理")).toBeNull()
+    expect(screen.queryByRole("heading", { name: "LLM 网关与自定义 Key" })).toBeNull()
+    await user.click(screen.getByRole("button", { name: "高级与开发者选项" }))
+    for (const name of ["LLM 网关与自定义 Key", "MinerU 备用识别引擎", "本地与云端服务地址"]) {
+      expect(screen.getByRole("heading", { name })).toBeInTheDocument()
+    }
+    expect(screen.getByRole("button", { name: /Tina 工作规则/ })).toBeInTheDocument()
 
     const lightBtn = screen.getByRole("button", { name: "浅色" })
     expect(lightBtn.parentElement?.className).toContain("self-start")

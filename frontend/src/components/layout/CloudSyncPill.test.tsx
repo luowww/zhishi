@@ -1,4 +1,4 @@
-import { render, screen, waitFor, act } from "@testing-library/react"
+import { render, screen, waitFor, act, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter } from "react-router-dom"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -25,6 +25,7 @@ vi.mock("@/lib/api", () => ({
     zhixuStatus: (...args: unknown[]) => mocks.zhixuStatus(...args),
     zhixuSyncStatus: (...args: unknown[]) => mocks.zhixuSyncStatus(...args),
     zhixuSync: (...args: unknown[]) => mocks.zhixuSync(...args),
+    storage: vi.fn().mockResolvedValue({ used_bytes: 0, limit_bytes: 1024 }),
     points: vi.fn().mockResolvedValue({
       balance: 100,
       available: 100,
@@ -84,7 +85,8 @@ describe("T4 · CloudSyncPill 侧栏云同步状态微胶囊", () => {
     expect(trigger.querySelector("[data-sync-dot='synced']")).toBeTruthy()
 
     await user.click(trigger)
-    expect(await screen.findByText("me@example.com")).toBeInTheDocument()
+    const popover = await screen.findByRole("dialog")
+    expect(within(popover).getByText("me@example.com")).toBeInTheDocument()
     expect(screen.getByText("2026-01-02 09:30")).toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: /立即同步/ }))

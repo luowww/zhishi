@@ -94,6 +94,11 @@ describe("AppShell · 双端无框壳层与移动端 iOS 26 悬浮导航", () =>
     expect(screen.queryByTestId("tina-companion-rail")).toBeNull()
   })
 
+  it.each(["/quiz/question/q1", "/study/chapter/p1", "/training/targeted/session/s1"])("%s 只保留页面自己的 Tina", (route) => {
+    renderShell(route)
+    expect(screen.queryByTestId("tina-companion-rail")).toBeNull()
+  })
+
   it("常规页面挂载全局 Tina 伴读栏占位", () => {
     renderShell("/library")
     expect(screen.getByTestId("tina-companion-rail")).toBeInTheDocument()

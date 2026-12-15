@@ -104,7 +104,7 @@ export function DocRow({ doc, className, onDelete, onView, onReparse }: DocRowPr
           <button
             type="button"
             onClick={onView}
-            className="w-9 h-9 rounded-md flex items-center justify-center text-ink-tertiary opacity-100 can-hover:sm:opacity-0 can-hover:sm:group-hover:opacity-100 hover:bg-primary-soft hover:text-primary transition-all"
+            className="size-11 md:size-8 rounded-md flex items-center justify-center text-ink-tertiary opacity-100 can-hover:sm:opacity-0 can-hover:sm:group-hover:opacity-100 focus-within:opacity-100 focus-visible:opacity-100 hover:bg-primary-soft hover:text-primary transition-[opacity,background-color,color] duration-[140ms] ease-out-snappy"
             title="查看文档"
             aria-label={`查看 ${doc.name}`}
           >
@@ -115,7 +115,7 @@ export function DocRow({ doc, className, onDelete, onView, onReparse }: DocRowPr
           <button
             type="button"
             onClick={onReparse}
-            className="w-9 h-9 rounded-md flex items-center justify-center text-ink-tertiary opacity-100 can-hover:sm:opacity-0 can-hover:sm:group-hover:opacity-100 hover:bg-primary-soft hover:text-primary transition-all"
+            className="size-11 md:size-8 rounded-md flex items-center justify-center text-ink-tertiary opacity-100 can-hover:sm:opacity-0 can-hover:sm:group-hover:opacity-100 focus-within:opacity-100 focus-visible:opacity-100 hover:bg-primary-soft hover:text-primary transition-[opacity,background-color,color] duration-[140ms] ease-out-snappy"
             title="重新解析"
             aria-label={`重新解析 ${doc.name}`}
           >
@@ -126,7 +126,7 @@ export function DocRow({ doc, className, onDelete, onView, onReparse }: DocRowPr
           <button
             type="button"
             onClick={onDelete}
-            className="w-9 h-9 rounded-md flex items-center justify-center text-ink-tertiary opacity-100 can-hover:sm:opacity-0 can-hover:sm:group-hover:opacity-100 hover:bg-danger-soft hover:text-danger transition-all"
+            className="size-11 md:size-8 rounded-md flex items-center justify-center text-ink-tertiary opacity-100 can-hover:sm:opacity-0 can-hover:sm:group-hover:opacity-100 focus-within:opacity-100 focus-visible:opacity-100 hover:bg-danger-soft hover:text-danger transition-[opacity,background-color,color] duration-[140ms] ease-out-snappy"
             title="删除文档"
             aria-label={`删除 ${doc.name}`}
           >

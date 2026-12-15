@@ -1,9 +1,11 @@
+import { AiComposer } from "@/components/blocks/AiComposer"
+import { AiRailHeader, AiRailShell, AiRailSwapButton } from "@/components/blocks/AiRailShell"
 import { useEffect, useLayoutEffect, useId, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { ArrowUp, Camera, History, Maximize2, Plus, Sparkles, Trash2, X } from "lucide-react"
+import { History, Maximize2, Plus, Sparkles, Trash2, X } from "lucide-react"
 import { toast } from "sonner"
 import { ChatMessage as ChatMessageBlock } from "@/components/blocks/ChatMessage"
-import { AttachmentThumbnails, MessageImages } from "@/components/blocks/ImageAttachments"
+import { MessageImages } from "@/components/blocks/ImageAttachments"
 import { BottomSheet } from "@/components/ui/bottom-sheet"
 import { useUI } from "@/context/UIContext"
 import { useImageAttachments } from "@/hooks/useImageAttachments"
@@ -20,7 +22,7 @@ const QUICK_PROMPTS = [
 ]
 
 const HEADER_ACTION_CLASS =
-  "flex size-11 shrink-0 items-center justify-center rounded-md text-ink-soft transition-colors focus-ring hover:bg-hover-soft hover:text-ink disabled:opacity-45 lg:size-7"
+  "flex size-11 shrink-0 items-center justify-center rounded-md text-ink-soft transition-colors focus-ring hover:bg-hover-soft hover:text-ink disabled:opacity-45 md:size-7"
 
 function TinaRailBody({
   onClose,
@@ -139,10 +141,7 @@ function TinaRailBody({
 
   return (
     <div className={cn("flex h-full min-h-0 flex-col", compactHeader ? "bg-transparent" : "bg-surface")}>
-      <div className={cn(
-        "flex shrink-0 items-center border-b border-line-light px-5",
-        compactHeader ? "justify-end" : "h-[44px] justify-between",
-      )}>
+      <AiRailHeader className={compactHeader ? "justify-end" : "justify-between"}>
         {!compactHeader && (
           <div className="flex min-w-0 items-center gap-2">
             <span className="text-[14.5px] font-semibold tracking-[-0.01em] text-ink">Tina</span>
@@ -154,6 +153,7 @@ function TinaRailBody({
           </div>
         )}
         <div className="flex shrink-0 items-center gap-1">
+          {!compactHeader && <AiRailSwapButton />}
           <button
             type="button"
             onClick={handleNewSession}
@@ -201,7 +201,7 @@ function TinaRailBody({
             <X className="size-4" strokeWidth={1.8} />
           </button>
         </div>
-      </div>
+      </AiRailHeader>
 
       {historyOpen && (
         <section
@@ -351,63 +351,22 @@ function TinaRailBody({
         }}
       />
 
-      {/* 底部 46px 胶囊输入框（与桌面主画布底部 46px 悬浮操作条严格底边齐平） */}
-      <div className="shrink-0 px-5 pb-5 pt-2">
-        {attachments.items.length > 0 && (
-          <div className="mb-2">
-            <AttachmentThumbnails items={attachments.items} onRemove={attachments.remove} />
-          </div>
-        )}
-        <div className={cn(
-          "flex h-[46px] items-center gap-1 rounded-capsule border border-line-strong px-0 lg:gap-2 lg:pl-2.5 lg:pr-2",
-          compactHeader ? "bg-surface-elevated" : "bg-surface",
-        )}>
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            title="拍照或上传题目图片"
-            aria-label="拍照或上传图片"
-            className="flex size-11 shrink-0 items-center justify-center rounded-full text-ink-soft transition-colors hover:bg-hover-soft hover:text-ink lg:size-8"
-          >
-            <Camera className="h-[16px] w-[16px]" strokeWidth={1.75} />
-          </button>
-          <input
-            value={input}
-            aria-label="给 Tina 发消息"
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault()
-                handleSubmit()
-              }
-            }}
-            placeholder="继续追问当前步骤…"
-            className="h-full min-w-0 flex-1 bg-transparent text-[13.5px] text-ink outline-none placeholder:text-ink-disabled"
-          />
-          <button
-            type="button"
-            disabled={!canSend}
-            onClick={handleSubmit}
-            aria-label="发送给 Tina"
-            className="flex size-11 shrink-0 items-center justify-center rounded-full bg-action text-action-foreground transition-transform active:scale-95 disabled:opacity-40 lg:size-8"
-          >
-            <ArrowUp className="h-4 w-4" strokeWidth={2.2} />
-          </button>
-        </div>
-      </div>
+      <AiComposer value={input} onChange={setInput} onSend={handleSubmit}
+        disabled={conversationLocked} attachments={attachments} placeholder="追问这一步…"
+        className="px-5 pb-5 pt-2" />
     </div>
   )
 }
 
 /**
  * 全局上下文 Tina 伴读栏：
- * - 桌面端（lg+）：右侧 368px 发丝线分隔常驻栏
- * - 移动/平板端（<lg）：原生 Apple iOS 26 圆角底部 BottomSheet
+ * - 桌面和平板（md+）：左右可切换的 368px 发丝线分隔常驻栏
+ * - 移动端（<md）：原生 Apple iOS 26 圆角底部 BottomSheet
  */
 export function TinaCompanionRail() {
   const { tinaOpen, setTinaOpen, tinaContextLabel } = useUI()
   const [isDesktop, setIsDesktop] = useState(() =>
-    typeof window !== "undefined" ? window.matchMedia("(min-width: 1024px)").matches : true,
+    typeof window !== "undefined" ? window.matchMedia("(min-width: 768px)").matches : true,
   )
   const [hasOpenedDesktop, setHasOpenedDesktop] = useState(false)
 
@@ -432,7 +391,7 @@ export function TinaCompanionRail() {
   }, [tinaOpen, isDesktop])
 
   useEffect(() => {
-    const mq = window.matchMedia("(min-width: 1024px)")
+    const mq = window.matchMedia("(min-width: 768px)")
     const onChange = () => setIsDesktop(mq.matches)
     onChange()
     mq.addEventListener("change", onChange)
@@ -458,24 +417,8 @@ export function TinaCompanionRail() {
   if (tinaOpen && !hasOpenedDesktop) setHasOpenedDesktop(true)
 
   return (
-    <aside
-      ref={railRef}
-      data-testid="tina-companion-rail"
-      className={cn(
-        "hidden h-full shrink-0 overflow-hidden bg-surface transition-[width,border-color] ease-fluid lg:flex",
-        tinaOpen
-          ? "w-[368px] border-l border-line-light [transition-duration:var(--dur-panel-open)]"
-          : "pointer-events-none w-0 border-l-0 border-transparent [transition-duration:var(--dur-panel-close)]",
-      )}
-    >
-      <div
-        className={cn(
-          "motion-rail-content flex h-full w-[368px] shrink-0 flex-col transition-[transform,opacity] ease-fluid",
-          tinaOpen ? "translate-x-0 opacity-100 [transition-duration:220ms]" : "translate-x-[14px] opacity-0 [transition-duration:130ms]",
-        )}
-      >
-        {hasOpenedDesktop && <TinaRailBody onClose={() => setTinaOpen(false)} />}
-      </div>
-    </aside>
+    <AiRailShell railRef={railRef} open={tinaOpen} testId="tina-companion-rail">
+      {hasOpenedDesktop && <TinaRailBody onClose={() => setTinaOpen(false)} />}
+    </AiRailShell>
   )
 }

@@ -189,10 +189,10 @@ describe("LibraryHubPage", () => {
 
   it("opens the mobile sheet and sends normal or forced OCR from the same reparse dialog", async () => {
     const user = renderLibrary("/library?focus=search")
-    expect(screen.getByRole("textbox", { name: "搜索资料" })).toHaveFocus()
+    expect(screen.getByRole("searchbox", { name: "搜索资料" })).toHaveFocus()
     expect(screen.getByRole("link", { name: "知识图谱" })).toHaveAttribute("href", "/study/graph")
     expect(screen.getByRole("link", { name: "导入资料" })).toHaveClass("min-h-[44px]", "min-w-[44px]")
-    const search = screen.getByRole("textbox", { name: "搜索资料" })
+    const search = screen.getByRole("searchbox", { name: "搜索资料" })
     await user.type(search, "不存在")
     expect(screen.getByText("没有找到匹配的资料")).toBeInTheDocument()
     await user.clear(search)

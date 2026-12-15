@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { createPortal } from "react-dom"
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Link, useNavigate } from "react-router-dom"
-import { ArrowLeft, FileText, FileUp, Loader2, Trash2, Upload, X } from "lucide-react"
+import { ArrowLeft, FileText, FileUp, Loader2, Trash2, Upload } from "lucide-react"
 import { AppShell } from "@/components/layout/AppShell"
 import { PageHeader } from "@/components/blocks/PageHeader"
 import { Badge } from "@/components/ui/badge"
@@ -686,52 +686,28 @@ export function ExamPaperDetailPage({ documentId }: { documentId: string }) {
             </Button>
           </div>
 
-          {listeningDialog ? createPortal(
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/30 px-4">
-              <div className="w-full max-w-md rounded-xl border border-line-soft bg-paper p-5 shadow-lg">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <h3 className="text-card-title font-semibold text-ink">上传英语听力</h3>
-                    <p className="mt-1 text-caption text-ink-tertiary">
-                      这份卷子被识别为英语试卷。可以现在上传听力音频，也可以稍后在试卷里补传。
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    className="rounded p-1 text-ink-tertiary hover:bg-paper-2"
-                    onClick={() => {
-                      sessionStorage.setItem(`exam-listening-skip:${documentId}`, "1")
-                      setListeningDialog(null)
-                    }}
-                    aria-label="关闭"
-                  >
-                    <X className="h-4 w-4" strokeWidth={2} />
-                  </button>
-                </div>
-                <div className="mt-4 flex items-center gap-2">
-                  <Button
-                    onClick={() => {
-                      uploadSectionRef.current = listeningDialog
-                      inputRef.current?.click()
-                    }}
-                    disabled={uploading === listeningDialog}
-                  >
-                    {uploading === listeningDialog ? "上传中…" : "选择音频文件"}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    onClick={() => {
-                      sessionStorage.setItem(`exam-listening-skip:${documentId}`, "1")
-                      setListeningDialog(null)
-                    }}
-                  >
-                    稍后再说
-                  </Button>
-                </div>
-              </div>
-            </div>,
-            document.body,
-          ) : null}
+          <Dialog open={Boolean(listeningDialog)} onOpenChange={(open) => {
+            if (!open) {
+              sessionStorage.setItem(`exam-listening-skip:${documentId}`, "1")
+              setListeningDialog(null)
+            }
+          }}>
+            <DialogContent className="max-w-md">
+              <DialogHeader>
+                <DialogTitle>上传英语听力</DialogTitle>
+                <DialogDescription>这是一份英语试卷。你可以现在上传听力音频，也可以稍后在试卷里补传。</DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <DialogClose asChild><Button type="button" variant="ghost">稍后再说</Button></DialogClose>
+                <Button type="button" onClick={() => {
+                  uploadSectionRef.current = listeningDialog
+                  inputRef.current?.click()
+                }} disabled={uploading === listeningDialog}>
+                  {uploading === listeningDialog ? "上传中…" : "选择音频文件"}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
         </>
       )}
     </AppShell>

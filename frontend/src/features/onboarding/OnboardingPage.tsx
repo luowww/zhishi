@@ -75,7 +75,7 @@ export function OnboardingPage() {
             ...(goal && { attributes: goal.attributes, valid_until: goal.valid_until }),
           })
         } catch {
-          toast.error("这次目标暂时没存上，再试一次，或先跳过开始学习")
+          toast.error("这次目标暂时没存上，不影响你先开始学习")
           return
         }
       }
@@ -86,7 +86,7 @@ export function OnboardingPage() {
       })
       navigate("/", { replace: true })
     } catch {
-      toast.error("保存初始化状态失败，你仍可先进入主界面")
+      toast.error("这次目标暂时没存上，不影响你先开始学习")
       navigate("/", { replace: true })
     } finally {
       setSaving(false)

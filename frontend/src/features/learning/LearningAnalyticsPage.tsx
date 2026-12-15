@@ -108,7 +108,7 @@ export function LearningAnalyticsPage() {
   if (loading) {
     return (
       <AppShell maxWidth={960}>
-        <PageHeader title="学情" subtitle="刷题表现、活跃进度与薄弱考点诊断">
+        <PageHeader title="学情" subtitle="看看这段时间的进步，顺手找出最值得补的知识点">
           <Badge variant="neutral" size="md">
             加载中
           </Badge>
@@ -126,7 +126,7 @@ export function LearningAnalyticsPage() {
   if (error) {
     return (
       <AppShell maxWidth={960}>
-        <PageHeader title="学情" subtitle="刷题表现、活跃进度与薄弱考点诊断" />
+        <PageHeader title="学情" subtitle="看看这段时间的进步，顺手找出最值得补的知识点" />
         <div className="border-t border-line-light py-12 text-center">
           <p className="mb-4 text-body text-danger">{error}</p>
           <Button variant="secondary" onClick={() => window.location.reload()}>
@@ -139,7 +139,7 @@ export function LearningAnalyticsPage() {
 
   return (
     <AppShell maxWidth={960} mobileSurface="grouped">
-      <PageHeader title="学情" subtitle="刷题表现、活跃进度与薄弱考点诊断">
+      <PageHeader title="学情" subtitle="看看这段时间的进步，顺手找出最值得补的知识点">
         <div className="flex items-center gap-2">
           <Button variant="primary" size="sm" onClick={() => navigate("/practice")}>
             去刷题
@@ -198,7 +198,7 @@ export function LearningAnalyticsPage() {
                   {reportExcerpt(latestReport)}
                 </p>
               </div>
-              <span className="flex shrink-0 items-center gap-1 text-[13px] font-medium text-sea transition-all group-hover:gap-1.5">
+              <span className="flex shrink-0 items-center gap-1 text-[13px] font-medium text-sea transition-[gap] duration-[140ms] ease-out-snappy group-hover:gap-1.5">
                 查看完整报告
                 <ArrowRight className="size-3.5" strokeWidth={2} />
               </span>
@@ -265,7 +265,7 @@ export function LearningAnalyticsPage() {
             {/* ─── 知识点 Tag 诊断（发丝线行，点击直达薄弱专项刷题） ─── */}
             {byTag.length > 0 && (
               <section className="py-6">
-                <SectionHeader title="薄弱考点诊断" subtitle="按知识点统计对错次数，点击直接进入薄弱专项练题">
+                <SectionHeader title="各知识点掌握情况" subtitle="按知识点统计对错次数，点击直接进入薄弱专项练题">
                   <Button variant="ghost" size="sm" onClick={() => navigate("/practice?tab=weak")}>
                     全部薄弱专项
                     <ArrowRight className="h-3.5 w-3.5" strokeWidth={2} />

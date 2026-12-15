@@ -49,7 +49,7 @@ export function AttachMenuButton({
         aria-haspopup="menu"
         title="添加图片或拍照（也可直接粘贴截图）"
         className={cn(
-          "inline-flex h-9 w-9 items-center justify-center rounded-full bg-paper-2 text-ink transition-fine focus-ring active:scale-[0.96]",
+          "inline-flex size-11 md:size-8 items-center justify-center rounded-full bg-paper-2 text-ink transition-fine focus-ring active:scale-[0.96]",
           "can-hover:hover:bg-paper-deep disabled:opacity-45 disabled:pointer-events-none",
           menuOpen && "bg-paper-deep",
         )}
@@ -63,7 +63,7 @@ export function AttachMenuButton({
       {menuOpen && (
         <div
           role="menu"
-          className="absolute left-0 bottom-full mb-2.5 w-40 rounded-2xl border border-line bg-popover p-1.5 shadow-md z-30 animate-in fade-in-0 zoom-in-95 duration-150"
+          className="absolute left-0 bottom-full mb-2.5 w-40 rounded-md bg-surface-elevated p-1.5 shadow-float z-30 animate-in fade-in-0 zoom-in-95 duration-150"
         >
           <label
             role="menuitem"

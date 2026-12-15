@@ -61,6 +61,19 @@ describe("PracticeHubPage", () => {
     ] })
   })
 
+  it("按输入的标签筛选专项练习", async () => {
+    api.getTagStats.mockResolvedValue({ by_tag: [
+      { tag: "条件概率", correct_count: 0, wrong_count: 2, unknown_count: 0 },
+      { tag: "向量空间", correct_count: 0, wrong_count: 1, unknown_count: 0 },
+    ] })
+    const user = openPractice("/practice?tab=weak")
+    await screen.findAllByText("条件概率")
+    expect(screen.getAllByText("向量空间")).not.toHaveLength(0)
+    await user.type(screen.getByRole("searchbox", { name: "搜索练习" }), "概率")
+    expect(screen.getAllByText("条件概率")).not.toHaveLength(0)
+    expect(screen.queryByText("向量空间")).toBeNull()
+  })
+
   it("一键复测只用实际错题、部分正确和不会的题，且题号去重", async () => {
     const user = openPractice()
     await screen.findAllByText(original.title)

@@ -241,7 +241,7 @@ export function TinaFacePanel({
     <div
       ref={rootRef}
       className={cn(
-        "overflow-hidden transition-all duration-500 ease-out",
+        "overflow-hidden transition-[max-height,opacity] duration-500 ease-fluid",
         visible ? "max-h-40 opacity-100" : "max-h-0 opacity-0",
         className,
       )}
@@ -252,7 +252,6 @@ export function TinaFacePanel({
           "relative flex flex-col items-center justify-center py-5 px-4",
           "rounded-b-xl border-b border-x border-line/80",
           "bg-gradient-to-b from-paper-2/90 to-surface/60",
-          "shadow-md",
         )}
       >
         <div

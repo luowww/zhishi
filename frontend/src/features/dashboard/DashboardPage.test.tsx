@@ -128,7 +128,7 @@ describe("DashboardPage · 新版「今日」极简聚焦页（02.05.02）", () 
       </MemoryRouter>,
     )
 
-    const textarea = screen.getByPlaceholderText(/贴入一道卡壳的题/)
+    const textarea = screen.getByPlaceholderText(/哪道题卡住了/)
     await user.type(textarea, "为什么这里不能直接用罗尔定理？")
     await user.click(screen.getByRole("button", { name: "发送给 Tina" }))
     expect(mocks.openTinaWithPrompt).toHaveBeenCalledWith("为什么这里不能直接用罗尔定理？")

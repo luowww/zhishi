@@ -1,3 +1,4 @@
+import { SettingsRow } from "@/components/blocks/SettingsRow"
 import { useCallback, useEffect, useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { useTheme } from "next-themes"
@@ -26,10 +27,11 @@ export function SettingsPage() {
   const { theme, setTheme, resolvedTheme } = useTheme()
   const isDark = resolvedTheme === "dark"
   const { refresh: refreshGlobalSync, reportSyncError, failure } = useSyncStatus()
-  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [advancedOpen, setAdvancedOpen] = useState(() => ["#llm", "#recognition"].includes(location.hash))
 
   useEffect(() => {
     const id = location.hash?.replace(/^#/, "")
+    if (id === "llm" || id === "recognition") setAdvancedOpen(true)
     if (!id) return
     const timer = window.setTimeout(() => {
       document.getElementById(id)?.scrollIntoView?.({ behavior: "smooth", block: "start" })
@@ -452,16 +454,195 @@ export function SettingsPage() {
 
   return (
     <AppShell maxWidth={720}>
-      <PageHeader title="设置" subtitle="外观偏好、个人目标与本地服务" />
+      <PageHeader title="设置" />
 
       <div className="divide-y divide-line-light">
-        {/* ─── 外观 ─────────────────────────────────────── */}
-        <SettingsSection title="外观">
+        <SettingsSection title="常规与学习">
+          <div className="divide-y divide-line-light">
+            <SettingsGroup title="个人信息" description="Tina 会参考你的称呼、身份与目标安排每日学习节奏">
+              {loading ? (
+                <p className="text-body text-ink-soft">加载中…</p>
+              ) : (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <Field label="称呼">
+                      <Input
+                        value={nickname}
+                        onChange={(e) => setNicknameDraft(e.target.value)}
+                        placeholder="Tina 怎么叫你"
+                        maxLength={40}
+                      />
+                    </Field>
+                    <Field label="身份（可选）">
+                      <Input
+                        value={role}
+                        onChange={(e) => setRole(e.target.value)}
+                        placeholder="例如：考研党、在职学习"
+                        maxLength={80}
+                      />
+                    </Field>
+                  </div>
+                  <Field label="学习目标">
+                    <textarea
+                      value={goalText}
+                      onChange={(e) => setGoalText(e.target.value)}
+                      rows={3}
+                      placeholder="写清楚你想达成什么，任务会按这个排"
+                      className="w-full resize-none rounded-[10px] bg-surface border border-line px-3.5 py-2.5 text-body text-ink placeholder:text-ink-disabled focus:outline-none focus:border-sea-bright/60 focus:ring-2 focus:ring-sea-bright/15"
+                    />
+                  </Field>
+                  <div className="flex justify-end">
+                    <Button onClick={() => void saveProfile()} disabled={saving || loading}>
+                      {saving ? "保存中…" : "保存信息"}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </SettingsGroup>
+            <SettingsGroup
+              title="Tina 说话风格"
+              description="对话里发 /tina 只会影响当前会话（含颜文字本体）；新开对话默认恢复正常语气。这里的选项是偏好备份，不自动套到所有聊天。"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="inline-flex w-fit max-w-full overflow-x-auto items-center gap-0.5 p-1 rounded-full bg-paper-2 border border-line-light">
+                  {(
+                    [
+                      { value: "default" as const, label: "默认" },
+                      { value: "tsundere" as const, label: "傲娇缇娜" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={tinaStyle === opt.value}
+                      disabled={loading || saving}
+                      onClick={() => setTinaStyle(opt.value)}
+                      className={cn(
+                        "h-8 min-h-[44px] md:min-h-0 px-3.5 whitespace-nowrap shrink-0 rounded-full text-caption font-medium transition-fine focus-ring",
+                        tinaStyle === opt.value
+                          ? "bg-surface text-primary ring-1 ring-line-light"
+                          : "text-ink-soft can-hover:hover:text-ink",
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={loading || saving}
+                  onClick={() => void saveProfile()}
+                >
+                  保存风格
+                </Button>
+              </div>
+            </SettingsGroup>
+            <SettingsGroup
+              title="学习强度"
+              description="决定点「学这一章」时每关放几道题；改完对之后新排的关卡生效。"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div className="inline-flex w-fit max-w-full overflow-x-auto items-center gap-0.5 p-1 rounded-full bg-paper-2 border border-line-light">
+                  {(
+                    [
+                      { value: "gentle" as const, label: "温柔（2~3 题）" },
+                      { value: "normal" as const, label: "标准（3~6 题）" },
+                      { value: "strict" as const, label: "严格（5~8 题）" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={studyTier === opt.value}
+                      disabled={loading}
+                      onClick={() => void pickStudyTier(opt.value)}
+                      className={cn(
+                        "h-8 px-3.5 whitespace-nowrap shrink-0 rounded-full text-caption font-medium transition-fine focus-ring",
+                        studyTier === opt.value
+                          ? "bg-surface text-primary ring-1 ring-line-light"
+                          : "text-ink-soft can-hover:hover:text-ink",
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <span className="text-caption text-ink-disabled">
+                  {studyTier === "gentle"
+                    ? "少而准，适合快速过一遍主干"
+                    : studyTier === "strict"
+                      ? "高覆盖，适合考前查漏补缺"
+                      : "讲练平衡，日常推荐"}
+                </span>
+              </div>
+            </SettingsGroup>
+            <SettingsGroup
+              title="任务偏好"
+              description="设定每天想学多少。留空时，Tina 会根据你的目标和进度安排。"
+            >
+              {loading ? (
+                <p className="text-body text-ink-soft">加载中…</p>
+              ) : (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <Field label="每日最多布置几条任务">
+                      <Input
+                        type="number"
+                        min={0}
+                        inputMode="numeric"
+                        value={taskMaxCount}
+                        onChange={(e) => setTaskMaxCount(e.target.value)}
+                        placeholder="例如 3；留空不限制"
+                      />
+                    </Field>
+                    <Field label="今日学习满多少分钟后不再布置">
+                      <Input
+                        type="number"
+                        min={0}
+                        inputMode="numeric"
+                        value={taskMaxMinutes}
+                        onChange={(e) => setTaskMaxMinutes(e.target.value)}
+                        placeholder="例如 90；留空不限制"
+                      />
+                    </Field>
+                  </div>
+                  <div className="flex justify-end">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={loading || savingTasks}
+                      onClick={() => void saveTaskLimits()}
+                    >
+                      {savingTasks ? "保存中…" : "保存任务偏好"}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </SettingsGroup>
+            <SettingsRow
+              title="错题重做默认开启空白二刷"
+              desc="进入错题复测时默认遮蔽历史笔迹与解析，专注独立验证"
+              control={
+                <Switch
+                  checked={blankRedoDefault}
+                  onCheckedChange={(v) => {
+                    setBlankRedoDefault(v)
+                    setBlankRedoPref(v)
+                    toast.success(v ? "已默认开启空白二刷" : "已关闭默认空白二刷")
+                  }}
+                  aria-label="错题重做默认开启空白二刷"
+                />
+              }
+            />
+          </div>
+        </SettingsSection>
+        <SettingsSection title="外观与阅读">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 py-1">
             <div className="min-w-0">
               <p className="text-[14px] font-medium text-ink">主题模式</p>
               <p className="mt-0.5 text-caption text-ink-soft">
-                浅色融合竹绿 / 深色极黑护眼，支持自动跟随系统切换
+                按自己的习惯选择，或者跟随系统。
               </p>
             </div>
             <div className="inline-flex self-start sm:self-auto w-fit max-w-full overflow-x-auto items-center gap-1 p-1 rounded-full bg-paper-2 border border-line-light shrink-0">
@@ -576,224 +757,9 @@ export function SettingsPage() {
             </div>
           </div>
         </SettingsSection>
-
-        {/* ─── 个人信息 ─────────────────────────────────── */}
-        <SettingsSection title="个人信息" description="Tina 会参考你的称呼、身份与目标安排每日学习节奏">
-          {loading ? (
-            <p className="text-body text-ink-soft">加载中…</p>
-          ) : (
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <Field label="称呼">
-                  <Input
-                    value={nickname}
-                    onChange={(e) => setNicknameDraft(e.target.value)}
-                    placeholder="Tina 怎么叫你"
-                    maxLength={40}
-                  />
-                </Field>
-                <Field label="身份（可选）">
-                  <Input
-                    value={role}
-                    onChange={(e) => setRole(e.target.value)}
-                    placeholder="例如：考研党、在职学习"
-                    maxLength={80}
-                  />
-                </Field>
-              </div>
-              <Field label="学习目标">
-                <textarea
-                  value={goalText}
-                  onChange={(e) => setGoalText(e.target.value)}
-                  rows={3}
-                  placeholder="写清楚你想达成什么，任务会按这个排"
-                  className="w-full resize-none rounded-[10px] bg-surface border border-line px-3.5 py-2.5 text-body text-ink placeholder:text-ink-disabled focus:outline-none focus:border-sea-bright/60 focus:ring-2 focus:ring-sea-bright/15"
-                />
-              </Field>
-              <div className="flex justify-end">
-                <Button onClick={() => void saveProfile()} disabled={saving || loading}>
-                  {saving ? "保存中…" : "保存信息"}
-                </Button>
-              </div>
-            </div>
-          )}
-        </SettingsSection>
-
-        {/* ─── Tina 说话风格 ────────────────────────────── */}
-        <SettingsSection
-          title="Tina 说话风格"
-          description="对话里发 /tina 只会影响当前会话（含颜文字本体）；新开对话默认恢复正常语气。这里的选项是偏好备份，不自动套到所有聊天。"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex w-fit max-w-full overflow-x-auto items-center gap-0.5 p-1 rounded-full bg-paper-2 border border-line-light">
-              {(
-                [
-                  { value: "default" as const, label: "默认" },
-                  { value: "tsundere" as const, label: "傲娇缇娜" },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  aria-pressed={tinaStyle === opt.value}
-                  disabled={loading || saving}
-                  onClick={() => setTinaStyle(opt.value)}
-                  className={cn(
-                    "h-8 px-3.5 whitespace-nowrap shrink-0 rounded-full text-caption font-medium transition-fine focus-ring",
-                    tinaStyle === opt.value
-                      ? "bg-surface text-primary ring-1 ring-line-light"
-                      : "text-ink-soft can-hover:hover:text-ink",
-                  )}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={loading || saving}
-              onClick={() => void saveProfile()}
-            >
-              保存风格
-            </Button>
-          </div>
-        </SettingsSection>
-
-        {/* ─── 学习强度（统一采用分段胶囊 + 说明行，零卡片混搭） ─── */}
-        <SettingsSection
-          title="学习强度"
-          description="决定点「学这一章」时每关放几道题；改完对之后新排的关卡生效。"
-        >
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div className="inline-flex w-fit max-w-full overflow-x-auto items-center gap-0.5 p-1 rounded-full bg-paper-2 border border-line-light">
-              {(
-                [
-                  { value: "gentle" as const, label: "温柔（2~3 题）" },
-                  { value: "normal" as const, label: "标准（3~6 题）" },
-                  { value: "strict" as const, label: "严格（5~8 题）" },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  aria-pressed={studyTier === opt.value}
-                  disabled={loading}
-                  onClick={() => void pickStudyTier(opt.value)}
-                  className={cn(
-                    "h-8 px-3.5 whitespace-nowrap shrink-0 rounded-full text-caption font-medium transition-fine focus-ring",
-                    studyTier === opt.value
-                      ? "bg-surface text-primary ring-1 ring-line-light"
-                      : "text-ink-soft can-hover:hover:text-ink",
-                  )}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-            <span className="text-caption text-ink-disabled">
-              {studyTier === "gentle"
-                ? "少而准，适合快速过一遍主干"
-                : studyTier === "strict"
-                  ? "高覆盖，适合考前查漏补缺"
-                  : "讲练平衡，日常推荐"}
-            </span>
-          </div>
-        </SettingsSection>
-
-        {/* ─── 任务偏好 ─────────────────────────────────── */}
-        <SettingsSection
-          title="任务偏好"
-          description="给任务 Agent 设硬上限。留空表示不限制，由 Agent 按目标与学情自动安排。"
-        >
-          {loading ? (
-            <p className="text-body text-ink-soft">加载中…</p>
-          ) : (
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <Field label="每日最多布置几条任务">
-                  <Input
-                    type="number"
-                    min={0}
-                    inputMode="numeric"
-                    value={taskMaxCount}
-                    onChange={(e) => setTaskMaxCount(e.target.value)}
-                    placeholder="例如 3；留空不限制"
-                  />
-                </Field>
-                <Field label="今日学习满多少分钟后不再布置">
-                  <Input
-                    type="number"
-                    min={0}
-                    inputMode="numeric"
-                    value={taskMaxMinutes}
-                    onChange={(e) => setTaskMaxMinutes(e.target.value)}
-                    placeholder="例如 90；留空不限制"
-                  />
-                </Field>
-              </div>
-              <div className="flex justify-end">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={loading || savingTasks}
-                  onClick={() => void saveTaskLimits()}
-                >
-                  {savingTasks ? "保存中…" : "保存任务偏好"}
-                </Button>
-              </div>
-            </div>
-          )}
-        </SettingsSection>
-
-        {/* ─── 模型（LLM） ──────────────────────────────── */}
-        <SettingsSection
-          id="llm"
-          title="模型（LLM）"
-          badge={llm.provider === "gateway" ? <Badge variant="success">使用云端网关</Badge> : null}
-        >
-          <div className="space-y-4">
-            {llm.provider === "gateway" ? (
-              <p className="border-l-2 border-sea/45 pl-3.5 py-0.5 text-small text-ink-soft leading-relaxed">
-                已登录 {llm.gateway_email || "云端账号"}：对话、出题、编排走云端网关（
-                <span className="font-mono text-ink">{llm.model_name || "deepseek-flash"}</span>
-                ）的短效 Key，客户端会自动续期。本地备用 Key 已停用。
-              </p>
-            ) : (
-              <p className="border-l-2 border-warning pl-3.5 py-0.5 text-small text-warning leading-relaxed">
-                未登录云端，或短效网关 Key 未就绪：AI 功能暂不可用，请先登录竹渐账号。
-              </p>
-            )}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-caption text-ink-disabled break-all">
-                {llm.provider === "gateway"
-                  ? `当前模型路由：云端托管网关（${llm.model_name || "默认模型"}）`
-                  : `配置文件：${llm.env_path}`}
-              </p>
-              <div className="flex items-center gap-2 shrink-0">
-                {llmSaved ? (
-                  <span className="text-caption text-success">已保存，下次对话生效</span>
-                ) : null}
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={llmSaving}
-                  onClick={() => void saveLlm()}
-                >
-                  {llmSaving ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={2} />
-                  ) : null}
-                  {llmSaving ? "保存中…" : "保存"}
-                </Button>
-              </div>
-            </div>
-          </div>
-        </SettingsSection>
-
-        {/* ─── 云端同步 ─────────────────────────────────── */}
         <SettingsSection
           id="sync"
-          title="云端同步"
+          title="账号与云同步"
           badge={
             zhixu?.logged_in ? (
               <Badge variant="success">已连接</Badge>
@@ -804,7 +770,7 @@ export function SettingsPage() {
           description="登录云端账号后，笔记、学习进度和答题记录会自动在多台设备间同步；未登录也能照常离线使用。"
         >
           <div className="divide-y divide-line-light">
-            <Row
+            <SettingsRow
               icon={UserRound}
               title="当前账号"
               desc={
@@ -830,13 +796,13 @@ export function SettingsPage() {
               }
             />
             {zhixu?.logged_in && <CloudAccountRows key={zhixu.email} />}
-            <Row
+            <SettingsRow
               icon={RefreshCw}
               title="上次同步"
               desc={latestSyncTime(syncStatus) || "还没有同步过"}
               control={null}
             />
-            <Row
+            <SettingsRow
               icon={RefreshCw}
               title="待同步"
               desc={
@@ -865,207 +831,11 @@ export function SettingsPage() {
             />
           </div>
         </SettingsSection>
-
-        {/* ─── MinerU 文档解析 ──────────────────────────── */}
-        <SettingsSection
-          title="MinerU 文档解析"
-          description="扫描件解析优先走竹渐云端网关 OCR；下方 MinerU 配置仅作为网关不可用时的兜底。保存后写入 config.yml。"
-        >
-          {loading ? (
-            <p className="text-body text-ink-soft">加载中…</p>
-          ) : (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between gap-4 py-1">
-                <div className="min-w-0">
-                  <div className="text-[14px] font-medium text-ink">扫描件优先走竹渐云端网关 OCR</div>
-                  <p className="mt-0.5 text-caption text-ink-soft">
-                    登录竹渐账号后无需自配 MinerU：OCR 先走云端网关（每天 500 页 / 单次 50MB）；只有网关关闭或不可用时，才回退到下方 mineru.net / 本地配置。
-                  </p>
-                </div>
-                <Switch
-                  checked={mineruGatewayOcr}
-                  disabled={savingMineru}
-                  onCheckedChange={setMineruGatewayOcr}
-                  aria-label="扫描件用云端 OCR"
-                />
-              </div>
-
-              <div>
-                <div className="text-small text-ink-soft mb-1.5 font-medium">MinerU 兜底方式</div>
-                <div className="inline-flex w-fit max-w-full overflow-x-auto items-center gap-0.5 p-1 rounded-full bg-paper-2 border border-line-light">
-                  {(
-                    [
-                      { value: "local" as const, label: "本地 mineru-api" },
-                      { value: "cloud" as const, label: "云端 mineru.net" },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      aria-pressed={mineruMode === opt.value}
-                      disabled={savingMineru}
-                      onClick={() => setMineruMode(opt.value)}
-                      className={cn(
-                        "h-8 px-3.5 whitespace-nowrap shrink-0 rounded-full text-caption font-medium transition-fine focus-ring",
-                        mineruMode === opt.value
-                          ? "bg-surface text-primary ring-1 ring-line-light"
-                          : "text-ink-soft can-hover:hover:text-ink",
-                      )}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <div className="text-small text-ink-soft mb-1.5 font-medium">PDF 解析策略</div>
-                <div className="inline-flex w-fit max-w-full overflow-x-auto items-center gap-0.5 p-1 rounded-full bg-paper-2 border border-line-light">
-                  {(
-                    [
-                      { value: "smart" as const, label: "智能（可疑走 MinerU）" },
-                      { value: "all" as const, label: "全部 PDF 走 MinerU" },
-                      { value: "scanned_only" as const, label: "仅扫描件" },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      aria-pressed={mineruPolicy === opt.value}
-                      disabled={savingMineru}
-                      onClick={() => setMineruPolicy(opt.value)}
-                      className={cn(
-                        "h-8 px-3.5 whitespace-nowrap shrink-0 rounded-full text-caption font-medium transition-fine focus-ring",
-                        mineruPolicy === opt.value
-                          ? "bg-surface text-primary ring-1 ring-line-light"
-                          : "text-ink-soft can-hover:hover:text-ink",
-                      )}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-                <p className="text-caption text-ink-soft mt-1.5">
-                  公式/结构缺失的文本型 PDF（数学、理工卷子）在「智能」下会自动改用 MinerU（强制 OCR）转成带 LaTeX 的解析稿。
-                </p>
-              </div>
-
-              {mineruMode === "cloud" ? (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <Field label="API Token">
-                      <Input
-                        type="password"
-                        autoComplete="off"
-                        value={mineruToken}
-                        onChange={(e) => setMineruToken(e.target.value)}
-                        placeholder="在 mineru.net API 管理页创建"
-                      />
-                    </Field>
-                    <Field label="API 地址">
-                      <Input
-                        value={mineruBase}
-                        onChange={(e) => setMineruBase(e.target.value)}
-                        placeholder="https://mineru.net"
-                      />
-                    </Field>
-                  </div>
-                  <div>
-                    <div className="text-small text-ink-soft mb-1.5 font-medium">模型版本</div>
-                    <div className="inline-flex w-fit max-w-full overflow-x-auto items-center gap-0.5 p-1 rounded-full bg-paper-2 border border-line-light">
-                      {(
-                        [
-                          { value: "vlm" as const, label: "vlm（推荐）" },
-                          { value: "pipeline" as const, label: "pipeline" },
-                        ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          aria-pressed={mineruModel === opt.value}
-                          disabled={savingMineru}
-                          onClick={() => setMineruModel(opt.value)}
-                          className={cn(
-                            "h-8 px-3.5 whitespace-nowrap shrink-0 rounded-full text-caption font-medium transition-fine focus-ring",
-                            mineruModel === opt.value
-                              ? "bg-surface text-primary ring-1 ring-line-light"
-                              : "text-ink-soft can-hover:hover:text-ink",
-                          )}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="border-l-2 border-line-strong pl-4 py-1 space-y-2.5">
-                  <p className="text-small text-ink-soft">
-                    本地模式不需要 Token：按需才拉起 <span className="font-mono text-ink">mineru-api</span>（无任务不启动），空闲自动释放。
-                  </p>
-                  <div className="text-small text-ink">
-                    MinerU 状态：
-                    {mineruInstalled
-                      ? mineruAvailable
-                        ? "已安装 · 运行中"
-                        : "已安装 · 未运行（按需启动）"
-                      : "未安装"}
-                  </div>
-                  {mineruInstallDir ? (
-                    <div className="text-caption text-ink-disabled break-all">
-                      安装目录：{mineruInstallDir}
-                    </div>
-                  ) : null}
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => void startMineruInstall()}
-                      disabled={mineruBusy || mineruInstalling}
-                    >
-                      {mineruInstalling
-                        ? "安装中…"
-                        : mineruInstalled
-                          ? "重新安装 MinerU"
-                          : "一键安装 MinerU（独立环境）"}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => void releaseMineru()}
-                      disabled={mineruBusy}
-                    >
-                      释放进程
-                    </Button>
-                  </div>
-                  {mineruLog.length > 0 ? (
-                    <pre className="max-h-40 overflow-auto text-caption text-ink-soft bg-surface border border-line-light rounded-md p-2.5 whitespace-pre-wrap">
-                      {mineruLog.slice(-12).join("\n")}
-                    </pre>
-                  ) : null}
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                {mineruConfigPath ? (
-                  <p className="text-caption text-ink-disabled break-all">配置文件：{mineruConfigPath}</p>
-                ) : <span />}
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={loading || savingMineru}
-                  onClick={() => void saveMineru()}
-                >
-                  {savingMineru ? "保存中…" : "保存 MinerU 配置"}
-                </Button>
-              </div>
-            </div>
-          )}
-        </SettingsSection>
-
-        {/* ─── 数据与系统 ───────────────────────────────── */}
-        <SettingsSection title="数据与系统">
+        <SettingsSection title="服务与空间">
           <div className="divide-y divide-line-light">
+            <SettingsRow title="资料识别" desc="帮你把扫描件里的文字和公式认清楚" />
+            <SettingsRow title={server.ok ? "Tina 服务运行正常" : "Tina 服务暂时连不上"}
+              control={!server.ok ? <Button variant="secondary" size="sm" onClick={() => navigate("/setup")}>检查连接</Button> : undefined} />
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-3.5 first:pt-0">
               <div className="min-w-0">
                 <div className="text-[14px] font-medium text-ink">图片缓存</div>
@@ -1099,59 +869,263 @@ export function SettingsPage() {
                 </button>
               </div>
             </div>
-
-            <Row
-              title="错题重做默认开启空白二刷"
-              desc="进入错题复测时默认遮蔽历史笔迹与解析，专注独立验证"
-              control={
-                <Switch
-                  checked={blankRedoDefault}
-                  onCheckedChange={(v) => {
-                    setBlankRedoDefault(v)
-                    setBlankRedoPref(v)
-                    toast.success(v ? "已默认开启空白二刷" : "已关闭默认空白二刷")
-                  }}
-                  aria-label="错题重做默认开启空白二刷"
-                />
-              }
-            />
-
-            <Row
-              title="插件与扩展管理"
-              desc="安装、开关与管理本地客户端扩展插件及插件市场"
-              control={<ChevronRight className="w-4 h-4 text-ink-disabled" strokeWidth={1.9} />}
-              onClick={() => navigate("/plugins")}
-            />
-
-            <Row
-              title="查看提示词"
-              desc="Tina 的人设、出题与编排规则、判题标准——都是可见的"
-              control={<ChevronRight className="w-4 h-4 text-ink-disabled" strokeWidth={1.9} />}
-              onClick={() => navigate("/settings/prompts")}
-            />
-
-            <div className="py-3.5">
-              <button
-                type="button"
-                onClick={() => setAdvancedOpen((v) => !v)}
-                aria-expanded={advancedOpen || !server.ok}
-                className="w-full flex items-center justify-between gap-3 text-left rounded-lg py-1 transition-fine focus-ring can-hover:hover:text-ink"
+          </div>
+        </SettingsSection>
+        <div className="py-3.5">
+          <button type="button" aria-expanded={advancedOpen} onClick={() => setAdvancedOpen((value) => !value)}
+            className="flex min-h-11 w-full items-center justify-between gap-3 rounded-sm py-1 text-left text-[14px] font-medium text-ink transition-fine focus-ring">
+            高级与开发者选项
+            <ChevronDown className={cn("size-4 text-ink-disabled transition-transform duration-150 ease-out-snappy", advancedOpen && "rotate-180")} />
+          </button>
+          {advancedOpen && (
+            <div className="divide-y divide-line-light">
+              <SettingsGroup
+                id="llm"
+                title="LLM 网关与自定义 Key"
+                badge={llm.provider === "gateway" ? <Badge variant="success">使用云端网关</Badge> : null}
               >
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="text-[14px] font-medium text-ink">高级 · 本地与云端服务</span>
-                  {server.ok ? <Badge variant="success">正常</Badge> : <Badge variant="neutral">异常</Badge>}
-                </div>
-                <ChevronDown
-                  className={cn(
-                    "w-4 h-4 text-ink-disabled transition-transform duration-150 shrink-0",
-                    (advancedOpen || !server.ok) && "rotate-180",
+                <div className="space-y-4">
+                  {llm.provider === "gateway" ? (
+                    <p className="border-l-2 border-sea/45 pl-3.5 py-0.5 text-small text-ink-soft leading-relaxed">
+                      已登录 {llm.gateway_email || "云端账号"}：对话、出题、编排走云端网关（
+                      <span className="font-mono text-ink">{llm.model_name || "deepseek-flash"}</span>
+                      ）的短效 Key，客户端会自动续期。本地备用 Key 已停用。
+                    </p>
+                  ) : (
+                    <p className="border-l-2 border-warning pl-3.5 py-0.5 text-small text-warning leading-relaxed">
+                      未登录云端，或短效网关 Key 未就绪：AI 功能暂不可用，请先登录竹渐账号。
+                    </p>
                   )}
-                  strokeWidth={1.9}
-                />
-              </button>
-              {(advancedOpen || !server.ok) && (
-                <div className="mt-2 divide-y divide-line-light pl-1">
-                  <Row
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-caption text-ink-disabled break-all">
+                      {llm.provider === "gateway"
+                        ? `当前模型路由：云端托管网关（${llm.model_name || "默认模型"}）`
+                        : `配置文件：${llm.env_path}`}
+                    </p>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {llmSaved ? (
+                        <span className="text-caption text-success">已保存，下次对话生效</span>
+                      ) : null}
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        disabled={llmSaving}
+                        onClick={() => void saveLlm()}
+                      >
+                        {llmSaving ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={2} />
+                        ) : null}
+                        {llmSaving ? "保存中…" : "保存"}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              </SettingsGroup>
+              <SettingsGroup
+                id="recognition"
+                title="MinerU 备用识别引擎"
+                description="扫描件解析优先走竹渐云端网关 OCR；下方 MinerU 配置仅作为网关不可用时的兜底。保存后写入 config.yml。"
+              >
+                {loading ? (
+                  <p className="text-body text-ink-soft">加载中…</p>
+                ) : (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between gap-4 py-1">
+                      <div className="min-w-0">
+                        <div className="text-[14px] font-medium text-ink">扫描件优先走竹渐云端网关 OCR</div>
+                        <p className="mt-0.5 text-caption text-ink-soft">
+                          登录竹渐账号后无需自配 MinerU：OCR 先走云端网关（每天 500 页 / 单次 50MB）；只有网关关闭或不可用时，才回退到下方 mineru.net / 本地配置。
+                        </p>
+                      </div>
+                      <Switch
+                        checked={mineruGatewayOcr}
+                        disabled={savingMineru}
+                        onCheckedChange={setMineruGatewayOcr}
+                        aria-label="扫描件用云端 OCR"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="text-small text-ink-soft mb-1.5 font-medium">MinerU 兜底方式</div>
+                      <div className="inline-flex w-fit max-w-full overflow-x-auto items-center gap-0.5 p-1 rounded-full bg-paper-2 border border-line-light">
+                        {(
+                          [
+                            { value: "local" as const, label: "本地 mineru-api" },
+                            { value: "cloud" as const, label: "云端 mineru.net" },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            aria-pressed={mineruMode === opt.value}
+                            disabled={savingMineru}
+                            onClick={() => setMineruMode(opt.value)}
+                            className={cn(
+                              "h-8 px-3.5 whitespace-nowrap shrink-0 rounded-full text-caption font-medium transition-fine focus-ring",
+                              mineruMode === opt.value
+                                ? "bg-surface text-primary ring-1 ring-line-light"
+                                : "text-ink-soft can-hover:hover:text-ink",
+                            )}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="text-small text-ink-soft mb-1.5 font-medium">PDF 解析策略</div>
+                      <div className="inline-flex w-fit max-w-full overflow-x-auto items-center gap-0.5 p-1 rounded-full bg-paper-2 border border-line-light">
+                        {(
+                          [
+                            { value: "smart" as const, label: "智能（可疑走 MinerU）" },
+                            { value: "all" as const, label: "全部 PDF 走 MinerU" },
+                            { value: "scanned_only" as const, label: "仅扫描件" },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            aria-pressed={mineruPolicy === opt.value}
+                            disabled={savingMineru}
+                            onClick={() => setMineruPolicy(opt.value)}
+                            className={cn(
+                              "h-8 px-3.5 whitespace-nowrap shrink-0 rounded-full text-caption font-medium transition-fine focus-ring",
+                              mineruPolicy === opt.value
+                                ? "bg-surface text-primary ring-1 ring-line-light"
+                                : "text-ink-soft can-hover:hover:text-ink",
+                            )}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="text-caption text-ink-soft mt-1.5">
+                        公式/结构缺失的文本型 PDF（数学、理工卷子）在「智能」下会自动改用 MinerU（强制 OCR）转成带 LaTeX 的解析稿。
+                      </p>
+                    </div>
+
+                    {mineruMode === "cloud" ? (
+                      <div className="space-y-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          <Field label="API Token">
+                            <Input
+                              type="password"
+                              autoComplete="off"
+                              value={mineruToken}
+                              onChange={(e) => setMineruToken(e.target.value)}
+                              placeholder="在 mineru.net API 管理页创建"
+                            />
+                          </Field>
+                          <Field label="API 地址">
+                            <Input
+                              value={mineruBase}
+                              onChange={(e) => setMineruBase(e.target.value)}
+                              placeholder="https://mineru.net"
+                            />
+                          </Field>
+                        </div>
+                        <div>
+                          <div className="text-small text-ink-soft mb-1.5 font-medium">模型版本</div>
+                          <div className="inline-flex w-fit max-w-full overflow-x-auto items-center gap-0.5 p-1 rounded-full bg-paper-2 border border-line-light">
+                            {(
+                              [
+                                { value: "vlm" as const, label: "vlm（推荐）" },
+                                { value: "pipeline" as const, label: "pipeline" },
+                              ] as const
+                            ).map((opt) => (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                aria-pressed={mineruModel === opt.value}
+                                disabled={savingMineru}
+                                onClick={() => setMineruModel(opt.value)}
+                                className={cn(
+                                  "h-8 px-3.5 whitespace-nowrap shrink-0 rounded-full text-caption font-medium transition-fine focus-ring",
+                                  mineruModel === opt.value
+                                    ? "bg-surface text-primary ring-1 ring-line-light"
+                                    : "text-ink-soft can-hover:hover:text-ink",
+                                )}
+                              >
+                                {opt.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="border-l-2 border-line-strong pl-4 py-1 space-y-2.5">
+                        <p className="text-small text-ink-soft">
+                          本地模式不需要 Token：按需才拉起 <span className="font-mono text-ink">mineru-api</span>（无任务不启动），空闲自动释放。
+                        </p>
+                        <div className="text-small text-ink">
+                          MinerU 状态：
+                          {mineruInstalled
+                            ? mineruAvailable
+                              ? "已安装 · 运行中"
+                              : "已安装 · 未运行（按需启动）"
+                            : "未安装"}
+                        </div>
+                        {mineruInstallDir ? (
+                          <div className="text-caption text-ink-disabled break-all">
+                            安装目录：{mineruInstallDir}
+                          </div>
+                        ) : null}
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => void startMineruInstall()}
+                            disabled={mineruBusy || mineruInstalling}
+                          >
+                            {mineruInstalling
+                              ? "安装中…"
+                              : mineruInstalled
+                                ? "重新安装 MinerU"
+                                : "一键安装 MinerU（独立环境）"}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => void releaseMineru()}
+                            disabled={mineruBusy}
+                          >
+                            释放进程
+                          </Button>
+                        </div>
+                        {mineruLog.length > 0 ? (
+                          <pre className="max-h-40 overflow-auto text-caption text-ink-soft bg-surface border border-line-light rounded-md p-2.5 whitespace-pre-wrap">
+                            {mineruLog.slice(-12).join("\n")}
+                          </pre>
+                        ) : null}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      {mineruConfigPath ? (
+                        <p className="text-caption text-ink-disabled break-all">配置文件：{mineruConfigPath}</p>
+                      ) : <span />}
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={loading || savingMineru}
+                        onClick={() => void saveMineru()}
+                      >
+                        {savingMineru ? "保存中…" : "保存 MinerU 配置"}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </SettingsGroup>
+                  <SettingsRow
+                    title="Tina 工作规则"
+                    desc="查看 Tina 怎样辅导、出题和判断答案"
+                    control={<ChevronRight className="w-4 h-4 text-ink-disabled" strokeWidth={1.9} />}
+                    onClick={() => navigate("/settings/prompts")}
+                  />
+              <SettingsGroup title="本地与云端服务地址">
+                <div className="divide-y divide-line-light">
+                  <SettingsRow
                     icon={server.ok ? Wifi : WifiOff}
                     title="本地后端地址"
                     desc={apiBase || "默认本机服务"}
@@ -1167,14 +1141,14 @@ export function SettingsPage() {
                     }
                   />
                   {zhixu?.base_url ? (
-                    <Row
+                    <SettingsRow
                       icon={Server}
                       title="云端服务地址"
                       desc={zhixu.base_url}
                       control={<span className="text-caption text-ink-disabled">服务端配置</span>}
                     />
                   ) : null}
-                  <Row
+                  <SettingsRow
                     icon={server.ok ? Wifi : WifiOff}
                     title="连接状态"
                     desc={server.message || "检测中…"}
@@ -1183,10 +1157,10 @@ export function SettingsPage() {
                     }
                   />
                 </div>
-              )}
+              </SettingsGroup>
             </div>
-          </div>
-        </SettingsSection>
+          )}
+        </div>
       </div>
     </AppShell>
   )
@@ -1235,13 +1209,13 @@ function CloudAccountRows() {
 
   return (
     <>
-      <Row
+      <SettingsRow
         icon={Coins}
         title="积分余额"
         desc={points === undefined ? "加载中…" : points === null ? "积分信息不可用" : `${points.toLocaleString("zh-CN")} 积分`}
         control={null}
       />
-      <Row
+      <SettingsRow
         icon={HardDrive}
         title="云端存储空间"
         desc={
@@ -1274,24 +1248,31 @@ function formatStorage(bytes: number): string {
   return `${bytes} B`
 }
 
+function SettingsGroup(props: React.ComponentProps<typeof SettingsSection>) {
+  return <SettingsSection {...props} nested />
+}
+
 function SettingsSection({
   id,
+  nested = false,
   title,
   badge,
   description,
   children,
 }: {
   id?: string
+  nested?: boolean
   title: string
   badge?: React.ReactNode
   description?: string
   children: React.ReactNode
 }) {
+  const Heading = nested ? "h3" : "h2"
   return (
-    <section id={id} className="scroll-mt-6 py-7 first:pt-2">
+    <section id={id} className={cn("scroll-mt-6", nested ? "py-4" : "py-6 first:pt-2")}>
       <div className="mb-4">
         <div className="flex items-center gap-2">
-          <h2 className="text-[16px] font-semibold tracking-tight text-ink">{title}</h2>
+          <Heading className={cn("font-semibold text-ink", nested ? "text-[14px]" : "text-[16px]")}>{title}</Heading>
           {badge}
         </div>
         {description ? <p className="mt-1 text-caption text-ink-soft">{description}</p> : null}
@@ -1331,41 +1312,4 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
       {children}
     </div>
   )
-}
-
-function Row({
-  icon: Icon,
-  title,
-  desc,
-  control,
-  onClick,
-}: {
-  icon?: typeof Server
-  title: string
-  desc: string
-  control: React.ReactNode
-  onClick?: () => void
-}) {
-  const content = (
-    <>
-      {Icon ? <Icon className="w-[18px] h-[18px] text-ink-disabled shrink-0" strokeWidth={1.9} /> : null}
-      <div className="flex-1 min-w-0">
-        <div className="text-[14px] text-ink font-medium">{title}</div>
-        <div className="text-caption text-ink-soft truncate mt-0.5 tabular-nums">{desc}</div>
-      </div>
-      {control && <div className="shrink-0">{control}</div>}
-    </>
-  )
-  if (onClick) {
-    return (
-      <button
-        type="button"
-        onClick={onClick}
-        className="w-full flex min-h-11 items-center gap-3 py-3.5 text-left transition-fine rounded-sm px-2.5 -mx-2.5 focus-ring can-hover:hover:bg-hover-soft"
-      >
-        {content}
-      </button>
-    )
-  }
-  return <div className="flex items-center gap-3 py-3.5 transition-fine">{content}</div>
 }

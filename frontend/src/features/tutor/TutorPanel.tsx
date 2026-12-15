@@ -1,22 +1,20 @@
+import { AiComposer } from "@/components/blocks/AiComposer"
+import { AiRailHeader, AiRailSwapButton } from "@/components/blocks/AiRailShell"
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react"
-import { ArrowUp, ChevronDown, ChevronRight, Loader2, X } from "lucide-react"
+import { ChevronDown, ChevronRight, Loader2, X } from "lucide-react"
 import { tutorApi } from "@/lib/api"
 import type { TutorMessage, TutorSession } from "@/types"
 import {
-  AttachMenuButton,
-  AttachmentThumbnails,
   MessageImages,
 } from "@/components/blocks/ImageAttachments"
 import { useImageAttachments } from "@/hooks/useImageAttachments"
 import {
   MarkdownWithMath,
   markdownProseClass,
-  markdownProseInvertClass,
 } from "@/components/blocks/MarkdownWithMath"
 import { ThinkingLabel, ThinkingPeek } from "@/components/blocks/ThinkingLabel"
 import { StreamingInk } from "@/components/blocks/StreamingInk"
 import { cn } from "@/lib/utils"
-import { isPlainEnterSubmit, syncTextareaHeight } from "@/lib/sanitizeHtml"
 import { humanizeError, humanizeStreamErrorText } from "@/lib/errors"
 import { InlineErrorCard } from "@/components/blocks/InlineErrorCard"
 
@@ -80,7 +78,7 @@ function TutorMessageBody({
           })()
         ) : (
           <MarkdownWithMath
-            proseClass={role === "user" ? markdownProseInvertClass : markdownProseClass}
+            proseClass={markdownProseClass}
           >
             {content}
           </MarkdownWithMath>
@@ -116,15 +114,11 @@ export const TutorPanel = forwardRef<TutorPanelHandle, TutorPanelProps>(function
   const [error, setError] = useState<string | null>(null)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
-  const inputRef = useRef<HTMLTextAreaElement>(null)
   const userScrolledUpRef = useRef(false)
   const pendingMessageRef = useRef<string | null>(null)
   const sessionRef = useRef<TutorSession | null>(null)
   const sendingRef = useRef(false)
 
-  useEffect(() => {
-    syncTextareaHeight(inputRef.current, 140)
-  }, [input])
 
   const isAtBottom = () => {
     const el = scrollContainerRef.current
@@ -287,21 +281,22 @@ export const TutorPanel = forwardRef<TutorPanelHandle, TutorPanelProps>(function
         className,
       )}
     >
-      <div className="flex h-[44px] items-center gap-2 px-5 border-b border-line-light shrink-0">
+      <AiRailHeader>
         <div className="flex-1 min-w-0 text-[14.5px] font-semibold tracking-[-0.01em] text-ink">
           Tina 辅导
         </div>
+        <AiRailSwapButton />
         {onClose && (
           <button
             type="button"
             onClick={onClose}
-            className="w-7 h-7 rounded-md flex items-center justify-center text-ink-soft hover:text-ink hover:bg-hover-soft transition-colors"
+            className="size-11 md:size-8 rounded-sm flex items-center justify-center text-ink-soft hover:text-ink hover:bg-hover-soft transition-colors"
             aria-label="收起辅导"
           >
             <X className="w-4 h-4" strokeWidth={1.8} />
           </button>
         )}
-      </div>
+      </AiRailHeader>
 
       <div
         ref={scrollContainerRef}
@@ -328,7 +323,7 @@ export const TutorPanel = forwardRef<TutorPanelHandle, TutorPanelProps>(function
               )}
             >
               {m.role === "user" ? (
-                <div className="max-w-[88%] rounded-2xl bg-surface-subtle px-3.5 py-2 text-[13.5px] text-ink">
+                <div className="max-w-[88%] border-l border-line-light pl-3.5 text-[13.5px] text-ink">
                   {m.attachments && m.attachments.length > 0 && (
                     <MessageImages ids={m.attachments} className="mb-2" />
                   )}
@@ -355,70 +350,9 @@ export const TutorPanel = forwardRef<TutorPanelHandle, TutorPanelProps>(function
         <div ref={messagesEndRef} aria-hidden />
       </div>
 
-      <div className="px-4 py-3 border-t border-line-light shrink-0 space-y-2">
-        {attachments.error && <div className="text-small text-danger">{attachments.error}</div>}
-        <div className="rounded-[23px] border border-line bg-surface focus-within:border-line-strong transition-colors">
-          {attachments.items.length > 0 && (
-            <AttachmentThumbnails items={attachments.items} onRemove={attachments.remove} className="px-4 pt-3" />
-          )}
-          <div className="flex items-end gap-2.5 p-2">
-            <AttachMenuButton
-              onFiles={attachments.addFiles}
-              disabled={loading || !!error || sending || attachments.uploading}
-            />
-            <textarea
-              ref={inputRef}
-              value={input}
-              onChange={(e) => {
-                setInput(e.target.value)
-                syncTextareaHeight(e.currentTarget, 140)
-              }}
-              onPaste={(e) => {
-                const files = e.clipboardData?.files
-                if (files?.length && Array.from(files).some((f) => f.type.startsWith("image/"))) {
-                  e.preventDefault()
-                  void attachments.addFiles(files)
-                }
-              }}
-              onKeyDown={(e) => {
-                if (isPlainEnterSubmit(e)) {
-                  e.preventDefault()
-                  handleSend()
-                }
-              }}
-              placeholder="输入你的疑问…（可粘贴或添加图片）"
-              rows={1}
-              disabled={loading || !!error || sending}
-              style={{ overflowY: "hidden" }}
-              className="flex-1 min-h-[36px] max-h-[140px] resize-none bg-transparent py-1.5 text-[15px] text-ink placeholder:text-ink-disabled focus:outline-none leading-6"
-            />
-            <button
-              type="button"
-              onClick={handleSend}
-              disabled={
-                (!input.trim() && attachments.ids.length === 0) ||
-                loading ||
-                !!error ||
-                sending ||
-                attachments.uploading
-              }
-              aria-label="发送"
-              className={cn(
-                "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-fine focus-ring active:scale-[0.96]",
-                (input.trim() || attachments.ids.length > 0) &&
-                  !loading &&
-                  !error &&
-                  !sending &&
-                  !attachments.uploading
-                  ? "bg-action text-action-foreground can-hover:hover:bg-action-hover"
-                  : "bg-paper-2/90 text-ink-disabled cursor-not-allowed",
-              )}
-            >
-              <ArrowUp className="h-[18px] w-[18px]" strokeWidth={2} />
-            </button>
-          </div>
-        </div>
-      </div>
+      <AiComposer value={input} onChange={setInput} onSend={handleSend}
+        attachments={attachments} disabled={loading || !!error || sending}
+        className="shrink-0 border-t border-line-light px-4 py-3" />
     </div>
   )
 })

@@ -584,7 +584,7 @@ export function StudyWorkspacePage() {
         rightMinWidth={420}
         separatorLabel="调整封面和目录的宽度"
         leftClassName={cn(
-          "hidden overflow-hidden transition-all duration-500 ease-ease-out-expo md:block",
+          "hidden overflow-hidden transition-[flex-basis,min-width,opacity] duration-500 ease-fluid md:block",
           // 点「学这一章」后封面栏收掉：目录宽度不变，整块往左平移过去，
           // 右边空出来的地方由编排卡片按同样宽度撑开（曲线/时长一致，一收一放正好抵消）
           orch && !orchClosing && "!basis-0 !min-w-0 opacity-0",
@@ -758,7 +758,7 @@ export function StudyWorkspacePage() {
                           onClick={() => setActiveChapter((prev) => (prev === index ? null : index))}
                           aria-expanded={isOpen}
                           className={cn(
-                            "flex w-full items-center gap-3 rounded-sm border px-3.5 py-2.5 text-left transition-all duration-150",
+                            "flex w-full items-center gap-3 rounded-sm border px-3.5 py-2.5 text-left transition-[background-color,border-color,color] duration-[140ms] ease-out-snappy",
                             isOpen
                               ? "border-sea/45 bg-sea-subtle/60 shadow-xs"
                               : planPhase === "completed"

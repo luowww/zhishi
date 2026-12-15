@@ -152,7 +152,7 @@ export function BottomSheet({
               </div>
               <DialogPrimitive.Close
                 aria-label="关闭"
-                className="ml-3 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-hover-soft text-ink-soft transition-[color,background-color,transform] [transition-duration:var(--dur-micro)] ease-out-snappy active:scale-95 active:[transition-duration:var(--dur-press)] motion-reduce:active:scale-100"
+                className="ml-3 flex size-11 md:size-8 shrink-0 items-center justify-center rounded-full bg-hover-soft text-ink-soft transition-[color,background-color,transform] [transition-duration:var(--dur-micro)] ease-out-snappy active:scale-95 active:[transition-duration:var(--dur-press)] motion-reduce:active:scale-100"
               >
                 <X className="h-4 w-4" strokeWidth={2} />
               </DialogPrimitive.Close>

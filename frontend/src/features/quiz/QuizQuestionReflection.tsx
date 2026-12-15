@@ -77,7 +77,7 @@ export function ReflectionComposer({
         onChange={(e) => setDraft(e.target.value)}
         placeholder="写写这题的感想 / 思路（答对答错都行）…"
         rows={3}
-        className="w-full rounded-md border border-line bg-paper px-3 py-2 text-body text-ink placeholder:text-ink-disabled focus:border-sea focus:ring-1 focus:ring-sea-subtle outline-none transition-all resize-y"
+        className="w-full rounded-md border border-line bg-paper px-3 py-2 text-body text-ink placeholder:text-ink-disabled focus:border-sea focus:ring-1 focus:ring-sea-subtle outline-none transition-[border-color,box-shadow] duration-[140ms] ease-out-snappy resize-y"
       />
       {error && <p className="text-caption text-danger mt-1">{error}</p>}
       <div className="flex justify-end mt-2">

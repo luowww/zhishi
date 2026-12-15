@@ -47,7 +47,7 @@ export function TipDeck({
               else if (i === 0) onCycle()
             }}
           >
-            <span className="tip-card-mark">tip</span>
+            <span className="tip-card-mark">阅读摘录</span>
             <h4 className="font-display text-[15px] text-ink mb-2 leading-snug">{tip.title || "无标题"}</h4>
 
             {expanded ? (

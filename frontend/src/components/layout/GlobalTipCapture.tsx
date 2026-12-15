@@ -238,10 +238,10 @@ export function GlobalTipCapture() {
       page != null
         ? `第 ${page} 页摘录`
         : text
-          ? `tip · ${text.replace(/\s+/g, " ").trim().slice(0, 16)}`
+          ? `阅读摘录 · ${text.replace(/\s+/g, " ").trim().slice(0, 16)}`
           : html.includes("<img")
-            ? "图片 tip"
-            : "tip",
+            ? "图片摘录"
+            : "阅读摘录",
     )
     setOpen(true)
     setAnchor(null)
@@ -438,17 +438,17 @@ export function GlobalTipCapture() {
         page_number: pageNumber,
         title:
           title.trim() ||
-          (pageNumber != null ? `第 ${pageNumber} 页摘录` : body.replace(/!\[[^\]]*\]\([^)]+\)/g, "").trim().slice(0, 24) || "图片 tip"),
+          (pageNumber != null ? `第 ${pageNumber} 页摘录` : body.replace(/!\[[^\]]*\]\([^)]+\)/g, "").trim().slice(0, 24) || "图片摘录"),
         content: body,
         tags: selectedTags,
       })
-      toast.success("已收入 tip")
+      toast.success("已保存阅读摘录")
       setOpen(false)
       setAnchor(null)
       resetForm()
       window.getSelection()?.removeAllRanges()
     } catch {
-      toast.error("保存 tip 失败")
+      toast.error("这段摘录暂时没存上，再试一次")
     } finally {
       setSaving(false)
     }
@@ -490,7 +490,7 @@ export function GlobalTipCapture() {
             onPointerDown={(e) => e.preventDefault()}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => openEditor(anchor.html, anchor.text)}
-            className="inline-flex min-h-11 min-w-11 touch-manipulation items-center gap-1.5 rounded-full bg-action px-4 text-caption font-medium text-action-foreground shadow-float transition-all duration-150 can-hover:hover:bg-action-hover active:scale-95"
+            className="inline-flex min-h-11 min-w-11 touch-manipulation items-center gap-1.5 rounded-full bg-action px-4 text-caption font-medium text-action-foreground shadow-float transition-[transform,background-color,border-color,color] duration-[140ms] ease-out-snappy can-hover:hover:bg-action-hover active:scale-95"
           >
             <StickyNote className="w-3.5 h-3.5" strokeWidth={2} />
             tip
@@ -501,7 +501,7 @@ export function GlobalTipCapture() {
               onPointerDown={(e) => e.preventDefault()}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => void saveAnchorWord()}
-              className="inline-flex min-h-11 touch-manipulation items-center gap-1.5 rounded-full border border-sea/30 bg-paper px-3 text-caption font-medium text-sea shadow-float transition-all duration-150 can-hover:hover:bg-sea-subtle active:scale-95"
+              className="inline-flex min-h-11 touch-manipulation items-center gap-1.5 rounded-full border border-sea/30 bg-paper px-3 text-caption font-medium text-sea shadow-float transition-[transform,background-color,border-color,color] duration-[140ms] ease-out-snappy can-hover:hover:bg-sea-subtle active:scale-95"
             >
               <BookPlus className="w-3.5 h-3.5" strokeWidth={2} />
               词表
@@ -528,7 +528,7 @@ export function GlobalTipCapture() {
           className="z-[80] flex h-[min(40rem,calc(100dvh-3rem))] w-[min(56rem,calc(100vw-2rem))] max-w-[min(56rem,calc(100vw-2rem))] sm:max-w-[min(56rem,calc(100vw-2rem))] flex-col gap-0 overflow-hidden p-0"
         >
           <div className="shrink-0 border-b border-line px-5 py-4 pr-12">
-            <DialogTitle className="font-display text-ink">收入 tip</DialogTitle>
+            <DialogTitle className="font-display text-ink">保存阅读摘录</DialogTitle>
             <DialogDescription className="mt-1">
               左侧是刚划选的内容，排版可改；右侧打 tag、关联资料后收入。
             </DialogDescription>
@@ -619,7 +619,7 @@ export function GlobalTipCapture() {
                           addDraftTag()
                         }
                       }}
-                      placeholder="输入新 tag，回车加上"
+                      placeholder="输入新标签，按回车添加"
                       className="h-10 flex-1 rounded-sm border border-line bg-surface px-3 text-body text-ink placeholder:text-ink-disabled focus:border-sea-bright/60 focus:ring-2 focus:ring-sea-bright/15 focus:outline-none"
                     />
                     <Button type="button" variant="outline" onClick={addDraftTag} disabled={!tagDraft.trim()}>
@@ -633,7 +633,7 @@ export function GlobalTipCapture() {
                   取消
                 </Button>
                 <Button onClick={() => void handleSave()} disabled={!canSave || saving}>
-                  {saving ? "保存中…" : "收入 tip"}
+                  {saving ? "保存中…" : "保存阅读摘录"}
                 </Button>
               </div>
             </div>

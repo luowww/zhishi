@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { useLocation } from "react-router-dom"
 
 import { Sidebar } from "./Sidebar"
@@ -77,7 +77,7 @@ export function AppShell({
   mobileSurface = "grouped",
   hideMobileBar = false,
 }: AppShellProps) {
-  const { mobileMenuOpen, setMobileMenuOpen, sidebarCollapsed, setSidebarCollapsed, setTinaOpen } = useUI()
+  const { mobileMenuOpen, setMobileMenuOpen, sidebarCollapsed, setSidebarCollapsed, setTinaOpen, aiRailSide, tinaOpen } = useUI()
   const { pathname, search } = useLocation()
   const routeTransition = useRouteTransitionKind(pathname)
   const keyboardInset = useKeyboardInset()
@@ -104,6 +104,15 @@ export function AppShell({
     return () => window.removeEventListener("keydown", onKeyDown)
   }, [mobileMenuOpen, setMobileMenuOpen])
 
+  const [tablet, setTablet] = useState(() => window.matchMedia("(min-width: 768px) and (max-width: 1279px)").matches)
+  useEffect(() => {
+    const query = window.matchMedia("(min-width: 768px) and (max-width: 1279px)")
+    const update = () => setTablet(query.matches)
+    query.addEventListener("change", update)
+    return () => query.removeEventListener("change", update)
+  }, [])
+  const collapseForTina = !dedicatedAi && tablet && tinaOpen && aiRailSide === "left"
+
   const embedded = typeof window !== "undefined" && window.self !== window.top
   if (embedded) {
     return (
@@ -125,7 +134,7 @@ export function AppShell({
       <div
         className={cn(
           "fixed inset-0 z-[40] hidden bg-black/[0.08] transition-opacity ease-fluid md:max-lg:block",
-          sidebarCollapsed
+          (sidebarCollapsed || collapseForTina)
             ? "pointer-events-none opacity-0 [transition-duration:var(--dur-panel-close)]"
             : "opacity-100 [transition-duration:var(--dur-panel-open)]",
         )}
@@ -135,7 +144,7 @@ export function AppShell({
 
       {/* 桌面/平板左侧无框贴边侧栏（直接落于 bg-shell 暖灰无缝底盘） */}
       <div className="hidden h-full shrink-0 flex-col md:flex md:max-lg:relative md:max-lg:z-[41]">
-        <Sidebar />
+        <Sidebar forceCollapsed={collapseForTina} />
       </div>
 
       {/* Codex 风格连续纯白工作区：Electron 紧贴 40px 窗栏（md:pt-0），Web 预览留 8px 顶边（md:pt-2）完整露出左上 14px 圆角；右/底 0px 贴窗边 */}

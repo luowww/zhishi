@@ -372,7 +372,7 @@ export function QuestionGenDocPage() {
                   加载中…
                 </div>
               ) : pages.length === 0 ? (
-                <div className="text-caption text-ink-disabled text-center py-8">暂无页面</div>
+                <div className="text-caption text-ink-disabled text-center py-8">还没有可出题的页面，先完成资料识别就能出题啦</div>
               ) : (
                 pages.map((page) => {
                   const isActive = activePageNumber === page.page_number

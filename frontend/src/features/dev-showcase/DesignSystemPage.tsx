@@ -1,9 +1,9 @@
+import { AiComposer } from "@/components/blocks/AiComposer"
 import { Link, useNavigate } from "react-router-dom"
 import { useState } from "react"
 import { useTheme } from "next-themes"
 import {
   AlertCircle,
-  ArrowUp,
   BookOpen,
   Camera,
   Check,
@@ -298,7 +298,7 @@ const PAGE_ARCHETYPES = [
     code: "模板 C",
     name: "左右分栏工作台",
     pages: "刷题答题、资料伴读、章节关卡、笔记编辑",
-    formula: "同一张 L1 贴底贴右纯白纸面内，主区与右侧栏以 1px 垂直细线分隔（零槽缝、44px 栏头、无气泡流）；移动端全局 Tina 伴读用 BottomSheet，资料伴读助手用右侧覆盖式抽屉。",
+    formula: "同一张 L1 贴底贴右纯白纸面内，主区与可换边的 Tina 栏以 1px 垂直细线分隔（零槽缝、44px 栏头、无气泡流）；移动端全局 Tina 伴读用 BottomSheet，资料伴读助手用贴边覆盖式抽屉。",
   },
   {
     code: "模板 D",
@@ -344,7 +344,7 @@ const REDLINES = [
     good: "Liquid Glass 仅限移动端底部悬浮双岛与相机岛（含降透明度纯色兜底）",
   },
   {
-    bad: "UI 动效写 transition: all、ease-in、scale(0) 进场或给 Ctrl+K 加慢动画",
+    bad: "控件过渡覆盖无关属性，或给 Ctrl+K 加慢动画",
     good: "高频 0ms、按压 100ms、进退按组件使用对应令牌，并支持减弱动态效果",
   },
   {
@@ -398,6 +398,7 @@ export function DesignSystemPage() {
   const [sheetOpen, setSheetOpen] = useState(false)
   const [islandTab, setIslandTab] = useState(0)
   const [searchValue, setSearchValue] = useState("")
+  const [demoMessage, setDemoMessage] = useState("")
   const [taskLimit, setTaskLimit] = useState("")
 
   const containerMax =
@@ -731,12 +732,7 @@ export function DesignSystemPage() {
                           与主画布共居同一张白纸，零槽缝 1px 垂线分隔，无气泡纯白正文流。
                         </p>
                       </div>
-                      <div className="mt-4 flex h-9 items-center justify-between rounded-full border border-line px-3 text-[11.5px] text-ink-disabled">
-                        <span>问 Tina…</span>
-                        <span className="flex h-6 w-6 items-center justify-center rounded-full bg-action text-white">
-                          <ArrowUp className="h-3 w-3" />
-                        </span>
-                      </div>
+                      <AiComposer value={demoMessage} onChange={setDemoMessage} onSend={() => setDemoMessage("")} placeholder="问问 Tina…" className="mt-4" />
                     </div>
                   </div>
                 </div>
@@ -807,7 +803,7 @@ export function DesignSystemPage() {
             >
               <div className="space-y-6">
                 <div>
-                  <p className="mb-2.5 text-[12px] font-medium text-ink-soft">Button 变体与按压反馈（active:scale-[0.97]）</p>
+                  <p className="mb-2.5 text-[12px] font-medium text-ink-soft">Button 主操作胶囊、次级操作 8px 圆角与按压反馈</p>
                   <div className="flex flex-wrap items-center gap-2.5">
                     <Tooltip>
                       <TooltipTrigger asChild><Button variant="primary" size="md" onClick={() => toast("已触发按钮反馈")}> 主按钮 Primary</Button></TooltipTrigger>
@@ -1214,7 +1210,7 @@ export function DesignSystemPage() {
         subtitle="基于 Radix Dialog（焦点陷阱 + 34px 顶部圆角 · Fluid 280ms 进 / 200ms 退）"
       >
         <div className="space-y-3 py-2 text-[14px] leading-relaxed text-ink-soft">
-          <p>移动端全局 Tina 伴读（TinaCompanionRail）使用此底部抽屉。资料伴读助手（ReadingAssistSidebar）使用从右侧覆盖正文的抽屉。</p>
+          <p>移动端全局 Tina 伴读（TinaCompanionRail）使用此底部抽屉。资料伴读助手（ReadingAssistSidebar）使用贴边覆盖正文的抽屉。</p>
           <div className="flex items-center gap-2 pt-2">
             <Button variant="primary" size="sm" onClick={() => setSheetOpen(false)}>
               知道了

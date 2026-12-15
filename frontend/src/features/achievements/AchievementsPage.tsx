@@ -121,7 +121,7 @@ export function AchievementCard({ achievement }: { achievement: Achievement }) {
           </div>
           <div className="h-1.5 rounded-full bg-paper-2 overflow-hidden">
             <div
-              className="h-full rounded-full bg-sea/60 transition-all"
+              className="h-full rounded-full bg-sea/60 transition-[width] duration-300 ease-fluid"
               style={{ width: `${percent}%` }}
             />
           </div>

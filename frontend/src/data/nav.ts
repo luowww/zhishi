@@ -44,6 +44,9 @@ export function hasDedicatedAiStream(pathname: string): boolean {
     pathname === "/chat" ||
     pathname.startsWith("/chat/") ||
     pathname.startsWith("/quiz/session") ||
+    pathname.startsWith("/quiz/question/") ||
+    pathname.startsWith("/study/chapter/") ||
+    pathname.startsWith("/training/targeted/session/") ||
     pathname.startsWith("/companion")
   )
 }

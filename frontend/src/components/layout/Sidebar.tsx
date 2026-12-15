@@ -75,8 +75,9 @@ function SidebarNavItem({
  * - 若已启用带独立页面的插件，下方动态渲染「插件页面」分组（最多 5 项 + 更多）
  * - Tina 伴读仅由右上角（及 Ctrl+J）呼出，左侧栏不重复放置
  */
-export function Sidebar() {
-  const { sidebarCollapsed, toggleSidebar, setSidebarCollapsed, setMobileMenuOpen } = useUI()
+export function Sidebar({ forceCollapsed = false }: { forceCollapsed?: boolean }) {
+  const { sidebarCollapsed: preferredCollapsed, toggleSidebar, setSidebarCollapsed, setMobileMenuOpen } = useUI()
+  const sidebarCollapsed = forceCollapsed || preferredCollapsed
   const { resolvedTheme, setTheme } = useTheme()
   const navigate = useNavigate()
   const isDark = resolvedTheme === "dark"
@@ -183,7 +184,7 @@ export function Sidebar() {
           {!isElectron && (
             <button
               type="button"
-              onClick={toggleSidebar}
+              onClick={toggleSidebar} disabled={forceCollapsed}
               aria-label={sidebarCollapsed ? "展开侧边栏" : "折叠侧边栏"}
               title={sidebarCollapsed ? "展开侧边栏" : "折叠侧边栏"}
               className="hidden h-7 w-7 items-center justify-center rounded-[10px] text-ink-soft transition-colors hover:bg-hover-soft hover:text-ink focus-visible:ring-2 focus-visible:ring-sea/35 md:flex"
@@ -205,8 +206,8 @@ export function Sidebar() {
           handleNavClick()
           navigate("/library?focus=search")
         }}
-        title={sidebarCollapsed ? "搜索资料或提问（Ctrl+K）" : undefined}
-        aria-label="搜索资料或提问"
+        title={sidebarCollapsed ? "搜索资料（Ctrl+K）" : undefined}
+        aria-label="搜索资料"
         className={cn(
           "mb-3.5 flex h-[34px] shrink-0 items-center overflow-hidden rounded-[10px] border border-line-light bg-surface/75 text-[13px] text-ink-disabled transition-[width,background-color,border-color,color,transform] [transition-duration:var(--dur-micro)] ease-out-snappy hover:bg-surface hover:text-ink-soft active:scale-[0.985] motion-reduce:active:scale-100",
           sidebarCollapsed ? "w-[40px] px-[12px]" : "w-full px-2.5",
@@ -222,7 +223,7 @@ export function Sidebar() {
               : "translate-x-0 opacity-100 [transition-duration:160ms] [transition-delay:45ms]",
           )}
         >
-          <span>搜索资料或提问</span>
+          <span>搜索资料</span>
           <span className="rounded bg-hover-soft px-1.5 py-[1px] font-mono text-[10.5px] text-ink-disabled">
             Ctrl+K
           </span>

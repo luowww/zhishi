@@ -1,3 +1,4 @@
+import { SearchInput } from "@/components/ui/search-input"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import { BookOpen, ChevronRight, FileText, Loader2, Play, RotateCcw, Sparkles } from "lucide-react"
@@ -147,6 +148,8 @@ export function PracticeHubPage() {
   const [startingDocId, setStartingDocId] = useState<string | null>(null)
   const [startingWrong, setStartingWrong] = useState(false)
   const [startingTargeted, setStartingTargeted] = useState(false)
+  const [query, setQuery] = useState("")
+  const keyword = query.trim().toLocaleLowerCase()
   const [materialFilter, setMaterialFilter] = useState<MaterialFilter>("all")
   const [showAllOngoing, setShowAllOngoing] = useState(false)
   const [showAllHistory, setShowAllHistory] = useState(false)
@@ -368,14 +371,16 @@ export function PracticeHubPage() {
       })
       .filter((item) => item.accuracy < 1)
       .sort((a, b) => a.accuracy - b.accuracy)
+    if (keyword) return ranked.filter((item) => item.tag.toLocaleLowerCase().includes(keyword))
     if (!selectedTag) return ranked.slice(0, 10)
     const selected = ranked.find((item) => item.tag === selectedTag) ?? { tag: selectedTag, total: 0, accuracy: 1 }
     return [selected, ...ranked.filter((item) => item.tag !== selectedTag).slice(0, 9)]
-  }, [selectedTag, tagStats])
+  }, [keyword, selectedTag, tagStats])
 
   const visibleCollections = collections.filter((collection) => collection.zone !== "life")
   const visibleDocuments = documents.filter((doc) =>
-    materialFilter === "all" || isExamPaper(doc) === (materialFilter === "paper"),
+    (materialFilter === "all" || isExamPaper(doc) === (materialFilter === "paper")) &&
+    doc.name.toLocaleLowerCase().includes(keyword),
   )
   const reviewSessions = tab === "errors"
     ? sessions.filter((session) => isWrongReview(session) || wrongHistory?.questionIdsBySession.has(session.id))
@@ -398,8 +403,9 @@ export function PracticeHubPage() {
     <AppShell maxWidth={920} mobileSurface="grouped">
       <div className="space-y-4 py-1 md:space-y-5 md:py-4">
         <h1 className="px-1 text-[30px] font-bold tracking-[-0.025em] text-ink md:px-0 md:text-[26px] md:font-semibold">刷题</h1>
-        <div className="border-line-light md:border-b md:pb-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-line-light md:border-b md:pb-2">
           <FilterPills label="刷题模式" items={PRACTICE_TABS} value={tab} onChange={setTab} />
+          {tab !== "errors" && <SearchInput aria-label="搜索练习" placeholder={tab === "start" ? "搜索书名、试卷…" : "搜索知识点标签…"} value={query} onChange={(event) => setQuery(event.target.value)} />}
         </div>
 
         {loadError && (
@@ -458,7 +464,7 @@ export function PracticeHubPage() {
                 <Skeleton className="h-14 w-full rounded-lg" />
               ) : visibleDocuments.length === 0 ? (
                 <div className="border-t border-line-light px-1 py-5 text-[13.5px] text-ink-soft">
-                  {documents.length > 0 ? "当前分区没有此类资料" : "当前分区还没有导入讲义或真题试卷"}
+                  {keyword ? "没找到这份资料，换个关键词试试" : documents.length > 0 ? "当前分区没有此类资料" : "当前分区还没有导入讲义或真题试卷"}
                   {documents.length === 0 && (
                     <Button asChild variant="ghost" className="ml-2 min-h-[44px] text-sea md:min-h-0">
                       <Link to="/knowledge/upload">去导入资料</Link>
@@ -601,7 +607,7 @@ export function PracticeHubPage() {
                 ))}
               </PracticeRows>
             ) : (
-              !loading && <p className="border-t border-line-light px-1 py-5 text-[13px] text-ink-soft">暂无薄弱知识点统计。</p>
+              !loading && <p className="border-t border-line-light px-1 py-5 text-[13px] text-ink-soft">{keyword ? "没有找到这个知识点，换个关键词试试" : "暂无薄弱知识点统计。"}</p>
             )}
           </section>
         )}

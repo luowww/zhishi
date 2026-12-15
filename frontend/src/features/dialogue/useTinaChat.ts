@@ -38,7 +38,7 @@ export type TinaChatMessage = {
 }
 
 const CHAT_TIMEOUT_MS = 90_000
-const FALLBACK_REPLY = "我在。可以让我带你学一章、开一组题，或者点右上角画布直接翻资料。"
+const FALLBACK_REPLY = "我在。可以让我带你学一章，或者开一组题。"
 
 function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -178,7 +178,10 @@ export function useTinaChat() {
           }))
         : (cachedMessages ?? []))
     } catch (err) {
-      if (err instanceof ApiError && err.status === 404) forgetSession(sid)
+      if (pendingHistoryRef.current === pending) {
+        if (err instanceof ApiError && err.status === 404) forgetSession(sid)
+        clearActiveSession()
+      }
       throw err
     } finally {
       if (pendingHistoryRef.current === pending) pendingHistoryRef.current = null

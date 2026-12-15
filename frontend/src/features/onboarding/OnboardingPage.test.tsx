@@ -122,7 +122,7 @@ describe("OnboardingPage · 新版 1 屏极速冷启动（02.05.02）", () => {
     render(<MemoryRouter><OnboardingPage /></MemoryRouter>)
 
     await user.click(await screen.findByRole("button", { name: /进入工作台/ }))
-    expect(mocks.toastError).toHaveBeenCalledWith("这次目标暂时没存上，再试一次，或先跳过开始学习")
+    expect(mocks.toastError).toHaveBeenCalledWith("这次目标暂时没存上，不影响你先开始学习")
     expect(mocks.putProfile).not.toHaveBeenCalled()
     expect(mocks.navigate).not.toHaveBeenCalled()
 

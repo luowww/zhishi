@@ -415,7 +415,7 @@ export function DashboardPage() {
                   handleAskTina()
                 }
               }}
-              placeholder="贴入一道卡壳的题、输入当前困惑，按回车直接展开 Tina 伴读…"
+              placeholder="哪道题卡住了？发给我一起看"
               className="w-full resize-none bg-transparent text-[14.5px] leading-relaxed text-ink outline-none placeholder:text-ink-disabled"
             />
             <div className="mt-2 flex items-center justify-between">

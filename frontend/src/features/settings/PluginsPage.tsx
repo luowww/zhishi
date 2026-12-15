@@ -502,10 +502,10 @@ export function PluginsPage() {
                 <span
                   key={kind.kind_id}
                   className="inline-flex items-center gap-1 rounded-full border border-line-soft bg-paper px-2 py-0.5 text-caption text-ink-soft"
-                  title={kind.has_handler ? "已注册处理函数" : "只声明类型，没有处理函数"}
+                  title={kind.has_handler ? "可用" : "暂不可用"}
                 >
                   {kind.title || kind.kind_id}
-                  {kind.has_handler ? null : <span className="text-ink-disabled">（仅声明）</span>}
+                  <span className="text-ink-soft">{kind.has_handler ? "可用" : "暂不可用"}</span>
                 </span>
               ))}
             </div>
@@ -819,14 +819,14 @@ export function PluginsPage() {
     <AppShell maxWidth={1120}>
       <PageHeader
         title="插件"
-        subtitle="按领域扩展 Tina 的能力：发音、词典、判题器、复习算法……"
+        subtitle="给竹渐添置词典、发音和顺手的练习工具"
       />
 
       {/* 顶上一行：占位搜索框 + 安装 / 重新加载 */}
-      <div className="flex items-center gap-2 pb-3">
-        <div className="flex-1">
+      <div className="flex flex-wrap items-center gap-2 pb-3">
+        <div className="w-full md:mr-auto md:w-auto">
           <SearchInput
-            placeholder="搜索已安装插件"
+            placeholder="搜索插件"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />

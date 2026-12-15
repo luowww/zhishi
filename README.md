@@ -2,7 +2,7 @@
 
 个人学习助手：把资料放进库里，自动出题、刷题、苏格拉底式辅导，并由 Tina 按目标和学情派当天的学习任务。
 
-单机单用户；支持本地账号 / zhixu 登录（登录后对话走云端网关），未登录时仅本地功能可用。后端 FastAPI，前端 React。
+单机单用户；使用 zhixu 账号登录后建立本地会话（登录后对话走云端网关）；首次使用需要登录，登录后离线仍可用本地功能。后端 FastAPI，前端 React。
 
 ## 环境
 
@@ -140,6 +140,8 @@ zhishi/
 ## 文档
 
 完整文档索引：[docs/README.md](docs/README.md)。
+
+功能、使用方式与设计说明：[docs/guides/FEATURES.md](docs/guides/FEATURES.md)。
 
 ## 插件开发
 

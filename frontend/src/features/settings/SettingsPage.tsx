@@ -776,7 +776,7 @@ export function SettingsPage() {
               <Badge variant="neutral">未连接</Badge>
             )
           }
-          description="登录云端账号后，笔记、学习进度和答题记录会自动在多台设备间同步；未登录也能照常离线使用。"
+          description="登录云端账号后，笔记、学习进度和答题记录会自动在多台设备间同步；登录后离线也能照常使用本地功能。"
         >
           <div className="divide-y divide-line-light">
             <Row

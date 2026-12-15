@@ -8,7 +8,7 @@
 |---|---|
 | 第一次跑起来 / 开发环境 | [guides/DEV_GUIDE.md](./guides/DEV_GUIDE.md)、[guides/DEPLOY_FRONTEND.md](./guides/DEPLOY_FRONTEND.md) |
 | 写插件 | [plugins/plugin-development.md](./plugins/plugin-development.md) |
-| 看当前产品能力 | [guides/FEATURES.md](./guides/FEATURES.md)、[guides/KNOWN_ISSUES.md](./guides/KNOWN_ISSUES.md) |
+| 看功能、使用方式与设计 | [guides/FEATURES.md](./guides/FEATURES.md)、[guides/KNOWN_ISSUES.md](./guides/KNOWN_ISSUES.md) |
 | 看 API / 同步 / 多用户 / 安全 | 下方 architecture 列表 |
 | 看 UI / 交互设计 | [design/](./design/) |
 | 看桌面端打包/Electron | [guides/electron-开发现状.md](./guides/electron-开发现状.md)、[guides/DEPLOY_FRONTEND.md](./guides/DEPLOY_FRONTEND.md) |
@@ -47,7 +47,7 @@ docs/
 | [DEV_GUIDE.md](./guides/DEV_GUIDE.md) | 开发环境、代码结构、API 写法 |
 | [DEPLOY_FRONTEND.md](./guides/DEPLOY_FRONTEND.md) | 前端构建与部署 |
 | [electron-开发现状.md](./guides/electron-开发现状.md) | Electron 桌面端现状与打包 |
-| [FEATURES.md](./guides/FEATURES.md) | 当前功能清单 |
+| [FEATURES.md](./guides/FEATURES.md) | 功能全景、使用方式与设计说明 |
 | [IMPLEMENTATION.md](./guides/IMPLEMENTATION.md) | 实现总览 |
 | [PLAN.md](./guides/PLAN.md) | 计划/待办 |
 | [TEAM.md](./guides/TEAM.md) | 协作与分工约定 |

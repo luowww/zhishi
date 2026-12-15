@@ -72,6 +72,12 @@ _CLOUD_PUT_RETRIES = 3
 _GATEWAY_CHUNK_PAGES = max(
     1, min(100, int(os.environ.get("ZHISHI_OCR_CHUNK_PAGES") or 50))
 )
+#: 网关卡单段体积上限。固定 50 页在“图片特别多/文件结构异常”的页段会切出 60MB+，
+#: 上游 MinerU 容易返回不完整页数或 502；按 30MB 再拆小，成功页段仍是 50 页。
+_GATEWAY_CHUNK_MAX_BYTES = max(
+    5 * 1024 * 1024,
+    int(float(os.environ.get("ZHISHI_OCR_CHUNK_MB") or 30) * 1024 * 1024),
+)
 
 # 进程级 OCR 并发闸门：多个资料同时上传时，限制真正打到网关的 OCR 请求数，
 # 避免 3 个资料 × 各自分片把网关/ MinerU 额度打爆；这里只排队，不丢任务。
@@ -540,6 +546,18 @@ class MineruService:
             gateway_error = _friendly_error(exc)
             logger.warning("网关 OCR 失败，回退本地 MinerU：%s", gateway_error)
 
+        if config.remote_only and config.mineru_mode != "cloud":
+            # remote_only 的服务端部署没有本地 MinerU；继续尝试只会白等/报 10053。
+            if gateway_error:
+                raise AppError(
+                    f"云端 OCR 失败（{gateway_error}）；当前 remote_only=true，"
+                    "已禁用本地 MinerU 回退"
+                )
+            raise AppError(
+                "当前 remote_only=true 且未启用云端 MinerU（mineru.net），"
+                "无法解析扫描件；请启用云端 OCR 或改用 mineru.net"
+            )
+
         try:
             return self._parse_pdf_local_or_cloud(
                 content,
@@ -598,8 +616,12 @@ class MineruService:
         if creds is None:
             return None
 
-        def call_gateway(data: bytes) -> dict:
-            """每次请求都取当前最新 key；刚跨过续期点时旧 key 会被服务端吊销。"""
+        def call_gateway(data: bytes, *, retry_transient: bool = True) -> dict:
+            """每次请求都取当前最新 key；刚跨过续期点时旧 key 会被服务端吊销。
+
+            ``retry_transient``：单段小请求可直接重试 502/503/504；大段由调用方
+            捕获后拆成更小的页段再试，避免整段重复等一次长超时。
+            """
             last_exc: Optional[Exception] = None
             for attempt in range(2):
                 current = gateway_service.gateway_credentials()
@@ -613,10 +635,13 @@ class MineruService:
                     return self._gateway_ocr_call(current[0], current[1], data, filename)
                 except AppError as exc:
                     last_exc = exc
-                    if attempt == 0 and getattr(exc, "status_code", 0) in (401, 403):
+                    status = getattr(exc, "status_code", 0)
+                    retryable = status in (401, 403) or (
+                        retry_transient and status in (502, 504)
+                    )
+                    if attempt == 0 and retryable:
                         logger.warning(
-                            "网关 OCR 凭据失效（%s），获取最新 Key 后重试一次",
-                            _friendly_error(exc),
+                            "网关 OCR 临时失败（%s），重试一次", _friendly_error(exc)
                         )
                         continue
                     raise
@@ -631,7 +656,9 @@ class MineruService:
             pages = _pdf_page_count(content)
         except AppError:
             pages = 0
-        if pages <= 0 or (pages <= _GATEWAY_CHUNK_PAGES and len(content) <= _CLOUD_MAX_BYTES):
+        if pages <= 0 or (
+            pages <= _GATEWAY_CHUNK_PAGES and len(content) <= _GATEWAY_CHUNK_MAX_BYTES
+        ):
             return call_gateway(content)
 
         # 用**惰性**生成器：一次只在内存里留一段 PDF。整本 600 页的书如果先把
@@ -641,13 +668,20 @@ class MineruService:
                 progress(0, pages)
             except Exception:  # noqa: BLE001
                 logger.debug("OCR 初始进度回调失败", exc_info=True)
-        logger.info("网关 OCR 分页提交（共 %d 页，每段 ≤%d 页）", pages, _GATEWAY_CHUNK_PAGES)
+        logger.info(
+            "网关 OCR 分页提交（共 %d 页，每段 ≤%d 页 / ≤%dMB）",
+            pages,
+            _GATEWAY_CHUNK_PAGES,
+            _GATEWAY_CHUNK_MAX_BYTES // (1024 * 1024),
+        )
         merged: list[dict] = []
         chunks_done = 0
         reused = 0
         concurrency = max(1, min(4, int(os.environ.get("ZHISHI_OCR_CONCURRENCY") or 1)))
 
-        def process_chunk(start: int, end: int, data: bytes) -> tuple[list[dict], bool]:
+        def process_chunk(
+            start: int, end: int, data: bytes, depth: int = 0
+        ) -> tuple[list[dict], bool]:
             if should_cancel is not None and should_cancel():
                 raise ParseCancelled(f"解析已取消（已完成 {len(merged)} 页）")
             cached = _load_chunk_cache(cache_dir, start, end)
@@ -658,7 +692,37 @@ class MineruService:
                     f"[parse] gateway_ocr_chunk {start}-{end} pages={end - start + 1} bytes={len(data)}",
                     flush=True,
                 )
-                part = call_gateway(data)
+                part = call_gateway(data, retry_transient=False)
+            except AppError as exc:
+                status = getattr(exc, "status_code", 0)
+                if status in (502, 504) and end - start > 1 and depth < 4:
+                    # 上游把该段判成失败（常见是 60MB 大段/坏页导致返回不完整）。
+                    # 不整段重复等超时，直接对半拆页；最坏缩到单页再报错。
+                    mid = (start + end) // 2
+                    logger.warning(
+                        "网关 OCR 第 %d–%d 页失败（%s），拆成 %d–%d 与 %d–%d 重试",
+                        start, end, _friendly_error(exc),
+                        start, mid, mid + 1, end,
+                    )
+                    left = _extract_pdf_pages(content, start - 1, mid)
+                    right = _extract_pdf_pages(content, mid, end)
+                    left_mds = process_chunk(start, mid, left, depth + 1)[0]
+                    right_mds = process_chunk(mid + 1, end, right, depth + 1)[0]
+                    # 每个子段返回的页码都是相对子段 1..N；合并到父段时必须右移，
+                    # 否则顶层 collect 再加 start-1 会得到 1,2,1,2 这种重复页码。
+                    left_pages = mid - start + 1
+                    merged_mds = left_mds + [
+                        {
+                            **pm,
+                            "page": int(pm.get("page") or 1) + left_pages,
+                        }
+                        for pm in right_mds
+                    ]
+                    _save_chunk_cache(cache_dir, start, end, merged_mds)
+                    return merged_mds, False
+                raise AppError(
+                    f"第 {start}–{end} 页云端 OCR 失败：{_friendly_error(exc)}"
+                ) from exc
             except Exception as exc:  # noqa: BLE001
                 raise AppError(
                     f"第 {start}–{end} 页云端 OCR 失败：{_friendly_error(exc)}"
@@ -697,7 +761,9 @@ class MineruService:
         pending: list[tuple[int, int, object]] = []
         with ThreadPoolExecutor(max_workers=concurrency) as pool:
             for start, end, data in _iter_split_pdf(
-                content, max_pages=_GATEWAY_CHUNK_PAGES, max_bytes=_CLOUD_MAX_BYTES
+                content,
+                max_pages=_GATEWAY_CHUNK_PAGES,
+                max_bytes=_GATEWAY_CHUNK_MAX_BYTES,
             ):
                 if should_cancel is not None and should_cancel():
                     raise ParseCancelled(f"解析已取消（已完成 {len(merged)} 页）")

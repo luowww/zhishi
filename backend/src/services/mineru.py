@@ -277,11 +277,17 @@ def _mineru_api_exe() -> Optional[str]:
 
 
 def _is_mineru_up(port: int) -> bool:
-    try:
-        with socket.create_connection((MINERU_HOST, port), timeout=2):
-            return True
-    except Exception:
-        return False
+    """HTTP 就绪探测：只连上 TCP 不够，端口被别的服务占用时也要判为未就绪。"""
+    for path in ("/openapi.json", "/docs"):
+        try:
+            with urllib.request.urlopen(
+                f"http://{MINERU_HOST}:{port}{path}", timeout=2
+            ) as resp:
+                if 200 <= int(getattr(resp, "status", 0) or 0) < 300:
+                    return True
+        except Exception:  # noqa: BLE001 - 继续试下一个路径
+            continue
+    return False
 
 
 class MineruService:
@@ -294,6 +300,7 @@ class MineruService:
 
     def __init__(self) -> None:
         self._proc: Optional[subprocess.Popen] = None
+        self._log_path: Path = config.mineru_install_dir.parent / "mineru-api.log"
         self._last_used = 0.0
         self._lock = threading.Lock()
         self._reaper_started = False
@@ -387,16 +394,23 @@ class MineruService:
                 cmd = [exe, "--host", MINERU_HOST, "--port", str(port)]
                 env = dict(os.environ)
                 env.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
-                logger.info("拉起 mineru-api: %s", " ".join(cmd))
+                logger.info(
+                    "拉起 mineru-api: %s（日志：%s）", " ".join(cmd), self._log_path
+                )
                 try:
-                    self._proc = subprocess.Popen(
-                        cmd,
-                        env=env,
-                        cwd=str(_BACKEND_DIR),
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-                    )
+                    self._log_path.parent.mkdir(parents=True, exist_ok=True)
+                    log_handle = open(self._log_path, "ab", buffering=0)
+                    try:
+                        self._proc = subprocess.Popen(
+                            cmd,
+                            env=env,
+                            cwd=str(_BACKEND_DIR),
+                            stdout=log_handle,
+                            stderr=subprocess.STDOUT,
+                            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+                        )
+                    finally:
+                        log_handle.close()
                 except Exception as e:
                     logger.warning("拉起 mineru-api 失败: %s", e)
                     return False
@@ -540,6 +554,12 @@ class MineruService:
                     f"云端 OCR 不可用（{gateway_error}）；{exc.message}"
                 ) from exc
             raise
+        except Exception as exc:
+            if not gateway_error:
+                raise
+            raise AppError(
+                f"云端 OCR 失败（{gateway_error}）；本地 MinerU 也失败：{_friendly_error(exc)}"
+            ) from exc
 
     @staticmethod
     def _gateway_ocr_call(api_key: str, llm_base_url: str, data: bytes, filename: str) -> dict:
@@ -577,7 +597,31 @@ class MineruService:
             return None
         if creds is None:
             return None
-        api_key, llm_base_url = creds
+
+        def call_gateway(data: bytes) -> dict:
+            """每次请求都取当前最新 key；刚跨过续期点时旧 key 会被服务端吊销。"""
+            last_exc: Optional[Exception] = None
+            for attempt in range(2):
+                current = gateway_service.gateway_credentials()
+                if current is None:
+                    raise AppError(
+                        "未登录或短效网关 Key 未就绪：AI 功能暂不可用，请重新登录云端账号",
+                        status_code=503,
+                        code="LLM_NOT_READY",
+                    )
+                try:
+                    return self._gateway_ocr_call(current[0], current[1], data, filename)
+                except AppError as exc:
+                    last_exc = exc
+                    if attempt == 0 and getattr(exc, "status_code", 0) in (401, 403):
+                        logger.warning(
+                            "网关 OCR 凭据失效（%s），获取最新 Key 后重试一次",
+                            _friendly_error(exc),
+                        )
+                        continue
+                    raise
+            assert last_exc is not None
+            raise last_exc
 
         # 整本发送的问题：zhixu 按整份 PDF 的页数扣当日额度（500 页/天），
         # >500 页的书一次请求就必然 429（实测：「今日 OCR 页数已达上限（0/500 页）」）。
@@ -588,7 +632,7 @@ class MineruService:
         except AppError:
             pages = 0
         if pages <= 0 or (pages <= _GATEWAY_CHUNK_PAGES and len(content) <= _CLOUD_MAX_BYTES):
-            return self._gateway_ocr_call(api_key, llm_base_url, content, filename)
+            return call_gateway(content)
 
         # 用**惰性**生成器：一次只在内存里留一段 PDF。整本 600 页的书如果先把
         # 3 段全切出来，平板 Python 内存会直接 OOM（实测第 4 段请求 499、进程被杀）。
@@ -614,7 +658,7 @@ class MineruService:
                     f"[parse] gateway_ocr_chunk {start}-{end} pages={end - start + 1} bytes={len(data)}",
                     flush=True,
                 )
-                part = self._gateway_ocr_call(api_key, llm_base_url, data, filename)
+                part = call_gateway(data)
             except Exception as exc:  # noqa: BLE001
                 raise AppError(
                     f"第 {start}–{end} 页云端 OCR 失败：{_friendly_error(exc)}"
@@ -755,7 +799,16 @@ class MineruService:
             detail = e.read().decode("utf-8", errors="replace")[:500]
             raise AppError(f"MinerU 解析失败（HTTP {e.code}）: {detail}") from e
         except Exception as e:
-            raise AppError(f"MinerU 请求失败: {e}") from e
+            proc = self._proc
+            exit_code = proc.poll() if proc is not None else None
+            exited = (
+                f"；本地 mineru-api 已退出（exit={exit_code}）"
+                if exit_code is not None
+                else "；本地 mineru-api 仍在运行或非本进程拉起"
+            )
+            raise AppError(
+                f"MinerU 请求失败: {e}{exited}；详见 {self._log_path}"
+            ) from e
 
         results = payload.get("results") or {}
         file_results = next(iter(results.values()), {}) if results else {}

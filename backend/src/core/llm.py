@@ -325,10 +325,23 @@ class _GatewayStreamGuard:
 
 
 class _GatewayDeviceHeader:
-    """网关短效 key 绑定设备：每次请求带 X-Device-Id。"""
+    """网关短效 key：每次请求带 X-Device-Id，并读取 DB 里最新的 key。
+
+    续期线程每 3~7 分钟换一次 key，服务端签发新 key 时会立即吊销同一设备的旧 key。
+    如果 BaseAPI 只在 create_llm() 时拿一次 key，长对话/工具循环跨过续期点后，
+    后续请求就会用旧 key 收到 401。这里在每次 HTTP 请求准备 header 时重新读当前 key。
+    """
 
     def _prepare_headers(self) -> dict:
         headers = super()._prepare_headers()  # type: ignore[misc]
+        try:
+            from ..services.gateway import gateway_credentials
+
+            creds = gateway_credentials()
+            if creds:
+                headers["Authorization"] = f"Bearer {creds[0]}"
+        except Exception:  # noqa: BLE001 - 读不到就用创建时的 key；服务端会给出明确 401
+            logger.debug("刷新短效网关 key 失败，沿用创建时 key", exc_info=True)
         try:
             from ..services.sync import device_id
 

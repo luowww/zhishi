@@ -1,7 +1,8 @@
 import { cn } from "@/lib/utils"
 import { AppShell } from "@/components/layout/AppShell"
 import { useUI } from "@/context/UIContext"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react"
+import { RailResizeHandle, useResizableRailWidth } from "@/components/blocks/RailResizeHandle"
 import { useNavigate, useParams } from "react-router-dom"
 import {
   Brain,
@@ -40,6 +41,9 @@ type Phase = "loading" | "quiz" | "done"
 
 export function TargetedTrainingSessionPage() {
   const { aiRailSide } = useUI()
+  const tutorRail = useResizableRailWidth({
+    storageKey: "zhishi.quiz.tutorWidth", reservedWidth: 280, minMainWidth: 380,
+  })
   const { sessionId } = useParams<{ sessionId: string }>()
   const navigate = useNavigate()
   const [phase, setPhase] = useState<Phase>("loading")
@@ -308,11 +312,13 @@ export function TargetedTrainingSessionPage() {
           </Card>
         </div>
       ) : (
-        <div className={cn("flex-1 grid grid-cols-1 overflow-y-auto md:overflow-hidden gap-0 min-h-0",
-          aiRailSide === "left"
-            ? "md:grid-cols-[320px_minmax(0,1fr)] lg:grid-cols-[280px_320px_minmax(0,1fr)]"
-            : "md:grid-cols-[minmax(0,1fr)_320px] lg:grid-cols-[280px_minmax(0,1fr)_320px]")}>
-          <aside className="border-r border-line-soft bg-surface overflow-y-auto scroll-thin p-4 hidden lg:block">
+        <div
+          ref={tutorRail.containerRef}
+          style={{ "--rail-w": `${tutorRail.width}px` } as CSSProperties}
+          className="flex-1 min-h-0 overflow-y-auto md:flex md:overflow-hidden"
+        >
+          <aside hidden={!tutorRail.reservedWidth} style={{ width: tutorRail.reservedWidth }}
+            className="shrink-0 border-r border-line-soft bg-surface overflow-y-auto scroll-thin p-4">
             <h2 className="text-small font-semibold text-ink-primary mb-3">薄弱知识点</h2>
             {weakTags.length === 0 ? (
               <p className="text-small text-ink-tertiary">暂无 tag 统计</p>
@@ -346,8 +352,8 @@ export function TargetedTrainingSessionPage() {
             </ul>
           </aside>
 
-          <section aria-label="训练题目" className={cn("md:overflow-y-auto scroll-thin p-4 lg:p-6 min-h-0",
-            aiRailSide === "left" && "md:col-start-2 md:row-start-1 lg:col-start-3")}>
+          <section aria-label="训练题目" className={cn("min-w-0 flex-1 md:overflow-y-auto scroll-thin p-4 lg:p-6 min-h-0",
+            aiRailSide === "left" && "md:order-last")}>
             {session && currentQuestion ? (
               <div className="max-w-2xl mx-auto">
                 <div className="flex flex-wrap items-center gap-2 mb-4">
@@ -418,9 +424,11 @@ export function TargetedTrainingSessionPage() {
             )}
           </section>
 
-          <aside className={cn("border-line-light bg-surface min-h-[320px] md:min-h-0 flex flex-col overflow-hidden transition-[opacity,transform] duration-[220ms] ease-[var(--ease-fluid)]",
-            aiRailSide === "left" ? "md:col-start-1 md:row-start-1 md:border-r lg:col-start-2" : "md:border-l",
+          <aside className={cn("relative md:w-[var(--rail-w)] shrink-0 border-line-light bg-surface min-h-[320px] md:min-h-0 flex flex-col overflow-hidden md:overflow-visible",
+            !tutorRail.dragging && "transition-[opacity,transform] [transition-duration:220ms] ease-fluid",
+            aiRailSide === "left" ? "md:border-r" : "md:border-l",
           )}>
+            <RailResizeHandle rail={tutorRail} side={aiRailSide} />
             {trainingMeta?.agent_session_id ? (
               <TrainingTutorPanel
                 agentSessionId={trainingMeta.agent_session_id}

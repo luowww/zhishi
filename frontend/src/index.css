@@ -367,6 +367,22 @@
 .animate-page-pop { animation: page-pop var(--dur-pop) var(--ease-fluid) both; }
 .animate-page-modal { animation: page-modal var(--dur-enter) var(--ease-out-snappy) both; }
 
+@keyframes day-next {
+  from { opacity: 0; transform: translateX(6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes day-prev {
+  from { opacity: 0; transform: translateX(-6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes context-fade {
+  from { opacity: 0.72; }
+  to { opacity: 1; }
+}
+.animate-day-next { animation: day-next var(--dur-normal) var(--ease-fluid) both; }
+.animate-day-prev { animation: day-prev var(--dur-normal) var(--ease-fluid) both; }
+.animate-context-fade { animation: context-fade 120ms ease-out both; }
+
 .liquid-tab-pill { transform: var(--liquid-pill-to); }
 @starting-style {
   .liquid-tab-pill { transform: var(--liquid-pill-from); }
@@ -1061,6 +1077,9 @@ html:active-view-transition-type(backward)::view-transition-new(route-content) {
   .animate-page-push,
   .animate-page-pop,
   .animate-page-modal,
+  .animate-day-next,
+  .animate-day-prev,
+  .animate-context-fade,
   .animate-panel-in,
   .animate-msg-in,
   .animate-check-pop,

@@ -61,8 +61,9 @@ export type GraphCanvasProps = Omit<CanvasCommonProps, "onAskTina" | "full" | "o
   onAskTina?: CanvasCommonProps["onAskTina"]
   full?: boolean
   onMaximize?: CanvasCommonProps["onMaximize"]
-  /** 壳层可直接指定初始资料（例如从资料卡跳到图谱） */
-  initialDocId?: string
+  /** 独立图谱页控制资料选择，工作台内嵌画布自行管理。 */
+  selectedDocId?: string
+  onSelectedDocChange?: (docId: string) => void
   onAskAboutNode?: (context: { documentName: string; nodeTitle: string; prompt: string }) => void
   /** 独立页面：高度填满父容器，而不是固定 720px */
   fill?: boolean
@@ -600,8 +601,8 @@ function readGraphMemory(docId: string): { threads?: Threads; selectedNodeId?: s
 }
 
 export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
-  const [selectedDocId, setSelectedDocId] = useState<string>(() => {
-    if (props.initialDocId) return props.initialDocId
+  const [localDocId, setLocalDocId] = useState(() => {
+    if (props.selectedDocId !== undefined) return ""
     // 学习画布「知识图谱」按钮会把当前资料写到这里，图谱打开时直接选中它
     try {
       return localStorage.getItem("zhishi.tina.graphDocId") ?? ""
@@ -609,6 +610,12 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
       return ""
     }
   })
+  const selectedDocId = props.selectedDocId ?? localDocId
+  const { onSelectedDocChange } = props
+  const setSelectedDocId = useCallback((id: string) => {
+    if (props.selectedDocId === undefined) setLocalDocId(id)
+    onSelectedDocChange?.(id)
+  }, [props.selectedDocId, onSelectedDocChange])
   const [graphData, setGraphData] = useState<GraphData | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
@@ -635,7 +642,6 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
   const suppressClickRef = useRef(false)
   const busyRef = useRef(false)
   const mountedRef = useRef(true)
-  const autoPickedRef = useRef(false)
   const lastFitDocRef = useRef<GraphData | null>(null)
   /** 用户手动缩放过/平移过后，不再随壳层拖宽自动重新适配 */
   const userAdjustedRef = useRef(false)
@@ -653,15 +659,6 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
   )
   const activeDocName = selectedDoc?.name ?? "这本书"
 
-  // initialDocId：等壳层把 docs 拉回来后再自动选中（只自动选一次，用户仍可换资料）
-  useEffect(() => {
-    if (autoPickedRef.current) return
-    const wanted = props.initialDocId
-    if (!wanted || !props.docs.some((doc) => doc.id === wanted)) return
-    autoPickedRef.current = true
-    setSelectedDocId(wanted)
-  }, [props.initialDocId, props.docs])
-
   // 资料被移除（例如重新登录/刷新书架）时退回资料选择
   useEffect(() => {
     if (!selectedDocId || props.docs.length === 0) return
@@ -671,7 +668,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
     setSelectedNodeId(null)
     setThreads({})
     setError("")
-  }, [props.docs, selectedDocId])
+  }, [props.docs, selectedDocId, setSelectedDocId])
 
   // 选资料 → 拉 learning-path（演示模式用本地示例，避免对 demo id 发真请求）
   useEffect(() => {

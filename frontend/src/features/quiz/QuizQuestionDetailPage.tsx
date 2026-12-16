@@ -1,6 +1,7 @@
 import { useUI } from "@/context/UIContext"
 import { cn } from "@/lib/utils"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react"
+import { RailResizeHandle, useResizableRailWidth } from "@/components/blocks/RailResizeHandle"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import {
   ArrowLeft,
@@ -398,6 +399,7 @@ export function QuestionDetailBody({ questionId }: { questionId: string }) {
 /** 单题详情整页：题目 + 累计统计 + 历次作答（含拍照）+ 思路 + 来源。 */
 export function QuizQuestionDetailPage() {
   const { aiRailSide } = useUI()
+  const tutorRail = useResizableRailWidth({ storageKey: "zhishi.quiz.tutorWidth", minMainWidth: 380 })
   const { questionId = "" } = useParams()
   const navigate = useNavigate()
   const [tutorOpen, setTutorOpen] = useState(false)
@@ -417,7 +419,8 @@ export function QuizQuestionDetailPage() {
 
   return (
     <AppShell maxWidth={1180} noPadding>
-      <div className="flex h-full">
+      <div ref={tutorRail.containerRef} className="flex h-full"
+        style={{ "--rail-w": `${tutorRail.width}px` } as CSSProperties}>
         <div className="flex-1 min-w-0 overflow-y-auto scroll-thin">
           <div className="p-4 md:p-6 max-w-[880px] mx-auto">
             <div className="flex flex-wrap items-center gap-2 mb-4">
@@ -448,9 +451,10 @@ export function QuizQuestionDetailPage() {
         {/* 问 Tina：手机全屏层 / 桌面右栏（按需挂载，避免白建会话） */}
         {tutorOpen && (
           <div className={cn(
-            "fixed inset-0 z-[80] flex flex-col bg-surface pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] md:static md:w-[368px] md:shrink-0 md:border-line-light md:pb-0 md:pt-0",
+            "fixed inset-0 z-[80] flex flex-col bg-surface pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] md:relative md:z-auto md:w-[var(--rail-w)] md:shrink-0 md:border-line-light md:pb-0 md:pt-0",
             aiRailSide === "left" ? "md:order-first md:border-r" : "md:border-l",
           )}>
+            <RailResizeHandle rail={tutorRail} side={aiRailSide} />
             <TutorPanel questionId={questionId} onClose={() => setTutorOpen(false)} />
           </div>
         )}

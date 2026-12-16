@@ -78,8 +78,12 @@ export function AppShell({
   mobileSurface = "grouped",
   hideMobileBar = false,
 }: AppShellProps) {
-  const { mobileMenuOpen, setMobileMenuOpen, sidebarCollapsed, setSidebarCollapsed, setTinaOpen, aiRailSide, tinaOpen } = useUI()
+  const {
+    mobileMenuOpen, setMobileMenuOpen, sidebarCollapsed, setSidebarCollapsed,
+    setTinaOpen, aiRailSide, tinaOpen, setTinaContextPath,
+  } = useUI()
   const { pathname, search } = useLocation()
+  useLayoutEffect(() => setTinaContextPath(pathname), [pathname, setTinaContextPath])
   const routeTransition = useRouteTransitionKind(pathname)
   const keyboardInset = useKeyboardInset()
   const dedicatedAi = hasDedicatedAiStream(pathname)

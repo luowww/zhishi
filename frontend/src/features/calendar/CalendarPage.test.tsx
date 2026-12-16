@@ -55,6 +55,33 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); fetchMock.mockReset(); vi.unstubAllGlobals(); vi.useRealTimers() })
 
+it("splits the calendar only when its own container has room for both panes", async () => {
+  open()
+  await screen.findByRole("link", { name: "复习任务 0" })
+  const layout = screen.getByLabelText("学习日历").parentElement
+  expect(layout).toHaveClass("study-calendar-layout")
+  expect(layout?.parentElement).toHaveClass("study-calendar")
+  expect(layout).toContainElement(screen.getByLabelText("当天学习任务"))
+  // Vitest disables CSS transforms, so read the authored container query directly.
+  const fsModule = "node:fs"
+  const { readFileSync } = await import(/* @vite-ignore */ fsModule)
+  const calendarCss = readFileSync("src/features/calendar/calendar.css", "utf8")
+  expect(calendarCss).toMatch(/\.study-calendar\s*\{\s*container-type: inline-size/)
+  expect(calendarCss).toMatch(/@container \(min-width: 760px\)\s*\{\s*\.study-calendar-layout\s*\{[^}]*grid-template-columns: 360px minmax\(0, 1fr\)/)
+})
+
+it("keeps clock calibration still and slides only when a date is chosen", async () => {
+  vi.setSystemTime(new Date(2026, 11, 15, 10))
+  const { container } = open()
+  expect(screen.getByRole("heading", { name: "12月15日 · 今天" })).toBeInTheDocument()
+  await screen.findByRole("heading", { name: "12月16日 · 今天" })
+  expect(container.querySelector(".animate-day-next, .animate-day-prev")).toBeNull()
+  fireEvent.click(screen.getByRole("button", { name: tomorrow }))
+  expect(container.querySelector(".animate-day-next")).toBeInTheDocument()
+  fireEvent.click(screen.getByRole("button", { name: "今天" }))
+  expect(container.querySelector(".animate-day-prev")).toBeInTheDocument()
+})
+
 it("shows both traces of a moved task", async () => {
   const user = userEvent.setup()
   open()
@@ -106,6 +133,7 @@ it("restores the selected date on direct entry, remount, Back and Forward", asyn
   fireEvent.click(screen.getByRole("button", { name: "后退" }))
   expect(screen.getByRole("link", { name: "复习任务 13" })).toBeInTheDocument()
   fireEvent.click(screen.getByRole("button", { name: "前进" }))
+  expect(view.container.querySelector(".animate-day-next, .animate-day-prev")).toBeNull()
   const url = screen.getByLabelText("URL").textContent!
   view.unmount()
   open(url)
@@ -142,7 +170,7 @@ it("shows legacy rows alongside a retryable plan failure", async () => {
 
 it("saves catch-up and rest days and sends current schedule context to the global Tina rail", async () => {
   const user = userEvent.setup()
-  open()
+  const view = open()
   await screen.findByRole("link", { name: "复习任务 0" })
   await user.click(screen.getByRole("button", { name: "让 Tina 帮我调排期" }))
   expect(tina.setTinaContextLabel).toHaveBeenCalledWith("学习排期")
@@ -155,6 +183,8 @@ it("saves catch-up and rest days and sends current schedule context to the globa
   await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => String(url).endsWith("/preferences") && init?.method === "PUT"
     && JSON.parse(String(init.body)).catchup_weekdays.join() === "1,6" && JSON.parse(String(init.body)).rest_weekdays.join() === "0,2"
     && JSON.parse(String(init.body)).expected_version === 12)).toBe(true))
+  view.unmount()
+  expect(tina.setTinaContextLabel).toHaveBeenLastCalledWith(null)
 })
 
 it.each([404, 501])("shows real history and restoration plus the future empty state after %s", async (status) => {

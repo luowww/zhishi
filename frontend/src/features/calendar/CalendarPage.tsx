@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { addMonths, endOfMonth, format, parseISO, startOfMonth } from "date-fns"
 import { ChevronLeft, ChevronRight } from "lucide-react"
 import { Link, useSearchParams } from "react-router-dom"
@@ -19,6 +19,7 @@ import { asDailyTask, dayMarkers, dayRole, dayTasks, iso, markerDescription, mon
 import { PlanningPreferencesDialog } from "./PlanningPreferencesDialog"
 import { RationaleTags, RescheduleFlow } from "./RescheduleFlow"
 import { refreshSchedule, useSchedule } from "./useSchedule"
+import { useDayMotion } from "./useDayMotion"
 
 function Rationale({ original, reason, tags, label }: { original?: string | null; reason?: string | null; tags: string[]; label: string }) {
   return <Popover>
@@ -94,7 +95,7 @@ function DateGrid({ from, to, month, today, selected, days, fallback, onSelect }
       const markers = dayMarkers(day, date <= today ? dayTasks(fallback, date) : [])
       return <button type="button" key={date} aria-label={date} aria-current={date === today ? "date" : undefined} aria-pressed={date === selected}
         aria-description={markerDescription(markers)} onClick={() => onSelect(date)}
-        className={cn("flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-sm py-0.5 text-[13px] tabular-nums transition-colors hover:bg-hover-soft focus-ring",
+        className={cn("flex min-h-[44px] flex-col items-center justify-center gap-0.5 rounded-sm py-0.5 text-[13px] tabular-nums transition-[background-color,color,transform] [transition-duration:var(--dur-press)] ease-out-snappy hover:bg-hover-soft active:scale-[0.97] motion-reduce:active:scale-100 focus-ring",
           month && date.slice(0, 7) !== month.slice(0, 7) && "text-ink-disabled", date === selected && "bg-sea-subtle font-medium text-sea")}>
         <span className="study-date-compact-weekday text-[11px]">周{weekdays[(parseISO(date).getDay() + 6) % 7]}</span>
         <span className={cn("inline-flex min-w-6 justify-center rounded-full", date === today && "ring-1 ring-inset ring-sea")}>{Number(date.slice(-2))}</span>
@@ -120,12 +121,6 @@ type CalendarDialog = { kind: "preferences" } | { kind: "reschedule"; scope: { f
 function CalendarWorkspace({ account, api }: ReturnType<typeof usePlanningIdentity>) {
   const [search, setSearch] = useSearchParams()
   const selection = dateParam.safeParse(search.get("date")).data
-  const setSelection = (date: string) => {
-    if (date === selection) return
-    const next = new URLSearchParams(search)
-    next.set("date", date)
-    setSearch(next)
-  }
   const [mode, setMode] = useState<CalendarMode>("month")
   const [showHistory, setShowHistory] = useState(false)
   const [knownToday, setKnownToday] = useState(taskDayISO)
@@ -141,6 +136,7 @@ function CalendarWorkspace({ account, api }: ReturnType<typeof usePlanningIdenti
   }, [])
   const current = () => mounted.current && (!api || api.isCurrent())
   const { setTinaContextLabel, openTinaWithPrompt } = useUI()
+  useEffect(() => () => setTinaContextLabel(null), [setTinaContextLabel])
   const anchor = selection ?? knownToday
   const month = iso(startOfMonth(parseISO(anchor)))
   const gridFrom = mode === "month" ? monday(month) : mode === "week" ? monday(anchor) : anchor
@@ -149,6 +145,14 @@ function CalendarWorkspace({ account, api }: ReturnType<typeof usePlanningIdenti
   if (schedule.today !== knownToday) setKnownToday(schedule.today)
   const { plan, today } = schedule
   const selected = selection ?? today
+  const { animateSelection, dayMotionClass } = useDayMotion(selected)
+  const setSelection = (date: string) => {
+    if (date === selection) return
+    animateSelection(date)
+    const next = new URLSearchParams(search)
+    next.set("date", date)
+    setSearch(next)
+  }
   const history = useTaskHistory(Boolean(account), 60, account ?? "", today, () => refreshSchedule(api, current))
   const planDays = reconcilePlanDays(plan?.days ?? [], history.todayTasks)
   const day = planDays.find((item) => item.date === selected)
@@ -219,79 +223,83 @@ function CalendarWorkspace({ account, api }: ReturnType<typeof usePlanningIdenti
   }
 
   return <AppShell noPadding maxWidth={null} mobileSurface="paper">
-    <div className="ios-scroll h-full max-lg:[&_button]:min-h-11 max-lg:[&_button]:min-w-11 overflow-y-auto overscroll-contain lg:grid lg:grid-cols-[360px_minmax(0,1fr)] lg:overflow-hidden">
-      <aside className="study-date-selector min-w-0 border-b border-line-light px-3 py-4 sm:px-5 lg:overflow-y-auto lg:border-b-0 lg:border-r" aria-label="学习日历">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <CalendarSwitch calendar />
-          {plan && <Button variant="ghost" size="sm" onClick={(event) => showDialog({ kind: "preferences" }, event.currentTarget)}>排期偏好设置</Button>}
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-1">
-          <div role="group" aria-label="日历显示范围" className="flex gap-1">
-            {(Object.keys(viewModes) as CalendarMode[]).map((value) => <Button key={value} size="sm"
-              variant={mode === value ? "soft" : "ghost"} aria-pressed={mode === value} onClick={() => setMode(value)}>{viewModes[value]}</Button>)}
+    <div className="study-calendar h-full max-lg:[&_button]:min-h-11 max-lg:[&_button]:min-w-11">
+      <div className="study-calendar-layout ios-scroll overscroll-contain">
+        <aside className="study-date-selector min-w-0 border-line-light px-3 py-4 sm:px-5" aria-label="学习日历">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <CalendarSwitch calendar />
+            {plan && <Button variant="ghost" size="sm" onClick={(event) => showDialog({ kind: "preferences" }, event.currentTarget)}>排期偏好设置</Button>}
           </div>
-          <Button variant="ghost" size="sm" onClick={() => setSelection(today)}>今天</Button>
-        </div>
-        <div className="flex items-center justify-between gap-1 py-1.5">
-          <Button variant="ghost" size="icon-sm" className="max-lg:size-11" aria-label={"上" + unit} onClick={() => move(-1)}><ChevronLeft /></Button>
-          <h1 ref={heading} tabIndex={-1} className="text-center text-[16px] font-semibold tabular-nums">{rangeLabel}</h1>
-          <Button variant="ghost" size="icon-sm" className="max-lg:size-11" aria-label={"下" + unit} onClick={() => move(1)}><ChevronRight /></Button>
-        </div>
-        {mode !== "day" && <DateGrid from={gridFrom} to={gridTo} month={mode === "month" ? month : undefined}
-          today={today} selected={selected} days={planDays} fallback={legacyTasks} onSelect={setSelection} />}
-        {plan && <PaceDiagnosis plan={plan} />}
-      </aside>
-      <section aria-label="当天学习任务" className="min-w-0 px-4 pt-4 pb-[calc(112px+env(safe-area-inset-bottom))] sm:px-6 md:pb-8 lg:overflow-y-auto lg:px-8">
-        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b border-line-light pb-4">
-          <div>
-            <h2 className="text-[20px] font-semibold tabular-nums">{format(parseISO(selected), "M月d日")}{selected === today && " · 今天"}</h2>
-            {(role || load) && <div className="mt-1 flex flex-wrap items-center gap-2 text-[13px] text-ink-soft">
-              {role && <span className="rounded-full bg-sea-subtle px-2 py-0.5 text-sea">{role}</span>}
-              {load && <span className="tabular-nums">{load}</span>}
-            </div>}
-            {day?.budget_minutes && day.planned_minutes != null ? <Progress value={Math.min(100, day.planned_minutes / day.budget_minutes * 100)} aria-label="当日学习负荷" className="mt-2 h-1 w-28" /> : null}
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <div role="group" aria-label="日历显示范围" className="flex gap-1">
+              {(Object.keys(viewModes) as CalendarMode[]).map((value) => <Button key={value} size="sm"
+                variant={mode === value ? "soft" : "ghost"} aria-pressed={mode === value} onClick={() => setMode(value)}>{viewModes[value]}</Button>)}
+            </div>
+            <Button variant="ghost" size="sm" onClick={() => setSelection(today)}>今天</Button>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Button variant="ghost" size="sm" onClick={askTina}>让 Tina 帮我调排期</Button>
+          <div className="flex items-center justify-between gap-1 py-1.5">
+            <Button variant="ghost" size="icon-sm" className="max-lg:size-11" aria-label={"上" + unit} onClick={() => move(-1)}><ChevronLeft /></Button>
+            <h1 ref={heading} tabIndex={-1} className="text-center text-[16px] font-semibold tabular-nums">{rangeLabel}</h1>
+            <Button variant="ghost" size="icon-sm" className="max-lg:size-11" aria-label={"下" + unit} onClick={() => move(1)}><ChevronRight /></Button>
           </div>
-        </div>
-        {plan && plan.overdue_task_count > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-light py-2.5 text-[13px]">
-            <span className="inline-flex items-center gap-2 text-ink-soft">
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ember" aria-hidden="true" />
-              <span>
-                有 <strong className="font-medium tabular-nums text-ink">{plan.overdue_task_count}</strong> 项逾期任务可整理
+          {mode !== "day" && <DateGrid from={gridFrom} to={gridTo} month={mode === "month" ? month : undefined}
+            today={today} selected={selected} days={planDays} fallback={legacyTasks} onSelect={setSelection} />}
+          {plan && <PaceDiagnosis plan={plan} />}
+        </aside>
+        <section aria-label="当天学习任务" className="min-w-0 px-4 pt-4 pb-[calc(112px+env(safe-area-inset-bottom))] sm:px-6 md:pb-8 lg:px-8">
+          <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 border-b border-line-light pb-4">
+            <div>
+              <h2 className="text-[20px] font-semibold tabular-nums">{format(parseISO(selected), "M月d日")}{selected === today && " · 今天"}</h2>
+              {(role || load) && <div className="mt-1 flex flex-wrap items-center gap-2 text-[13px] text-ink-soft">
+                {role && <span className="rounded-full bg-sea-subtle px-2 py-0.5 text-sea">{role}</span>}
+                {load && <span className="tabular-nums">{load}</span>}
+              </div>}
+              {day?.budget_minutes && day.planned_minutes != null ? <Progress value={Math.min(100, day.planned_minutes / day.budget_minutes * 100)} aria-label="当日学习负荷" className="mt-2 h-1 w-28" /> : null}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Button variant="ghost" size="sm" onClick={askTina}>让 Tina 帮我调排期</Button>
+            </div>
+          </div>
+          {plan && plan.overdue_task_count > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-light py-2.5 text-[13px]">
+              <span className="inline-flex items-center gap-2 text-ink-soft">
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ember" aria-hidden="true" />
+                <span>
+                  有 <strong className="font-medium tabular-nums text-ink">{plan.overdue_task_count}</strong> 项逾期任务可整理
+                </span>
               </span>
-            </span>
-            <Button
-              variant="soft"
-              size="sm"
-              onClick={(event) => showDialog({
-                kind: "reschedule",
-                scope: { from: shift(today, -60), to: shift(today, 14), expected_version: plan.version },
-              }, event.currentTarget)}
-            >
-              智能顺延
-            </Button>
+              <Button
+                variant="soft"
+                size="sm"
+                onClick={(event) => showDialog({
+                  kind: "reschedule",
+                  scope: { from: shift(today, -60), to: shift(today, 14), expected_version: plan.version },
+                }, event.currentTarget)}
+              >
+                智能顺延
+              </Button>
+            </div>
+          )}
+          {Boolean(schedule.error) && <div className="py-2 text-[13.5px] text-ink-soft"><p role="status">暂时没连上学习日历，可以再试一次。</p><Button variant="ghost" onClick={schedule.reload}>重新读取日历</Button></div>}
+          <div key={selected} className={dayMotionClass}>
+            {day?.tasks.length || fallbackTasks.length > 0 ? <ul className="divide-y divide-line-light">
+                {day?.tasks.map((task) => <PlannedTaskRow key={task.id} task={optimisticLock?.id === task.id ? { ...task, locked: optimisticLock.locked } : task} busy={!!optimisticLock || schedule.loading || !!schedule.error} restoringId={history.restoringId}
+                  onLock={() => void lock(task)} onRestore={() => void history.restore(asDailyTask(task))} />)}
+                {fallbackTasks.map((task) => <li key={task.id}><DailyTaskRow task={task} restoringId={history.restoringId} onRestore={(item) => void history.restore(item)} /></li>)}
+              </ul> : !day?.deferred_out_traces.length && <div className="py-8 text-[13.5px] leading-relaxed text-ink-soft">
+                {schedule.loading ? <p role="status">正在读取学习安排…</p> : selected <= today ? <p>{history.loading ? "正在读取任务记录…" : history.historyFailed ? "任务记录暂时没取到，可以稍后再来看看。" : "这一天没有学习任务。"}</p> : <>
+                  <p className="font-medium text-ink">还没有排好学习计划</p>
+                  {schedule.unavailable && <p className="mt-1">动态排期服务上线后，我会按你的目标和每天可用时间，帮你把复习与缓冲节奏稳稳排好</p>}
+                </>}
+              </div>}
+            {day && <DeferredOut traces={day.deferred_out_traces} jump={setSelection} today={today} />}
           </div>
-        )}
-        {Boolean(schedule.error) && <div className="py-2 text-[13.5px] text-ink-soft"><p role="status">暂时没连上学习日历，可以再试一次。</p><Button variant="ghost" onClick={schedule.reload}>重新读取日历</Button></div>}
-        {day?.tasks.length || fallbackTasks.length > 0 ? <ul className="divide-y divide-line-light">
-            {day?.tasks.map((task) => <PlannedTaskRow key={task.id} task={optimisticLock?.id === task.id ? { ...task, locked: optimisticLock.locked } : task} busy={!!optimisticLock || schedule.loading || !!schedule.error} restoringId={history.restoringId}
-              onLock={() => void lock(task)} onRestore={() => void history.restore(asDailyTask(task))} />)}
-            {fallbackTasks.map((task) => <li key={task.id}><DailyTaskRow task={task} restoringId={history.restoringId} onRestore={(item) => void history.restore(item)} /></li>)}
-          </ul> : !day?.deferred_out_traces.length && <div className="py-8 text-[13.5px] leading-relaxed text-ink-soft">
-            {schedule.loading ? <p role="status">正在读取学习安排…</p> : selected <= today ? <p>{history.loading ? "正在读取任务记录…" : history.historyFailed ? "任务记录暂时没取到，可以稍后再来看看。" : "这一天没有学习任务。"}</p> : <>
-              <p className="font-medium text-ink">还没有排好学习计划</p>
-              {schedule.unavailable && <p className="mt-1">动态排期服务上线后，我会按你的目标和每天可用时间，帮你把复习与缓冲节奏稳稳排好</p>}
-            </>}
-          </div>}
-        {day && <DeferredOut traces={day.deferred_out_traces} jump={setSelection} today={today} />}
-        <div className="mt-4 border-t border-line-light pt-2">
-          <Button variant="ghost" aria-expanded={showHistory} onClick={() => setShowHistory((visible) => !visible)}>历史任务</Button>
-          {showHistory && <GroupedTaskHistory history={history} today={today} />}
-        </div>
-      </section>
+          <div className="mt-4 border-t border-line-light pt-2">
+            <Button variant="ghost" aria-expanded={showHistory} onClick={() => setShowHistory((visible) => !visible)}>历史任务</Button>
+            {showHistory && <GroupedTaskHistory history={history} today={today} />}
+          </div>
+        </section>
+      </div>
     </div>
     {api && dialog?.content.kind === "preferences" && <PlanningPreferencesDialog key={dialog.run} open={dialog.open} api={api} onClose={closeDialog} onSaved={() => refreshSchedule(api, current)} restoreFocus={restoreFocus} />}
     {api && dialog && previewScope && <RescheduleFlow key={dialog.run} open={dialog.open} autoPreview title="智能顺延" description="先看看哪些任务可以挪到更宽裕的日子。" api={api} scope={previewScope}

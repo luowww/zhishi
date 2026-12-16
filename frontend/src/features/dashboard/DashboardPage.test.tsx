@@ -123,6 +123,18 @@ describe("DashboardPage · 新版「今日」极简聚焦页（02.05.02）", () 
     resetPlanningCapability()
   })
 
+  it("calibrates the study day without animating the initial task list", async () => {
+    mocks.authed = true
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      version: 12, today: "2026-12-15", timezone: "Asia/Shanghai", day_boundary_hour: 4, days: [],
+    })))
+    const { container } = render(<MemoryRouter><DashboardPage /></MemoryRouter>)
+    const date = () => screen.getAllByRole("button", { name: "2026-12-15" })[0]
+    expect(date()).toHaveAttribute("aria-pressed", "false")
+    await waitFor(() => expect(date()).toHaveAttribute("aria-pressed", "true"))
+    expect(container.querySelector(".animate-day-next, .animate-day-prev")).toBeNull()
+  })
+
   it("uses real task history when planning is unavailable and switches back to today", async () => {
     vi.setSystemTime(new Date(2026, 11, 16, 9))
     vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 501 })))
@@ -134,14 +146,18 @@ describe("DashboardPage · 新版「今日」极简聚焦页（02.05.02）", () 
       id: "yesterday", title: "昨天完成的复习", kind: "quiz", for_date: "2026-12-15", status: "completed",
     }, { id: "future", title: "历史接口误带的未来任务", kind: "learn", for_date: "2026-12-17", status: "pending" }] })
     const user = userEvent.setup()
-    render(<MemoryRouter><DashboardPage /></MemoryRouter>)
+    const { container } = render(<MemoryRouter><DashboardPage /></MemoryRouter>)
+    expect(container.querySelectorAll(".animate-day-next, .animate-day-prev")).toHaveLength(0)
     await user.click(screen.getAllByRole("button", { name: "2026-12-15" })[0])
     await waitFor(() => expect(mocks.getHistory).toHaveBeenCalledWith(7))
     expect((await screen.findAllByRole("link", { name: /昨天完成的复习/ })).length).toBeGreaterThan(0)
+    expect(container.querySelectorAll(".animate-day-prev")).toHaveLength(2)
     await user.click(screen.getAllByRole("button", { name: "2026-12-17" })[0])
     expect(screen.getAllByText("这一天还没有排好学习计划。").length).toBeGreaterThan(0)
     expect(screen.queryByText("历史接口误带的未来任务")).toBeNull()
+    expect(container.querySelectorAll(".animate-day-next")).toHaveLength(2)
     await user.click(screen.getAllByRole("button", { name: "回到今天" })[0])
+    expect(container.querySelectorAll(".animate-day-prev")).toHaveLength(2)
     expect((await screen.findAllByRole("link", { name: /今日复习/ })).length).toBeGreaterThan(0)
     expect(screen.getAllByRole("link", { name: "日历" })[0]).toHaveAttribute("href", "/calendar")
   })

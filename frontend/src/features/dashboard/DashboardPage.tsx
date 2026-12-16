@@ -28,6 +28,7 @@ import { CalendarSwitch } from "@/features/calendar/CalendarControls"
 import { asDailyTask, dayTasks, monday, reconcilePlanDays, shift, shortDate, unplannedTasks, usePlanningIdentity } from "@/features/calendar/calendarModel"
 import { refreshSchedule, useSchedule } from "@/features/calendar/useSchedule"
 import { WeekRhythmStrip } from "@/features/calendar/WeekRhythmStrip"
+import { useDayMotion } from "@/features/calendar/useDayMotion"
 import { useAuth } from "@/context/AuthContext"
 import { useUI } from "@/context/UIContext"
 import { analyticsApi, authApi, profileApi, tasksApi } from "@/lib/api"
@@ -78,6 +79,11 @@ function DashboardWorkspace({ api, account }: ReturnType<typeof usePlanningIdent
   const schedule = useSchedule(api, weekStart, shift(weekStart, 6))
   if (monday(schedule.today) !== weekStart) setWeekAnchor(schedule.today)
   const selected = selectedDay ?? schedule.today
+  const { animateSelection, dayMotionClass } = useDayMotion(selected)
+  function selectDay(date: string) {
+    animateSelection(date)
+    setSelectedDay(date === schedule.today ? undefined : date)
+  }
   const viewingToday = selected === schedule.today
   const useHistory = Boolean(account && (schedule.unavailable || schedule.error) && selected <= schedule.today)
   const mounted = useRef(false)
@@ -300,7 +306,7 @@ function DashboardWorkspace({ api, account }: ReturnType<typeof usePlanningIdent
       </Button>
     </div>
   ) : (
-    <Button variant="ghost" size="sm" className="max-lg:min-h-11 max-lg:min-w-11" onClick={() => setSelectedDay(undefined)}>回到今天</Button>
+    <Button variant="ghost" size="sm" className="max-lg:min-h-11 max-lg:min-w-11" onClick={() => selectDay(schedule.today)}>回到今天</Button>
   )
   const taskRows = visibleTasks.map((task) => (
     <DailyTaskRow key={task.id} task={task} restoringId={restoringId ?? history.restoringId} restoreDisabled={tasksBusy}
@@ -319,7 +325,7 @@ function DashboardWorkspace({ api, account }: ReturnType<typeof usePlanningIdent
   )
   const taskSectionTitle = viewingToday ? "今日任务" : `${shortDate(selected)} 的学习任务`
   const weekStrip = <WeekRhythmStrip today={schedule.today} selected={selected} days={planDays}
-    fallbackTasks={[...legacy, ...unplannedTasks(planDays, today?.tasks ?? []).map((task) => ({ ...task, for_date: schedule.today }))]} onSelect={(date) => setSelectedDay(date === schedule.today ? undefined : date)} />
+    fallbackTasks={[...legacy, ...unplannedTasks(planDays, today?.tasks ?? []).map((task) => ({ ...task, for_date: schedule.today }))]} onSelect={selectDay} />
   const selectedDayStatus = <>
     {schedule.error && <div className="py-2 text-[13.5px] text-ink-soft">
       暂时没取到学习排期。<Button variant="ghost" size="sm" onClick={schedule.reload}>再试一次</Button>
@@ -450,21 +456,23 @@ function DashboardWorkspace({ api, account }: ReturnType<typeof usePlanningIdent
 
         <section>
           {weekStrip}
-          <div className="flex items-center justify-between gap-2 px-1">
-            <h2 className="text-[13px] font-semibold text-ink-soft">{taskSectionTitle}</h2>
-            {taskActions}
+          <div key={selected} className={dayMotionClass}>
+            <div className="flex items-center justify-between gap-2 px-1">
+              <h2 className="text-[13px] font-semibold text-ink-soft">{taskSectionTitle}</h2>
+              {taskActions}
+            </div>
+            {completionBanner}
+            {refillBanner}
+            {selectedDayStatus}
+            {visibleTasks.length > 0 && <InsetGroup>{taskRows}</InsetGroup>}
           </div>
-          {completionBanner}
-          {refillBanner}
-          {selectedDayStatus}
-          {visibleTasks.length > 0 && <InsetGroup>{taskRows}</InsetGroup>}
         </section>
       </div>
 
       {/* ================= 桌面端 Claude 风格极简聚焦视图 (md+) ================= */}
-      <div className="hidden min-h-[calc(100dvh-110px)] flex-col items-center justify-center py-8 md:flex">
-        <div className="mb-4 self-end"><CalendarSwitch /></div>
-        <div className="w-full max-w-[660px]">
+      <div className="hidden flex-col items-center justify-start pb-10 pt-2 md:flex">
+        <div className="flex w-full justify-end"><CalendarSwitch /></div>
+        <div className="mt-[clamp(18px,4.5vh,48px)] w-full max-w-[660px]">
           <div className="text-center">
             <div className="flex items-center justify-center gap-2 text-[12.5px] tabular-nums text-ink-disabled">
               <span>
@@ -532,34 +540,36 @@ function DashboardWorkspace({ api, account }: ReturnType<typeof usePlanningIdent
             </div>
           </div>
 
-          <section className="mt-10">
+          <section className="mt-9">
             {weekStrip}
-            <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-[15px] font-semibold text-ink">{taskSectionTitle}</h2>
-              {taskActions}
-            </div>
-            {viewingToday && <p className="mb-3 text-[12px] tabular-nums text-ink-disabled">
-              今日已学 {todayMinutes} 分钟 · 连续 {streakDays} 天 · 正确率 {accuracyText}
-            </p>}
+            <div key={selected} className={dayMotionClass}>
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-[15px] font-semibold text-ink">{taskSectionTitle}</h2>
+                {taskActions}
+              </div>
+              {viewingToday && <p className="mb-3 text-[12px] tabular-nums text-ink-disabled">
+                今日已学 {todayMinutes} 分钟 · 连续 {streakDays} 天 · 正确率 {accuracyText}
+              </p>}
 
-            {completionBanner}
-            {refillBanner}
-            {selectedDayStatus}
-            {viewingToday && loading ? (
-              <div className="space-y-3 border-t border-line-light pt-3">
-                <Skeleton className="h-12 w-full rounded-xl" />
-                <Skeleton className="h-12 w-full rounded-xl" />
-              </div>
-            ) : viewingToday && visibleTasks.length === 0 ? (
-              <div className="flex items-center justify-between gap-4 border-t border-line-light py-5 text-[13.5px] text-ink-soft">
-                <span>暂无待办任务，打开讲义或完成练习即可积累学习记录。</span>
-                <Link to="/library" className="shrink-0 font-medium text-sea hover:underline">
-                  前往资料 →
-                </Link>
-              </div>
-            ) : visibleTasks.length > 0 && (
-              <div className="divide-y divide-line-light border-t border-line-light">{taskRows}</div>
-            )}
+              {completionBanner}
+              {refillBanner}
+              {selectedDayStatus}
+              {viewingToday && loading ? (
+                <div className="space-y-3 border-t border-line-light pt-3">
+                  <Skeleton className="h-12 w-full rounded-xl" />
+                  <Skeleton className="h-12 w-full rounded-xl" />
+                </div>
+              ) : viewingToday && visibleTasks.length === 0 ? (
+                <div className="flex items-center justify-between gap-4 border-t border-line-light py-4 text-[13.5px] text-ink-soft">
+                  <span>暂无待办任务，打开讲义或完成练习即可积累学习记录。</span>
+                  <Link to="/library" className="shrink-0 font-medium text-sea hover:underline">
+                    前往资料 →
+                  </Link>
+                </div>
+              ) : visibleTasks.length > 0 && (
+                <div className="divide-y divide-line-light border-t border-line-light">{taskRows}</div>
+              )}
+            </div>
           </section>
         </div>
       </div>

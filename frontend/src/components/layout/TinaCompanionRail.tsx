@@ -1,8 +1,12 @@
 import { AiComposer } from "@/components/blocks/AiComposer"
 import { AiRailHeader, AiRailShell, AiRailSwapButton } from "@/components/blocks/AiRailShell"
-import { useEffect, useLayoutEffect, useId, useRef, useState } from "react"
-import { useNavigate } from "react-router-dom"
-import { History, Maximize2, Plus, Sparkles, Trash2, X } from "lucide-react"
+import { RailResizeHandle, useResizableRailWidth } from "@/components/blocks/RailResizeHandle"
+import { useCallback, useEffect, useLayoutEffect, useId, useRef, useState } from "react"
+import { useLocation, useNavigate } from "react-router-dom"
+import {
+  ArrowUpRight, BookOpen, CalendarDays, ChartNoAxesColumnIncreasing, Compass, GitBranch,
+  History, Maximize2, Plus, RotateCcw, SlidersHorizontal, Sparkles, StickyNote, Trash2, X,
+} from "lucide-react"
 import { toast } from "sonner"
 import { ChatMessage as ChatMessageBlock } from "@/components/blocks/ChatMessage"
 import { MessageImages } from "@/components/blocks/ImageAttachments"
@@ -11,18 +15,31 @@ import { useUI } from "@/context/UIContext"
 import { useImageAttachments } from "@/hooks/useImageAttachments"
 import type { TinaSessionItem } from "@/features/chat/TinaHistorySidebar"
 import { useTinaChat } from "@/features/dialogue/useTinaChat"
+import { getTinaSuggestions } from "@/features/dialogue/tinaSuggestions"
 import { chatApi } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import type { ChatMessage as ChatMessageType } from "@/types"
 
-const QUICK_PROMPTS = [
-  "帮我拆解这道题的思路断点",
-  "结合当前资料出 3 道变式题",
-  "整理今天最值得先攻克的薄弱点",
-]
+const SUGGESTION_ICONS = {
+  compass: Compass,
+  book: BookOpen,
+  sparkles: Sparkles,
+  branch: GitBranch,
+  redo: RotateCcw,
+  note: StickyNote,
+  chart: ChartNoAxesColumnIncreasing,
+  calendar: CalendarDays,
+  sliders: SlidersHorizontal,
+}
 
 const HEADER_ACTION_CLASS =
   "flex size-11 shrink-0 items-center justify-center rounded-md text-ink-soft transition-colors focus-ring hover:bg-hover-soft hover:text-ink disabled:opacity-45 md:size-7"
+
+function useRouteTinaLabel() {
+  const { pathname } = useLocation()
+  const { tinaContextPath, tinaContextLabel } = useUI()
+  return tinaContextPath === pathname ? tinaContextLabel : null
+}
 
 function TinaRailBody({
   onClose,
@@ -32,8 +49,10 @@ function TinaRailBody({
   compactHeader?: boolean
 }) {
   const navigate = useNavigate()
+  const { pathname } = useLocation()
+  const tinaContextLabel = useRouteTinaLabel()
   const {
-    tinaContextLabel,
+    tinaContextKind,
     tinaPendingPrompt,
     consumeTinaPrompt,
     tinaCameraPending,
@@ -49,6 +68,7 @@ function TinaRailBody({
   const scrollRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const conversationLocked = busy || sessionActionPending || attachments.uploading
+  const suggestions = getTinaSuggestions(pathname, tinaContextLabel, tinaContextKind)
 
   useEffect(() => {
     if (!historyOpen) return
@@ -83,10 +103,11 @@ function TinaRailBody({
     }
   }, [tinaCameraPending, consumeTinaCamera])
 
-  useEffect(() => {
+  const emptyScene = messages.length === 0 ? suggestions.key : null
+  useLayoutEffect(() => {
     const el = scrollRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [messages])
+    if (el) el.scrollTop = messages.length === 0 ? 0 : el.scrollHeight
+  }, [messages, emptyScene])
 
   const readyIds = attachments.ids
   const canSend = !conversationLocked && (input.trim().length > 0 || readyIds.length > 0)
@@ -145,7 +166,7 @@ function TinaRailBody({
         {!compactHeader && (
           <div className="flex min-w-0 items-center gap-2">
             <span className="text-[14.5px] font-semibold tracking-[-0.01em] text-ink">Tina</span>
-            {tinaContextLabel && (
+            {messages.length > 0 && tinaContextLabel && (
               <span className="truncate rounded-full bg-sea-subtle px-2.5 py-0.5 text-[11.5px] font-medium text-sea">
                 {tinaContextLabel}
               </span>
@@ -256,23 +277,38 @@ function TinaRailBody({
         className="ios-scroll flex-1 space-y-5 overflow-y-auto px-5 pb-4 pt-4 text-[14px] leading-[1.78] select-text"
       >
         {messages.length === 0 ? (
-          <div className="space-y-4 pt-2">
-            <div className="flex items-center gap-2 text-[13px] font-medium text-ink-soft">
-              <Sparkles className="h-4 w-4 text-sea" strokeWidth={1.8} />
-              <span>随时针对当前资料或错题追问 Tina</span>
+          <div key={suggestions.key} className="animate-context-fade flex min-h-full flex-col justify-center py-6 pb-12">
+            <div>
+              <span className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-sea-subtle px-2.5 py-0.5 text-[11.5px] font-medium text-sea">
+                <Sparkles aria-hidden className="size-3 shrink-0" />
+                <span className="truncate" title={suggestions.badge}>{suggestions.badge}</span>
+              </span>
+              <h2 className="mt-3 text-[16px] font-semibold tracking-[-0.015em] text-ink">{suggestions.headline}</h2>
+              <p className="mt-1 text-[12.5px] leading-relaxed text-ink-soft">{suggestions.subtitle}</p>
             </div>
-            <div className="space-y-2">
-              {QUICK_PROMPTS.map((q) => (
-                <button
-                  key={q}
-                  type="button"
-                  disabled={conversationLocked}
-                  onClick={() => void send(q, [])}
-                  className="block min-h-11 w-full rounded-xl border border-line-light bg-surface-subtle px-3.5 py-2.5 text-left text-[13px] text-ink transition-colors hover:bg-hover-soft disabled:opacity-45 lg:min-h-0"
-                >
-                  {q}
-                </button>
-              ))}
+            <div className="mt-5 divide-y divide-line-light border-y border-line-light">
+              {suggestions.items.map((item) => {
+                const Icon = SUGGESTION_ICONS[item.icon]
+                return (
+                  <div key={item.id}>
+                    <button
+                      type="button"
+                      disabled={conversationLocked}
+                      onClick={() => void send(item.prompt, [])}
+                      className="group -mx-2 flex w-full items-start gap-3 rounded-[10px] px-2 py-3 text-left transition-[background-color,transform] [transition-duration:var(--dur-micro)] ease-out-snappy can-hover:hover:bg-hover-soft active:scale-[0.985] motion-reduce:active:scale-100 disabled:opacity-45 focus-ring"
+                    >
+                      <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-sea-subtle text-sea">
+                        <Icon aria-hidden className="size-3.5" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[15.5px] font-medium leading-snug text-ink md:text-[13.5px]">{item.title}</span>
+                        <span className="mt-0.5 block text-[13px] leading-relaxed text-ink-soft md:text-[11.5px]">{item.detail}</span>
+                      </span>
+                      <ArrowUpRight aria-hidden className="mt-1 size-3.5 shrink-0 -translate-x-1 text-sea opacity-0 transition-[opacity,transform] [transition-duration:var(--dur-micro)] ease-out-snappy group-hover:translate-x-0 group-hover:opacity-100 group-focus-visible:translate-x-0 group-focus-visible:opacity-100" />
+                    </button>
+                  </div>
+                )
+              })}
             </div>
           </div>
         ) : (
@@ -360,17 +396,24 @@ function TinaRailBody({
 
 /**
  * 全局上下文 Tina 伴读栏：
- * - 桌面和平板（md+）：左右可切换的 368px 发丝线分隔常驻栏
+ * - 桌面和平板（md+）：左右可切换、宽度可调的发丝线分隔常驻栏
  * - 移动端（<md）：原生 Apple iOS 26 圆角底部 BottomSheet
  */
 export function TinaCompanionRail() {
-  const { tinaOpen, setTinaOpen, tinaContextLabel } = useUI()
+  const { tinaOpen, setTinaOpen, aiRailSide } = useUI()
+  const tinaContextLabel = useRouteTinaLabel()
+  const rail = useResizableRailWidth({ storageKey: "zhishi.tina.railWidth", maxWidth: 600, minMainWidth: 400 })
+  const { containerRef } = rail
   const [isDesktop, setIsDesktop] = useState(() =>
     typeof window !== "undefined" ? window.matchMedia("(min-width: 768px)").matches : true,
   )
   const [hasOpenedDesktop, setHasOpenedDesktop] = useState(false)
 
   const railRef = useRef<HTMLElement>(null)
+  const setRailRef = useCallback((node: HTMLElement | null) => {
+    railRef.current = node
+    containerRef(node?.parentElement ?? null)
+  }, [containerRef])
   const previousFocusRef = useRef<HTMLElement | null>(null)
 
   useLayoutEffect(() => {
@@ -417,7 +460,14 @@ export function TinaCompanionRail() {
   if (tinaOpen && !hasOpenedDesktop) setHasOpenedDesktop(true)
 
   return (
-    <AiRailShell railRef={railRef} open={tinaOpen} testId="tina-companion-rail">
+    <AiRailShell
+      railRef={setRailRef}
+      open={tinaOpen}
+      testId="tina-companion-rail"
+      width={rail.width}
+      dragging={rail.dragging}
+      resizeHandle={<RailResizeHandle rail={rail} side={aiRailSide} />}
+    >
       {hasOpenedDesktop && <TinaRailBody onClose={() => setTinaOpen(false)} />}
     </AiRailShell>
   )

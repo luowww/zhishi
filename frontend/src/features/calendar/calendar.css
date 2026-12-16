@@ -1,3 +1,34 @@
+.study-calendar {
+  container-type: inline-size;
+}
+
+.study-calendar-layout {
+  height: 100%;
+  overflow-y: auto;
+}
+
+.study-calendar-layout > aside {
+  border-bottom-width: 1px;
+}
+
+@container (min-width: 760px) {
+  .study-calendar-layout {
+    display: grid;
+    grid-template-columns: 360px minmax(0, 1fr);
+    overflow: hidden;
+  }
+
+  .study-calendar-layout > aside {
+    border-bottom-width: 0;
+    border-right-width: 1px;
+  }
+
+  .study-calendar-layout > aside,
+  .study-calendar-layout > section {
+    overflow-y: auto;
+  }
+}
+
 .study-date-selector {
   container-type: inline-size;
 }

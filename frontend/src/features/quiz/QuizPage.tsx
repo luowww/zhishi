@@ -1,5 +1,6 @@
 import { useUI } from "@/context/UIContext"
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
+import { RailResizeHandle, useResizableRailWidth } from "@/components/blocks/RailResizeHandle"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import {
   AlertCircle,
@@ -113,6 +114,7 @@ export function QuizPage() {
   const embedded = typeof window !== "undefined" && window.self !== window.top
   const navigate = useNavigate()
   const { aiRailSide } = useUI()
+  const tutorRail = useResizableRailWidth({ storageKey: "zhishi.quiz.tutorWidth", minMainWidth: 380 })
   const [searchParams, setSearchParams] = useSearchParams()
   const {
     collections,
@@ -1100,13 +1102,15 @@ export function QuizPage() {
 
       {phase === "quiz" && session && currentQuestion && (
         <div
+          ref={tutorRail.containerRef}
+          style={{ "--rail-w": `${tutorRail.width}px` } as CSSProperties}
           className={cn(
             "flex flex-col gap-3 md:grid md:gap-0 md:h-[calc(100dvh-9rem)] min-h-0",
             embedded && "h-[calc(100dvh-24px)] md:h-[calc(100dvh-24px)]",
             // 统一结算模式不需要辅导（没有即时反馈，问了也没意义），题目占满宽度
             embedded || (session.mode || "instant") === "deferred"
               ? "md:grid-cols-1"
-              : aiRailSide === "left" ? "md:grid-cols-[368px_minmax(0,1fr)]" : "md:grid-cols-[minmax(0,1fr)_368px]",
+              : aiRailSide === "left" ? "md:grid-cols-[var(--rail-w)_minmax(0,1fr)]" : "md:grid-cols-[minmax(0,1fr)_var(--rail-w)]",
           )}
           data-tip-doc={selectedDocumentId || undefined}
           data-tip-doc-name={selectedDocument?.name || undefined}
@@ -1381,11 +1385,13 @@ export function QuizPage() {
           {!embedded && (session.mode || "instant") !== "deferred" && (
             <div
               className={cn(
-                "flex-col min-h-0 overflow-hidden transition-[opacity,transform] duration-[220ms] ease-[var(--ease-fluid)] md:border-line-light",
+                "relative flex-col min-h-0 overflow-hidden md:overflow-visible md:border-line-light",
+                !tutorRail.dragging && "transition-[opacity,transform] [transition-duration:220ms] ease-fluid",
                 aiRailSide === "left" ? "md:order-first md:border-r" : "md:border-l",
                 mobilePane === "tutor" ? "flex h-[65dvh] md:h-full" : "hidden md:flex md:h-full",
               )}
             >
+              <RailResizeHandle rail={tutorRail} side={aiRailSide} />
               {blankRedo && !lastResult && !revealedIds[currentQuestion.question_id] ? (
                 <div className="flex flex-1 flex-col items-center justify-center bg-surface px-6 py-8 text-center">
                   <p className="text-[14px] font-medium text-ink-primary">空白二刷模式</p>

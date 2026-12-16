@@ -25,6 +25,7 @@ vi.mock("@/context/UIContext", () => ({
     toggleTina: vi.fn(),
     setTinaOpen: vi.fn(),
     setTinaContextLabel: vi.fn(),
+    setTinaContextPath: vi.fn(),
     openTinaWithPrompt: vi.fn(),
     consumeTinaPrompt: vi.fn(),
     openTinaCamera: vi.fn(),

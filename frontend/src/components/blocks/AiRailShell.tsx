@@ -1,5 +1,5 @@
 import type { ReactNode, Ref } from "react"
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { ArrowLeftRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useUI } from "@/context/UIContext"
@@ -31,6 +31,7 @@ export function AiRailHeader({ children, className }: { children: ReactNode; cla
 
 export function AiRailShell({
   children, open, railRef, label = "Tina 伴读", testId, drawer = false, onDismiss,
+  width = 368, dragging = false, resizeHandle,
 }: {
   children: ReactNode
   open: boolean
@@ -39,17 +40,20 @@ export function AiRailShell({
   testId?: string
   drawer?: boolean
   onDismiss?: () => void
+  width?: number
+  dragging?: boolean
+  resizeHandle?: ReactNode
 }) {
   const { aiRailSide } = useUI()
   const left = aiRailSide === "left"
   const internalRailRef = useRef<HTMLElement>(null)
   const previousFocusRef = useRef<HTMLElement | null>(null)
   const [overlayActive, setOverlayActive] = useState(false)
-  const setRailRef = (node: HTMLElement | null) => {
+  const setRailRef = useCallback((node: HTMLElement | null) => {
     internalRailRef.current = node
     if (typeof railRef === "function") railRef(node)
     else if (railRef) railRef.current = node
-  }
+  }, [railRef])
 
   useEffect(() => {
     if (!drawer) return
@@ -108,27 +112,36 @@ export function AiRailShell({
     <>
       {drawer && open && <div className="fixed inset-0 z-[60] bg-black/20 lg:hidden" aria-hidden="true" onClick={onDismiss} />}
       <aside
-      ref={setRailRef} aria-label={label} role={drawer ? "dialog" : undefined} aria-modal={drawer && overlayActive && open ? "true" : undefined} data-testid={testId}
-      className={cn(
-        "h-full shrink-0 overflow-hidden bg-surface transition-[width,border-color] ease-fluid",
-        drawer
-          ? "flex max-lg:fixed max-lg:inset-y-0 max-lg:z-[70] max-lg:pt-[env(safe-area-inset-top)] max-lg:pb-[env(safe-area-inset-bottom)]"
-          : "hidden md:flex",
-        left ? "md:order-first max-lg:left-0" : "max-lg:right-0",
-        open
-          ? cn("border-line-light", drawer ? "duration-[280ms]" : "[transition-duration:var(--dur-panel-open)]", left ? "border-r" : "border-l",
-              drawer ? "w-[380px] max-lg:w-[min(88vw,380px)] max-lg:shadow-float" : "w-[368px]")
-          : cn("pointer-events-none w-0 border-transparent", drawer ? "duration-[200ms]" : "[transition-duration:var(--dur-panel-close)]"),
-      )}
-    >
-      <div className={cn(
-        "motion-rail-content flex h-full shrink-0 flex-col transition-[transform,opacity] ease-fluid",
-        drawer ? "w-[380px] max-lg:w-[min(88vw,380px)]" : "w-[368px]",
-        open ? cn("translate-x-0 opacity-100", drawer ? "duration-[280ms]" : "[transition-duration:220ms]")
-          : cn("opacity-0", drawer ? "duration-[200ms]" : "[transition-duration:130ms]", left ? "-translate-x-[14px]" : "translate-x-[14px]"),
-      )}>
-        {children}
-      </div>
+        ref={setRailRef}
+        aria-label={label}
+        role={drawer ? "dialog" : undefined}
+        aria-modal={drawer && overlayActive && open ? "true" : undefined}
+        data-testid={testId}
+        style={drawer ? undefined : { width: open ? width : 0, maxWidth: width }}
+        className={cn(
+          "h-full shrink-0 bg-surface",
+          dragging ? "transition-none" : "transition-[width,border-color] ease-fluid",
+          drawer
+            ? "flex overflow-hidden max-lg:fixed max-lg:inset-y-0 max-lg:z-[70] max-lg:pt-[env(safe-area-inset-top)] max-lg:pb-[env(safe-area-inset-bottom)]"
+            : "relative hidden md:flex",
+          left ? "md:order-first max-lg:left-0" : "max-lg:right-0",
+          open
+            ? cn("border-line-light", drawer ? "[transition-duration:280ms]" : "[transition-duration:var(--dur-panel-open)]", left ? "border-r" : "border-l",
+                drawer && "w-[380px] max-lg:w-[min(88vw,380px)] max-lg:shadow-float")
+            : cn("pointer-events-none w-0 border-transparent", drawer ? "[transition-duration:200ms]" : "[transition-duration:var(--dur-panel-close)]"),
+        )}
+      >
+        {open && resizeHandle}
+        <div className="flex w-full overflow-hidden">
+          <div style={drawer ? undefined : { width }} className={cn(
+            "motion-rail-content flex h-full shrink-0 flex-col transition-[transform,opacity] ease-fluid",
+            drawer && "w-[380px] max-lg:w-[min(88vw,380px)]",
+            open ? cn("translate-x-0 opacity-100", drawer ? "[transition-duration:280ms]" : "[transition-duration:220ms]")
+              : cn("opacity-0", drawer ? "[transition-duration:200ms]" : "[transition-duration:130ms]", left ? "-translate-x-[14px]" : "translate-x-[14px]"),
+          )}>
+            {children}
+          </div>
+        </div>
       </aside>
     </>
   )

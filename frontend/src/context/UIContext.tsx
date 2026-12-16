@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { hasDedicatedAiStream } from "@/data/nav"
 
 export type AiRailSide = "right" | "left"
+export type TinaContextKind = "page" | "document"
 
 const AI_RAIL_SIDE_KEY = "zhujian.aiRailSide"
 
@@ -15,6 +16,9 @@ interface UIState {
   /** 全局上下文 Tina 伴读栏（桌面右侧 368px / 移动底部 BottomSheet） */
   tinaOpen: boolean
   tinaContextLabel: string | null
+  tinaContextKind: TinaContextKind
+  tinaContextPath: string | null
+  setTinaContextPath: (pathname: string) => void
   tinaPendingPrompt: string | null
   tinaCameraPending: boolean
   toggleSidebar: () => void
@@ -26,7 +30,7 @@ interface UIState {
   registerRightPanel: () => () => void
   toggleTina: () => void
   setTinaOpen: (v: boolean) => void
-  setTinaContextLabel: (label: string | null) => void
+  setTinaContextLabel: (label: string | null, kind?: TinaContextKind) => void
   openTinaWithPrompt: (prompt: string) => void
   consumeTinaPrompt: () => string | null
   openTinaCamera: () => void
@@ -65,7 +69,15 @@ export function UIProvider({ children }: { children: ReactNode }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [hasCustomRightPanel, setHasCustomRightPanel] = useState(false)
   const [tinaOpen, setTinaOpen] = useState(false)
-  const [tinaContextLabel, setTinaContextLabel] = useState<string | null>(null)
+  const [tinaContext, setTinaContext] = useState<{
+    pathname: string | null; label: string | null; kind: TinaContextKind
+  }>({ pathname: null, label: null, kind: "page" })
+  const setTinaContextPath = useCallback((pathname: string) => {
+    setTinaContext((current) => current.pathname === pathname ? current : { pathname, label: null, kind: "page" })
+  }, [])
+  const setTinaContextLabel = useCallback((label: string | null, kind: TinaContextKind = "page") => {
+    setTinaContext((current) => ({ pathname: current.pathname, label, kind }))
+  }, [])
   const [tinaPendingPrompt, setTinaPendingPrompt] = useState<string | null>(null)
   const [tinaCameraPending, setTinaCameraPending] = useState(false)
   const customCountRef = useRef(0)
@@ -162,7 +174,10 @@ export function UIProvider({ children }: { children: ReactNode }) {
         mobileMenuOpen,
         hasCustomRightPanel,
         tinaOpen,
-        tinaContextLabel,
+        tinaContextLabel: tinaContext.label,
+        tinaContextKind: tinaContext.kind,
+        tinaContextPath: tinaContext.pathname,
+        setTinaContextPath,
         tinaPendingPrompt,
         tinaCameraPending,
         toggleSidebar: () => setSidebarCollapsed((v) => !v),

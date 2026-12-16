@@ -18,7 +18,7 @@ export function WeekRhythmStrip({ today, selected, days, fallbackTasks, onSelect
         const markers = dayMarkers(days?.find((day) => day.date === date), date <= today ? dayTasks(fallbackTasks, date) : [])
         return <button type="button" key={date} aria-label={date} aria-description={markerDescription(markers)}
           aria-current={date === today ? "date" : undefined} aria-pressed={date === selected} onClick={() => onSelect(date)}
-          className={cn("flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-sm px-0.5 text-[11px] tabular-nums transition-colors hover:bg-hover-soft focus-ring",
+          className={cn("flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-sm px-0.5 text-[11px] tabular-nums transition-[background-color,color,transform] [transition-duration:var(--dur-press)] ease-out-snappy hover:bg-hover-soft active:scale-[0.97] motion-reduce:active:scale-100 focus-ring",
             date === selected && "bg-sea-subtle text-sea")}>
           <span>周{weekday}</span>
           <span className="flex items-center gap-0.5">

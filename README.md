@@ -141,7 +141,7 @@ zhishi/
 
 完整文档索引：[docs/README.md](docs/README.md)。
 
-功能、使用方式与设计说明：[docs/guides/FEATURES.md](docs/guides/FEATURES.md)。
+功能、使用方式、实现拆解与设计说明：[docs/guides/FEATURES.md](docs/guides/FEATURES.md)。
 
 ## 插件开发
 

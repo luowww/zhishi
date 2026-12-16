@@ -1,4 +1,4 @@
-// 知拾 Web 端 · 全局类型定义
+// 竹渐 Web 端 · 全局类型定义
 
 import type { LucideIcon } from "lucide-react"
 

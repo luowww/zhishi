@@ -1419,7 +1419,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
             </svg>
 
             {/* 图例 / 操作提示 */}
-            <div className="pointer-events-none absolute bottom-2 left-2 z-10 flex items-center gap-2 rounded-full border border-line-soft bg-paper/85 px-2.5 py-1 text-[10px] text-ink-tertiary backdrop-blur">
+            <div className="pointer-events-none absolute bottom-2 left-2 z-10 flex items-center gap-2 rounded-full border border-line-soft bg-paper/85 px-2.5 py-1 text-[10px] text-ink-tertiary">
               <span className="flex items-center gap-1">
                 <span className="h-2 w-2 rounded-sm bg-ink" />
                 主题

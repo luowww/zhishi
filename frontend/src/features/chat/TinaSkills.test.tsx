@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { MemoryRouter } from "react-router-dom"
 import { TinaCrisisProvider } from "@/context/TinaCrisisContext"
@@ -81,6 +81,44 @@ beforeEach(() => {
 })
 
 describe("Tina 输入框技能 chips（F11）", () => {
+  it("两个同时挂载的草稿各自持久化实际发出的技能", async () => {
+    vi.mocked(chatApi.getSessions).mockResolvedValue({ sessions: [] } as never)
+    const pending: Array<() => void> = []
+    vi.mocked(chatApi.sendStream).mockImplementation((options) => new Promise((resolve) => {
+      pending.push(() => {
+        options.onChunk?.({ session_id: options.content === "全局问题" ? "global" : "embedded" })
+        resolve("")
+      })
+    }))
+    render(<MemoryRouter><TinaCrisisProvider>
+      <section aria-label="全局伴读"><TinaPanel /></section>
+      <section aria-label="插件伴读"><TinaPanel /></section>
+    </TinaCrisisProvider></MemoryRouter>)
+    const global = within(screen.getByRole("region", { name: "全局伴读" }))
+    const embedded = within(screen.getByRole("region", { name: "插件伴读" }))
+    const send = (panel: typeof global, content: string) => {
+      const input = panel.getByPlaceholderText("有什么想问 Tina 的…")
+      fireEvent.change(input, { target: { value: content } })
+      fireEvent.keyDown(input, { key: "Enter" })
+    }
+    fireEvent.click(await global.findByRole("button", { name: "词汇精讲" }))
+    expect(await embedded.findByRole("button", { name: "词汇精讲" })).toHaveAttribute("aria-pressed", "false")
+    send(global, "全局问题")
+    fireEvent.click(await embedded.findByRole("button", { name: "语法纠错" }))
+    send(embedded, "插件问题")
+    await waitFor(() => expect(pending).toHaveLength(2))
+    await act(async () => {
+      for (const finish of pending) finish()
+    })
+    expect(vi.mocked(chatApi.sendStream).mock.calls.map(([options]) => options.skills)).toEqual([
+      [{ plugin_id: "skill-demo", name: "词汇精讲" }],
+      [{ plugin_id: "skill-demo", name: "语法纠错" }],
+    ])
+    expect(JSON.parse(localStorage.getItem("zhishi_chat_skill_selection") ?? "{}")).toEqual({
+      global: "skill-demo::词汇精讲", embedded: "skill-demo::语法纠错",
+    })
+  })
+
   it("有技能时渲染一行「技能」chips，默认未选中", async () => {
     renderPanel()
     await waitReady()
@@ -134,7 +172,7 @@ describe("Tina 输入框技能 chips（F11）", () => {
     const payload = vi.mocked(chatApi.sendStream).mock.calls[0][0]
     expect(payload.skills).toEqual([{ plugin_id: "skill-demo", name: "词汇精讲" }])
     // 发送后选中态还在（按会话持续，不影响下一条）
-    expect(await screen.findByRole("button", { name: "词汇精讲（点击取消）" })).toBeInTheDocument()
+    expect(await screen.findByRole("button", { name: "词汇精讲", pressed: true })).toBeInTheDocument()
     // 落盘的是当前会话（s1）的选择
     const stored = JSON.parse(localStorage.getItem("zhishi_chat_skill_selection") || "{}")
     expect(stored["s1"]).toBe("skill-demo::词汇精讲")
@@ -174,7 +212,7 @@ describe("Tina 输入框技能 chips（F11）", () => {
       window.dispatchEvent(new Event("focus"))
     })
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "词汇精讲（点击取消）" })).toBeInTheDocument(),
+      expect(screen.getByRole("button", { name: "词汇精讲", pressed: true })).toBeInTheDocument(),
     )
 
     // 此后发送才会带上 skills
@@ -248,7 +286,7 @@ describe("Tina 输入框技能 chips（F11）", () => {
     renderPanel()
     await waitReady()
     fireEvent.click(await screen.findByRole("button", { name: "词汇精讲" }))
-    expect(screen.getByRole("button", { name: "词汇精讲（点击取消）" })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "词汇精讲", pressed: true })).toBeInTheDocument()
 
     vi.mocked(pluginUiApi.listSkills).mockRejectedValueOnce(new Error("网络抖动"))
     await act(async () => {
@@ -256,7 +294,7 @@ describe("Tina 输入框技能 chips（F11）", () => {
     })
 
     // 选择与列表都保留，不会被一次失败清掉
-    expect(await screen.findByRole("button", { name: "词汇精讲（点击取消）" })).toBeInTheDocument()
+    expect(await screen.findByRole("button", { name: "词汇精讲", pressed: true })).toBeInTheDocument()
     const stored = JSON.parse(localStorage.getItem("zhishi_chat_skill_selection") || "{}")
     expect(stored["s1"]).toBe("skill-demo::词汇精讲")
   })

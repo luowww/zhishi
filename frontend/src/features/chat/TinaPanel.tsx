@@ -14,6 +14,7 @@ import { useNavigate } from "react-router-dom"
 import { useKeyboardInset } from "@/hooks/useKeyboardInset"
 import { ChatCitationSidebar } from "@/components/blocks/ChatCitationSidebar"
 import { authApi, chatApi, kbApi, normalizeChatHistory } from "@/lib/api"
+import { useTinaSkills } from "./useTinaSkills"
 import type { PluginChatContext } from "@/lib/api"
 import { onPageSynced, usePageSync } from "@/hooks/usePageSync"
 import type { ChatQuestionWidget } from "@/features/chat/ChatQuestionCard"
@@ -199,7 +200,23 @@ export interface TinaQuizModeState {
   title: string | null
 }
 
-/** 命令式句柄：给路由层补发系统消息用（如危机流程的「X已经被删除了」） */
+/** 本次动作可以覆盖面板传入的上下文值，插件身份仍由宿主面板决定。 */
+function mergePluginContext(
+  base: PluginChatContext | null | undefined,
+  extra: PluginChatContext | null | undefined,
+): PluginChatContext | undefined {
+  if (!base && !extra) return undefined
+  const pluginId = base?.plugin_id || extra?.plugin_id
+  if (!pluginId) return undefined
+  const merged: PluginChatContext = { plugin_id: pluginId }
+  const page = extra?.page ?? base?.page
+  if (page) merged.page = page
+  const context = { ...(base?.context ?? {}), ...(extra?.context ?? {}) }
+  if (Object.keys(context).length > 0) merged.context = context
+  return merged
+}
+
+/** 命令式句柄：给宿主补发消息或控制当前会话。 */
 export interface TinaPanelHandle {
   /** 发一条消息；正在流式接收时会排队，等这轮结束后自动发 */
   sendMessage: (text: string, options?: { pluginContext?: PluginChatContext }) => void
@@ -287,6 +304,9 @@ export function TinaPanel({
   showHistory = true,
   maxContentWidth = 860,
   onOpenLibrary,
+  pluginContext,
+  draftPrompt,
+  composerPlaceholder,
   className,
   ref,
 }: TinaPanelProps) {
@@ -315,6 +335,10 @@ export function TinaPanel({
 
   const [internalSessionId, setInternalSessionId] = useState<string | null>(null)
   const activeSessionId = controlled ? sessionIdProp ?? null : internalSessionId
+
+  const { picker, selection, clearDraft, bindDraft, recoverSkill } = useTinaSkills(activeSessionId)
+  const requestContext = useRef({ pluginContext, selection })
+  requestContext.current = { pluginContext, selection }
 
   const [messages, setMessages] = useState<ChatMessage[]>([welcomeMessage])
   /** 学习页换题时定的「历史收起到这里」：这条消息之前的都不显示（null = 不收起） */
@@ -356,7 +380,7 @@ export function TinaPanel({
   const sessionIdRef = useRef<string | null>(null)
   const appliedSessionRef = useRef<string | null>(null)
   const streamingRef = useRef(false)
-  const pendingFollowUpRef = useRef<string | null>(null)
+  const pendingFollowUpRef = useRef<{ text: string; pluginContext?: PluginChatContext } | null>(null)
   const [crisisMode, setCrisisMode] = useState(false)
   const crisisRef = useRef(false)
   const glitchRun = useRef(0)
@@ -591,11 +615,12 @@ export function TinaPanel({
     glitchRun.current += 1
     if (!active) setCrisisMode(false)
     appliedSessionRef.current = null
+    clearDraft()
     commitSessionId(null)
     stickToBottomRef.current = true
     setActiveCanvas(null)
     setMessages([welcomeMessage])
-  }, [active, commitSessionId, escaping])
+  }, [active, clearDraft, commitSessionId, escaping])
 
   // 受控模式：外部换会话时跟着切（首屏那次由上面的恢复逻辑处理）
   const controlledInitRef = useRef(false)
@@ -637,9 +662,12 @@ export function TinaPanel({
    * 不传就用 `trimmed` 本身。
    */
   const runSend = useCallback(
-    async (trimmed: string, attachIds: string[], outgoing?: string) => {
+    async (trimmed: string, attachIds: string[], outgoing?: string, perSendContext?: PluginChatContext) => {
       stickToBottomRef.current = true
       const payloadText = outgoing ?? trimmed
+      const { pluginContext: base, selection: skill } = requestContext.current
+      const context = mergePluginContext(base, perSendContext)
+      let skillSessionId = sessionIdRef.current
 
       const now = new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })
       const userMsg: ChatMessage = {
@@ -680,6 +708,8 @@ export function TinaPanel({
             collection_id: collectionId || undefined,
             crisis: true,
             attachments: attachIds.length ? attachIds : undefined,
+            plugin_context: context,
+            skills: skill ? [skill] : undefined,
             onChunk: (chunk) => {
               if (chunk.session_id && !sessionIdRef.current) {
                 const sid = String(chunk.session_id)
@@ -688,6 +718,8 @@ export function TinaPanel({
                 // 否则受控模式下外部把 id 传回来会再 applySession 一次，
                 // 把正在流式的这条回复和欢迎语一起冲掉
                 appliedSessionRef.current = sid
+                bindDraft(sid, skill)
+                skillSessionId = sid
                 commitSessionId(sid)
                 loadSessions()
               }
@@ -703,7 +735,7 @@ export function TinaPanel({
           }, alive)
           await persist
         } catch (err: unknown) {
-          const h = humanizeError(err, { context: "chat" })
+          const h = (skill && recoverSkill(err, skillSessionId)) || humanizeError(err, { context: "chat" })
           if (alive()) {
             setMessages((prev) =>
               prev.map((m) =>
@@ -763,6 +795,8 @@ export function TinaPanel({
             collection_id: collectionId || undefined,
             crisis: crisisRef.current,
             attachments: attachIds.length ? attachIds : undefined,
+            plugin_context: context,
+            skills: skill ? [skill] : undefined,
             remaining_pages: crisisRef.current
               ? remainingCrisisPages(deletedRef.current).filter((name) => {
                   const m = trimmed.match(/^(.+)已经被删除了$/)
@@ -893,6 +927,8 @@ export function TinaPanel({
                 sessionIdRef.current = sid
                 // 同上：自己建出来的会话不要再被受控 prop 触发一次 applySession
                 appliedSessionRef.current = sid
+                bindDraft(sid, skill)
+                skillSessionId = sid
                 commitSessionId(sid)
                 loadSessions()
               }
@@ -914,7 +950,7 @@ export function TinaPanel({
           if (collected.trim()) onAssistantDoneRef.current?.(collected)
         }
       } catch (err: unknown) {
-        const h = humanizeError(err, { context: "chat" })
+        const h = (skill && recoverSkill(err, skillSessionId)) || humanizeError(err, { context: "chat" })
         patchAssistant((m) => ({
           ...m,
           content: `发送失败：${h.message}`,
@@ -926,10 +962,10 @@ export function TinaPanel({
         setFaceUsingTool(false)
         const queued = pendingFollowUpRef.current
         pendingFollowUpRef.current = null
-        if (queued) sendTextRef.current(queued)
+        if (queued) sendTextRef.current(queued.text, [], queued.pluginContext)
       }
     },
-    [collectionId, commitSessionId, enableCrisis],
+    [bindDraft, collectionId, commitSessionId, enableCrisis, recoverSkill],
   )
 
   /**
@@ -937,13 +973,13 @@ export function TinaPanel({
    * 空内容 / 正在流式 / 危机逃逸中会被拒（输入框内容会保留）。
    */
   const sendText = useCallback(
-    (text: string, attachmentIds: string[] = []): boolean => {
+    (text: string, attachmentIds: string[] = [], context?: PluginChatContext): boolean => {
       if (escaping) return false
       const trimmed = text.trim()
       if ((!trimmed && attachmentIds.length === 0) || streamingRef.current) return false
       // 只改「发给后端」的内容：气泡里还是用户原话，不然每条都顶着一大段上下文
       const outgoing = decorateRef.current ? decorateRef.current(trimmed) : trimmed
-      void runSend(trimmed, attachmentIds, outgoing)
+      void runSend(trimmed, attachmentIds, outgoing, context)
       return true
     },
     [escaping, runSend],
@@ -956,12 +992,12 @@ export function TinaPanel({
   useImperativeHandle(
     ref,
     () => ({
-      sendMessage: (text: string, _options?: { pluginContext?: PluginChatContext }) => {
+      sendMessage: (text: string, options?: { pluginContext?: PluginChatContext }) => {
         if (streamingRef.current) {
-          pendingFollowUpRef.current = text
+          pendingFollowUpRef.current = { text, pluginContext: options?.pluginContext }
           return
         }
-        sendTextRef.current(text)
+        sendTextRef.current(text, [], options?.pluginContext)
       },
       isStreaming: () => streamingRef.current,
       /** 学习页换题：把此刻已有的消息整段收起，只留之后的新对话 */
@@ -1058,7 +1094,7 @@ export function TinaPanel({
         })
       )
       if (streamingRef.current) {
-        pendingFollowUpRef.current = followUp
+        pendingFollowUpRef.current = { text: followUp }
       } else {
         sendText(followUp)
       }
@@ -1200,7 +1236,7 @@ export function TinaPanel({
   }, [messages, hideHistoryBefore, hideThroughId, studyPlanId])
 
   return (
-    <div className={cn("flex h-full", className)}>
+    <section aria-label="Tina 对话" className={cn("flex h-full", className)}>
       {/* ────── 左侧历史：桌面内联可折叠；手机用「小按钮 + 覆盖抽屉」 ────── */}
       {showHistory && (
         <TinaHistorySidebar
@@ -1302,7 +1338,9 @@ export function TinaPanel({
         <TinaComposer
           onSend={sendText}
           disabled={isStreaming || loadingHistory}
-          placeholder={tinaPresence ? "和 Tina 本体说点什么…" : "有什么想问 Tina 的…"}
+          placeholder={tinaPresence ? "和 Tina 本体说点什么…" : composerPlaceholder}
+          draftText={draftPrompt}
+          skills={picker}
           maxWidth={maxContentWidth}
         />
       </div>
@@ -1441,6 +1479,6 @@ export function TinaPanel({
           </div>
         </div>
       )}
-    </div>
+    </section>
   )
 }

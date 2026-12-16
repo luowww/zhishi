@@ -10,6 +10,7 @@
  * - busy 期间禁止并发发送，避免后端一次建出两个会话
  */
 
+import { useTinaSkills } from "@/features/chat/useTinaSkills"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { ApiError, CHAT_SESSION_DELETED_EVENT, chatApi, normalizeChatHistory } from "@/lib/api"
@@ -101,6 +102,7 @@ export function useTinaChat() {
   const [messages, setMessages] = useState<TinaChatMessage[]>([])
   const [lastConversation, setLastConversation] = useState(readSavedConversation)
   const [sessionId, setSessionId] = useState<string | null>(null)
+  const { picker, selection, clearDraft, bindDraft, recoverSkill } = useTinaSkills(sessionId)
   const [busy, setBusy] = useState(false)
   const [streaming, setStreaming] = useState(false)
   const sessionIdRef = useRef<string | null>(null)
@@ -136,11 +138,12 @@ export function useTinaChat() {
   }, [])
 
   const startNew = useCallback(() => {
+    clearDraft()
     pendingHistoryRef.current = null
     clearActiveSession()
     const saved = readSavedConversation()
     if (saved) setLastConversation(saved)
-  }, [clearActiveSession])
+  }, [clearActiveSession, clearDraft])
 
   const forgetSession = useCallback((sid: string) => {
     if (pendingHistoryRef.current?.sessionId === sid) pendingHistoryRef.current = null
@@ -250,6 +253,7 @@ export function useTinaChat() {
 
       pendingHistoryRef.current = null
       const activeSessionId = sessionIdRef.current
+      let skillSessionId = activeSessionId
       const assistantId = newMessageId()
       pushUser(opts.displayText?.trim() || content, attachmentIds)
       setMessages((prev) => [...prev, { id: assistantId, role: "ai", text: "", streaming: true }])
@@ -276,11 +280,17 @@ export function useTinaChat() {
           chatApi.sendStream({
             content,
             session_id: activeSessionId ?? undefined,
+            skills: selection ? [selection] : undefined,
             attachments: attachmentIds.length ? attachmentIds : undefined,
             onChunk: (chunk) => {
               if (chunk.session_id && !activeSessionId && !sessionIdRef.current) {
                 const sid = String(chunk.session_id)
-                if (sid) { sessionIdRef.current = sid; setSessionId(sid) }
+                if (sid) {
+                  bindDraft(sid, selection)
+                  skillSessionId = sid
+                  sessionIdRef.current = sid
+                  setSessionId(sid)
+                }
               }
               // 只把正文塞进打字机；reasoning 不展示
               if (typeof chunk.content === "string") {
@@ -354,7 +364,7 @@ export function useTinaChat() {
         )
         return reply
       } catch (err) {
-        const reason = toReadableError(err, "消息没发出去")
+        const reason = (selection && recoverSkill(err, skillSessionId)?.message) || toReadableError(err, "消息没发出去")
         setMessages((prev) =>
           prev.map((m) =>
             m.id === assistantId
@@ -375,7 +385,7 @@ export function useTinaChat() {
         setStreaming(false)
       }
     },
-    [pushUser],
+    [bindDraft, pushUser, recoverSkill, selection],
   )
 
   const updateMessage = useCallback(
@@ -391,6 +401,7 @@ export function useTinaChat() {
     streaming,
     sessionId,
     lastConversation,
+    skills: picker,
     send,
     pushUser,
     pushAi,

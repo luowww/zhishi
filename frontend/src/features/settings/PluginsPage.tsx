@@ -27,7 +27,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { useNavigate } from "react-router-dom"
+import { Link, useNavigate } from "react-router-dom"
 
 import {
   systemApi,
@@ -37,6 +37,7 @@ import {
 } from "@/lib/api"
 import { lifecycleHint, uninstallToast } from "@/lib/pluginLifecycle"
 import { notifyPluginsChanged } from "@/features/settings/pluginEvents"
+import { buildPluginNavEntries } from "@/features/settings/pluginNav"
 import { cn } from "@/lib/utils"
 
 /** MCP 服务在左栏的伪插件 id（它不是插件，但要在同一个界面里看） */
@@ -105,6 +106,7 @@ export function PluginsPage() {
   const mcp = status?.mcp
   const errors = status?.errors ?? []
   const all = useMemo(() => [...builtin, ...external], [builtin, external])
+  const mobilePages = useMemo(() => buildPluginNavEntries(status, Number.MAX_SAFE_INTEGER).items, [status])
 
   const matches = (plugin: PluginItem, keyword: string) => {
     const q = keyword.trim().toLowerCase()
@@ -843,6 +845,18 @@ export function PluginsPage() {
           重新加载
         </Button>
       </div>
+
+      {mobilePages.length > 0 && (
+        <nav aria-label="插件页面" className="mb-3 overflow-hidden rounded-2xl border border-line-light bg-surface md:hidden">
+          {mobilePages.map(({ key, icon: Icon, label, to }) => (
+            <Link key={key} to={to}
+              className="flex min-h-14 items-center gap-3 border-b border-line-light px-4 text-body text-ink last:border-b-0 focus-ring active:bg-hover-soft">
+              <Icon aria-hidden className="size-4 shrink-0 text-ink-soft" />
+              {label}
+            </Link>
+          ))}
+        </nav>
+      )}
 
       <div className="flex h-[calc(100vh-230px)] min-h-[460px] gap-3">
         {/* 左：插件列表 */}

@@ -179,7 +179,7 @@ export function WizardView({
                   aria-pressed={active}
                   onClick={() => onChange({ mode: option.key })}
                   className={cn(
-                    "flex w-full items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition-all duration-150",
+                    "flex w-full items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition-[background-color,border-color,color] duration-150",
                     active
                       ? "border-sea/50 bg-sea-subtle shadow-xs"
                       : "border-line-soft bg-surface hover:border-sea/35 hover:bg-surface-soft",
@@ -248,7 +248,7 @@ export function WizardView({
                     aria-pressed={active}
                     onClick={() => toggleType(option.key)}
                     className={cn(
-                      "rounded-xl border px-3 py-2.5 text-left transition-all duration-150",
+                      "rounded-xl border px-3 py-2.5 text-left transition-[background-color,border-color,color] duration-150",
                       active
                         ? "border-sea/50 bg-sea-subtle"
                         : "border-line-soft bg-surface hover:border-sea/35 hover:bg-surface-soft",
@@ -292,7 +292,7 @@ export function WizardView({
                     aria-pressed={active}
                     onClick={() => onChange({ count })}
                     className={cn(
-                      "flex h-16 flex-col items-center justify-center rounded-xl border transition-all duration-150",
+                      "flex h-16 flex-col items-center justify-center rounded-xl border transition-[background-color,border-color,color] duration-150",
                       active
                         ? "border-sea/50 bg-sea-subtle text-sea"
                         : "border-line-soft bg-surface text-ink-primary hover:border-sea/35 hover:bg-surface-soft",
@@ -328,7 +328,7 @@ export function WizardView({
                   aria-pressed={active}
                   onClick={() => onChange({ order: option.key })}
                   className={cn(
-                    "flex w-full items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition-all duration-150",
+                    "flex w-full items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition-[background-color,border-color,color] duration-150",
                     active
                       ? "border-sea/50 bg-sea-subtle shadow-xs"
                       : "border-line-soft bg-surface hover:border-sea/35 hover:bg-surface-soft",
@@ -365,7 +365,7 @@ export function WizardView({
               aria-pressed={options.noAgent}
               onClick={() => onChange({ noAgent: !options.noAgent })}
               className={cn(
-                "flex w-full items-start gap-3 rounded-xl border px-3.5 py-3 text-left transition-all duration-150",
+                "flex w-full items-start gap-3 rounded-xl border px-3.5 py-3 text-left transition-[background-color,border-color,color] duration-150",
                 options.noAgent
                   ? "border-sea/50 bg-sea-subtle"
                   : "border-line-soft bg-surface hover:border-sea/35 hover:bg-surface-soft",
@@ -570,7 +570,7 @@ function StepProgress({
             onClick={() => onStep(number)}
             title={item.title}
             className={cn(
-              "h-1.5 flex-1 rounded-full transition-all duration-200",
+              "h-1.5 flex-1 rounded-full transition-[background-color,border-color,color] duration-200",
               done ? "bg-sea/70" : current ? "bg-sea" : "bg-line-light",
               number <= step && !disabled ? "hover:opacity-80" : "",
             )}
@@ -653,7 +653,7 @@ function StepDocs({
               aria-pressed={active}
               onClick={() => onToggle(doc.id)}
               className={cn(
-                "flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-all duration-150",
+                "flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left transition-[background-color,border-color,color] duration-150",
                 active
                   ? "border-sea/50 bg-sea-subtle shadow-xs"
                   : "border-line-soft bg-surface hover:border-sea/35 hover:bg-surface-soft",
@@ -667,7 +667,7 @@ function StepDocs({
               >
                 {active ? <Check className="h-2.5 w-2.5 text-paper" strokeWidth={3} /> : null}
               </span>
-              <span className="flex h-10 w-8 shrink-0 flex-col items-center justify-end rounded-[3px] bg-gradient-to-br from-[#dce7e4] to-[#b9ccc7] pb-1 text-[8px] font-medium text-[#5e7a76]">
+              <span className="flex h-10 w-8 shrink-0 flex-col items-center justify-end rounded-[3px] bg-gradient-to-br from-sea-subtle to-sea/25 pb-1 text-[8px] font-medium text-sea">
                 {doc.type?.toUpperCase() || "DOC"}
               </span>
               <span className="min-w-0 flex-1">

@@ -31,7 +31,7 @@ export function TaskAgentWriting({
   return (
     <div
       className={cn(
-        "relative overflow-hidden rounded-lg border border-line-light bg-surface shadow-card",
+        "relative overflow-hidden rounded-lg border border-line-light bg-surface",
         compact ? "p-4" : "p-6",
         className,
       )}

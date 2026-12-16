@@ -16,7 +16,7 @@ function BrandCapability({
 }) {
   return (
     <li className="flex items-start gap-4">
-      <span className="w-11 h-11 rounded-xl border border-line-soft bg-surface/85 text-primary shadow-xs flex items-center justify-center shrink-0 backdrop-blur-[2px]">
+      <span className="w-11 h-11 rounded-xl border border-line-soft bg-surface/85 text-primary shadow-xs flex items-center justify-center shrink-0 ">
         <Icon className="w-5 h-5" strokeWidth={2} />
       </span>
       <div className="min-w-0 pt-0.5">
@@ -133,7 +133,7 @@ export function AuthScaffold({
 
       {layout === "centered" ? (
         <div className="relative flex min-h-0 flex-1 items-center justify-center px-5 py-8">
-          <div className={cn("w-full max-w-[420px] rounded-xl border border-line-soft bg-surface/95 backdrop-blur-sm shadow-float p-6 sm:p-8", motionClass)}>
+          <div className={cn("w-full max-w-[420px] rounded-xl border border-line-soft bg-surface/95 shadow-float p-6 sm:p-8", motionClass)}>
             {children}
           </div>
         </div>

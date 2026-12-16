@@ -1,10 +1,14 @@
 import { act, renderHook, waitFor } from "@testing-library/react"
-import { afterEach, describe, expect, it, vi } from "vitest"
-import { ApiError, chatApi } from "@/lib/api"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { ApiError, chatApi, pluginUiApi } from "@/lib/api"
 import { useTinaChat } from "./useTinaChat"
 
 const sessionId = "tina-session"
 const history = { messages: [{ id: "m1", role: "user", content: "继续学习" }] }
+
+beforeEach(() => {
+  vi.spyOn(pluginUiApi, "listSkills").mockResolvedValue({ skills: [] })
+})
 
 afterEach(() => {
   localStorage.clear()

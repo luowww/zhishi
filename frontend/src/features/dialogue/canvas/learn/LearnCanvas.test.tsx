@@ -1,3 +1,4 @@
+import { MemoryRouter } from "react-router-dom"
 /**
  * 学习画布的行为测试：默认资料网格排序 → 目录 → 大纲 → 让 Tina 讲 → 过关测试通过。
  *
@@ -17,6 +18,10 @@ const mocks = vi.hoisted(() => ({
   planGet: vi.fn(),
   createSession: vi.fn(),
   submitAnswer: vi.fn(),
+}))
+
+vi.mock("@/features/exam-papers/examPaperApi", () => ({
+  examPaperApi: { list: vi.fn().mockResolvedValue({ papers: [], total: 0 }) },
 }))
 
 vi.mock("@/lib/api", () => ({
@@ -41,14 +46,16 @@ const onMaximize = vi.fn()
 
 function renderCanvas(docs: DocLite[]) {
   return render(
-    <LearnCanvas
-      docs={docs}
-      docsAreDemo={false}
-      onAskTina={onAskTina}
-      full={false}
-      onMaximize={onMaximize}
-      onToast={onToast}
-    />,
+    <MemoryRouter>
+      <LearnCanvas
+        docs={docs}
+        docsAreDemo={false}
+        onAskTina={onAskTina}
+        full={false}
+        onMaximize={onMaximize}
+        onToast={onToast}
+      />
+    </MemoryRouter>,
   )
 }
 
@@ -140,8 +147,9 @@ describe("LearnCanvas 目录 → 大纲 → 过关测试", () => {
 
     // 展开章节 → 开始学习 → studyPlanApi.create 拿关卡
     await user.click(screen.getByRole("button", { name: /开始学习/ }))
-    await waitFor(() => expect(mocks.planCreate).toHaveBeenCalledWith("doc-1", "ch-1"))
-    expect(await screen.findByText("计划里 1 道题 · 点一下让 Tina 讲")).toBeInTheDocument()
+    await waitFor(() => expect(mocks.planCreate).toHaveBeenCalledWith("doc-1", "ch-1", false))
+    expect(await screen.findByText("0/1 个小点完成 · 点小点问 Tina")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "测 1 题" })).toBeInTheDocument()
 
     // 点关卡 → 精确的 Tina 提问文案
     await user.click(screen.getByRole("button", { name: /^数组定义/ }))
@@ -154,8 +162,9 @@ describe("LearnCanvas 目录 → 大纲 → 过关测试", () => {
     expect(mocks.createSession).toHaveBeenCalledWith(
       expect.objectContaining({
         document_id: "doc-1",
-        chapter_ids: ["ch-1"],
-        count: 3,
+        question_ids: ["q1"],
+        count: 1,
+        resume: false,
       }),
     )
     expect(await screen.findByText("1+1=?")).toBeInTheDocument()

@@ -104,7 +104,7 @@ export function DoneView({
             <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-line-light">
               <div
                 className={cn(
-                  "h-full rounded-full transition-all duration-500",
+                  "h-full rounded-full transition-[width] duration-500",
                   accuracy >= 80 ? "bg-success" : accuracy >= 60 ? "bg-sea" : "bg-warning",
                 )}
                 style={{ width: `${accuracy}%` }}

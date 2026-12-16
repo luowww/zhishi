@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from "react"
+import { TinaSkillPicker, type TinaSkillPickerProps } from "@/features/chat/TinaSkillPicker"
 import { ArrowUp } from "lucide-react"
 import { AttachMenuButton, AttachmentThumbnails } from "@/components/blocks/ImageAttachments"
 import { Button } from "@/components/ui/button"
@@ -15,11 +16,12 @@ interface AiComposerProps {
   disabled?: boolean
   attachments?: ReturnType<typeof useImageAttachments>
   className?: string
+  skills?: TinaSkillPickerProps
 }
 
 export function AiComposer({
   variant = "rail", value, onChange, onSend, placeholder = "卡在哪一步了？问 Tina",
-  disabled, attachments, className,
+  disabled, attachments, className, skills,
 }: AiComposerProps) {
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const multiline = value.includes("\n")
@@ -81,6 +83,7 @@ export function AiComposer({
           <ArrowUp aria-hidden />
         </Button>
       </div>
+      {skills && <TinaSkillPicker {...skills} disabled={disabled} />}
     </form>
   )
 }

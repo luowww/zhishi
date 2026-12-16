@@ -26,7 +26,7 @@ function ThemeMetaSync() {
   }, [])
 
   useEffect(() => {
-    const color = resolvedTheme === "dark" ? "#14161A" : "#F6F5F3"
+    const color = getComputedStyle(document.documentElement).getPropertyValue("--shell").trim()
     const metas = document.querySelectorAll('meta[name="theme-color"]')
     metas.forEach((m) => m.setAttribute("content", color))
   }, [resolvedTheme])

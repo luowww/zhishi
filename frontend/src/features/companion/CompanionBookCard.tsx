@@ -70,7 +70,7 @@ export function CompanionBookCard({
 
         {/* 进度角标 */}
         {progress != null && (
-          <div className="absolute top-2 right-2 bg-paper/90 backdrop-blur-sm rounded-full px-2 py-0.5 text-caption font-medium text-ink shadow-xs">
+          <div className="absolute top-2 right-2 bg-paper/90 rounded-full px-2 py-0.5 text-caption font-medium text-ink shadow-xs">
             {progressLabel}
           </div>
         )}

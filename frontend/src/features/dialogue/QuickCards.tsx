@@ -76,7 +76,7 @@ export function QuickCards({
             style={{ animationDelay: `${index * 40}ms` }}
             className={cn(
               "group relative overflow-hidden rounded-xl border border-line-soft bg-surface p-3.5 text-left",
-              "shadow-xs transition-all duration-200 animate-page-in",
+              "shadow-xs transition-[background-color,border-color,color,box-shadow] duration-200 animate-page-in",
               "hover:-translate-y-0.5 hover:border-sea/40 hover:shadow-sm",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sea/30",
               "sm:p-4",
@@ -94,7 +94,7 @@ export function QuickCards({
                 <Icon className="h-[18px] w-[18px] sm:h-5 sm:w-5" strokeWidth={2} />
               </span>
               <ArrowUpRight
-                className="mt-0.5 h-4 w-4 shrink-0 text-ink-disabled transition-all duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-sea"
+                className="mt-0.5 h-4 w-4 shrink-0 text-ink-disabled transition-[background-color,border-color,color,transform] duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-sea"
                 strokeWidth={2}
               />
             </span>

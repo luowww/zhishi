@@ -1,5 +1,5 @@
 /**
- * 知拾 Web 端 — API 客户端
+ * 竹渐 Web 端 — API 客户端
  * 去登录模式：后端地址由用户在设置页输入服务器 IP，保存在 localStorage
  */
 
@@ -2425,7 +2425,7 @@ export type PluginItem = {
   name?: string
   description?: string
   version?: string
-  /** 开发者：清单里的 author，内置插件默认「知拾官方」 */
+  /** 开发者：清单里的 author，内置插件默认「竹渐官方」 */
   author?: string
   homepage?: string | null
   /** 这个插件能干什么（清单里的 features，逐条展示） */

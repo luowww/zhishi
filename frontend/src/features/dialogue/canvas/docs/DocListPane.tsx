@@ -20,10 +20,10 @@ type Props = {
 
 /** 书脊配色按 id 稳定取一个，避免每次重渲染换色。 */
 const COVER_GRADIENTS = [
-  "from-[#dce7e4] to-[#b9ccc7]",
-  "from-[#e9e1d1] to-[#d3c3a3]",
-  "from-[#dfe3ee] to-[#bec8dd]",
-  "from-[#e9dede] to-[#d5bcbc]",
+  "from-sea-subtle to-sea/25",
+  "from-warning-soft to-warning/25",
+  "from-info-soft to-info/25",
+  "from-danger-soft to-danger/25",
 ]
 
 function coverGradient(id: string): string {
@@ -129,11 +129,11 @@ export function DocListPane({ docs, demo, importing, onOpen, onImport }: Props) 
               <button
                 type="button"
                 onClick={() => onOpen(doc)}
-                className="group flex w-full items-stretch gap-3 rounded-xl border border-line-soft bg-paper p-3 text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-sea/50 hover:shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sea/30"
+                className="group flex w-full items-stretch gap-3 rounded-xl border border-line-soft bg-paper p-3 text-left transition-[background-color,border-color,color,transform,box-shadow] duration-150 hover:-translate-y-0.5 hover:border-sea/50 hover:shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sea/30"
               >
                 <span
                   className={cn(
-                    "flex h-[76px] w-[54px] shrink-0 flex-col justify-between rounded-[4px] bg-gradient-to-br p-1.5 text-[9px] font-semibold leading-tight tracking-wider text-[#4f6b67] shadow-xs",
+                    "flex h-[76px] w-[54px] shrink-0 flex-col justify-between rounded-[4px] bg-gradient-to-br p-1.5 text-[9px] font-semibold leading-tight tracking-wider text-sea shadow-xs",
                     coverGradient(doc.id),
                   )}
                   aria-hidden="true"

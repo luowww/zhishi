@@ -12,9 +12,11 @@ export default defineConfig({
   },
   test: {
     environment: "jsdom",
+    // Keep concurrent jsdom and Vite transforms within the default test timeout.
+    maxWorkers: 4,
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
-    include: ["src/**/*.test.{ts,tsx}"],
+    include: ["src/**/*.test.{ts,tsx}", "scripts/**/*.test.mjs"],
     css: false,
   },
 })

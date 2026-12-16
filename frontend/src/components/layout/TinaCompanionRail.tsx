@@ -39,7 +39,7 @@ function TinaRailBody({
     tinaCameraPending,
     consumeTinaCamera,
   } = useUI()
-  const { messages, busy, sessionId, send, updateMessage, startNew, loadSession } = useTinaChat()
+  const { messages, busy, sessionId, send, updateMessage, startNew, loadSession, skills } = useTinaChat()
   const attachments = useImageAttachments()
   const [input, setInput] = useState("")
   const [historyOpen, setHistoryOpen] = useState(false)
@@ -140,7 +140,7 @@ function TinaRailBody({
   }
 
   return (
-    <div className={cn("flex h-full min-h-0 flex-col", compactHeader ? "bg-transparent" : "bg-surface")}>
+    <section aria-label="Tina 对话" className={cn("flex h-full min-h-0 flex-col", compactHeader ? "bg-transparent" : "bg-surface")}>
       <AiRailHeader className={compactHeader ? "justify-end" : "justify-between"}>
         {!compactHeader && (
           <div className="flex min-w-0 items-center gap-2">
@@ -351,10 +351,10 @@ function TinaRailBody({
         }}
       />
 
-      <AiComposer value={input} onChange={setInput} onSend={handleSubmit}
+      <AiComposer skills={skills} value={input} onChange={setInput} onSend={handleSubmit}
         disabled={conversationLocked} attachments={attachments} placeholder="追问这一步…"
         className="px-5 pb-5 pt-2" />
-    </div>
+    </section>
   )
 }
 

@@ -25,7 +25,7 @@ const toneMap = {
 
 export function StatCard({ icon: Icon, label, value, hint, className, tone = "neutral" }: StatCardProps) {
   return (
-    <div className={cn("bg-surface border border-line-light rounded-2xl p-4 md:p-5 flex items-start gap-3.5 shadow-card", className)}>
+    <div className={cn("bg-surface border border-line-light rounded-2xl p-4 md:p-5 flex items-start gap-3.5", className)}>
       <div className={cn("w-9 h-9 rounded-full flex items-center justify-center shrink-0", toneMap[tone])}>
         <Icon className="w-[18px] h-[18px]" strokeWidth={2} />
       </div>

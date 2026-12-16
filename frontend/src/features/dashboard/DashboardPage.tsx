@@ -17,6 +17,7 @@ import { toast } from "sonner"
 import { AppShell } from "@/components/layout/AppShell"
 import { InsetGroup } from "@/components/blocks/InsetGroup"
 import { BottomSheet } from "@/components/ui/bottom-sheet"
+import { usePluginNav } from "@/features/settings/usePluginNav"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -100,6 +101,7 @@ function DashboardWorkspace({ api, account }: ReturnType<typeof usePlanningIdent
   const [loading, setLoading] = useState(true)
   const [promptInput, setPromptInput] = useState("")
   const [moreOpen, setMoreOpen] = useState(false)
+  const pluginPages = usePluginNav(moreOpen)?.items ?? []
   const [goalEditorOpen, setGoalEditorOpen] = useState(false)
   const [goalDraft, setGoalDraft] = useState("")
   const [savingGoal, setSavingGoal] = useState(false)
@@ -577,6 +579,18 @@ function DashboardWorkspace({ api, account }: ReturnType<typeof usePlanningIdent
             </Link>
           ))}
         </div>
+        {pluginPages.length > 0 && (
+          <nav aria-label="插件页面" className="mt-3 divide-y divide-line-light border-t border-line-light">
+            <h2 className="px-1 pt-3 text-caption text-ink-soft">插件页面</h2>
+            {pluginPages.map(({ key, to, label }) => (
+              <Link key={key} to={to} onClick={() => setMoreOpen(false)}
+                className="flex min-h-[52px] items-center justify-between gap-2 px-1 text-[15px] font-medium text-ink transition-colors hover:bg-hover-soft">
+                {label}
+                <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-ink-disabled" />
+              </Link>
+            ))}
+          </nav>
+        )}
       </BottomSheet>
 
       <Dialog open={goalEditorOpen} onOpenChange={(open) => !savingGoal && setGoalEditorOpen(open)}>

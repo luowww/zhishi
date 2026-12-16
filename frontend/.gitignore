@@ -4,3 +4,5 @@ node_modules
 !/electron/dist/package.json
 /release
 *.tsbuildinfo
+
+/.playwright-results/

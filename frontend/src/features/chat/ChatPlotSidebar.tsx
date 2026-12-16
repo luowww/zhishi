@@ -14,7 +14,7 @@ export function ChatPlotSidebar({
   return (
     <div
       className={cn(
-        "shrink-0 border-l border-line-soft bg-surface/60 flex flex-col transition-all duration-200",
+        "shrink-0 border-l border-line-soft bg-surface/60 flex flex-col transition-[background-color,border-color,color] duration-200",
         open ? "w-[min(100%,460px)]" : "w-[44px]",
       )}
     >

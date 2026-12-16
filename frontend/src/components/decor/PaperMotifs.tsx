@@ -1,6 +1,6 @@
 import { cn } from "@/lib/utils"
 
-/** 雾圈：知拾 logo 里那种层层晕开的圆 */
+/** 雾圈：竹渐 logo 里那种层层晕开的圆 */
 export function MistRings({ className }: { className?: string }) {
   return (
     <svg viewBox="0 0 200 200" className={className} fill="none" aria-hidden>

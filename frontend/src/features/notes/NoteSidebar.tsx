@@ -322,7 +322,7 @@ export function NoteSidebar({ documentId, onInsert }: NoteSidebarProps) {
   const tabs = documentId ? [...TABS, { key: "outline" as TabKey, label: "目录" }] : TABS
 
   return (
-    <aside className="flex flex-col rounded-2xl border border-line-light bg-surface shadow-card min-h-0 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)]">
+    <aside className="flex flex-col rounded-2xl border border-line-light bg-surface min-h-0 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)]">
       <div className="p-2.5 pb-1.5 shrink-0">
         <div role="tablist" className="flex items-center gap-0.5 rounded-full border border-line-light bg-paper-2 p-1 text-[12px]">
           {tabs.map((t) => (
@@ -568,7 +568,7 @@ export function NoteSidebar({ documentId, onInsert }: NoteSidebarProps) {
                 </div>
               ) : null}
             </div>
-            <div className="mt-2 shrink-0 rounded-[28px] border border-line bg-surface shadow-xs focus-within:border-line-strong focus-within:shadow-card transition-fine">
+            <div className="mt-2 shrink-0 rounded-[28px] border border-line bg-surface shadow-xs focus-within:border-line-strong transition-fine">
               <div className="flex items-end gap-2 pl-3.5 pr-1.5 py-1.5">
                 <textarea
                   ref={tinaInputRef}

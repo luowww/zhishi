@@ -161,7 +161,7 @@ const LAYER_RULES = [
   {
     layer: "L4 浮层与导航",
     target: "手机双岛液态玻璃、Dialog、Popover、Toast",
-    bg: "liquid-glass / bg-surface-elevated",
+    bg: "玻璃导航 / bg-surface-elevated",
     radius: "10 / 12 / 16 / full",
     border: "Dialog 禁强边框",
     shadow: "唯一允许 shadow-float",
@@ -253,7 +253,7 @@ function MotionPreview() {
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
-        <div role="group" aria-label="动效预览标签" className="liquid-glass relative flex w-full max-w-[300px] rounded-full p-1.5">
+        <div role="group" aria-label="动效预览标签" className="relative flex w-full max-w-[300px] rounded-full border border-line bg-surface-elevated p-1.5">
           <LiquidTabPill activeIndex={activeTab} />
           {MOTION_TABS.map(({ path, label }, index) => (
             <button
@@ -328,7 +328,7 @@ const PAGE_ARCHETYPES = [
 
 const REDLINES = [
   {
-    bad: "桌面列表、设置或学情块套 rounded-2xl border shadow-card 大卡片",
+    bad: "桌面列表、设置或学情块套 带圆角、边框和阴影的大卡片",
     good: "纯白 L1 画布上用 divide-y divide-line-light 1px 水平发丝线分隔",
   },
   {
@@ -340,7 +340,7 @@ const REDLINES = [
     good: "Codex 无缝底盘（无框左栏）+ 仅左上 14px 圆角的贴边白纸 + 右侧 1px 垂直细线分栏，全屏单对话流",
   },
   {
-    bad: "在页面内容流标题或按钮上滥用 .liquid-glass 毛玻璃",
+    bad: "在页面内容流标题或按钮上滥用毛玻璃",
     good: "Liquid Glass 仅限移动端底部悬浮双岛与相机岛（含降透明度纯色兜底）",
   },
   {

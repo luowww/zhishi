@@ -26,7 +26,7 @@ export function DialogueFirstPage() {
   const [historyError, setHistoryError] = useState(false)
   const [opening, setOpening] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
-  const { messages, busy, sessionId, send, updateMessage, startNew, loadSession } = useTinaChat()
+  const { messages, busy, sessionId, send, updateMessage, startNew, loadSession, skills } = useTinaChat()
   const sessionIdRef = useRef(sessionId)
   const deletingSessionIdRef = useRef<string | null>(null)
   const attachments = useImageAttachments()
@@ -154,7 +154,7 @@ export function DialogueFirstPage() {
               ))}
             </div>
           </div>
-          <AiComposer variant="workspace" value={input} onChange={setInput} attachments={attachments}
+          <AiComposer skills={skills} variant="workspace" value={input} onChange={setInput} attachments={attachments}
             disabled={busy || opening} placeholder="问问 Tina…" className="mx-auto w-full max-w-[760px] px-4 pb-4 pt-2 md:px-6"
             onSend={() => {
               const ids = [...attachments.ids]

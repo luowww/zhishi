@@ -91,7 +91,7 @@ export function TinaEscapeOverlay() {
   return createPortal(
     <div
       className="fixed inset-0 z-[200] overflow-hidden select-none"
-      style={{ backgroundColor: `rgba(0,0,0,${veil})`, transition: "background-color 700ms ease" }}
+      style={{ backgroundColor: `color-mix(in srgb, var(--tina-escape-scrim) ${veil * 100}%, transparent)`, transition: "background-color 700ms ease" }}
       onContextMenu={(e) => e.preventDefault()}
       role="dialog"
       aria-live="polite"

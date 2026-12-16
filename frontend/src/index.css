@@ -31,7 +31,7 @@
 
   /* 危险按钮永远白字高对比 */
   button[data-slot="button"][class*="bg-danger"] {
-    color: #FFFFFF !important;
+    color: var(--action-fg) !important;
   }
 
   html, body, #root {
@@ -125,7 +125,7 @@
   .textLayer *::selection,
   .textLayer ::selection {
     color: transparent !important;
-    background: rgba(42, 122, 112, 0.26) !important;
+    background: color-mix(in srgb, var(--sea) 26%, transparent) !important;
     background: color-mix(in srgb, var(--sea) 26%, transparent) !important;
   }
 
@@ -157,21 +157,13 @@
     display: none;
   }
 
-  /* Apple iOS 26 / macOS 26 Liquid Glass（仅限悬浮导航与控制胶囊，严禁涂在内容层） */
+  /* Apple iOS 26 / macOS 26 Liquid Glass（仅限悬浮双岛导航，严禁涂在内容层） */
   .liquid-glass {
     background-color: var(--glass-bg);
     backdrop-filter: blur(22px) saturate(165%);
     -webkit-backdrop-filter: blur(22px) saturate(165%);
     border: 1px solid var(--glass-border);
     box-shadow: var(--shadow-md), var(--glass-highlight);
-  }
-
-  .liquid-glass-subtle {
-    background-color: var(--glass-bg);
-    backdrop-filter: blur(18px) saturate(160%);
-    -webkit-backdrop-filter: blur(18px) saturate(160%);
-    border: 1px solid var(--glass-border);
-    box-shadow: 0 3px 10px rgba(45, 42, 40, 0.06), var(--glass-highlight);
   }
 
   .liquid-glass-camera {
@@ -184,8 +176,7 @@
 
   /* Apple HIG 无障碍兜底：降低透明度时液态玻璃自动退化为高不透明实底 */
   @media (prefers-reduced-transparency: reduce) {
-    .liquid-glass,
-    .liquid-glass-subtle {
+    .liquid-glass {
       background-color: rgb(var(--popover-rgb) / 0.96);
       backdrop-filter: none;
       -webkit-backdrop-filter: none;
@@ -642,12 +633,12 @@ html:active-view-transition-type(backward)::view-transition-new(route-content) {
 /* 关键词强调色（双模自动切换） */
 .md-emphasis strong,
 .md-emphasis b {
-  color: var(--emphasis-color, #55716F);
+  color: var(--emphasis-color, var(--sea));
   font-weight: 600;
 }
 .md-strong-color strong,
 .md-strong-color b {
-  color: var(--emphasis-color, #55716F);
+  color: var(--emphasis-color, var(--sea));
 }
 .md-emphasis p {
   margin: 0.25em 0;
@@ -734,7 +725,7 @@ html:active-view-transition-type(backward)::view-transition-new(route-content) {
   border-left: 3px solid var(--sea-bright);
   border-radius: 12px;
   padding: 18px 18px 14px;
-  box-shadow: var(--shadow-card);
+  box-shadow: none;
   display: flex;
   flex-direction: column;
   min-height: 184px;
@@ -1181,10 +1172,10 @@ html:active-view-transition-type(backward)::view-transition-new(route-content) {
 .ingest-flow {
   background-image: linear-gradient(
     110deg,
-    rgba(79, 125, 113, 0) 20%,
-    rgba(79, 125, 113, 0.18) 45%,
-    rgba(79, 125, 113, 0.05) 55%,
-    rgba(79, 125, 113, 0) 80%
+    color-mix(in srgb, var(--sea) 0%, transparent) 20%,
+    color-mix(in srgb, var(--sea) 18%, transparent) 45%,
+    color-mix(in srgb, var(--sea) 5%, transparent) 55%,
+    color-mix(in srgb, var(--sea) 0%, transparent) 80%
   );
   background-size: 220% 100%;
   animation: ingest-flow 2.4s linear infinite;
@@ -1196,8 +1187,8 @@ html:active-view-transition-type(backward)::view-transition-new(route-content) {
   100% { background-position: 240% 50%; }
 }
 @keyframes orchestrating-glow {
-  0%, 100% { box-shadow: 0 0 0 0 rgba(62, 142, 136, 0), 0 4px 18px rgba(62, 142, 136, 0.06); }
-  50%      { box-shadow: 0 0 0 3px rgba(62, 142, 136, 0.10), 0 8px 26px rgba(62, 142, 136, 0.16); }
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--sea) 0%, transparent), 0 4px 18px color-mix(in srgb, var(--sea) 6%, transparent); }
+  50%      { box-shadow: 0 0 0 3px color-mix(in srgb, var(--sea) 10%, transparent), 0 8px 26px color-mix(in srgb, var(--sea) 16%, transparent); }
 }
 @keyframes orchestrating-sheen {
   0%   { transform: translateX(-130%) skewX(-14deg); opacity: 0; }
@@ -1220,18 +1211,18 @@ html:active-view-transition-type(backward)::view-transition-new(route-content) {
   padding: 1px;
   background: linear-gradient(
     110deg,
-    rgba(62, 142, 136, 0.20) 0%,
-    rgba(62, 142, 136, 0.40) 24%,
-    #86d3b8 46%,
-    rgba(62, 142, 136, 0.92) 50%,
-    #b9ead8 54%,
-    rgba(62, 142, 136, 0.40) 76%,
-    rgba(62, 142, 136, 0.20) 100%
+    color-mix(in srgb, var(--sea) 20%, transparent) 0%,
+    color-mix(in srgb, var(--sea) 40%, transparent) 24%,
+    var(--sea-bright) 46%,
+    color-mix(in srgb, var(--sea) 92%, transparent) 50%,
+    var(--sea-subtle) 54%,
+    color-mix(in srgb, var(--sea) 40%, transparent) 76%,
+    color-mix(in srgb, var(--sea) 20%, transparent) 100%
   );
   background-size: 240% 100%;
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask: linear-gradient(black 0 0) content-box, linear-gradient(black 0 0);
   -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask: linear-gradient(black 0 0) content-box, linear-gradient(black 0 0);
   mask-composite: exclude;
   animation: orchestrating-border 3.2s linear infinite;
   pointer-events: none;
@@ -1245,9 +1236,9 @@ html:active-view-transition-type(backward)::view-transition-new(route-content) {
   background: linear-gradient(
     105deg,
     transparent 28%,
-    rgba(134, 211, 184, 0.08) 42%,
-    rgba(134, 211, 184, 0.22) 50%,
-    rgba(134, 211, 184, 0.08) 58%,
+    color-mix(in srgb, var(--sea) 8%, transparent) 42%,
+    color-mix(in srgb, var(--sea) 22%, transparent) 50%,
+    color-mix(in srgb, var(--sea) 8%, transparent) 58%,
     transparent 72%
   );
   pointer-events: none;

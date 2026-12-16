@@ -189,7 +189,7 @@ export function Composer({
           </div>
         )}
 
-        <div className="rounded-[24px] border border-line bg-surface shadow-xs transition-all duration-200 focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/10">
+        <div className="rounded-[24px] border border-line bg-surface shadow-xs transition-[background-color,border-color,color,box-shadow] duration-200 focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/10">
           {attachments.items.length > 0 && (
             <AttachmentThumbnails
               items={attachments.items}

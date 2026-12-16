@@ -79,6 +79,7 @@ const COLOR_MAP = [
   ["dangerSoft", "--danger-soft", null],
   ["info", "--info", "--info-rgb"],
   ["infoSoft", "--info-soft", null],
+  ["tinaEscapeScrim", "--tina-escape-scrim", null],
   ["glassBg", "--glass-bg", null],
   ["glassBorder", "--glass-border", null],
   ["glassHighlight", "--glass-highlight", null],

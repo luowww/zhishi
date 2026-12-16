@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect } from "react"
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom"
 import {
   Moon,
@@ -12,9 +12,7 @@ import {
 } from "lucide-react"
 import { useTheme } from "next-themes"
 import { isNavSectionActive, navGroups } from "@/data/nav"
-import { getCachedPluginNav, refreshPluginNav } from "@/features/settings/pluginNavCache"
-import { PLUGINS_CHANGED_EVENT } from "@/features/settings/pluginEvents"
-import type { PluginNavResult } from "@/features/settings/pluginNav"
+import { usePluginNav } from "@/features/settings/usePluginNav"
 import { useUI } from "@/context/UIContext"
 import { BRAND_CONFIG } from "@/lib/brand"
 import { cn } from "@/lib/utils"
@@ -83,7 +81,7 @@ export function Sidebar({ forceCollapsed = false }: { forceCollapsed?: boolean }
   const isElectron =
     typeof window !== "undefined" &&
     Boolean((window as unknown as { zhishi?: { isElectron?: boolean } }).zhishi?.isElectron)
-  const [pluginNav, setPluginNav] = useState<PluginNavResult | null>(() => getCachedPluginNav())
+  const pluginNav = usePluginNav()
 
   const handleNavClick = () => {
     setMobileMenuOpen(false)
@@ -103,24 +101,6 @@ export function Sidebar({ forceCollapsed = false }: { forceCollapsed?: boolean }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [navigate])
-
-  // 动态同步已启用插件的自定义页面（沿用 0.4.0 缓存 + 变更事件 + focus 刷新）
-  useEffect(() => {
-    let cancelled = false
-    const refresh = () => {
-      void refreshPluginNav().then((next) => {
-        if (!cancelled && next) setPluginNav(next)
-      })
-    }
-    refresh()
-    window.addEventListener("focus", refresh)
-    window.addEventListener(PLUGINS_CHANGED_EVENT, refresh)
-    return () => {
-      cancelled = true
-      window.removeEventListener("focus", refresh)
-      window.removeEventListener(PLUGINS_CHANGED_EVENT, refresh)
-    }
-  }, [])
 
   const navItems = navGroups.flatMap((g) => g.items)
   const pluginItems = pluginNav?.items ?? []

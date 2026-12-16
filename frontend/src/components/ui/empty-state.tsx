@@ -3,7 +3,7 @@ import { Button } from "./button"
 import { cn } from "@/lib/utils"
 
 /**
- * 知拾空状态 · 对应设计第 10.5 节
+ * 竹渐空状态 · 对应设计第 10.5 节
  * 全站空状态统一使用此组件，结构：图标容器 / 标题 / 说明 / 主操作 / 次操作。
  */
 interface EmptyStateProps {

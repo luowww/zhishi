@@ -42,7 +42,7 @@ export function useOverflowDebug(active: boolean, key?: string) {
       })
 
       bad.forEach((el) => {
-        el.style.outline = "2px solid #e5484d"
+        el.style.outline = "2px solid var(--danger)"
         el.style.outlineOffset = "-1px"
       })
 

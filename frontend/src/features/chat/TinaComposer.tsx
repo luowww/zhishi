@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { TinaSkillPicker, type TinaSkillPickerProps } from "./TinaSkillPicker"
 import { ArrowUp } from "lucide-react"
 import {
   AttachMenuButton,
@@ -22,6 +23,8 @@ export interface TinaComposerProps {
   /** 内容最大宽度 px（默认 860） */
   maxWidth?: number
   className?: string
+  draftText?: string
+  skills?: TinaSkillPickerProps
 }
 
 /**
@@ -34,11 +37,17 @@ export function TinaComposer({
   placeholder = "有什么想问 Tina 的…",
   maxWidth = 860,
   className,
+  draftText,
+  skills,
 }: TinaComposerProps) {
-  const [input, setInput] = useState("")
+  const [input, setInput] = useState(draftText ?? "")
   const [slashIndex, setSlashIndex] = useState(0)
   const attachments = useImageAttachments()
   const inputRef = useRef<HTMLTextAreaElement>(null)
+
+  useEffect(() => {
+    if (draftText?.trim()) setInput(draftText)
+  }, [draftText])
 
   // 多行输入自动长高（上限 200px，单行隐藏滚动条保持胶囊纯净）
   useLayoutEffect(() => {
@@ -68,7 +77,7 @@ export function TinaComposer({
   return (
     <div className={cn("px-4 sm:px-8 pt-3 pb-3", className)}>
       <div className="mx-auto" style={{ maxWidth }}>
-        <div className="relative rounded-[28px] border border-line bg-surface shadow-xs focus-within:border-line-strong focus-within:shadow-card transition-fine">
+        <div className="relative rounded-[28px] border border-line bg-surface focus-within:border-line-strong transition-fine">
           {slashOpen && (
             <div className="absolute left-0 right-0 bottom-full mb-2 rounded-2xl border border-line bg-popover shadow-float overflow-hidden z-20 animate-in fade-in-0 zoom-in-95 duration-150">
               <div className="px-3.5 py-1.5 text-small font-medium text-ink-disabled border-b border-line-light">
@@ -167,6 +176,7 @@ export function TinaComposer({
             </button>
           </div>
         </div>
+        {skills && <TinaSkillPicker {...skills} disabled={disabled} />}
         {attachments.error && (
           <div className="text-small text-danger mt-2 text-center">{attachments.error}</div>
         )}

@@ -60,7 +60,7 @@ export function MorePanel() {
             <Link
               key={entry.to}
               to={entry.to}
-              className="group flex items-start gap-3 rounded-xl border border-line-soft bg-surface p-3.5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-sea/40 hover:shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sea/30"
+              className="group flex items-start gap-3 rounded-xl border border-line-soft bg-surface p-3.5 text-left transition-[background-color,border-color,color,transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:border-sea/40 hover:shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sea/30"
             >
               <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${entry.tone}`}>
                 <Icon className="h-[18px] w-[18px]" strokeWidth={2} />
@@ -68,7 +68,7 @@ export function MorePanel() {
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-1">
                   <span className="text-body font-medium text-ink">{entry.title}</span>
-                  <ArrowUpRight className="h-3.5 w-3.5 text-ink-disabled transition-all group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-sea" />
+                  <ArrowUpRight className="h-3.5 w-3.5 text-ink-disabled transition-[background-color,border-color,color,transform] group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-sea" />
                 </span>
                 <span className="mt-0.5 block text-caption leading-relaxed text-ink-tertiary">{entry.desc}</span>
               </span>

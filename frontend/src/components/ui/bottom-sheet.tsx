@@ -8,6 +8,8 @@ interface BottomSheetProps {
   onClose: () => void
   title?: string
   subtitle?: string
+  description?: string
+  restoreFocus?: () => void
   grouped?: boolean
   children: ReactNode
   className?: string
@@ -30,6 +32,8 @@ export function BottomSheet({
   onClose,
   title,
   subtitle,
+  description,
+  restoreFocus,
   grouped = false,
   children,
   className,
@@ -116,6 +120,7 @@ export function BottomSheet({
           ref={contentRef}
           onCloseAutoFocus={(event) => {
             event.preventDefault()
+            if (restoreFocus) { restoreFocus(); return }
             const previousFocus = previousFocusRef.current
             if (previousFocus?.isConnected) previousFocus.focus()
           }}
@@ -144,11 +149,11 @@ export function BottomSheet({
                   <DialogPrimitive.Description className="mt-0.5 truncate text-[12px] text-ink-disabled">
                     {subtitle}
                   </DialogPrimitive.Description>
-                ) : (
+                ) : !description ? (
                   <DialogPrimitive.Description className="sr-only">
                     {title || "面板详情"}
                   </DialogPrimitive.Description>
-                )}
+                ) : null}
               </div>
               <DialogPrimitive.Close
                 aria-label="关闭"
@@ -158,7 +163,10 @@ export function BottomSheet({
               </DialogPrimitive.Close>
             </div>
           </div>
-          <div className="ios-scroll min-h-0 flex-1 overflow-y-auto px-5">{children}</div>
+          <div className="ios-scroll min-h-0 flex-1 overflow-y-auto px-5">
+            {description && <DialogPrimitive.Description className="mb-4 text-[13.5px] leading-relaxed text-ink-soft">{description}</DialogPrimitive.Description>}
+            {children}
+          </div>
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

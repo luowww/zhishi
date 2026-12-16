@@ -3,11 +3,17 @@ import { MemoryRouter } from "react-router-dom"
 import { expect, it, vi } from "vitest"
 import { previousTaskDayISO, taskDayISO } from "@/lib/taskDay"
 import { TASKS_EVENT } from "@/lib/taskNotify"
-import { TasksPage } from "./TasksPage"
+import { GroupedTaskHistory } from "./TasksPage"
+import { useTaskHistory } from "./useTaskHistory"
+
+function TasksPage() {
+  const date = taskDayISO()
+  const history = useTaskHistory(true, 60, "test", date)
+  return <GroupedTaskHistory history={history} today={date} />
+}
 
 const api = vi.hoisted(() => ({ getHistory: vi.fn(), getToday: vi.fn() }))
 vi.mock("@/lib/api", () => ({ tasksApi: api }))
-vi.mock("@/components/layout/AppShell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => children }))
 
 function today(title: string) {
   return {

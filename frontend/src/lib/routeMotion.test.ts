@@ -13,6 +13,8 @@ describe("classifyRouteTransition", () => {
     ["/library", "/library/book-a", "push"],
     ["/plugins", "/plugins/market", "push"],
     ["/", "/tasks", "push"],
+    ["/", "/calendar", "push"],
+    ["/calendar", "/", "pop"],
     ["/quiz/group/g1", "/quiz/doc/d1", "push"],
     ["/quiz/doc/d1", "/quiz/group/g1", "pop"],
     ["/quiz/doc/d1", "/quiz/doc/d1/questions", "push"],

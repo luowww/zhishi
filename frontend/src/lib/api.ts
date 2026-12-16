@@ -12,6 +12,8 @@ import type {
   PageQuestionResult,
 } from "@/types"
 
+import { resetPlanningCapability } from "./planningCapability"
+
 const API_BASE_STORAGE_KEY = "zhishi_api_base"
 const NICKNAME_STORAGE_KEY = "zhishi_nickname"
 const DEFAULT_API_BASE = import.meta.env.VITE_API_BASE ?? ""
@@ -55,16 +57,20 @@ export function getStoredApiBase(): string {
 }
 
 export function setApiBase(input: string) {
+  const previous = getApiBase()
   const normalized = normalizeApiBase(input)
   if (normalized) {
     localStorage.setItem(API_BASE_STORAGE_KEY, normalized)
   } else {
     localStorage.removeItem(API_BASE_STORAGE_KEY)
   }
+  if (previous !== getApiBase()) resetPlanningCapability()
 }
 
 export function clearApiBase() {
+  const previous = getApiBase()
   localStorage.removeItem(API_BASE_STORAGE_KEY)
+  if (previous !== getApiBase()) resetPlanningCapability()
 }
 
 export function getApiBase(): string {

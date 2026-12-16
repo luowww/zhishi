@@ -8,6 +8,7 @@ import { cn } from "@/lib/utils"
 const titleMap: Record<string, string> = {
   "/": "今日",
   "/home": "今日",
+  "/calendar": "学习日历",
   "/tina": "Tina",
   "/chat": "Tina",
   "/library": "资料",

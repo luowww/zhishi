@@ -53,7 +53,7 @@ export function hasDedicatedAiStream(pathname: string): boolean {
 
 /** 桌面侧栏与移动端底栏共用的单一路由归属判定（避免两端漂移） */
 export function isNavSectionActive(sectionTo: string, pathname: string): boolean {
-  if (sectionTo === "/") return pathname === "/" || pathname === "/home" || pathname === "/tina"
+  if (sectionTo === "/") return ["/", "/home", "/tina", "/calendar", "/tasks"].includes(pathname.replace(/\/+$/, "") || "/")
   if (sectionTo === "/library") {
     return (
       (pathname === "/library" || pathname.startsWith("/library/")) ||

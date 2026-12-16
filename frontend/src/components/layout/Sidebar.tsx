@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { NavLink, useLocation, useNavigate } from "react-router-dom"
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom"
 import {
   Moon,
   PanelLeftClose,
@@ -34,9 +34,8 @@ function SidebarNavItem({
   const active = isNavSectionActive(item.to, pathname)
 
   return (
-    <NavLink
+    <Link
       to={item.to}
-      end={item.end}
       onClick={onNavigate}
       aria-current={active ? "page" : undefined}
       aria-label={collapsed ? item.label : undefined}
@@ -65,7 +64,7 @@ function SidebarNavItem({
       >
         {item.label}
       </span>
-    </NavLink>
+    </Link>
   )
 }
 

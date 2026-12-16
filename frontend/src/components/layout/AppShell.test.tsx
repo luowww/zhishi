@@ -48,6 +48,7 @@ vi.mock("@/lib/api", () => ({
 
 vi.mock("./Sidebar", () => ({ Sidebar: () => <aside data-testid="sidebar" /> }))
 vi.mock("./Topbar", () => ({ Topbar: () => <header data-testid="topbar" /> }))
+vi.mock("@/features/calendar/MorningRolloverModal", () => ({ MorningRolloverModal: () => <div data-testid="morning-rollover" /> }))
 vi.mock("./TinaCompanionRail", () => ({
   TinaCompanionRail: () => <aside data-testid="tina-companion-rail" />,
 }))
@@ -65,6 +66,15 @@ function renderShell(route: string, noPadding = false) {
 }
 
 describe("AppShell · 双端无框壳层与移动端 iOS 26 悬浮导航", () => {
+  it("mounts the morning reminder on the study calendar", () => {
+    renderShell("/calendar")
+    expect(screen.getByTestId("morning-rollover")).toBeInTheDocument()
+  })
+
+  it.each(["/quiz/session", "/companion/doc/book", "/login", "/register", "/onboarding", "/setup"])("keeps %s free of morning reminders", (route) => {
+    renderShell(route)
+    expect(screen.queryByTestId("morning-rollover")).toBeNull()
+  })
   beforeEach(() => {
     mocks.keyboardInset = 0
   })

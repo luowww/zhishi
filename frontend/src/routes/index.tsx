@@ -3,7 +3,7 @@ import { Routes, Route, Navigate, useLocation, useParams } from "react-router-do
 import { useAuth } from "@/context/AuthContext"
 import { isServerConfigured } from "@/lib/api"
 import { DashboardPage } from "@/features/dashboard/DashboardPage"
-import { TasksPage } from "@/features/tasks/TasksPage"
+import { CalendarPage } from "@/features/calendar/CalendarPage"
 import { OnboardingPage } from "@/features/onboarding/OnboardingPage"
 import { NotesPage } from "@/features/notes/NotesPage"
 import { NoteDetailPage } from "@/features/notes/NoteDetailPage"
@@ -150,7 +150,8 @@ export function AppRoutes() {
       <Route path="/knowledge" element={<Navigate to="/library" replace />} />
       <Route path="/knowledge/doc/:docId" element={<RequireServer><DocumentViewPage /></RequireServer>} />
       <Route path="/knowledge/upload" element={<RequireServer><UploadPage /></RequireServer>} />
-      <Route path="/tasks" element={<RequireServer><TasksPage /></RequireServer>} />
+      <Route path="/calendar" element={<RequireServer><CalendarPage /></RequireServer>} />
+      <Route path="/tasks" element={<LegacyHubRedirect to="/calendar" />} />
       <Route path="/analytics" element={<RequireServer><LearningAnalyticsPage /></RequireServer>} />
       <Route path="/analytics/report" element={<RequireServer><LearningReportPage /></RequireServer>} />
       <Route path="/analytics/report/:reportId" element={<RequireServer><LearningReportPage /></RequireServer>} />

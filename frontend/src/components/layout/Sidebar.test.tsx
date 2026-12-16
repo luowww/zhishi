@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react"
+import { act, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter } from "react-router-dom"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -101,6 +101,11 @@ describe("Sidebar · 方案 C 无框 5 主入口冻结规范（02.05.02 / 02.05.
     renderSidebar("/")
     expect(screen.queryByRole("button", { name: "Tina 伴读" })).toBeNull()
     expect(document.querySelector("canvas")).toBeNull()
+  })
+
+  it.each(["/calendar", "/tasks"])("%s 仍属于今日导航", async (route) => {
+    await act(async () => { renderSidebar(route) })
+    expect(screen.getByRole("link", { name: "今日" })).toHaveAttribute("aria-current", "page")
   })
 
   it("底部快捷明暗切换按钮可在亮/暗模式间切换", async () => {

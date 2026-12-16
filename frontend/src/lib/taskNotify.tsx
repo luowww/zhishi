@@ -70,7 +70,7 @@ export function noticeTodayTasks(res?: {
   day_complete?: boolean
   refill_pending?: boolean
   pending_count?: number
-} | null) {
+} | null, source: "read" | "update" = "update") {
   if (!res) return
   if (!res.day_complete) dayCompleteNotified = false
   notifyDayComplete(res.day_complete)
@@ -92,6 +92,6 @@ export function noticeTodayTasks(res?: {
     })
   }
   if (typeof window !== "undefined" && isTodayTasksSnapshot(res)) {
-    window.dispatchEvent(new CustomEvent(TASKS_EVENT, { detail: res }))
+    window.dispatchEvent(Object.assign(new CustomEvent(TASKS_EVENT, { detail: res }), { source }))
   }
 }

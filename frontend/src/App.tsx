@@ -1,5 +1,5 @@
 import { BrowserRouter } from "react-router-dom"
-import { useEffect } from "react"
+import { useEffect, useSyncExternalStore } from "react"
 import { ThemeProvider, useTheme } from "next-themes"
 import { toast } from "sonner"
 import { UIProvider } from "@/context/UIContext"
@@ -14,7 +14,8 @@ import { GlobalTipCapture } from "@/components/layout/GlobalTipCapture"
 import { useActiveTime } from "@/hooks/useActiveTime"
 import { achievementsApi, tasksApi } from "@/lib/api"
 import { BRAND_CONFIG } from "@/lib/brand"
-import { noticeTodayTasks } from "@/lib/taskNotify"
+import { planningGeneration, subscribePlanningGeneration } from "@/lib/planningCapability"
+import { noticeTodayTasks, TASKS_EVENT } from "@/lib/taskNotify"
 import { RouteMotionProvider } from "@/lib/routeMotion"
 
 function ThemeMetaSync() {
@@ -34,28 +35,35 @@ function ThemeMetaSync() {
 }
 
 function TaskWatcher() {
+  const generation = useSyncExternalStore(subscribePlanningGeneration, planningGeneration)
   useEffect(() => {
     let cancelled = false
     let timer = 0
+    let revision = 0
+    const onTasks = () => { revision += 1 }
+    const current = () => !cancelled && planningGeneration() === generation
     const tick = () => {
+      const requested = revision
       tasksApi
         .getToday()
         .then((res) => {
-          if (cancelled) return
-          noticeTodayTasks(res)
+          if (!current()) return
+          if (requested === revision) noticeTodayTasks(res)
           const wait = res.refill_pending ? 2500 : 180_000
           timer = window.setTimeout(tick, wait)
         })
         .catch(() => {
-          if (!cancelled) timer = window.setTimeout(tick, 180_000)
+          if (current()) timer = window.setTimeout(tick, 180_000)
         })
     }
+    window.addEventListener(TASKS_EVENT, onTasks)
     tick()
     return () => {
       cancelled = true
       window.clearTimeout(timer)
+      window.removeEventListener(TASKS_EVENT, onTasks)
     }
-  }, [])
+  }, [generation])
   return null
 }
 

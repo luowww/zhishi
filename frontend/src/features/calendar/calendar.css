@@ -1,0 +1,38 @@
+.study-date-selector {
+  container-type: inline-size;
+}
+
+.study-date-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
+}
+
+.study-date-weekday {
+  display: none;
+}
+
+@container (min-width: 176px) {
+  .study-date-grid {
+    grid-template-columns: repeat(4, minmax(44px, 1fr));
+  }
+}
+
+@container (min-width: 308px) {
+  .study-date-grid {
+    grid-template-columns: repeat(7, minmax(44px, 1fr));
+  }
+
+  .study-date-weekday {
+    display: block;
+  }
+
+  .study-date-compact-weekday {
+    display: none;
+  }
+}
+
+@container (min-width: 412px) {
+  .study-rhythm-row {
+    flex-wrap: nowrap;
+  }
+}

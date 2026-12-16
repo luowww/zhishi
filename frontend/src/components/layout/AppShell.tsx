@@ -11,6 +11,7 @@ import { useKeyboardInset } from "@/hooks/useKeyboardInset"
 import { useOverflowDebug } from "@/lib/overflowDebug"
 import { useRouteTransitionKind, type RouteTransitionKind } from "@/lib/routeMotion"
 import { cn } from "@/lib/utils"
+import { MorningRolloverModal } from "@/features/calendar/MorningRolloverModal"
 
 interface AppShellProps {
   children: ReactNode
@@ -190,6 +191,7 @@ export function AppShell({
 
       {/* 移动端 Apple iOS 26 底部悬浮双岛导航 */}
       {showMobileBar && <MobileTabBar paperSurface={mobileSurface === "paper"} />}
+      {!isImmersive && !dedicatedAi && <MorningRolloverModal />}
     </div>
   )
 }

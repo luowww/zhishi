@@ -8,7 +8,7 @@ const IMMERSIVE = new Set(["/tina", "/chat", "/onboarding", "/login", "/register
 // Match route families at segment boundaries. URL nesting is independent of UI depth.
 const SESSION = /^\/(?:quiz\/session|quiz\/question|quiz\/doc\/[^/]+\/questions|training|study\/practice)(?:\/|$)/
 const DETAIL = /^\/(?:library|knowledge\/doc|quiz\/doc|exam-papers|study\/(?:workspace|chapter|history)|companion\/doc|question-gen\/doc)\/.+/
-const COLLECTION = /^\/(?:quiz\/group|tasks|knowledge\/upload|study\/graph|analytics\/report)(?:\/|$)|^\/(?:plugins|notes)\/.+/
+const COLLECTION = /^\/(?:quiz\/group|calendar|tasks|knowledge\/upload|study\/graph|analytics\/report)(?:\/|$)|^\/(?:plugins|notes)\/.+/
 const COMPANION_DOC = /^\/companion\/doc\/.+/
 const COMPANION_LINK = /^\/(?:quiz\/doc|notes)\/.+/
 

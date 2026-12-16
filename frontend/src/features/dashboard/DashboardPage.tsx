@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react"
 import { Link, useNavigate } from "react-router-dom"
 import {
   ArrowUp,
@@ -22,11 +22,17 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { DailyTaskRow, resolveTaskRoute } from "@/features/tasks/TasksPage"
+import { useTaskHistory } from "@/features/tasks/useTaskHistory"
+import { CalendarSwitch } from "@/features/calendar/CalendarControls"
+import { asDailyTask, dayTasks, monday, reconcilePlanDays, shift, shortDate, unplannedTasks, usePlanningIdentity } from "@/features/calendar/calendarModel"
+import { refreshSchedule, useSchedule } from "@/features/calendar/useSchedule"
+import { WeekRhythmStrip } from "@/features/calendar/WeekRhythmStrip"
 import { useAuth } from "@/context/AuthContext"
 import { useUI } from "@/context/UIContext"
 import { analyticsApi, authApi, profileApi, tasksApi } from "@/lib/api"
 import { onPageSynced, usePageSync } from "@/hooks/usePageSync"
 import { isTodayTasksSnapshot, noticeTodayTasks, TASKS_EVENT } from "@/lib/taskNotify"
+import { taskDayISO } from "@/lib/taskDay"
 import { formatAccuracy } from "@/lib/utils"
 import type { ActivityStats, DailyTaskItem, LearningStats, StreakStats, TodayTasksResult } from "@/types"
 
@@ -45,7 +51,7 @@ const MORE_LINKS = [
   { label: "学情", href: "/analytics" },
   { label: "知识图谱", href: "/study/graph" },
   { label: "插件", href: "/plugins" },
-  { label: "历史任务", href: "/tasks" },
+  { label: "学习日历", href: "/calendar" },
   { label: "全屏 Tina", href: "/tina" },
   { label: "设置", href: "/settings" },
 ]
@@ -57,11 +63,36 @@ const MORE_LINKS = [
  * - 100% 接入真实 profileApi / tasksApi / analyticsApi，无手动勾选 Checkbox
  */
 export function DashboardPage() {
+  const identity = usePlanningIdentity()
+  return <DashboardWorkspace key={JSON.stringify([identity.account, identity.api?.generation])} {...identity} />
+}
+
+function DashboardWorkspace({ api, account }: ReturnType<typeof usePlanningIdentity>) {
   const navigate = useNavigate()
   const { user } = useAuth()
   const { openTinaWithPrompt, openTinaCamera } = useUI()
+  const [selectedDay, setSelectedDay] = useState<string>()
+  const [weekAnchor, setWeekAnchor] = useState(taskDayISO)
+  const weekStart = monday(weekAnchor)
+  const schedule = useSchedule(api, weekStart, shift(weekStart, 6))
+  if (monday(schedule.today) !== weekStart) setWeekAnchor(schedule.today)
+  const selected = selectedDay ?? schedule.today
+  const viewingToday = selected === schedule.today
+  const useHistory = Boolean(account && (schedule.unavailable || schedule.error) && selected <= schedule.today)
+  const mounted = useRef(false)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+  const current = () => mounted.current && (!api || api.isCurrent())
+  const history = useTaskHistory(useHistory, 7, account ?? "", schedule.today, () => refreshSchedule(api, current))
 
-  const [today, setToday] = useState<TodayTasksResult | null>(null)
+  const [snapshot, setSnapshot] = useState<{ data: TodayTasksResult; day: string }>()
+  const snapshotRevision = useRef(0)
+  const effectiveDay = useRef(schedule.today)
+  useLayoutEffect(() => { effectiveDay.current = schedule.today }, [schedule.today])
+  const today = snapshot?.day === schedule.today ? snapshot.data : undefined
+  const setToday = (data: TodayTasksResult) => setSnapshot({ data, day: effectiveDay.current })
   const [activity, setActivity] = useState<ActivityStats | null>(null)
   const [streak, setStreak] = useState<StreakStats | null>(null)
   const [stats, setStats] = useState<LearningStats | null>(null)
@@ -92,14 +123,15 @@ export function DashboardPage() {
 
   useEffect(() => {
     const onTasks = (ev: Event) => {
-      const detail = (ev as CustomEvent).detail
-      if (isTodayTasksSnapshot(detail) && "tasks" in detail) {
-        setToday(detail as TodayTasksResult)
+      const detail = (ev as CustomEvent<TodayTasksResult>).detail
+      if (current() && isTodayTasksSnapshot(detail) && Array.isArray(detail.tasks)) {
+        snapshotRevision.current += 1
+        setToday(detail)
       }
     }
     window.addEventListener(TASKS_EVENT, onTasks)
     return () => window.removeEventListener(TASKS_EVENT, onTasks)
-  }, [])
+  }, [api])
 
   useEffect(() => {
     let cancelled = false
@@ -108,7 +140,7 @@ export function DashboardPage() {
       .catch(() => null)
       .then(() => profileApi.get())
       .then((profile) => {
-        if (cancelled) return
+        if (cancelled || !current()) return
         if (!profile.has_goal && profile.onboarding_status !== "completed") {
           navigate("/onboarding", { replace: true })
           return
@@ -122,10 +154,11 @@ export function DashboardPage() {
         return tasksApi.ensureToday()
       })
       .then((res) => {
-        if (cancelled || !res) return
+        if (cancelled || !current() || !res) return
         setToday(res)
         if (res.goal?.text) setGoalText(res.goal.text)
         noticeTodayTasks(res)
+        schedule.reload()
       })
       .catch(() => {})
       .finally(() => {
@@ -135,9 +168,26 @@ export function DashboardPage() {
     return () => {
       cancelled = true
     }
-  }, [navigate])
+  }, [navigate, api, schedule.reload])
 
-  const tasks = today?.tasks ?? []
+  useEffect(() => {
+    if (!account) return
+    let active = true
+    const revision = snapshotRevision.current
+    void tasksApi.getToday().then((data) => {
+      if (active && current() && data && revision === snapshotRevision.current) noticeTodayTasks(data, "read")
+    }).catch(() => {})
+    return () => { active = false }
+  }, [account, api, schedule.today])
+
+  const planDays = reconcilePlanDays(schedule.plan?.days ?? [], today?.tasks ?? [])
+  const planToday = planDays.find((day) => day.date === schedule.today)
+  const selectedPlanDay = planDays.find((day) => day.date === selected)
+  const legacy = unplannedTasks(planDays, history.tasks)
+  const tasks = [...(planToday?.tasks.map(asDailyTask) ?? []),
+    ...unplannedTasks(planDays, today?.tasks ?? dayTasks(legacy, schedule.today))]
+  const visibleTasks = viewingToday ? tasks : [...(selectedPlanDay?.tasks.map(asDailyTask) ?? []),
+    ...(selected < schedule.today ? dayTasks(legacy, selected) : [])]
   const doneCount = tasks.filter((task) => task.status === "completed").length
   const dayComplete = tasks.length > 0 ? doneCount === tasks.length : Boolean(today?.day_complete)
   const primaryTask = tasks.find((task) => task.status === "pending")
@@ -167,14 +217,16 @@ export function DashboardPage() {
         ...(goal?.attributes ? { attributes: goal.attributes } : {}),
         ...(goal?.valid_until ? { valid_until: goal.valid_until } : {}),
       })
+      if (!current()) return
       setGoalText(text)
       setGoalEditorOpen(false)
       toast.success("学习目标已更新")
       void tasksApi.ensureToday().then((res) => {
-        setToday((prev) => ({
-          ...res,
-          goal: res.goal ? { ...res.goal, text } : (prev?.goal ?? null),
-        }))
+        if (!current()) return
+        const updated = { ...res, goal: res.goal ? { ...res.goal, text } : today?.goal ?? null }
+        setToday(updated)
+        noticeTodayTasks(updated)
+        schedule.reload()
       }).catch(() => null)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "保存学习目标失败")
@@ -188,9 +240,11 @@ export function DashboardPage() {
     setRefreshing(true)
     try {
       const res = await tasksApi.ensureToday()
+      if (!current()) return
       setToday(res)
       if (res.goal?.text) setGoalText(res.goal.text)
       noticeTodayTasks(res)
+      schedule.reload()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "刷新今日任务失败")
     } finally {
@@ -203,21 +257,23 @@ export function DashboardPage() {
     setRestoringId(task.id)
     try {
       const res = await tasksApi.restore(task.id)
-      setToday((prev) => {
+      if (!current()) return
+      setSnapshot((prev) => {
         if (!prev) return prev
-        const nextTasks = prev.tasks.map((item) => item.id === res.task.id ? res.task : item)
+        const nextTasks = prev.data.tasks.map((item) => item.id === res.task.id ? res.task : item)
         return {
-          ...prev,
+          ...prev, data: { ...prev.data,
           tasks: nextTasks,
           pending_count: nextTasks.filter((item) => item.status === "pending").length,
           expired_count: nextTasks.filter((item) => item.status === "expired").length,
           day_complete: nextTasks.every((item) => item.status === "completed"),
-        }
+        } }
       })
       noticeTodayTasks({ tasks: [res.task], completed_tasks: res.completed_tasks })
+      schedule.reload()
       if (res.task.status === "pending") toast.success("已恢复，今天内可继续完成")
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "恢复失败")
+      if (current()) toast.error("这项任务暂时没能恢复，再试一次就好。")
     } finally {
       setRestoringId(null)
     }
@@ -233,33 +289,46 @@ export function DashboardPage() {
     openTinaWithPrompt(q)
   }
 
-  const taskActions = (
+  const taskActions = viewingToday ? (
     <div className="flex shrink-0 items-center gap-1">
       <Button type="button" variant="ghost" size="sm" disabled={tasksBusy}
-        onClick={() => void refreshTasks()} className="min-h-[44px] md:min-h-0">
+        onClick={() => void refreshTasks()} className="max-lg:min-h-11 max-lg:min-w-11">
         <RefreshCw className="size-3.5" />
         {refreshing ? "刷新中…" : "刷新任务"}
       </Button>
-      <Button asChild variant="ghost" size="sm" className="min-h-[44px] md:min-h-0">
-        <Link to="/tasks">历史任务</Link>
-      </Button>
     </div>
+  ) : (
+    <Button variant="ghost" size="sm" className="max-lg:min-h-11 max-lg:min-w-11" onClick={() => setSelectedDay(undefined)}>回到今天</Button>
   )
-  const taskRows = tasks.map((task) => (
-    <DailyTaskRow key={task.id} task={task} restoringId={restoringId} restoreDisabled={tasksBusy}
-      onRestore={(item) => void restoreTask(item)} />
+  const taskRows = visibleTasks.map((task) => (
+    <DailyTaskRow key={task.id} task={task} restoringId={restoringId ?? history.restoringId} restoreDisabled={tasksBusy}
+      onRestore={(item) => viewingToday ? void restoreTask(item) : void history.restore(item)} />
   ))
-  const completionBanner = dayComplete && (
+  const completionBanner = viewingToday && dayComplete && (
     <p role="status" className="flex items-center gap-2 border-t border-line-light px-1 py-3 text-[13.5px] font-medium text-success">
       <CheckCircle2 className="size-4 shrink-0" />
       今日任务已完成
     </p>
   )
-  const refillBanner = today?.refill_pending && (
+  const refillBanner = viewingToday && today?.refill_pending && (
     <p role="status" className="border-t border-line-light px-1 py-2.5 text-[12.5px] text-ink-soft">
       Tina 正在评估是否补充新任务…
     </p>
   )
+  const taskSectionTitle = viewingToday ? "今日任务" : `${shortDate(selected)} 的学习任务`
+  const weekStrip = <WeekRhythmStrip today={schedule.today} selected={selected} days={planDays}
+    fallbackTasks={[...legacy, ...unplannedTasks(planDays, today?.tasks ?? []).map((task) => ({ ...task, for_date: schedule.today }))]} onSelect={(date) => setSelectedDay(date === schedule.today ? undefined : date)} />
+  const selectedDayStatus = <>
+    {schedule.error && <div className="py-2 text-[13.5px] text-ink-soft">
+      暂时没取到学习排期。<Button variant="ghost" size="sm" onClick={schedule.reload}>再试一次</Button>
+    </div>}
+    {!viewingToday && visibleTasks.length === 0 && <p role="status" className="py-4 text-[13.5px] text-ink-soft">
+      {selected > schedule.today && (schedule.unavailable || schedule.error) ? "这一天还没有排好学习计划。"
+        : history.loading || schedule.loading ? "正在读取这一天的安排…"
+        : history.historyFailed ? "任务记录暂时没取到，可以稍后再来看看。"
+        : "这一天没有学习任务。"}
+    </p>}
+  </>
 
   return (
     <AppShell maxWidth={960} mobileSurface="grouped">
@@ -287,6 +356,7 @@ export function DashboardPage() {
             </Button>
           </div>
         </div>
+        <div className="flex justify-end"><CalendarSwitch /></div>
 
         {/* Hero 当前优先焦点卡 */}
         <div className="rounded-[22px] border border-line-light bg-ios-card p-4">
@@ -377,17 +447,21 @@ export function DashboardPage() {
         </div>
 
         <section>
+          {weekStrip}
           <div className="flex items-center justify-between gap-2 px-1">
-            <h2 className="text-[13px] font-semibold text-ink-soft">今日任务</h2>
+            <h2 className="text-[13px] font-semibold text-ink-soft">{taskSectionTitle}</h2>
             {taskActions}
           </div>
           {completionBanner}
-          {tasks.length > 0 && <InsetGroup>{taskRows}</InsetGroup>}
+          {refillBanner}
+          {selectedDayStatus}
+          {visibleTasks.length > 0 && <InsetGroup>{taskRows}</InsetGroup>}
         </section>
       </div>
 
       {/* ================= 桌面端 Claude 风格极简聚焦视图 (md+) ================= */}
       <div className="hidden min-h-[calc(100dvh-110px)] flex-col items-center justify-center py-8 md:flex">
+        <div className="mb-4 self-end"><CalendarSwitch /></div>
         <div className="w-full max-w-[660px]">
           <div className="text-center">
             <div className="flex items-center justify-center gap-2 text-[12.5px] tabular-nums text-ink-disabled">
@@ -457,29 +531,31 @@ export function DashboardPage() {
           </div>
 
           <section className="mt-10">
-            <div className="mb-1 flex items-center justify-between gap-2">
-              <h2 className="text-[15px] font-semibold text-ink">今日任务</h2>
+            {weekStrip}
+            <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-[15px] font-semibold text-ink">{taskSectionTitle}</h2>
               {taskActions}
             </div>
-            <p className="mb-3 text-[12px] tabular-nums text-ink-disabled">
+            {viewingToday && <p className="mb-3 text-[12px] tabular-nums text-ink-disabled">
               今日已学 {todayMinutes} 分钟 · 连续 {streakDays} 天 · 正确率 {accuracyText}
-            </p>
+            </p>}
 
             {completionBanner}
             {refillBanner}
-            {loading ? (
+            {selectedDayStatus}
+            {viewingToday && loading ? (
               <div className="space-y-3 border-t border-line-light pt-3">
                 <Skeleton className="h-12 w-full rounded-xl" />
                 <Skeleton className="h-12 w-full rounded-xl" />
               </div>
-            ) : tasks.length === 0 ? (
+            ) : viewingToday && visibleTasks.length === 0 ? (
               <div className="flex items-center justify-between gap-4 border-t border-line-light py-5 text-[13.5px] text-ink-soft">
                 <span>暂无待办任务，打开讲义或完成练习即可积累学习记录。</span>
                 <Link to="/library" className="shrink-0 font-medium text-sea hover:underline">
                   前往资料 →
                 </Link>
               </div>
-            ) : (
+            ) : visibleTasks.length > 0 && (
               <div className="divide-y divide-line-light border-t border-line-light">{taskRows}</div>
             )}
           </section>

@@ -1,13 +1,18 @@
-import { render, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter } from "react-router-dom"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { TASKS_EVENT } from "@/lib/taskNotify"
+import { resetPlanningCapability } from "@/lib/planningApi"
 
 const mocks = vi.hoisted(() => ({
   getProfile: vi.fn(),
   ensureToday: vi.fn(),
   putGoal: vi.fn(),
   restore: vi.fn(),
+  getToday: vi.fn(),
+  getHistory: vi.fn(),
+  authed: false,
   getActivity: vi.fn(),
   getStreak: vi.fn(),
   getStats: vi.fn(),
@@ -23,7 +28,7 @@ vi.mock("react-router-dom", async (importOriginal) => {
 })
 
 vi.mock("@/context/AuthContext", () => ({
-  useAuth: () => ({ user: { id: 1, nickname: "林远", email: "me@example.com" } }),
+  useAuth: () => ({ authPhase: mocks.authed ? "authed" : "unknown", username: "dashboard-test", user: { id: 1, nickname: "林远", email: "me@example.com" } }),
 }))
 
 vi.mock("@/context/UIContext", () => ({
@@ -62,10 +67,11 @@ vi.mock("@/hooks/usePageSync", () => ({
   onPageSynced: () => () => {},
 }))
 
-vi.mock("@/lib/api", () => ({
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/api")>(),
   authApi: { zhixuPull: mocks.zhixuPull },
   profileApi: { get: mocks.getProfile },
-  tasksApi: { ensureToday: mocks.ensureToday, putGoal: mocks.putGoal, restore: mocks.restore },
+  tasksApi: { ensureToday: mocks.ensureToday, putGoal: mocks.putGoal, restore: mocks.restore, getToday: mocks.getToday, getHistory: mocks.getHistory },
   analyticsApi: {
     getActivity: mocks.getActivity,
     getStreak: mocks.getStreak,
@@ -77,7 +83,9 @@ import { DashboardPage } from "./DashboardPage"
 
 describe("DashboardPage · 新版「今日」极简聚焦页（02.05.02）", () => {
   beforeEach(() => {
-    vi.clearAllMocks()
+    vi.setSystemTime(new Date(2026, 11, 16, 10))
+    vi.resetAllMocks()
+    mocks.authed = false
     mocks.zhixuPull.mockResolvedValue(null)
     mocks.getProfile.mockResolvedValue({
       nickname: "林远",
@@ -89,6 +97,8 @@ describe("DashboardPage · 新版「今日」极简聚焦页（02.05.02）", () 
     mocks.getStreak.mockResolvedValue({ current_streak: 5 })
     mocks.getStats.mockResolvedValue({ questions: { accuracy_rate: 0.82 } })
     mocks.putGoal.mockResolvedValue({ ok: true })
+    mocks.getToday.mockResolvedValue({ tasks: [], pending_count: 0 })
+    mocks.getHistory.mockResolvedValue({ tasks: [] })
     mocks.ensureToday.mockResolvedValue({
       pending_count: 1,
       goal: { text: "2027 考研数学一" },
@@ -105,6 +115,35 @@ describe("DashboardPage · 新版「今日」极简聚焦页（02.05.02）", () 
         },
       ],
     })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    resetPlanningCapability()
+  })
+
+  it("uses real task history when planning is unavailable and switches back to today", async () => {
+    vi.setSystemTime(new Date(2026, 11, 16, 9))
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 501 })))
+    mocks.authed = true
+    mocks.getToday.mockResolvedValue({ pending_count: 1, tasks: [{
+      id: "today", title: "今日复习", kind: "quiz", for_date: "2026-12-16", status: "pending",
+    }] })
+    mocks.getHistory.mockResolvedValue({ tasks: [{
+      id: "yesterday", title: "昨天完成的复习", kind: "quiz", for_date: "2026-12-15", status: "completed",
+    }, { id: "future", title: "历史接口误带的未来任务", kind: "learn", for_date: "2026-12-17", status: "pending" }] })
+    const user = userEvent.setup()
+    render(<MemoryRouter><DashboardPage /></MemoryRouter>)
+    await user.click(screen.getAllByRole("button", { name: "2026-12-15" })[0])
+    await waitFor(() => expect(mocks.getHistory).toHaveBeenCalledWith(7))
+    expect((await screen.findAllByRole("link", { name: /昨天完成的复习/ })).length).toBeGreaterThan(0)
+    await user.click(screen.getAllByRole("button", { name: "2026-12-17" })[0])
+    expect(screen.getAllByText("这一天还没有排好学习计划。").length).toBeGreaterThan(0)
+    expect(screen.queryByText("历史接口误带的未来任务")).toBeNull()
+    await user.click(screen.getAllByRole("button", { name: "回到今天" })[0])
+    expect((await screen.findAllByRole("link", { name: /今日复习/ })).length).toBeGreaterThan(0)
+    expect(screen.getAllByRole("link", { name: "日历" })[0]).toHaveAttribute("href", "/calendar")
   })
 
   it("渲染目标标题、今日任务且不渲染手动勾选 Checkbox", async () => {
@@ -150,7 +189,7 @@ describe("DashboardPage · 新版「今日」极简聚焦页（02.05.02）", () 
     expect(screen.getAllByRole("link", { name: /复测错题/ })[0]).toHaveAttribute("href", "/practice?tab=errors")
     expect(screen.getAllByRole("link", { name: /上传讲义/ })[0]).toHaveAttribute("href", "/knowledge/upload")
     expect(screen.getAllByRole("link", { name: /生成题目/ })[0]).toHaveAttribute("href", "/library")
-    expect(screen.getAllByRole("link", { name: "历史任务" })[0]).toHaveAttribute("href", "/tasks")
+    expect(screen.getAllByRole("link", { name: "展开整月" })[0]).toHaveAttribute("href", "/calendar?date=2026-12-16")
   })
 
   it("显示超时状态，恢复后按接口返回的任务状态更新", async () => {
@@ -220,7 +259,7 @@ describe("DashboardPage · 新版「今日」极简聚焦页（02.05.02）", () 
       ["学情", "/analytics"],
       ["知识图谱", "/study/graph"],
       ["插件", "/plugins"],
-      ["历史任务", "/tasks"],
+      ["学习日历", "/calendar"],
       ["全屏 Tina", "/tina"],
       ["设置", "/settings"],
     ]) {
@@ -229,5 +268,57 @@ describe("DashboardPage · 新版「今日」极简聚焦页（02.05.02）", () 
 
     await user.keyboard("{Escape}")
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "更多" })).toBeNull())
+  })
+
+  const planDate = "2026-12-16"
+  const task = { id: "new", title: "刚派发的复习", kind: "quiz", for_date: planDate, status: "pending" }
+  const planTask = { ...task, task_date: planDate, locked: true }
+
+  it("rereads planning after ensureToday and reconciles a genuine live snapshot by ID", async () => {
+    vi.setSystemTime(new Date("2026-12-16T09:00:00+08:00"))
+    mocks.authed = true
+    let issue!: (result: unknown) => void
+    mocks.ensureToday.mockImplementationOnce(() => new Promise((resolve) => { issue = resolve }))
+    const fetch = vi.fn(async () => Response.json({ version: 12, today: planDate, timezone: "Asia/Shanghai", day_boundary_hour: 4,
+      days: [{ date: planDate, tasks: fetch.mock.calls.length === 1 ? [] : [planTask] }],
+    }))
+    vi.stubGlobal("fetch", fetch)
+    render(<MemoryRouter><DashboardPage /></MemoryRouter>)
+    await waitFor(() => expect(mocks.ensureToday).toHaveBeenCalledOnce())
+    expect(fetch).toHaveBeenCalledOnce()
+    await act(async () => issue({ pending_count: 1, tasks: [task] }))
+    expect((await screen.findAllByRole("link", { name: /刚派发的复习/ })).length).toBeGreaterThan(0)
+    await waitFor(() => expect(fetch.mock.calls.length).toBeGreaterThan(1))
+    const before = fetch.mock.calls.length
+    const detail = { pending_count: 0, day_complete: true, tasks: [{ ...task, status: "completed" }] }
+    const publish = () => window.dispatchEvent(new CustomEvent(TASKS_EVENT, { detail }))
+    await act(async () => { publish() })
+    expect(screen.getAllByRole("link", { name: /刚派发的复习/ })[0]).toHaveTextContent("已核销")
+    expect(fetch).toHaveBeenCalledTimes(before + 1)
+    await act(async () => { publish() })
+    expect(fetch).toHaveBeenCalledTimes(before + 1)
+  })
+
+  it.each([500, 501])("waits for legacy history after a planning %s", async (status) => {
+    vi.setSystemTime(new Date("2026-12-16T09:00:00+08:00"))
+    mocks.authed = true
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status })))
+    let finish!: (result: unknown) => void
+    let fail!: (error: Error) => void
+    mocks.getHistory.mockImplementationOnce(() => new Promise((resolve, reject) => { finish = resolve; fail = reject }))
+    render(<MemoryRouter><DashboardPage /></MemoryRouter>)
+    fireEvent.click(screen.getAllByRole("button", { name: "2026-12-15" })[0])
+    await waitFor(() => expect(mocks.getHistory).toHaveBeenCalledWith(7))
+    expect(screen.getAllByText("正在读取这一天的安排…")).toHaveLength(2)
+    expect(screen.queryByText("这一天没有学习任务。")).toBeNull()
+    if (status === 500) {
+      await act(async () => finish({ tasks: [{ ...task, title: "旧记录仍可查看", for_date: "2026-12-15" }] }))
+      expect(screen.getAllByRole("link", { name: /旧记录仍可查看/ })).toHaveLength(2)
+      expect(screen.getAllByText("暂时没取到学习排期。")).toHaveLength(2)
+    } else {
+      await act(async () => fail(new Error("HTTP 500")))
+      expect(screen.getAllByText("任务记录暂时没取到，可以稍后再来看看。")).toHaveLength(2)
+      expect(screen.queryByText("这一天没有学习任务。")).toBeNull()
+    }
   })
 })

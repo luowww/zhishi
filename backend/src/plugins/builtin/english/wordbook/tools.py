@@ -183,15 +183,15 @@ def build_tools(api) -> list[Callable]:
                 return (
                     "今天没有待复习的生词"
                     f"（还有 {data['new_pending']} 个新词没学过，"
-                    "用 english_wordbook_session 开始学）。"
+                    "用 english_session 开始学）。"
                 )
             return (
-                "今天没有待复习的生词。可以用 english_wordbook_add 加新词，"
+                "今天没有待复习的生词。可以用 english_add 加新词，"
                 "或先休息。"
             )
         lines = [f"待复习 {len(cards)} 个词："]
         lines.extend(_due_line(index, card) for index, card in enumerate(cards, start=1))
-        lines.append(f"复习结果用 english_wordbook_review 记录（{_RATING_HINT}）。")
+        lines.append(f"复习结果用 english_review 记录（{_RATING_HINT}）。")
         return "\n".join(lines)
 
     def review(word: str, rating: str) -> str:
@@ -209,7 +209,7 @@ def build_tools(api) -> list[Callable]:
         if store.card_status(card) == store.STATUS_MASTERED:
             text += (
                 "\n这个单词已进入「已掌握」（毕业）状态，不再自动复习；"
-                "想重学可以调用 english_wordbook_reopen。"
+                "想重学可以调用 english_reopen。"
             )
         return text
 
@@ -268,25 +268,25 @@ def build_tools(api) -> list[Callable]:
                     f"{data['new_today']}/{data['new_limit']}）。"
                 ),
                 (
-                    "回答后用 english_wordbook_review 记录评分；"
-                    "要重新开始一轮用 english_wordbook_session(reset=true)。"
+                    "回答后用 english_review 记录评分；"
+                    "要重新开始一轮用 english_session(reset=true)。"
                 ),
             ]
             return "\n".join(lines)
         if data.get("total", 0) == 0:
-            return "生词本是空的。先用 english_wordbook_add 加几个词，再开始复习会话。"
+            return "生词本是空的。先用 english_add 加几个词，再开始复习会话。"
         reason = str(data.get("reason") or "")
         if reason == "new_quota":
             return (
                 f"今天的 {data['new_limit']} 个新词额度已经用完了"
                 f"（今日新学 {data['new_today']} 个，已介绍未复习的也计入）。"
-                "可以用 english_wordbook_goal 调整每日新词上限，或先复习待复习的词。"
+                "可以用 english_goal 调整每日新词上限，或先复习待复习的词。"
             )
         if reason == "round_limit":
             return (
                 f"这一轮已经取满 {data['asked_count']} 个词（单轮上限），"
                 "为避免重复不再继续。要再来一轮，调用 "
-                "english_wordbook_session(reset=true)。"
+                "english_session(reset=true)。"
             )
         if reason == "round_done":
             skipped = int(data.get("skipped_pending") or 0)
@@ -297,7 +297,7 @@ def build_tools(api) -> list[Callable]:
             )
             return (
                 f"这一轮已经过完 {data['asked_count']} 个词了。{extra}"
-                "要再来一轮，调用 english_wordbook_session(reset=true)。"
+                "要再来一轮，调用 english_session(reset=true)。"
             )
         return "今天没有要复习的词，也没有到额度上限的新词可学，先休息一下或加几个新词吧。"
 
@@ -329,14 +329,14 @@ def build_tools(api) -> list[Callable]:
         if total == 0:
             if clean_prefix:
                 return f"生词本里没有以「{clean_prefix}」开头的词。"
-            return "生词本里还没有词，先用 english_wordbook_add 加一个吧。"
+            return "生词本里还没有词，先用 english_add 加一个吧。"
         scope = f"（前缀「{clean_prefix}」）" if clean_prefix else ""
         lines = [f"生词本共 {total} 个词{scope}，显示前 {len(cards)} 个："]
         lines.extend(_word_line(index, card) for index, card in enumerate(cards, start=1))
         if any(store.card_status(card) == store.STATUS_MASTERED for card in cards):
             lines.append(
                 "（已掌握的词默认毕业、不再自动复习；想重学可以调用 "
-                "english_wordbook_reopen。）"
+                "english_reopen。）"
             )
         return "\n".join(lines)
 

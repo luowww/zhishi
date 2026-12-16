@@ -1,6 +1,6 @@
 """Chat 服务：对话会话管理、RAG 检索工具、tina Agent 流式回复、citation。
 
-ChatService 持有对话领域逻辑（会话 CRUD + 消息收发），内部组合 ChatRAGTools。
+ChatService 持有对话领域逻辑（会话 CRUD + 消息收发），内部组合 ChatTools。
 """
 
 from __future__ import annotations

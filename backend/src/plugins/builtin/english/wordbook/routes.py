@@ -10,7 +10,7 @@
 
 ``status`` 取值：``all``（默认，全部）/ ``due``（学过且到期）/ ``new``（还没学过）/
 ``mastered``（已掌握，毕业态）。``due`` 不包含已掌握的词——想重学请用
-``english_wordbook_reopen`` 工具把它放回复习队列（P1-3 的产品决策）。
+``english_reopen`` 工具把它放回复习队列（P1-3 的产品决策）。
 ``limit`` 必须是正整数：``0`` / 负数 / 非数字返回可读错误（``WORDBOOK_LIMIT_INVALID``），
 不再静默变成 1 条（P3-7）。``total`` 是**当前过滤条件**下的总数（``status=all`` 时等于
 词本总数），页面用 ``total_path`` 显示「共 N 条，已显示前 M 条」。
@@ -43,7 +43,7 @@ def build_routes(api) -> list[tuple[str, Callable, tuple[str, ...]]]:
         """按状态过滤分页列出词卡（按 record_id 升序；cursor 传上一页的 next_cursor）。
 
         record_id 是单词的 hash，所以顺序不是字母序；需要按词排序请用
-        ``english_wordbook_list`` 工具或客户端自己排。
+        ``english_list`` 工具或客户端自己排。
 
         额外返回 ``total``：页面用 ``stat`` 显示统计、``list`` 只取一页时，
         用户能对照「共 N 条 / 当前显示前 M 条」，不会误以为词丢了（P2-2）。

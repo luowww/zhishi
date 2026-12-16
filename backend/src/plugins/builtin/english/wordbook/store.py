@@ -38,7 +38,7 @@
 :func:`card_status` 给每张卡分四种状态（**互斥**，按优先级判断）：
 
 1. ``mastered``：``reviews >= 5`` 且 ``easy_streak >= 2``（已掌握 → **毕业**：
-   不再进复习队列）。想再学用 :func:`reopen_word` / ``english_wordbook_reopen``
+   不再进复习队列）。想再学用 :func:`reopen_word` / ``english_reopen``
    显式重新排入复习（``easy_streak`` 清零、``due_at = now``）。
 2. ``new``：``reviews == 0``（加进生词本但还没学过；受「每日新词上限」约束）；
 3. ``due``：``reviews > 0`` 且 ``due_at <= now``（学过、到期该复习）；
@@ -54,7 +54,7 @@
 - ``new_remaining``：``max(0, new_limit - new_today)``——**与复习会话配额同一套账**，
   介绍过的词即使还没 review 也计入，不会再出现「stats 说还能学、session 说额度用完」；
 - ``goal`` / ``new_limit``：每日目标 / 每日新词上限（``api.state``，**设备级、不上云**，
-  可用 ``english_wordbook_goal`` 调整；语义是「本设备」，见文档 §3.4 / §11）。
+  可用 ``english_goal`` 调整；语义是「本设备」，见文档 §3.4 / §11）。
 
 复习会话（``namespace="session"``，``record_id="active"``）
 ----------------------------------------------------------
@@ -743,7 +743,7 @@ def review_word(api, word: Any, rating: Any) -> dict:
     payload, legacy_key = _load_for_mutation(api, display, key)
     if not isinstance(payload, dict):
         raise AppError(
-            f"生词本里没有「{display}」，先用 english_wordbook_add 把它加进来。",
+            f"生词本里没有「{display}」，先用 english_add 把它加进来。",
             code="WORDBOOK_WORD_MISSING",
         )
 
@@ -1301,7 +1301,7 @@ def ensure_seeded(api) -> int:
 
     为什么不放在 ``on_install``：内置插件由 registry 直接 ``register(api)`` 加载，
     **不会**走安装生命周期，``on_install`` 在生产里永远不会执行（内置也不能卸载）。
-    所以示例词改在真实入口（``english_wordbook_session`` / ``due`` / ``stats`` /
+    所以示例词改在真实入口（``english_session`` / ``due`` / ``stats`` /
     ``list`` / ``GET /words`` / ``GET /stats`` / 外部副本的 install 钩子）首次访问时补。
 
     **标记位置（P2-4）**：``api.data`` 的 ``namespace="meta"``、``record_id="seed"``，

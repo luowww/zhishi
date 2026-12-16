@@ -60,9 +60,21 @@ export function PlanningPreferencesDialog({ open, api, onClose, onSaved, restore
     } finally { if (current()) setBusy(false) }
   }
 
-  return <ScheduleDialog open={open} title="排期偏好设置" description="安排每天学多久，也给复习和休息留些空间。" onClose={() => { if (!busy) onClose() }} restoreFocus={restoreFocus}>
+  const footer = draft ? (
+    <div className="flex justify-end gap-2">
+      <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={onClose}>取消</Button>
+      <Button type="submit" form="planning-preferences-form" size="sm" disabled={busy}>保存偏好</Button>
+    </div>
+  ) : notice ? (
+    <div className="flex justify-end gap-2">
+      <Button type="button" variant="ghost" size="sm" onClick={onClose}>关闭</Button>
+      <Button type="button" size="sm" onClick={() => { setNotice(""); setRevision((value) => value + 1) }}>再试一次</Button>
+    </div>
+  ) : undefined
+
+  return <ScheduleDialog open={open} title="排期偏好设置" description="安排每天学多久，也给复习和休息留些空间。" onClose={() => { if (!busy) onClose() }} closeDisabled={busy} restoreFocus={restoreFocus} footer={footer}>
     {notice && <p role="status" className="mb-2 text-[13px] text-ink-soft">{notice}</p>}
-    {draft ? <form onSubmit={(event) => { event.preventDefault(); void save() }} className="divide-y divide-line-light">
+    {draft ? <form id="planning-preferences-form" onSubmit={(event) => { event.preventDefault(); void save() }} className="divide-y divide-line-light">
       <label className="flex items-center justify-between gap-2 py-3 text-[13.5px]">每日分钟数
         <Input type="number" required min={0} step={1} value={draft.daily_minutes} onChange={(event) => setDraft({ ...draft, daily_minutes: Number(event.target.value) })}
           className="min-h-[44px] w-24 lg:min-h-0" />
@@ -87,11 +99,6 @@ export function PlanningPreferencesDialog({ open, api, onClose, onSaved, restore
           </div>
         </fieldset>
       ))}
-      <div className="flex justify-end gap-2 pt-3">
-        <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>取消</Button>
-        <Button type="submit" disabled={busy}>保存偏好</Button>
-      </div>
-    </form> : notice ? <Button variant="ghost" onClick={() => { setNotice(""); setRevision((value) => value + 1) }}>再试一次</Button>
-      : <p role="status" className="text-[13px] text-ink-soft">正在读取排期偏好…</p>}
+    </form> : !notice ? <p role="status" className="text-[13px] text-ink-soft">正在读取排期偏好…</p> : null}
   </ScheduleDialog>
 }

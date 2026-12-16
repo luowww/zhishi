@@ -1,16 +1,12 @@
 import { useEffect } from "react"
-import { Link, NavLink, useLocation, useNavigate } from "react-router-dom"
+import { Link, useLocation, useNavigate } from "react-router-dom"
 import {
-  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
   Puzzle,
   Search,
-  Settings,
-  Sun,
 } from "lucide-react"
-import { useTheme } from "next-themes"
 import { isNavSectionActive, navGroups } from "@/data/nav"
 import { usePluginNav } from "@/features/settings/usePluginNav"
 import { useUI } from "@/context/UIContext"
@@ -75,9 +71,7 @@ function SidebarNavItem({
 export function Sidebar({ forceCollapsed = false }: { forceCollapsed?: boolean }) {
   const { sidebarCollapsed: preferredCollapsed, toggleSidebar, setSidebarCollapsed, setMobileMenuOpen } = useUI()
   const sidebarCollapsed = forceCollapsed || preferredCollapsed
-  const { resolvedTheme, setTheme } = useTheme()
   const navigate = useNavigate()
-  const isDark = resolvedTheme === "dark"
   const isElectron =
     typeof window !== "undefined" &&
     Boolean((window as unknown as { zhishi?: { isElectron?: boolean } }).zhishi?.isElectron)
@@ -256,39 +250,14 @@ export function Sidebar({ forceCollapsed = false }: { forceCollapsed?: boolean }
         )}
       </nav>
 
-      {/* 底部账号同步状态 + 明暗切换 + 设置 */}
+      {/* 底部单一整行账号与同步菜单（外观与设置统一收口在弹层，无重复齿轮/裸月亮） */}
       <div
         className={cn(
-          "mt-auto shrink-0 border-t border-line-light pt-2.5",
-          sidebarCollapsed ? "flex flex-col items-center gap-1.5" : "flex items-center gap-1",
+          "mt-auto shrink-0 border-t border-line-light pt-2",
+          sidebarCollapsed && "flex justify-center",
         )}
       >
         <CloudSyncPill collapsed={sidebarCollapsed} onNavigate={handleNavClick} />
-        <button
-          type="button"
-          onClick={() => setTheme(isDark ? "light" : "dark")}
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] text-ink-soft transition-colors hover:bg-hover-soft hover:text-ink focus-visible:ring-2 focus-visible:ring-sea/35"
-          aria-label={isDark ? "切换到浅色模式" : "切换到深色模式"}
-          title={isDark ? "切换到浅色模式" : "切换到深色模式"}
-        >
-          {isDark ? <Sun className="h-[15.5px] w-[15.5px]" strokeWidth={1.75} /> : <Moon className="h-[15.5px] w-[15.5px]" strokeWidth={1.75} />}
-        </button>
-        <NavLink
-          to="/settings"
-          onClick={handleNavClick}
-          title="设置"
-          aria-label="设置"
-          className={({ isActive }) =>
-            cn(
-              "flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] transition-colors focus-visible:ring-2 focus-visible:ring-sea/35",
-              isActive
-                ? "bg-active-nav text-ink"
-                : "text-ink-soft hover:bg-hover-soft hover:text-ink",
-            )
-          }
-        >
-          <Settings className="h-[15.5px] w-[15.5px]" strokeWidth={1.75} />
-        </NavLink>
       </div>
     </aside>
   )

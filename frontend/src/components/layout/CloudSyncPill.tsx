@@ -1,12 +1,23 @@
 import { useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { Cloud, CloudOff, Coins, HardDrive, Loader2, LogOut, RefreshCw, Settings } from "lucide-react"
+import {
+  ChevronsUpDown,
+  Coins,
+  HardDrive,
+  Loader2,
+  LogOut,
+  Monitor,
+  Moon,
+  RefreshCw,
+  Settings,
+  Sun,
+} from "lucide-react"
+import { useTheme } from "next-themes"
 import { useAuth } from "@/context/AuthContext"
 import { authApi } from "@/lib/api"
 import { useSyncStatus, type CloudSyncVisualState } from "@/context/SyncStatusContext"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { StorageDialog } from "./StorageDialog"
-import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
 const DOT_CLASS: Record<CloudSyncVisualState, string> = {
@@ -16,15 +27,6 @@ const DOT_CLASS: Record<CloudSyncVisualState, string> = {
   offline: "bg-ink-disabled",
 }
 
-function formatStorage(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B"
-  const gb = bytes / 1024 ** 3
-  if (gb >= 1) return `${gb.toFixed(1)} GB`
-  const mb = bytes / 1024 ** 2
-  if (mb >= 1) return `${Math.round(mb)} MB`
-  return `${Math.round(bytes / 1024)} KB`
-}
-
 const STATE_LABEL: Record<CloudSyncVisualState, string> = {
   synced: "已同步",
   pending: "待同步",
@@ -32,10 +34,20 @@ const STATE_LABEL: Record<CloudSyncVisualState, string> = {
   offline: "离线模式",
 }
 
+const THEME_OPTIONS = [
+  { id: "light", label: "浅色模式", Icon: Sun },
+  { id: "dark", label: "深色模式", Icon: Moon },
+  { id: "system", label: "跟随系统", Icon: Monitor },
+] as const
+
+const MENU_ROW_CLASS =
+  "flex h-[34px] w-full items-center gap-2 rounded-[6px] px-2.5 text-[13px] text-ink transition-[background-color,color,transform] [transition-duration:var(--dur-micro)] ease-out-snappy can-hover:hover:bg-hover-soft active:scale-[0.985] motion-reduce:active:scale-100 outline-none focus-visible:ring-2 focus-visible:ring-sea/35"
+
 /**
- * 侧栏底部 / 手机抽屉的极简云同步状态微胶囊：
- * - 绿点（已同步）/ 琥珀点（待同步 N 条）/ 红点（同步异常）/ 灰点（未登录离线）
- * - 点击展开 Popover 查看账号、上次同步时间与「立即同步」
+ * 侧栏底部单一整行账号与同步菜单（对齐 Codex / Claude 桌面端）：
+ * - 展开态弹窗精确对齐侧栏内部宽度（234px）；折叠态从右侧弹出
+ * - 统一收口外观切换、同步状态/快捷同步、积分余额、设置（全站侧栏唯一入口）与退出登录
+ * - 云存储进度条常态收口到设置页，仅占用 ≥80% 时在弹层轻预警
  */
 export function CloudSyncPill({
   collapsed = false,
@@ -45,14 +57,25 @@ export function CloudSyncPill({
   onNavigate?: () => void
 }) {
   const navigate = useNavigate()
+  const { theme, setTheme } = useTheme()
   const { user, logout, nicknameReady } = useAuth()
   const { zhixu, syncStatus, syncing, lastError, failure, state, lastSyncLabel, retrySync } =
     useSyncStatus()
   const [open, setOpen] = useState(false)
   const [storageOpen, setStorageOpen] = useState(false)
-  const [points, setPoints] = useState<{ balance: number; available: number; frozen_amount: number; display_balance: number; currency: string; recent_7d_daily_avg_spend?: number } | null>(null)
+  const [points, setPoints] = useState<{
+    balance: number
+    available: number
+    frozen_amount: number
+    display_balance: number
+    currency: string
+  } | null>(null)
   const [pointsError, setPointsError] = useState("")
-  const [storage, setStorage] = useState<{ used_bytes: number; limit_bytes: number; plan_name?: string | null } | null>(null)
+  const [storage, setStorage] = useState<{
+    used_bytes: number
+    limit_bytes: number
+    plan_name?: string | null
+  } | null>(null)
 
   useEffect(() => {
     if (!open || !zhixu?.logged_in) return
@@ -80,198 +103,259 @@ export function CloudSyncPill({
   const pending = syncStatus?.pending ?? 0
   /** 云端没有同步接口 ≠ 同步失败：它不会自愈，说清楚「只在本机」比一个红点有用 */
   const unsupported = failure?.kind === "unsupported"
-  const pillText =
-    unsupported
-      ? "仅本机可用"
-      : state === "pending" && pending > 0
-        ? `待同步 ${pending} 条`
-        : STATE_LABEL[state]
+  const pillText = unsupported
+    ? "仅本机可用"
+    : state === "pending" && pending > 0
+      ? `待同步 ${pending} 条`
+      : STATE_LABEL[state]
+  const displayName = nicknameReady ? user?.nickname || "学习者" : user?.email || "账号"
+  const emailSubtitle = zhixu?.logged_in ? zhixu.email || "云端账号已连接" : "未登录云端账号"
+  const showSubtitle = emailSubtitle !== displayName
+  const avatarChar = (nicknameReady ? user?.nickname || user?.email || "?" : user?.email || "?").charAt(0)
+  const storageRatio =
+    storage && storage.limit_bytes > 0 ? storage.used_bytes / storage.limit_bytes : 0
+  const showStorageWarning = storageRatio >= 0.8
+  const syncEmphasized = !syncing && (pending > 0 || Boolean(lastError))
+  const currentTheme = theme || "system"
 
   return (
     <>
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          aria-label={`云同步状态：${pillText}`}
-          title={`${nicknameReady ? user?.nickname || "学习者" : user?.email || "账号"} · ${pillText}`}
-          className={cn(
-            "group flex min-h-11 min-w-11 items-center gap-3 rounded-xl text-left transition-fine focus-ring min-w-0",
-            collapsed ? "md:w-11 md:justify-center md:px-0 flex-1 px-2 py-1.5" : "flex-1 px-2 py-1.5",
-          )}
-        >
-          <div className="relative flex size-9 shrink-0 items-center justify-center rounded-full border-2 border-surface bg-primary-soft text-small font-bold text-primary">
-            {(nicknameReady ? user?.nickname || user?.email || "?" : user?.email || "?").charAt(0)}
-            <span
-              data-sync-dot={collapsed ? state : undefined}
-              className={cn(
-                "absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-sidebar",
-                DOT_CLASS[state],
-                collapsed ? "hidden md:block" : "hidden",
-                syncing && "animate-pulse",
-              )}
-            />
-          </div>
-          <div className={cn("min-w-0 flex-1", collapsed && "md:hidden")}>
-            <div className="text-small font-bold text-ink leading-tight truncate-1">
-              {nicknameReady ? user?.nickname || "学习者" : user?.email || "账号"}
-            </div>
-            <div className="inline-flex items-center gap-1.5 text-micro text-ink-disabled leading-tight mt-0.5">
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            aria-label={`云同步状态：${pillText}`}
+            title={`${displayName} · ${pillText}`}
+            className={cn(
+              "group flex min-h-11 items-center rounded-[10px] text-left transition-[background-color,transform] [transition-duration:var(--dur-micro)] ease-out-snappy focus-ring can-hover:hover:bg-hover-soft active:scale-[0.985] motion-reduce:active:scale-100",
+              collapsed
+                ? "w-10 justify-center px-0 py-1.5"
+                : "w-full min-w-0 gap-2.5 px-2 py-1.5",
+            )}
+          >
+            <div className="relative flex size-8 shrink-0 items-center justify-center rounded-full bg-sea-subtle text-[13px] font-semibold text-sea">
+              {avatarChar}
               <span
-                data-sync-dot={!collapsed ? state : undefined}
+                data-sync-dot={collapsed ? state : undefined}
                 className={cn(
-                  "w-1.5 h-1.5 rounded-full shrink-0",
+                  "absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-shell",
                   DOT_CLASS[state],
+                  collapsed ? "block" : "hidden",
                   syncing && "animate-pulse",
                 )}
               />
-              <span className="truncate">{syncing ? "同步中…" : pillText}</span>
             </div>
-          </div>
-        </button>
-      </PopoverTrigger>
 
-      <PopoverContent
-        side="top"
-        align="start"
-        sideOffset={8}
-        className="w-64 p-4 rounded-2xl border border-line-light bg-popover shadow-md space-y-3"
-      >
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0 flex items-center gap-2">
-            <span className="w-7 h-7 rounded-md bg-sea-subtle text-sea flex items-center justify-center shrink-0">
-              {zhixu?.logged_in ? (
-                <Cloud className="w-4 h-4" strokeWidth={2} />
-              ) : (
-                <CloudOff className="w-4 h-4 text-ink-disabled" strokeWidth={2} />
-              )}
-            </span>
-            <div className="min-w-0">
-              <div className="text-small font-semibold text-ink leading-tight">云端同步</div>
-              <div className="text-[11px] text-ink-soft truncate mt-0.5">
-                {zhixu?.logged_in ? zhixu.email || "云端账号已连接" : "未登录云端账号"}
+            {!collapsed && (
+              <>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[13.5px] font-medium leading-tight text-ink">
+                    {displayName}
+                  </div>
+                  <div className="mt-0.5 inline-flex max-w-full items-center gap-1.5 text-[11.5px] leading-tight text-ink-disabled">
+                    <span
+                      data-sync-dot={!collapsed ? state : undefined}
+                      className={cn(
+                        "h-1.5 w-1.5 shrink-0 rounded-full",
+                        DOT_CLASS[state],
+                        syncing && "animate-pulse",
+                      )}
+                    />
+                    <span className="truncate">{syncing ? "同步中…" : pillText}</span>
+                  </div>
+                </div>
+                <ChevronsUpDown
+                  className="h-3.5 w-3.5 shrink-0 text-ink-disabled transition-colors group-hover:text-ink-soft"
+                  strokeWidth={1.8}
+                  aria-hidden="true"
+                />
+              </>
+            )}
+          </button>
+        </PopoverTrigger>
+
+        <PopoverContent
+          side={collapsed ? "right" : "top"}
+          align={collapsed ? "end" : "start"}
+          sideOffset={collapsed ? 12 : 8}
+          className={cn(
+            "rounded-lg border border-line bg-surface-elevated p-1.5 shadow-float",
+            collapsed ? "w-[234px]" : "w-[var(--radix-popover-trigger-width)] min-w-[234px] max-w-[234px]",
+          )}
+        >
+          {/* 1. 账号头 */}
+          <div className="px-2.5 py-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="truncate text-[13.5px] font-semibold leading-tight text-ink">
+                {displayName}
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] font-medium text-ink-soft">
+                <span className={cn("h-1.5 w-1.5 rounded-full", DOT_CLASS[state])} />
+                {STATE_LABEL[state]}
+              </span>
+            </div>
+            {showSubtitle && (
+              <div className="mt-0.5 truncate text-[11.5px] text-ink-disabled">
+                {emailSubtitle}
               </div>
-            </div>
+            )}
           </div>
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-ink-soft shrink-0">
-            <span className={cn("w-2 h-2 rounded-full", DOT_CLASS[state])} />
-            {STATE_LABEL[state]}
-          </span>
-        </div>
 
-        <div className="rounded-sm bg-paper-2/75 border border-line-light px-3 py-2 space-y-1 text-caption">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-ink-soft">上次同步</span>
-            <span className="text-ink tabular-nums">{lastSyncLabel || "尚未同步"}</span>
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-ink-soft">待上传</span>
-            <span className="text-ink tabular-nums">{syncStatus ? `${pending} 条` : "—"}</span>
-          </div>
-          <div className="flex items-center justify-between gap-2 border-t border-line-light pt-1">
-            <span className="inline-flex items-center gap-1 text-ink-soft">
-              <Coins className="h-3 w-3" />
-              积分余额
-            </span>
-            <span className="text-ink tabular-nums">
-              {points ? Math.round(points.display_balance ?? points.available ?? points.balance) : "—"}
-            </span>
-          </div>
-          {points?.recent_7d_daily_avg_spend != null ? (
-            <div className="flex items-center justify-between gap-2 text-[11px] text-ink-tertiary">
-              <span>近 7 天日均消耗</span>
-              <span className="tabular-nums">{Math.round(points.recent_7d_daily_avg_spend)}</span>
+          <div className="my-1 border-t border-line-light" />
+
+          {/* 2. 同步状态与轻操作 + 极简积分行（无嵌套灰底盒） */}
+          <div className="px-2.5 py-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="truncate text-[12px] text-ink-soft">
+                  {syncStatus && pending > 0 ? `待上传 ${pending} 条` : "云端同步"}
+                </div>
+                <div className="mt-0.5 truncate text-[11px] tabular-nums text-ink-disabled">
+                  {lastSyncLabel || "尚未同步"}
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={syncing || !zhixu?.logged_in}
+                onClick={() => void retrySync()}
+                className={cn(
+                  "inline-flex h-7 shrink-0 items-center gap-1 rounded-[6px] px-2 text-[12px] font-medium transition-[background-color,color,transform] [transition-duration:var(--dur-micro)] ease-out-snappy active:scale-[0.97] motion-reduce:active:scale-100 disabled:pointer-events-none disabled:opacity-45 outline-none focus-visible:ring-2 focus-visible:ring-sea/35",
+                  syncEmphasized
+                    ? "bg-sea-subtle text-sea can-hover:hover:bg-sea/15"
+                    : "text-ink-soft can-hover:hover:bg-hover-soft can-hover:hover:text-ink",
+                )}
+              >
+                {syncing ? (
+                  <Loader2 className="h-3 w-3 animate-spin" strokeWidth={2} />
+                ) : (
+                  <RefreshCw className="h-3 w-3" strokeWidth={1.9} />
+                )}
+                {syncing ? "同步中…" : lastError ? "重试同步" : "立即同步"}
+              </button>
             </div>
-          ) : null}
-          {pointsError ? <div className="text-[11px] text-danger">{pointsError}</div> : null}
-          <div className="border-t border-line-light pt-1">
+
+            {lastError && (
+              <div className="mt-2 space-y-0.5 rounded-[6px] bg-danger-soft/75 px-2 py-1.5 text-[11px] leading-relaxed text-danger">
+                <p className="font-medium">{lastError}</p>
+                <p className="text-danger/85">
+                  {unsupported
+                    ? `本机已积累 ${pending} 条变更，云端补齐接口前不会上传；本地功能一切照常。`
+                    : "本地数据不受影响，恢复后会继续同步。"}
+                </p>
+              </div>
+            )}
+          </div>
+
+          {zhixu?.logged_in && (
             <button
               type="button"
-              className="flex w-full items-center justify-between gap-2 text-left hover:text-sea"
+              onClick={() => {
+                setOpen(false)
+                onNavigate?.()
+                navigate("/settings#sync")
+              }}
+              className="flex h-[32px] w-full items-center justify-between gap-2 rounded-[6px] px-2.5 text-[12.5px] text-ink-soft transition-colors can-hover:hover:bg-hover-soft can-hover:hover:text-ink outline-none focus-visible:ring-2 focus-visible:ring-sea/35"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Coins className="h-3.5 w-3.5 text-ink-disabled" strokeWidth={1.8} />
+                积分余额
+              </span>
+              <span className="tabular-nums font-medium text-ink">
+                {points
+                  ? Math.round(points.display_balance ?? points.available ?? points.balance)
+                  : pointsError
+                    ? "不可用"
+                    : "—"}
+              </span>
+            </button>
+          )}
+
+          {showStorageWarning && (
+            <button
+              type="button"
               onClick={() => {
                 setOpen(false)
                 setStorageOpen(true)
               }}
-              title="管理云存储"
+              className="flex h-[32px] w-full items-center justify-between gap-2 rounded-[6px] px-2.5 text-[12.5px] text-warning transition-colors can-hover:hover:bg-warning-soft/70 outline-none focus-visible:ring-2 focus-visible:ring-sea/35"
             >
-              <span className="inline-flex items-center gap-1 text-ink-soft">
-                <HardDrive className="h-3 w-3" />
-                存储空间
+              <span className="inline-flex items-center gap-2">
+                <HardDrive className="h-3.5 w-3.5" strokeWidth={1.8} />
+                存储空间将满
               </span>
-              <span className="text-ink tabular-nums">
-                {storage ? `${formatStorage(storage.used_bytes)} / ${formatStorage(storage.limit_bytes)}` : "—"}
-              </span>
+              <span className="tabular-nums font-medium">{Math.round(storageRatio * 100)}%</span>
             </button>
-            {storage ? (
-              <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-line-light">
-                <div
-                  className="h-full rounded-full bg-sea"
-                  style={{ width: `${Math.min(100, (storage.used_bytes / Math.max(1, storage.limit_bytes)) * 100)}%` }}
-                />
-              </div>
-            ) : null}
-          </div>
-        </div>
+          )}
 
-        {lastError && (
-          <div className="text-[11px] leading-relaxed text-danger bg-danger-soft/75 border border-danger/25 rounded-xs px-2.5 py-1.5 space-y-1">
-            <p className="font-medium">{lastError}</p>
-            <p className="text-danger/80">
-              {unsupported
-                ? `本机已积累 ${pending} 条变更，云端补齐接口前不会上传；本地功能一切照常。`
-                : "本地数据不受影响，恢复后会继续同步。"}
-            </p>
-          </div>
-        )}
+          <div className="my-1 border-t border-line-light" />
 
-        <div className="flex items-center gap-2">
-          <Button
+          {/* 3. 外观三态 + 全站侧栏唯一设置入口 */}
+          <div className="flex h-[34px] items-center justify-between gap-2 px-2.5">
+            <span className="text-[12.5px] text-ink-soft">外观</span>
+            <div
+              role="group"
+              aria-label="外观模式"
+              className="inline-flex items-center gap-0.5 rounded-[7px] bg-paper-2 p-0.5"
+            >
+              {THEME_OPTIONS.map(({ id, label, Icon }) => {
+                const active = currentTheme === id
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-label={label}
+                    title={label}
+                    aria-pressed={active}
+                    onClick={() => setTheme(id)}
+                    className={cn(
+                      "flex h-6 w-7 items-center justify-center rounded-[5px] transition-[background-color,color] [transition-duration:var(--dur-micro)] outline-none focus-visible:ring-2 focus-visible:ring-sea/35",
+                      active
+                        ? "bg-surface text-ink shadow-xs"
+                        : "text-ink-disabled can-hover:hover:text-ink",
+                    )}
+                  >
+                    <Icon className="h-3.5 w-3.5" strokeWidth={1.8} />
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <button
             type="button"
-            variant="primary"
-            size="sm"
-            className="flex-1"
-            disabled={syncing || !zhixu?.logged_in}
-            onClick={() => void retrySync()}
-          >
-            {syncing ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={2} />
-            ) : (
-              <RefreshCw className="w-3.5 h-3.5" strokeWidth={2} />
-            )}
-            {syncing ? "同步中…" : lastError ? "重试同步" : "立即同步"}
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            aria-label="前往同步设置"
-            title="前往同步设置"
             onClick={() => {
               setOpen(false)
               onNavigate?.()
-              navigate("/settings#sync")
+              navigate("/settings")
             }}
+            className={MENU_ROW_CLASS}
           >
-            <Settings className="w-3.5 h-3.5" strokeWidth={2} />
-          </Button>
-        </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="w-full justify-start text-ink-soft hover:text-danger"
-          onClick={() => {
-            setOpen(false)
-            onNavigate?.()
-            void logout().finally(() => navigate("/login"))
-          }}
-        >
-          <LogOut className="w-3.5 h-3.5" strokeWidth={2} />
-          退出登录
-        </Button>
-      </PopoverContent>
-    </Popover>
-    <StorageDialog open={storageOpen} onOpenChange={setStorageOpen} />
+            <Settings className="h-3.5 w-3.5 text-ink-soft" strokeWidth={1.8} />
+            设置
+          </button>
+
+          <div className="my-1 border-t border-line-light" />
+
+          {/* 4. 退出登录 / 去登录 */}
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false)
+              onNavigate?.()
+              void logout().finally(() => navigate("/login"))
+            }}
+            className={cn(
+              MENU_ROW_CLASS,
+              "text-ink-soft can-hover:hover:bg-danger-soft/70 can-hover:hover:text-danger",
+            )}
+          >
+            <LogOut className="h-3.5 w-3.5" strokeWidth={1.8} />
+            退出登录
+          </button>
+        </PopoverContent>
+      </Popover>
+
+      <StorageDialog open={storageOpen} onOpenChange={setStorageOpen} />
     </>
   )
 }

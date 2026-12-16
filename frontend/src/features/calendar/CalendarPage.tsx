@@ -252,12 +252,29 @@ function CalendarWorkspace({ account, api }: ReturnType<typeof usePlanningIdenti
             {day?.budget_minutes && day.planned_minutes != null ? <Progress value={Math.min(100, day.planned_minutes / day.budget_minutes * 100)} aria-label="当日学习负荷" className="mt-2 h-1 w-28" /> : null}
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
-            {plan && plan.overdue_task_count > 0 && <Button onClick={(event) => showDialog({
-              kind: "reschedule", scope: { from: shift(today, -60), to: shift(today, 14), expected_version: plan.version },
-            }, event.currentTarget)}>智能顺延</Button>}
-            <Button variant="ghost" onClick={askTina}>让 Tina 帮我调排期</Button>
+            <Button variant="ghost" size="sm" onClick={askTina}>让 Tina 帮我调排期</Button>
           </div>
         </div>
+        {plan && plan.overdue_task_count > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-light py-2.5 text-[13px]">
+            <span className="inline-flex items-center gap-2 text-ink-soft">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ember" aria-hidden="true" />
+              <span>
+                有 <strong className="font-medium tabular-nums text-ink">{plan.overdue_task_count}</strong> 项逾期任务可整理
+              </span>
+            </span>
+            <Button
+              variant="soft"
+              size="sm"
+              onClick={(event) => showDialog({
+                kind: "reschedule",
+                scope: { from: shift(today, -60), to: shift(today, 14), expected_version: plan.version },
+              }, event.currentTarget)}
+            >
+              智能顺延
+            </Button>
+          </div>
+        )}
         {Boolean(schedule.error) && <div className="py-2 text-[13.5px] text-ink-soft"><p role="status">暂时没连上学习日历，可以再试一次。</p><Button variant="ghost" onClick={schedule.reload}>重新读取日历</Button></div>}
         {day?.tasks.length || fallbackTasks.length > 0 ? <ul className="divide-y divide-line-light">
             {day?.tasks.map((task) => <PlannedTaskRow key={task.id} task={optimisticLock?.id === task.id ? { ...task, locked: optimisticLock.locked } : task} busy={!!optimisticLock || schedule.loading || !!schedule.error} restoringId={history.restoringId}
@@ -277,7 +294,7 @@ function CalendarWorkspace({ account, api }: ReturnType<typeof usePlanningIdenti
       </section>
     </div>
     {api && dialog?.content.kind === "preferences" && <PlanningPreferencesDialog key={dialog.run} open={dialog.open} api={api} onClose={closeDialog} onSaved={() => refreshSchedule(api, current)} restoreFocus={restoreFocus} />}
-    {api && dialog && previewScope && <RescheduleFlow key={dialog.run} open={dialog.open} title="智能顺延" description="先看看哪些任务可以挪到更宽裕的日子。" api={api} scope={previewScope}
+    {api && dialog && previewScope && <RescheduleFlow key={dialog.run} open={dialog.open} autoPreview title="智能顺延" description="先看看哪些任务可以挪到更宽裕的日子。" api={api} scope={previewScope}
       onClose={closeDialog} restoreFocus={restoreFocus} refreshScope={async () => {
         const latest = await api.getPlan(previewScope.from, previewScope.to)
         return { ...previewScope, expected_version: latest.version, ...(latest.overdue_task_count === 0 && { task_ids: [] }) }

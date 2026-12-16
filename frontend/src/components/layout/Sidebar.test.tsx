@@ -90,11 +90,13 @@ describe("Sidebar · 方案 C 无框 5 主入口冻结规范（02.05.02 / 02.05.
     expect(todayLink.className).toContain("rounded-[10px]")
     expect(todayLink.className).not.toContain("shadow-sm")
 
-    for (const label of ["今日", "资料", "刷题", "笔记", "学情", "插件", "设置"]) {
+    for (const label of ["今日", "资料", "刷题", "笔记", "学情", "插件"]) {
       expect(screen.getByRole("link", { name: label })).toBeInTheDocument()
     }
-    // 绝不出现「与」字拼接入口
+    // 绝不出现「与」字拼接入口，也不在底栏重复堆叠裸齿轮设置/裸月亮按钮
     expect(screen.queryByRole("link", { name: /与/ })).toBeNull()
+    expect(screen.queryByRole("link", { name: "设置" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "切换到深色模式" })).toBeNull()
   })
 
   it("左侧栏不再重复渲染 Tina 伴读按钮（统一收口在右上角与 Ctrl+J）", () => {
@@ -115,13 +117,10 @@ describe("Sidebar · 方案 C 无框 5 主入口冻结规范（02.05.02 / 02.05.
     expect(todayLink).not.toHaveClass("bg-active-nav")
   })
 
-  it("底部快捷明暗切换按钮可在亮/暗模式间切换", async () => {
-    const user = userEvent.setup()
+  it("底部收敛为单一账号与同步菜单入口，不再常驻明暗切换与重复设置齿轮", () => {
     renderSidebar("/")
-
-    const toggle = screen.getByRole("button", { name: "切换到深色模式" })
-    expect(toggle.className).toContain("rounded-[10px]")
-    await user.click(toggle)
-    expect(mocks.setTheme).toHaveBeenCalledWith("dark")
+    expect(screen.getByTestId("cloud-sync-pill")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /深色模式|浅色模式/ })).toBeNull()
+    expect(screen.queryByRole("link", { name: "设置" })).toBeNull()
   })
 })

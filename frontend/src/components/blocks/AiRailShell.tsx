@@ -20,7 +20,10 @@ export function AiRailSwapButton() {
 
 export function AiRailHeader({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <header className={cn("flex h-11 shrink-0 items-center gap-2 border-b border-line-light px-4", className)}>
+    <header
+      data-no-tip
+      className={cn("flex h-11 shrink-0 select-none items-center gap-2 border-b border-line-light px-4", className)}
+    >
       {children}
     </header>
   )

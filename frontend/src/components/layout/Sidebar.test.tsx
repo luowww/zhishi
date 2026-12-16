@@ -108,6 +108,13 @@ describe("Sidebar · 方案 C 无框 5 主入口冻结规范（02.05.02 / 02.05.
     expect(screen.getByRole("link", { name: "今日" })).toHaveAttribute("aria-current", "page")
   })
 
+  it("Tina 工作区不激活今日导航", async () => {
+    await act(async () => { renderSidebar("/tina") })
+    const todayLink = screen.getByRole("link", { name: "今日" })
+    expect(todayLink).not.toHaveAttribute("aria-current")
+    expect(todayLink).not.toHaveClass("bg-active-nav")
+  })
+
   it("底部快捷明暗切换按钮可在亮/暗模式间切换", async () => {
     const user = userEvent.setup()
     renderSidebar("/")

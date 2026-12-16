@@ -1,6 +1,6 @@
 import { PanelRight, Sparkles } from "lucide-react"
 import { useLocation } from "react-router-dom"
-import { hasDedicatedAiStream } from "@/data/nav"
+import { hasDedicatedAiStream, TINA_PATH } from "@/data/nav"
 import { useUI } from "@/context/UIContext"
 import { BRAND_CONFIG } from "@/lib/brand"
 import { cn } from "@/lib/utils"
@@ -9,7 +9,6 @@ const titleMap: Record<string, string> = {
   "/": "今日",
   "/home": "今日",
   "/calendar": "学习日历",
-  "/tina": "Tina",
   "/chat": "Tina",
   "/library": "资料",
   "/practice": "刷题",
@@ -56,7 +55,6 @@ export function Topbar() {
   const title = resolveTitle(location.pathname)
   const isDesktopShell =
     typeof window !== "undefined" && Boolean(window.zhishi?.isElectron)
-  const isTinaPage = location.pathname === "/tina"
   const dedicatedAi = hasDedicatedAiStream(location.pathname)
   const hideTitle =
     HIDE_TOPBAR_TITLE_ROUTES.has(location.pathname) ||
@@ -64,8 +62,8 @@ export function Topbar() {
     location.pathname.startsWith("/exam-papers") ||
     location.pathname.startsWith("/plugins/")
 
-  // 桌面 Electron 自带 40px 极简窗栏；非 Tina 独立页面若自带 H1，桌面不再额外占用顶栏高度
-  if (isDesktopShell && hideTitle && !isTinaPage) {
+  // Tina 工作区自带标题和对话操作。Electron 窗栏已提供全局入口。
+  if (location.pathname.toLowerCase().replace(/\/+$/, "") === TINA_PATH || (isDesktopShell && hideTitle)) {
     return null
   }
 

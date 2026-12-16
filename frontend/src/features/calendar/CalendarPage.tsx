@@ -99,7 +99,7 @@ function DateGrid({ from, to, month, today, selected, days, fallback, onSelect }
         <span className="study-date-compact-weekday text-[11px]">周{weekdays[(parseISO(date).getDay() + 6) % 7]}</span>
         <span className={cn("inline-flex min-w-6 justify-center rounded-full", date === today && "ring-1 ring-inset ring-sea")}>{Number(date.slice(-2))}</span>
         <DayMarkers markers={markers} />
-        {markers.role && <span className="text-[11px] leading-none text-ink-soft">{markers.role === "休息" ? "休" : markers.role}</span>}
+        <span className="h-3.5 text-[11px] leading-[14px] text-ink-soft">{markers.role === "休息" ? "休" : markers.role}</span>
       </button>
     })}
   </div>

@@ -25,7 +25,7 @@ export function WeekRhythmStrip({ today, selected, days, fallbackTasks, onSelect
             <span className={cn("inline-flex min-w-5 justify-center rounded-full", date === today && "ring-1 ring-inset ring-sea")}>{Number(date.slice(-2))}</span>
             <DayMarkers markers={markers} />
           </span>
-          {markers.role && <span className="text-ink-soft">{markers.role}</span>}
+          <span className="h-3.5 leading-[14px] text-ink-soft">{markers.role}</span>
         </button>
       })}
     </div>

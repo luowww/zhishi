@@ -29,6 +29,7 @@ import type { StudyPlanListItem } from "@/features/study/types"
 import { useKbDocuments } from "@/hooks/useKbDocuments"
 import { onPageSynced, usePageSync } from "@/hooks/usePageSync"
 import { analyticsApi, kbApi, questionsApi, quizApi, storageApi, studyPlanApi, type StorageItem } from "@/lib/api"
+import { formatLearnerDate } from "@/lib/formatLearnerDate"
 import { mapKbDocument } from "@/lib/mapKbDocument"
 import { cn } from "@/lib/utils"
 import type { DocumentGroupItem, DocumentProgress, KbCollection, KnowledgeDoc, QuestionGenJob } from "@/types"
@@ -109,6 +110,7 @@ function DocumentRow({
   const links = documentLinks(doc)
   const name = doc.paperTitle || doc.name
   const status = documentStatus(doc, stats, generating)
+  const updatedLabel = formatLearnerDate(doc.updatedAt, new Date())
   const storageLabel = cloudState ? CLOUD_LABELS[cloudState] : ""
   const Icon = doc.isExam ? Library : FileText
 
@@ -144,7 +146,7 @@ function DocumentRow({
         <MoreHorizontal aria-hidden className="size-5" />
       </button>
       <div className="hidden shrink-0 items-center gap-2 pr-2 md:flex">
-        {doc.updatedAt !== "—" && <span className="hidden text-caption text-ink-disabled tabular-nums lg:inline">{doc.updatedAt}</span>}
+        {updatedLabel !== "—" && <span className="hidden whitespace-nowrap text-caption text-ink-disabled tabular-nums lg:inline">{updatedLabel}</span>}
         <div className="flex shrink-0 items-center gap-1 transition-opacity can-hover:opacity-0 can-hover:group-hover:opacity-100 group-focus-within:opacity-100">
           {(doc.isExam ? links : links.slice(1)).map(({ label, to }) => (
             <Button key={to} asChild variant={label === "伴读" ? "soft" : "ghost"} size="sm">

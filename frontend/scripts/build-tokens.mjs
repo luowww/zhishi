@@ -224,8 +224,8 @@ if (target === "zhishi-web") {
 const css = buildCss(tokens)
 
 if (process.argv.includes("--check")) {
-  const existing = fs.existsSync(outPath) ? fs.readFileSync(outPath, "utf8") : ""
-  if (existing !== css) {
+  const existing = fs.existsSync(outPath) ? fs.readFileSync(outPath, "utf8").replace(/\r\n/g, "\n") : ""
+  if (existing !== css.replace(/\r\n/g, "\n")) {
     console.error("tokens.generated.css is out of date. Run: npm run tokens:build")
     process.exit(1)
   }

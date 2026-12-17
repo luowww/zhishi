@@ -24,9 +24,15 @@ export default defineConfig({
   server: {
     host: true, // 监听 0.0.0.0，暴露到局域网
     port: 5173,
-    // 编辑器/工具偶尔在 src 下建临时目录，Vite 监听它会 EBUSY 崩掉；忽略掉
+    // 编辑器/Playwright 临时下载与产物目录在 Windows 下会被锁，Vite 监听它会 EBUSY 崩掉；忽略掉
     watch: {
-      ignored: ["**/*.tmpdir/**", "**/.*.tmpdir/**"],
+      ignored: [
+        "**/*.tmpdir/**",
+        "**/.*.tmpdir/**",
+        "**/.playwright-results/**",
+        "**/playwright-report/**",
+        "**/*.crdownload",
+      ],
     },
     proxy: { ...backendProxy },
   },

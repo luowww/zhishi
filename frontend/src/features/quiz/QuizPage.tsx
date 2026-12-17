@@ -1206,7 +1206,7 @@ export function QuizPage() {
                   )}
                 >
                   <span className={cn("h-1.5 w-1.5 rounded-full", blankRedo ? "bg-white" : "bg-ink-disabled")} />
-                  空白二刷
+                  重做时隐藏历史作答
                 </button>
               </div>
               <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 min-w-0">
@@ -1395,7 +1395,7 @@ export function QuizPage() {
               <RailResizeHandle rail={tutorRail} side={aiRailSide} />
               {blankRedo && !lastResult && !revealedIds[currentQuestion.question_id] ? (
                 <div className="flex flex-1 flex-col items-center justify-center bg-surface px-6 py-8 text-center">
-                  <p className="text-[14px] font-medium text-ink-primary">空白二刷模式</p>
+                  <p className="text-[14px] font-medium text-ink-primary">已隐藏历史作答</p>
                   <p className="mt-1.5 text-[12.5px] leading-relaxed text-ink-secondary">
                     已隐藏本题历史辅导与提示，方便独立作答。提交答案后将自动展开解析。
                   </p>

@@ -49,12 +49,12 @@ it("同一页面切换 blank 参数和会话时更新空白模式，清除已展
     <QuizPage />
   </MemoryRouter>)
 
-  expect(await screen.findByRole("button", { name: "空白二刷", pressed: false })).toBeInTheDocument()
+  expect(await screen.findByRole("button", { name: "重做时隐藏历史作答", pressed: false })).toBeInTheDocument()
   await user.click(screen.getByRole("link", { name: "空白模式" }))
   await user.click(await screen.findByRole("button", { name: "展开历史辅导" }))
   expect(screen.queryByRole("button", { name: "展开历史辅导" })).toBeNull()
   await user.click(screen.getByRole("link", { name: "普通模式" }))
-  expect(screen.getByRole("button", { name: "空白二刷", pressed: false })).toBeInTheDocument()
+  expect(screen.getByRole("button", { name: "重做时隐藏历史作答", pressed: false })).toBeInTheDocument()
   await user.click(screen.getByRole("link", { name: "空白模式" }))
   await user.click(await screen.findByRole("button", { name: "展开历史辅导" }))
   await user.click(screen.getByRole("link", { name: "下一场" }))

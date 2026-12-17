@@ -77,8 +77,8 @@ const scenes = {
     items: [
       { id: "repeat-errors", title: "查反复出错的原因", detail: "从相似错题里找到共性", icon: "branch",
         prompt: "请对照我反复做错的题，判断主要原因出在概念、审题还是步骤，并给一项针对性的练习。" },
-      { id: "blank-redo", title: "挑 3 道错题空白二刷", detail: "暂时收起答案和历史提示", icon: "redo",
-        prompt: "请从我的错题里挑 3 道最值得空白二刷的题，逐道给我题目，等我独立作答后再反馈。" },
+      { id: "blank-redo", title: "挑 3 道错题重做", detail: "暂时收起答案和历史提示", icon: "redo",
+        prompt: "请从我的错题里挑 3 道最值得重做的错题，逐道给我题目，等我独立作答后再反馈。" },
       { id: "exam-checklist", title: "做一份三点考场检查单", detail: "把常见失误变成可执行的检查", icon: "note",
         prompt: "请结合我的常见失误，整理 3 条考场上做得完的检查动作，并说清每条应在什么时候做。" },
     ],

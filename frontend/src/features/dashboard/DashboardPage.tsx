@@ -15,8 +15,16 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import { AppShell } from "@/components/layout/AppShell"
+import { AttachMenuButton, AttachmentThumbnails } from "@/components/blocks/ImageAttachments"
 import { InsetGroup } from "@/components/blocks/InsetGroup"
 import { BottomSheet } from "@/components/ui/bottom-sheet"
+import {
+  clearSelectedSkill,
+  findSelectedSkill,
+  SelectedSkillBadge,
+} from "@/features/chat/TinaSkillPicker"
+import { useTinaSkills } from "@/features/chat/useTinaSkills"
+import { useImageAttachments } from "@/hooks/useImageAttachments"
 import { usePluginNav } from "@/features/settings/usePluginNav"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
@@ -30,7 +38,6 @@ import { refreshSchedule, useSchedule } from "@/features/calendar/useSchedule"
 import { WeekRhythmStrip } from "@/features/calendar/WeekRhythmStrip"
 import { useDayMotion } from "@/features/calendar/useDayMotion"
 import { useAuth } from "@/context/AuthContext"
-import { useUI } from "@/context/UIContext"
 import { analyticsApi, authApi, profileApi, tasksApi } from "@/lib/api"
 import { onPageSynced, usePageSync } from "@/hooks/usePageSync"
 import { isTodayTasksSnapshot, noticeTodayTasks, TASKS_EVENT } from "@/lib/taskNotify"
@@ -72,7 +79,9 @@ export function DashboardPage() {
 function DashboardWorkspace({ api, account }: ReturnType<typeof usePlanningIdentity>) {
   const navigate = useNavigate()
   const { user } = useAuth()
-  const { openTinaWithPrompt, openTinaCamera } = useUI()
+  const attachments = useImageAttachments()
+  const { picker: skillPicker, selection: selectedSkill, clearDraft: clearSkillDraft } = useTinaSkills(null)
+  const activeSkillOption = findSelectedSkill(skillPicker)
   const [selectedDay, setSelectedDay] = useState<string>()
   const [weekAnchor, setWeekAnchor] = useState(taskDayISO)
   const weekStart = monday(weekAnchor)
@@ -288,13 +297,30 @@ function DashboardWorkspace({ api, account }: ReturnType<typeof usePlanningIdent
   }
 
   const handleAskTina = () => {
+    if (attachments.uploading) return
     const q = promptInput.trim()
-    if (!q) {
+    const ids = [...attachments.ids]
+    if (!q && ids.length === 0) {
       toast.info("输入你想攻克的题目或问题，按回车发给 Tina")
       return
     }
+    const skill = selectedSkill ?? null
     setPromptInput("")
-    openTinaWithPrompt(q)
+    attachments.clear()
+    clearSkillDraft()
+    navigate("/tina", {
+      state: {
+        autoSend: {
+          text: q || "帮我看看这张图",
+          attachmentIds: ids,
+          skill,
+        },
+      },
+    })
+  }
+
+  const handleOpenFullscreenCamera = () => {
+    navigate("/tina", { state: { openCamera: true } })
   }
 
   const taskActions = viewingToday ? (
@@ -408,7 +434,7 @@ function DashboardWorkspace({ api, account }: ReturnType<typeof usePlanningIdent
               <div className="mt-3.5 grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
-                  onClick={openTinaCamera}
+                  onClick={handleOpenFullscreenCamera}
                   className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-[14px] bg-action text-[13.5px] font-medium text-action-foreground active:scale-[0.98]"
                 >
                   <Camera className="h-4 w-4" />
@@ -489,6 +515,12 @@ function DashboardWorkspace({ api, account }: ReturnType<typeof usePlanningIdent
           </div>
 
           <div className="mt-7 rounded-2xl border border-line-light bg-surface px-4 pb-3 pt-3.5">
+            {attachments.error && (
+              <p role="alert" className="mb-2 text-caption text-danger">{attachments.error}</p>
+            )}
+            {attachments.items.length > 0 && (
+              <AttachmentThumbnails items={attachments.items} onRemove={attachments.remove} className="mb-2.5" />
+            )}
             <textarea
               rows={2}
               value={promptInput}
@@ -499,14 +531,32 @@ function DashboardWorkspace({ api, account }: ReturnType<typeof usePlanningIdent
                   handleAskTina()
                 }
               }}
+              onPaste={(e) => {
+                const files = e.clipboardData?.files
+                if (files?.length && Array.from(files).some((file) => file.type.startsWith("image/"))) {
+                  e.preventDefault()
+                  void attachments.addFiles(files)
+                }
+              }}
               placeholder="哪道题卡住了？发给我一起看"
               className="w-full resize-none bg-transparent text-[14.5px] leading-relaxed text-ink outline-none placeholder:text-ink-disabled"
             />
-            <div className="mt-2 flex items-center justify-between">
+            <div className="mt-2 flex items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
+                <AttachMenuButton
+                  onFiles={attachments.addFiles}
+                  skills={skillPicker}
+                  uploadDisabled={attachments.uploading}
+                />
+                {activeSkillOption && (
+                  <SelectedSkillBadge
+                    skill={activeSkillOption}
+                    onClear={() => clearSelectedSkill(skillPicker)}
+                  />
+                )}
                 <button
                   type="button"
-                  onClick={openTinaCamera}
+                  onClick={handleOpenFullscreenCamera}
                   className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[12px] text-ink-soft transition-colors hover:bg-hover-soft hover:text-ink"
                 >
                   <Camera className="h-3.5 w-3.5" />
@@ -518,7 +568,7 @@ function DashboardWorkspace({ api, account }: ReturnType<typeof usePlanningIdent
                   className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[12px] text-ink-soft transition-colors hover:bg-hover-soft hover:text-ink"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
-                  错题空白二刷
+                  错题重做
                 </button>
                 <button
                   type="button"
@@ -532,8 +582,9 @@ function DashboardWorkspace({ api, account }: ReturnType<typeof usePlanningIdent
               <button
                 type="button"
                 onClick={handleAskTina}
+                disabled={attachments.uploading}
                 aria-label="发送给 Tina"
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-action text-action-foreground transition-transform active:scale-95"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-action text-action-foreground transition-transform active:scale-95 disabled:opacity-45"
               >
                 <ArrowUp className="h-4 w-4" strokeWidth={2.2} />
               </button>

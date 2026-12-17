@@ -53,7 +53,7 @@ function sessionUrl(sessionId: string, blank = false) {
 
 function isWrongReview(session: QuizSessionSummary) {
   // 旧会话没有保存筛选类型，已有的错题复测入口会写入标题。
-  return /错题.*(?:复测|二刷|重做|重练|重刷)| · 空白二刷$/.test(session.title ?? "")
+  return /错题.*(?:复测|二刷|重做|重练|重刷)| · (?:空白二刷|错题重做)$/.test(session.title ?? "")
 }
 
 type ResultItem = { question_id: string; status?: string; is_correct?: boolean | null }
@@ -245,7 +245,7 @@ export function PracticeHubPage() {
   const toggleBlankRedo = (next: boolean) => {
     setBlankRedo(next)
     setBlankRedoPref(next)
-    toast.success(next ? "已开启空白二刷" : "已关闭空白二刷")
+    toast.success(next ? "已开启重做时隐藏历史作答" : "已关闭重做时隐藏历史作答")
   }
 
   const isExamPaper = (doc: KnowledgeDoc) => doc.material_kind === "exam_paper" || examDocIds.has(doc.id)
@@ -300,9 +300,9 @@ export function PracticeHubPage() {
         ? {
             question_ids: questionIds,
             resume: false,
-            title: originalTitle.endsWith(" · 空白二刷") ? originalTitle : `${originalTitle} · 空白二刷`,
+            title: originalTitle.endsWith(" · 错题重做") ? originalTitle : `${originalTitle} · 错题重做`,
           }
-        : { question_ids: questionIds, resume: false, count: questionIds.length, title: "错题空白二刷" })
+        : { question_ids: questionIds, resume: false, count: questionIds.length, title: "错题重做" })
       const sid = res?.session_id ?? res?.id ?? res?.session?.id
       if (!sid) throw new Error("暂时无法创建错题复测，请稍后再试")
       navigate(sessionUrl(String(sid), useBlank))
@@ -528,11 +528,11 @@ export function PracticeHubPage() {
               <Button type="button" disabled={startingWrong || loading || wrongHistory?.source !== sessions} onClick={() => void startWrongRedo()}
                 className="min-h-[44px] md:min-h-0">
                 {startingWrong ? <Loader2 className="animate-spin" /> : <RotateCcw />}
-                {blankRedo ? "一键空白二刷错题" : "一键错题复测"}
+                {blankRedo ? "一键错题重做" : "一键错题复测"}
               </Button>
               <Button type="button" variant={blankRedo ? "soft" : "ghost"} aria-pressed={blankRedo}
                 className="min-h-[44px] md:min-h-0" onClick={() => toggleBlankRedo(!blankRedo)}>
-                默认空白二刷
+                重做时隐藏历史作答
               </Button>
             </div>
 
@@ -553,7 +553,7 @@ export function PracticeHubPage() {
                             </Button>
                             <Button type="button" size="sm" disabled={startingWrong}
                               className="min-h-[44px] md:min-h-0" onClick={() => void startWrongRedo(session)}>
-                              空白二刷
+                              错题重做
                             </Button>
                           </div>
                         </div>

@@ -13,7 +13,7 @@
 import { useTinaSkills } from "@/features/chat/useTinaSkills"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
-import { ApiError, CHAT_SESSION_DELETED_EVENT, chatApi, normalizeChatHistory } from "@/lib/api"
+import { ApiError, CHAT_SESSION_DELETED_EVENT, chatApi, normalizeChatHistory, type ChatSkillSelection } from "@/lib/api"
 import { createSmoothStream } from "@/features/chat/smoothStream"
 import type { ChatMessage } from "@/types"
 import type { ChatQuestionWidget } from "@/features/chat/ChatQuestionCard"
@@ -62,6 +62,8 @@ export type SendOptions = {
   transformReply?: (raw: string) => string
   /** 气泡里显示的文字（不传=发送内容）；用于「带上下文但只给用户看问题」 */
   displayText?: string
+  /** 显式指定本轮技能（如从首页携带进入全屏 /tina 时） */
+  skill?: ChatSkillSelection
 }
 
 /** 流式过程中把未闭合的情绪标记半截隐藏掉，避免闪 `[NOR` */
@@ -253,6 +255,7 @@ export function useTinaChat() {
 
       pendingHistoryRef.current = null
       const activeSessionId = sessionIdRef.current
+      const activeSkill = opts.skill ?? selection
       let skillSessionId = activeSessionId
       const assistantId = newMessageId()
       pushUser(opts.displayText?.trim() || content, attachmentIds)
@@ -280,13 +283,13 @@ export function useTinaChat() {
           chatApi.sendStream({
             content,
             session_id: activeSessionId ?? undefined,
-            skills: selection ? [selection] : undefined,
+            skills: activeSkill ? [activeSkill] : undefined,
             attachments: attachmentIds.length ? attachmentIds : undefined,
             onChunk: (chunk) => {
               if (chunk.session_id && !activeSessionId && !sessionIdRef.current) {
                 const sid = String(chunk.session_id)
                 if (sid) {
-                  bindDraft(sid, selection)
+                  bindDraft(sid, activeSkill)
                   skillSessionId = sid
                   sessionIdRef.current = sid
                   setSessionId(sid)
@@ -364,7 +367,7 @@ export function useTinaChat() {
         )
         return reply
       } catch (err) {
-        const reason = (selection && recoverSkill(err, skillSessionId)?.message) || toReadableError(err, "消息没发出去")
+        const reason = (activeSkill && recoverSkill(err, skillSessionId)?.message) || toReadableError(err, "消息没发出去")
         setMessages((prev) =>
           prev.map((m) =>
             m.id === assistantId

@@ -118,7 +118,7 @@ function freshState() {
       task("task-history", -2, "读完集合运算小节", "learn", "completed"), { ...task("task-locked", 2, "复盘三道关系判断题", "quiz"), locked: true },
       task("task-forward", 6, "整理偏序与全序的区别", "learn")],
     version: 1, preferences: { daily_minutes: 30, weekend_enabled: true, weekend_daily_minutes: 30, catchup_weekdays: [4], rest_weekdays: [6], blocked_dates: [], timezone: "Asia/Shanghai" },
-    previews: new Map(), receipts: new Map(), reminderDismissed: false, pluginEnabled: false,
+    previews: new Map(), receipts: new Map(), reminderDismissed: false, pluginEnabled: false, englishWordbookEnabled: true,
     chats: new Map(), targeted: new Map(), c6Entries: new Map(),
     quiz: new Map([[oldId, makeQuiz(oldId, "离散数学课后练习", questions, true)]]),
     notes: new Map([["note-1", {
@@ -129,18 +129,33 @@ function freshState() {
 }
 let state = freshState()
 const nextId = (type) => `${type}-${++state.sequence}`
+const englishWordbookId = "english_wordbook"
+const englishWordbookName = "英语生词本"
+const englishWordbookSkills = [
+  { plugin_id: englishWordbookId, plugin_name: englishWordbookName, name: "单词讲解", description: "用例句和词根把一个生词讲透，可顺手加入生词本", icon: "book" },
+  { plugin_id: englishWordbookId, plugin_name: englishWordbookName, name: "背单词", description: "用复习会话逐词提问，按你的回答更新下次复习时间", icon: "repeat" },
+]
 const pluginId = "relation-lab"
 const pluginName = "关系练习室"
 const pageName = "workspace"
 const pluginPage = { name: pageName, title: "关系练习台", nav: "plugins", icon: "book" }
 const c6Page = { name: "interactive", title: "关系互动练习", nav: "plugins", icon: "layout" }
-const pluginSkills = () => state.pluginEnabled ? [{ plugin_id: pluginId, plugin_name: pluginName, name: "关系辨析", description: "用一个小例子复习关系的定义。", icon: "book" }] : []
+const pluginSkills = () => [
+  ...(state.englishWordbookEnabled ? englishWordbookSkills : []),
+  ...(state.pluginEnabled ? [{ plugin_id: pluginId, plugin_name: pluginName, name: "关系辨析", description: "用一个小例子复习关系的定义。", icon: "book" }] : []),
+]
 const pluginStatus = () => ({ builtin: [{
   plugin_id: "tcn", name: "可信认知网络", version: "0.3.1", tier: "core", preinstalled: true,
   hide_from_market: true, nav_hidden: true, official: true, source: "builtin", author: "竹生万序",
   enabled: state.tcnEnabled, state: state.tcnEnabled ? "ready" : "disabled", trust: "official",
   routes: state.tcnEnabled ? ["summary", "gaps", "vulnerabilities", "lvr", "graph", "node", "check", "sync-status", "verify"] : [],
   tools: [], prompt: false,
+}, {
+  plugin_id: englishWordbookId, name: englishWordbookName, description: "生词本与每日复习闭环，提供单词讲解与背单词技能。",
+  version: "1.0.0", preinstalled: true, official: true, source: "builtin", author: "竹生万序",
+  enabled: state.englishWordbookEnabled, state: state.englishWordbookEnabled ? "ready" : "disabled", trust: "official",
+  routes: state.englishWordbookEnabled ? ["/words", "/stats"] : [],
+  tools: [], features: ["单词讲解", "背单词"], prompt: true,
 }], external: [{
   plugin_id: pluginId, name: pluginName, description: "练习离散数学中的关系与映射。", version: "1.0.0",
   source: "external", author: "竹生万序", enabled: state.pluginEnabled, official: true, trust: "verified",
@@ -716,6 +731,7 @@ api("DELETE", "/system/plugins/tcn", () => fail(400, "核心能力不可卸载�
 get("/system/plugins/market", { configured: true, plugins: [] })
 get("/system/plugins", pluginStatus)
 get(`/system/plugins/${pluginId}/logs`, { plugin_id: pluginId, lines: [] })
+api("PUT", `/system/plugins/${englishWordbookId}`, ({ body }) => { state.englishWordbookEnabled = Boolean(body.enabled); return pluginStatus() })
 api("PUT", `/system/plugins/${pluginId}`, ({ body }) => { state.pluginEnabled = Boolean(body.enabled); return pluginStatus() })
 post("/system/plugins/reload", pluginStatus)
 post("/system/plugins/data/sync", { synced: 1 })

@@ -534,8 +534,9 @@ test("8. 插件启停同步导航、C2/C6 页面和 Tina 技能", async ({ page,
   await expect(c6Nav).toHaveCount(0)
   if (isMobile) await openCompanion(page, true)
   await expect(rail.getByRole("button", { name: "取消技能 关系辨析" })).toHaveCount(0)
-  await rail.getByRole("button", { name: "添加附件" }).click()
-  await expect(rail.getByRole("menuitem", { name: "技能", exact: true })).toHaveCount(0)
+  await rail.getByRole("button", { name: "添加附件或技能" }).click()
+  await rail.getByRole("menuitem", { name: "技能", exact: true }).click()
+  await expect(rail.getByRole("menuitemradio", { name: "关系辨析", exact: true })).toHaveCount(0)
   await page.keyboard.press("Escape")
   if (isMobile) {
     await page.keyboard.press("Escape")

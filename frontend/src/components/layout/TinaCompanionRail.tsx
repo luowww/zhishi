@@ -62,11 +62,11 @@ function TinaRailBody({
   const attachments = useImageAttachments()
   const [input, setInput] = useState("")
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [cameraTrigger, setCameraTrigger] = useState(0)
   const [history, setHistory] = useState<TinaSessionItem[] | "loading" | "error">("loading")
   const [sessionActionPending, setSessionActionPending] = useState(false)
   const historyId = useId()
   const scrollRef = useRef<HTMLDivElement>(null)
-  const fileInputRef = useRef<HTMLInputElement>(null)
   const conversationLocked = busy || sessionActionPending || attachments.uploading
   const suggestions = getTinaSuggestions(pathname, tinaContextLabel, tinaContextKind)
 
@@ -95,11 +95,11 @@ function TinaRailBody({
     }
   }, [tinaPendingPrompt, conversationLocked, consumeTinaPrompt, send])
 
-  // 移动端右下角圆形相机岛 / 桌面「拍题问 Tina」首次点击也能立即弹出选图器
+  // 移动端右下角圆形相机岛首次点击也能立即调起相机（Android 壳走系统相机，平板浏览器走内置取景窗）
   useEffect(() => {
     if (!tinaCameraPending) return
     if (consumeTinaCamera()) {
-      fileInputRef.current?.click()
+      setCameraTrigger((n) => n + 1)
     }
   }, [tinaCameraPending, consumeTinaCamera])
 
@@ -371,23 +371,8 @@ function TinaRailBody({
         )}
       </div>
 
-      {/* 隐藏原生拍照/图片选择器（供移动端相机岛与桌面拍题钮调用） */}
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/*"
-        capture="environment"
-        className="hidden"
-        onChange={(e) => {
-          const files = e.target.files
-          if (files && files.length > 0) {
-            void attachments.addFiles(files)
-          }
-          e.target.value = ""
-        }}
-      />
-
       <AiComposer skills={skills} value={input} onChange={setInput} onSend={handleSubmit}
+        cameraTrigger={cameraTrigger}
         disabled={conversationLocked} attachments={attachments} placeholder="追问这一步…"
         className="px-5 pb-5 pt-2" />
     </section>

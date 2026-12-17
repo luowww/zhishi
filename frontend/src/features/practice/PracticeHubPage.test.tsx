@@ -41,7 +41,7 @@ function openPractice(url = "/practice?tab=errors") {
   return userEvent.setup()
 }
 
-const retest = () => screen.getByRole("button", { name: /一键.*错题|一键错题复测/ })
+const retest = () => screen.getByRole("button", { name: /一键错题重做|一键错题复测/ })
 
 describe("PracticeHubPage", () => {
   beforeEach(() => {
@@ -79,7 +79,7 @@ describe("PracticeHubPage", () => {
     await screen.findAllByText(original.title)
     await user.click(retest())
     await waitFor(() => expect(api.createSession).toHaveBeenCalledExactlyOnceWith({
-      question_ids: ["wrong", "partial", "unknown", "boolean"], resume: false, count: 4, title: "错题空白二刷",
+      question_ids: ["wrong", "partial", "unknown", "boolean"], resume: false, count: 4, title: "错题重做",
     }))
     expect(screen.getByLabelText("当前地址")).toHaveTextContent("/quiz/session?session_id=new&blank=1")
   })
@@ -119,7 +119,7 @@ describe("PracticeHubPage", () => {
       question_ids: ["s0a", "s0b", "s1a", "s1b", "s2a", "s2b", "s3a", "s3b", "s4a", "s4b"],
       resume: false,
       count: 10,
-      title: "错题空白二刷",
+      title: "错题重做",
     })
   })
 
@@ -136,10 +136,10 @@ describe("PracticeHubPage", () => {
     api.getSession.mockResolvedValue({ questions: [{ question_id: "one" }, { question_id: "two" }] })
     const user = openPractice()
     const [review] = await screen.findAllByRole("link", { name: "回看原卷" })
-    const redo = within(review.parentElement!).getByRole("button", { name: "空白二刷" })
+    const redo = within(review.parentElement!).getByRole("button", { name: "错题重做" })
     await user.click(redo)
     await waitFor(() => expect(api.createSession).toHaveBeenCalledExactlyOnceWith({
-      question_ids: ["one", "two"], resume: false, title: "旧练习 · 空白二刷",
+      question_ids: ["one", "two"], resume: false, title: "旧练习 · 错题重做",
     }))
     expect(screen.getByLabelText("当前地址")).toHaveTextContent("/quiz/session?session_id=new&blank=1")
   })
@@ -148,7 +148,7 @@ describe("PracticeHubPage", () => {
     api.listSessionHistory.mockResolvedValue({ sessions: [{ ...original, title: "错题复测全对" }] })
     api.getResults.mockResolvedValue({ wrong_count: 0, items: [], question_ids: ["correct"] })
     const user = openPractice()
-    const [redo] = await screen.findAllByRole("button", { name: "空白二刷" })
+    const [redo] = await screen.findAllByRole("button", { name: "错题重做" })
     await user.click(redo)
     expect(api.info).toHaveBeenCalledWith("太棒了，目前没有待复测的错题，先去做一组新题吧")
     expect(api.getSession).not.toHaveBeenCalled()

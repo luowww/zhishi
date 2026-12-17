@@ -20,13 +20,14 @@ interface AiComposerProps {
   placeholder?: string
   disabled?: boolean
   attachments?: ReturnType<typeof useImageAttachments>
+  cameraTrigger?: number
   className?: string
   skills?: TinaSkillPickerProps
 }
 
 export function AiComposer({
   variant = "rail", value, onChange, onSend, placeholder = "卡在哪一步了？问 Tina",
-  disabled, attachments, className, skills,
+  disabled, attachments, cameraTrigger, className, skills,
 }: AiComposerProps) {
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const multiline = value.includes("\n")
@@ -65,6 +66,7 @@ export function AiComposer({
             skills={skills}
             disabled={disabled}
             uploadDisabled={attachments?.uploading}
+            cameraTrigger={cameraTrigger}
           />
         )}
         {selectedSkill && skills && (

@@ -961,7 +961,7 @@ export function DesignSystemPage() {
                       <Compass className="h-4 w-4 shrink-0 text-ember" strokeWidth={1.8} />
                       <div className="min-w-0 flex-1">
                         <p className="truncate text-[14px] font-medium text-ink">
-                          空白二刷：拉格朗日中值定理 4 道高频错题
+                          错题重做：拉格朗日中值定理 4 道高频错题
                         </p>
                         <p className="mt-0.5 text-[12px] text-ink-disabled">独立复测达标后由服务端自动核销</p>
                       </div>
@@ -990,13 +990,13 @@ export function DesignSystemPage() {
                     />
                     <InsetRow
                       leading={<History className="h-4 w-4 text-ember" />}
-                      title="错题空白二刷"
+                      title="错题重做"
                       subtitle="4 道待复测"
                       trailing={<Badge variant="ember" size="sm">优先</Badge>}
                     />
                     <InsetRow
                       leading={<Settings className="h-4 w-4 text-ink-soft" />}
-                      title="默认开启空白二刷"
+                      title="重做时隐藏历史作答"
                       trailing={<Switch checked={blankRedoDemo} onCheckedChange={setBlankRedoDemo} />}
                       showChevron={false}
                     />
@@ -1011,7 +1011,7 @@ export function DesignSystemPage() {
                 <div className="max-w-[720px] divide-y divide-line-light border-y border-line-light">
                   <div className="flex items-center justify-between gap-4 py-3.5">
                     <div>
-                      <p className="text-[14px] font-medium text-ink">1. SwitchRow · 默认开启空白二刷</p>
+                      <p className="text-[14px] font-medium text-ink">1. SwitchRow · 重做时隐藏历史作答</p>
                       <p className="mt-0.5 text-[12.5px] text-ink-soft">
                         进入错题复测时隐藏历史耗时与历史辅导提示，提交后自动展开解析
                       </p>

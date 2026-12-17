@@ -77,6 +77,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
     getStreak: mocks.getStreak,
     getStats: mocks.getStats,
   },
+  pluginUiApi: { listSkills: vi.fn().mockResolvedValue({ skills: [] }) },
 }))
 
 import { DashboardPage } from "./DashboardPage"
@@ -175,7 +176,7 @@ describe("DashboardPage · 新版「今日」极简聚焦页（02.05.02）", () 
     expect(screen.queryByRole("checkbox")).toBeNull()
   })
 
-  it("在居中输入框输入问题并提交时，呼出全局 Tina 伴读栏并透传问题", async () => {
+  it("在居中输入框输入问题并提交时，跳转到全屏 /tina 并自动发送", async () => {
     const user = userEvent.setup()
     render(
       <MemoryRouter>
@@ -186,7 +187,15 @@ describe("DashboardPage · 新版「今日」极简聚焦页（02.05.02）", () 
     const textarea = screen.getByPlaceholderText(/哪道题卡住了/)
     await user.type(textarea, "为什么这里不能直接用罗尔定理？")
     await user.click(screen.getByRole("button", { name: "发送给 Tina" }))
-    expect(mocks.openTinaWithPrompt).toHaveBeenCalledWith("为什么这里不能直接用罗尔定理？")
+    expect(mocks.navigate).toHaveBeenCalledWith("/tina", {
+      state: {
+        autoSend: {
+          text: "为什么这里不能直接用罗尔定理？",
+          attachmentIds: [],
+          skill: null,
+        },
+      },
+    })
   })
 
   it("优先使用任务 href，无 href 时按任务类型提供入口", async () => {

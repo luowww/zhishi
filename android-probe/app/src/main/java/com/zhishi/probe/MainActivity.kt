@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import android.util.Log
 import android.webkit.CookieManager
 import android.webkit.ValueCallback
@@ -14,12 +15,14 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -40,6 +43,8 @@ class MainActivity : AppCompatActivity() {
 
     /** WebView 的 <input type="file"> 回调（onShowFileChooser 里存，onActivityResult 里用） */
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
+    /** 拍照上传（capture="environment"）对应的临时照片 URI */
+    private var pendingCameraUri: Uri? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -69,6 +74,25 @@ class MainActivity : AppCompatActivity() {
                 ): Boolean {
                     fileChooserCallback?.onReceiveValue(null)
                     fileChooserCallback = filePathCallback
+                    pendingCameraUri = null
+
+                    // <input type="file" accept="image/*" capture="environment">：
+                    // Android WebView 的 createIntent() 默认忽略 isCaptureEnabled，直接弹文件选择器；
+                    // 这里显式识别 capture 标记并调起系统相机拍照。
+                    if (fileChooserParams?.isCaptureEnabled == true) {
+                        val cameraIntent = createCameraCaptureIntent()
+                        if (cameraIntent != null) {
+                            try {
+                                @Suppress("DEPRECATION")
+                                startActivityForResult(cameraIntent, CAMERA_CAPTURE_REQUEST)
+                                return true
+                            } catch (e: Exception) {
+                                Log.w(TAG, "调起系统相机失败，回退到文件选择器", e)
+                                pendingCameraUri = null
+                            }
+                        }
+                    }
+
                     val intent = fileChooserParams?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
                         type = "*/*"
@@ -172,11 +196,40 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
+    private fun createCameraCaptureIntent(): Intent? {
+        return try {
+            val cameraDir = File(cacheDir, "camera").apply { mkdirs() }
+            val photoFile = File.createTempFile("capture_", ".jpg", cameraDir)
+            val uri = FileProvider.getUriForFile(
+                this,
+                "${applicationContext.packageName}.fileprovider",
+                photoFile,
+            )
+            val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                putExtra(MediaStore.EXTRA_OUTPUT, uri)
+                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            if (intent.resolveActivity(packageManager) == null) return null
+            pendingCameraUri = uri
+            intent
+        } catch (e: Exception) {
+            Log.w(TAG, "创建拍照 Intent 失败", e)
+            null
+        }
+    }
+
     /**
-     * 文件选择器回来了：把结果交回 WebView（否则 `<input type="file">` 永远等不到值）。
+     * 文件选择器 / 系统相机回来了：把结果交回 WebView（否则 `<input type="file">` 永远等不到值）。
      */
     @Deprecated("WebView 的文件选择仍走 startActivityForResult")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == CAMERA_CAPTURE_REQUEST) {
+            val captured = if (resultCode == RESULT_OK) pendingCameraUri else null
+            fileChooserCallback?.onReceiveValue(if (captured != null) arrayOf(captured) else null)
+            fileChooserCallback = null
+            pendingCameraUri = null
+            return
+        }
         if (requestCode == FILE_CHOOSER_REQUEST) {
             val result = if (resultCode == RESULT_OK && data != null) {
                 WebChromeClient.FileChooserParams.parseResult(resultCode, data)
@@ -246,5 +299,7 @@ class MainActivity : AppCompatActivity() {
 
         /** WebView <input type="file"> 的选择请求码 */
         private const val FILE_CHOOSER_REQUEST = 1001
+        /** WebView <input capture> 的系统相机拍照请求码 */
+        private const val CAMERA_CAPTURE_REQUEST = 1002
     }
 }

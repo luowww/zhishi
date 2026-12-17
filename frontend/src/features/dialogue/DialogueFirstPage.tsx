@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react"
-import { Link, useSearchParams } from "react-router-dom"
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { ArrowLeft, History, Plus } from "lucide-react"
 import { toast } from "sonner"
 import { AiComposer } from "@/components/blocks/AiComposer"
@@ -9,13 +9,25 @@ import { AppShell } from "@/components/layout/AppShell"
 import { BottomSheet } from "@/components/ui/bottom-sheet"
 import { Button } from "@/components/ui/button"
 import { TinaHistoryList, type TinaSessionItem } from "@/features/chat/TinaHistorySidebar"
+import { skillKey } from "@/features/chat/TinaSkillPicker"
 import { useImageAttachments } from "@/hooks/useImageAttachments"
-import { chatApi } from "@/lib/api"
+import { chatApi, type ChatSkillSelection } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { parseReplyCommands } from "./commands"
 import { useTinaChat } from "./useTinaChat"
 
+export interface TinaRouteState {
+  autoSend?: {
+    text: string
+    attachmentIds?: string[]
+    skill?: ChatSkillSelection | null
+  }
+  openCamera?: boolean
+}
+
 export function DialogueFirstPage() {
+  const location = useLocation()
+  const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const requestedSession = params.get("session")
   const draft = params.get("draft")
@@ -25,7 +37,9 @@ export function DialogueFirstPage() {
   const [history, setHistory] = useState<TinaSessionItem[]>([])
   const [historyError, setHistoryError] = useState(false)
   const [opening, setOpening] = useState(false)
+  const [cameraTrigger, setCameraTrigger] = useState(0)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const consumedNavKeyRef = useRef<string | null>(null)
   const { messages, busy, sessionId, send, updateMessage, startNew, loadSession, skills } = useTinaChat()
   const sessionIdRef = useRef(sessionId)
   const deletingSessionIdRef = useRef<string | null>(null)
@@ -38,6 +52,29 @@ export function DialogueFirstPage() {
   useEffect(() => {
     if (draft !== null) setInput(draft)
   }, [draft])
+
+  useEffect(() => {
+    const state = location.state as TinaRouteState | null
+    if (!state?.autoSend && !state?.openCamera) return
+    if (consumedNavKeyRef.current === location.key) return
+    consumedNavKeyRef.current = location.key
+    navigate(location.pathname + location.search, { replace: true, state: null })
+
+    if (state.autoSend) {
+      const { text, attachmentIds = [], skill } = state.autoSend
+      startNew()
+      if (skill) {
+        const key = skillKey(skill)
+        if (skills.selectedKey !== key) skills.onSelect(key)
+      }
+      void send(text, attachmentIds, {
+        transformReply: (reply) => parseReplyCommands(reply).text,
+        skill: skill ?? undefined,
+      })
+    } else if (state.openCamera) {
+      setCameraTrigger((n) => n + 1)
+    }
+  }, [location.key, location.pathname, location.search, location.state, navigate, send, skills, startNew])
 
   useEffect(() => {
     if (!requestedSession) return
@@ -155,6 +192,7 @@ export function DialogueFirstPage() {
             </div>
           </div>
           <AiComposer skills={skills} variant="workspace" value={input} onChange={setInput} attachments={attachments}
+            cameraTrigger={cameraTrigger}
             disabled={busy || opening} placeholder="问问 Tina…" className="mx-auto w-full max-w-[760px] px-4 pb-4 pt-2 md:px-6"
             onSend={() => {
               const ids = [...attachments.ids]

@@ -589,17 +589,17 @@ export function SettingsPage() {
               )}
             </SettingsGroup>
             <SettingsRow
-              title="错题重做默认开启空白二刷"
-              desc="进入错题复测时默认遮蔽历史笔迹与解析，专注独立验证"
+              title="重做时隐藏历史作答"
+              desc="进入错题重做时默认遮蔽历史笔迹与解析，专注独立验证"
               control={
                 <Switch
                   checked={blankRedoDefault}
                   onCheckedChange={(v) => {
                     setBlankRedoDefault(v)
                     setBlankRedoPref(v)
-                    toast.success(v ? "已默认开启空白二刷" : "已关闭默认空白二刷")
+                    toast.success(v ? "已默认开启重做时隐藏历史作答" : "已关闭重做时隐藏历史作答")
                   }}
-                  aria-label="错题重做默认开启空白二刷"
+                  aria-label="重做时隐藏历史作答"
                 />
               }
             />

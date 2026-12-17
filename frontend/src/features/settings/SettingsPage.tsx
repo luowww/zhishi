@@ -1,3 +1,4 @@
+import { DiagnosisSwitchRow } from "@/features/learning/cognitive/CorePluginCheckPanel"
 import { SettingsRow } from "@/components/blocks/SettingsRow"
 import { useCallback, useEffect, useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
@@ -797,6 +798,9 @@ export function SettingsPage() {
               }
             />
           </div>
+          <SettingsGroup title="隐私与智能诊断">
+            <DiagnosisSwitchRow />
+          </SettingsGroup>
         </SettingsSection>
         <SettingsSection title="服务与空间">
           <div className="divide-y divide-line-light">

@@ -27,7 +27,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { Link, useNavigate } from "react-router-dom"
+import { Link, useNavigate, useSearchParams } from "react-router-dom"
 
 import {
   systemApi,
@@ -37,14 +37,16 @@ import {
 } from "@/lib/api"
 import { lifecycleHint, uninstallToast } from "@/lib/pluginLifecycle"
 import { notifyPluginsChanged } from "@/features/settings/pluginEvents"
-import { buildPluginNavEntries } from "@/features/settings/pluginNav"
+import { CorePluginCheckPanel, PauseDialog } from "@/features/learning/cognitive/CorePluginCheckPanel"
+import { buildPluginNavEntries, isCorePlugin } from "@/features/settings/pluginNav"
 import { cn } from "@/lib/utils"
 
 /** MCP 服务在左栏的伪插件 id（它不是插件，但要在同一个界面里看） */
 const MCP_KEY = "__mcp__"
 
-/** 后端 status 里新增的分发字段（lib/api.ts 的 PluginItem 尚未声明 preinstalled） */
-type DistributionPlugin = PluginItem & { preinstalled?: boolean }
+function displayName(plugin: PluginItem) {
+  return plugin.plugin_id === "tcn" ? "可信认知网络" : (plugin.name || plugin.plugin_id)
+}
 
 /**
  * 是否「官方」：内置插件，或后端台账判定的 official 外部插件（预装/市场官方）。
@@ -56,7 +58,7 @@ function isOfficialPlugin(plugin: PluginItem): boolean {
 
 /** 预装官方插件：可停用、不可卸载（后端 DELETE 会 400） */
 function isPreinstalledPlugin(plugin: PluginItem): boolean {
-  return Boolean((plugin as DistributionPlugin).preinstalled)
+  return isCorePlugin(plugin) || !!plugin.preinstalled
 }
 
 /**
@@ -74,7 +76,9 @@ export function PluginsPage() {
   const [status, setStatus] = useState<PluginsStatus | null>(null)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<string | null>(null)
-  const [selected, setSelected] = useState<string | null>(null)
+  const [params] = useSearchParams()
+  const [selected, setSelected] = useState(params.get("select"))
+  const [pause, setPause] = useState(false)
   /** 待确认卸载的插件（用 AlertDialog，不用浏览器原生 confirm） */
   const [uninstallTarget, setUninstallTarget] = useState<PluginItem | null>(null)
   /** 当前插件的设置值（key → value），打开详情时拉一次 */
@@ -104,46 +108,47 @@ export function PluginsPage() {
   const builtin = status?.builtin ?? []
   const external = status?.external ?? []
   const mcp = status?.mcp
-  const errors = status?.errors ?? []
+  const errors = (status?.errors ?? []).filter(e => e.plugin_id !== "tcn")
   const all = useMemo(() => [...builtin, ...external], [builtin, external])
   const mobilePages = useMemo(() => buildPluginNavEntries(status, Number.MAX_SAFE_INTEGER).items, [status])
 
   const matches = (plugin: PluginItem, keyword: string) => {
     const q = keyword.trim().toLowerCase()
     if (!q) return true
-    const haystack = [plugin.name, plugin.plugin_id, plugin.description, plugin.author]
+    const haystack = [displayName(plugin), plugin.plugin_id, plugin.description, plugin.author]
       .filter(Boolean)
       .join(" ")
       .toLowerCase()
     return haystack.includes(q)
   }
+  const core = useMemo(() => all.filter(p => isCorePlugin(p) && matches(p, query)), [all, query])
   const shownBuiltin = useMemo(
-    () => builtin.filter((p) => matches(p, query)),
+    () => builtin.filter((p) => !isCorePlugin(p) && matches(p, query)),
     [builtin, query],
   )
   /** 外部插件里官方（预装 / 市场 official）与第三方分开显示 */
   const shownOfficialExternal = useMemo(
-    () => external.filter((p) => isOfficialPlugin(p) && matches(p, query)),
+    () => external.filter((p) => !isCorePlugin(p) && isOfficialPlugin(p) && matches(p, query)),
     [external, query],
   )
   const shownThirdParty = useMemo(
-    () => external.filter((p) => !isOfficialPlugin(p) && matches(p, query)),
+    () => external.filter((p) => !isCorePlugin(p) && !isOfficialPlugin(p) && matches(p, query)),
     [external, query],
   )
 
   // 默认选中第一个；选中的插件被卸载了就回落到第一个
   const current = useMemo(() => {
     if (selected === MCP_KEY) return null
-    const pool = [...shownBuiltin, ...shownOfficialExternal, ...shownThirdParty]
+    const pool = [...core, ...shownBuiltin, ...shownOfficialExternal, ...shownThirdParty]
     return all.find((p) => p.plugin_id === selected) ?? pool[0] ?? all[0] ?? null
-  }, [all, shownBuiltin, shownOfficialExternal, shownThirdParty, selected])
+  }, [all, core, shownBuiltin, shownOfficialExternal, shownThirdParty, selected])
   const activeKey = selected === MCP_KEY ? MCP_KEY : current?.plugin_id ?? null
 
   // 切到某个插件时拉它的设置（内置插件没有 plugin.json，后端返回空声明）
   // 切到某个插件时拉一次运行日志（排障用）
   useEffect(() => {
     const pluginId = current?.plugin_id
-    if (!pluginId) {
+    if (!pluginId || pluginId === "tcn") {
       setLogLines([])
       return
     }
@@ -167,7 +172,7 @@ export function PluginsPage() {
 
   useEffect(() => {
     const pluginId = current?.plugin_id
-    if (!pluginId || !current?.settings?.length) {
+    if (!pluginId || pluginId === "tcn" || !current?.settings?.length) {
       setConfigValues({})
       return
     }
@@ -306,7 +311,7 @@ export function PluginsPage() {
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <span className="truncate text-small font-medium">
-              {plugin.name || plugin.plugin_id}
+              {displayName(plugin)}
             </span>
             {official && isExternal ? (
               <span className="shrink-0 rounded border border-sea/30 bg-sea-subtle px-1 text-caption text-sea">
@@ -348,7 +353,7 @@ export function PluginsPage() {
   const detail = (plugin: PluginItem, isExternal: boolean) => {
     const pluginErrors = errors.filter((e) => e.plugin_id === plugin.plugin_id)
     // C2 页面入口（P3）：有声明页面才有「打开页面」，默认开第一个
-    const firstPage = plugin.pages?.[0]
+    const firstPage = plugin.plugin_id !== "tcn" && plugin.pages?.[0]
     const pageHref = firstPage
       ? `/plugins/${encodeURIComponent(plugin.plugin_id)}/page/${encodeURIComponent(firstPage.name)}`
       : null
@@ -365,7 +370,7 @@ export function PluginsPage() {
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-display text-[19px] font-semibold text-ink-primary">
-                {plugin.name || plugin.plugin_id}
+                {displayName(plugin)}
               </h2>
               {plugin.version ? (
                 <span className="text-caption text-ink-tertiary">v{plugin.version}</span>
@@ -443,8 +448,9 @@ export function PluginsPage() {
             <Switch
               checked={plugin.enabled ?? false}
               disabled={busy !== null}
-              onCheckedChange={(next) => void toggle(plugin.plugin_id, next)}
-              aria-label={`${plugin.name || plugin.plugin_id} 开关`}
+              className="relative max-md:after:absolute max-md:after:-inset-3"
+              onCheckedChange={(next) => plugin.plugin_id === "tcn" && !next ? setPause(true) : void toggle(plugin.plugin_id, next)}
+              aria-label={`${displayName(plugin)} 开关`}
             />
             {isExternal && !isPreinstalledPlugin(plugin) ? (
               <Button
@@ -468,6 +474,7 @@ export function PluginsPage() {
           </div>
         </div>
 
+        {plugin.plugin_id === "tcn" ? <CorePluginCheckPanel key={String(plugin.enabled)} plugin={plugin} /> : <>
         {plugin.description ? (
           <p className="mt-4 text-small leading-7 text-ink-soft">{plugin.description}</p>
         ) : null}
@@ -764,6 +771,7 @@ export function PluginsPage() {
             </p>
           </section>
         ) : null}
+        </>}
       </div>
     )
   }
@@ -863,11 +871,15 @@ export function PluginsPage() {
         <aside className="w-[260px] shrink-0 overflow-y-auto scroll-thin rounded-lg border border-line-light bg-paper p-1.5">
           {loading ? (
             <p className="px-2.5 py-4 text-small text-ink-tertiary">加载中…</p>
-          ) : shownBuiltin.length + shownOfficialExternal.length + shownThirdParty.length === 0 &&
+          ) : core.length + shownBuiltin.length + shownOfficialExternal.length + shownThirdParty.length === 0 &&
             !mcp ? (
             <p className="px-2.5 py-4 text-small text-ink-tertiary">还没有插件</p>
           ) : (
             <>
+              {core.length > 0 && <>
+                {groupTitle("核心能力", core.length)}
+                {core.map(p => row(p.plugin_id, p, p.source === "external"))}
+              </>}
               {shownBuiltin.length + shownOfficialExternal.length > 0 ? (
                 <>
                   {groupTitle(
@@ -955,6 +967,7 @@ export function PluginsPage() {
         </div>
       ) : null}
 
+      <PauseDialog open={pause} close={() => setPause(false)} confirm={() => void toggle("tcn", false)} />
       {/* 卸载确认：用项目里的 AlertDialog，不用浏览器原生 confirm */}
       <AlertDialog
         open={uninstallTarget !== null}

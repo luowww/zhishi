@@ -14,7 +14,7 @@ export const CANVAS_MODE_META: Record<CanvasMode, { title: string; desc: string;
   learn: { title: "学习", desc: "按目录一章一章学", icon: BookOpen },
   quiz: { title: "刷题", desc: "选范围，开一组", icon: CheckSquare },
   docs: { title: "资料", desc: "书架 · 伴读 · 目录", icon: Library },
-  graph: { title: "知识图谱", desc: "资料与概念的关系", icon: Network },
+  graph: { title: "章节导图", desc: "资料与概念的关系", icon: Network },
   more: { title: "更多", desc: "插件 · 成就 · 设置", icon: MoreHorizontal },
 }
 

@@ -190,7 +190,7 @@ describe("LibraryHubPage", () => {
   it("opens the mobile sheet and sends normal or forced OCR from the same reparse dialog", async () => {
     const user = renderLibrary("/library?focus=search")
     expect(screen.getByRole("searchbox", { name: "搜索资料" })).toHaveFocus()
-    expect(screen.getByRole("link", { name: "知识图谱" })).toHaveAttribute("href", "/study/graph")
+    expect(screen.getByRole("link", { name: "章节导图" })).toHaveAttribute("href", "/study/graph")
     expect(screen.getByRole("link", { name: "导入资料" })).toHaveClass("min-h-[44px]", "min-w-[44px]")
     const search = screen.getByRole("searchbox", { name: "搜索资料" })
     await user.type(search, "不存在")
@@ -203,7 +203,7 @@ describe("LibraryHubPage", () => {
     const sheet = within(await screen.findByRole("dialog", { name: book.name }))
     expect(sheet.getByRole("link", { name: "打开工作台" })).toHaveAttribute("href", "/study/workspace/book")
     expect(sheet.getByRole("link", { name: "伴读" })).toHaveAttribute("href", "/companion/doc/book")
-    expect(sheet.getByRole("link", { name: "知识图谱" })).toHaveAttribute("href", "/study/graph?doc=book")
+    expect(sheet.getByRole("link", { name: "章节导图" })).toHaveAttribute("href", "/study/graph?doc=book")
     expect(sheet.getByRole("link", { name: "去刷题" })).toHaveAttribute("href", "/quiz/doc/book")
     expect(sheet.getByRole("button", { name: "删除" })).toHaveClass("min-h-[44px]")
     await user.click(sheet.getByRole("button", { name: "重新解析（含强制 OCR）" }))

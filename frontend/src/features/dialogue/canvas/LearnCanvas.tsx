@@ -221,7 +221,7 @@ export function LearnCanvas({
         return
       }
       planRunRef.current += 1
-      // 记住当前资料：画布顶部「知识图谱」tab 打开时也会直接选这本书
+      // 记住当前资料：画布顶部「章节导图」tab 打开时也会直接选这本书
       try {
         localStorage.setItem("zhishi.tina.graphDocId", doc.id)
       } catch {
@@ -461,7 +461,7 @@ export function LearnCanvas({
     }
   }, [orchestratingChapterId, planPhase])
 
-  /** 把当前资料带到知识图谱画布（GraphCanvas 会从 localStorage 读取初始资料） */
+  /** 把当前资料带到章节导图画布（GraphCanvas 会从 localStorage 读取初始资料） */
   const openKnowledgeGraph = useCallback(() => {
     if (!activeDoc) return
     try {
@@ -670,11 +670,11 @@ export function LearnCanvas({
               <button
                 type="button"
                 onClick={openKnowledgeGraph}
-                title="查看这本书的知识图谱"
+                title="查看这本书的章节导图"
                 className="inline-flex items-center gap-1 rounded-full border border-sea/30 bg-sea-subtle px-2.5 py-1 text-caption text-sea transition-colors hover:border-sea/50"
               >
                 <Network className="h-3.5 w-3.5" />
-                知识图谱
+                章节导图
               </button>
               
             </div>

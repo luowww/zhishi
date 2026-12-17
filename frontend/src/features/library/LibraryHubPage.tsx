@@ -60,7 +60,7 @@ function documentLinks(doc: LibraryDocument) {
   return [
     { label: "打开工作台", to: `/study/workspace/${id}`, icon: BookOpen },
     { label: "伴读", to: `/companion/doc/${id}`, icon: BookOpen },
-    { label: "知识图谱", to: `/study/graph?doc=${id}`, icon: Network },
+    { label: "章节导图", to: `/study/graph?doc=${id}`, icon: Network },
     { label: "去刷题", to: `/quiz/doc/${id}`, icon: Play },
   ]
 }
@@ -150,7 +150,7 @@ function DocumentRow({
         <div className="flex shrink-0 items-center gap-1 transition-opacity can-hover:opacity-0 can-hover:group-hover:opacity-100 group-focus-within:opacity-100">
           {(doc.isExam ? links : links.slice(1)).map(({ label, to }) => (
             <Button key={to} asChild variant={label === "伴读" ? "soft" : "ghost"} size="sm">
-              <Link to={to}>{label === "知识图谱" ? "图谱" : label}</Link>
+              <Link to={to}>{label}</Link>
             </Button>
           ))}
         </div>
@@ -532,7 +532,7 @@ export function LibraryHubPage() {
       <div className="space-y-4 md:space-y-5 md:py-4">
         <PageHeader title="资料" className="mb-0 items-start max-sm:flex-row max-sm:items-center max-sm:justify-between [&_h1]:text-[30px] md:[&_h1]:text-[26px]">
           <Button asChild variant="ghost" size="sm" className={TOUCH_TARGET}>
-            <Link to="/study/graph"><Network aria-hidden />知识图谱</Link>
+            <Link to="/study/graph"><Network aria-hidden />章节导图</Link>
           </Button>
           <Button asChild size="sm" className={TOUCH_TARGET}>
             <Link to="/knowledge/upload" aria-label="导入资料"><Plus aria-hidden />导入</Link>

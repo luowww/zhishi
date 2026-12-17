@@ -144,10 +144,14 @@ export function pluginPageLabel(pluginName: string, pageTitle: string): string {
   return `${plugin} · ${title}`
 }
 
+export function isCorePlugin(plugin: Pick<PluginItem, "plugin_id" | "tier">) {
+  return plugin.plugin_id === "tcn" || plugin.tier === "core"
+}
+
 /** 插件是否可用（启用 + 没加载失败/被依赖阻塞）。 */
 function isPluginUsable(plugin: PluginItem | null | undefined): plugin is PluginItem {
   if (!plugin) return false
-  if (!isSafePluginId(plugin.plugin_id)) return false
+  if (isCorePlugin(plugin) || plugin.nav_hidden || !isSafePluginId(plugin.plugin_id)) return false
   // enabled=false 明确停用；老版本后端可能不带 enabled 字段 → 视为可用
   if (plugin.enabled === false) return false
   // failed=加载失败；blocked=依赖缺失被跳过 —— 这两种都没有可打开的页面

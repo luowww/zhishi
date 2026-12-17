@@ -50,7 +50,7 @@ afterEach(() => {
 describe("GraphCanvas", () => {
   it("空态：没有资料时显示卡片化提示", () => {
     renderCanvas({ docs: [] })
-    expect(screen.getByText("知识图谱")).toBeTruthy()
+    expect(screen.getByText("章节导图")).toBeTruthy()
     expect(screen.getByText("还没有可选资料")).toBeTruthy()
   })
 

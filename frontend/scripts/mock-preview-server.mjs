@@ -7,6 +7,9 @@ const port = Number(process.env.PORT || 17788)
 const modes = new Set(["enabled", "404", "501", "html"])
 const defaultMode = process.env.MOCK_PLANNING_MODE || "enabled"
 if (!modes.has(defaultMode)) throw new Error(`Unknown MOCK_PLANNING_MODE: ${defaultMode}`)
+const tcnModes = new Set(["ready", "empty", "logged_out", "paused", "no_graph", "partial_error", "error"])
+const defaultTcnMode = process.env.MOCK_TCN_MODE || "ready"
+if (!tcnModes.has(defaultTcnMode)) throw new Error("Unknown MOCK_TCN_MODE")
 const today = process.env.MOCK_TODAY || "2026-12-16"
 const date = (days) => new Date(Date.parse(today) + days * 86_400_000).toISOString().slice(0, 10)
 const now = `${today}T08:00:00+08:00`
@@ -104,11 +107,14 @@ function makeQuiz(id, title, selected, finished = false) {
 }
 function freshState() {
   return {
+    tcnMode: defaultTcnMode, tcnEnabled: defaultTcnMode !== "paused",
     authenticated: true, planningMode: defaultMode, triggerConflictOnce: false, expirePreviewOnce: false,
     profile: { user_id: 1, nickname: "小竹", role: "学生", onboarding_status: "completed", study_tier: "normal", tina_style: "default" },
     goal: { id: "goal-1", text: "把离散数学的基础概念学扎实", status: "active", valid_until: date(35), attributes: {} },
     pendingSync: 2, documents: structuredClone(documents), jobs: new Map(), uploads: new Map(),
-    tasks: [task("task-today", 0, "梳理集合与关系的定义", "learn"), task("task-overdue", -1, "补上等价关系练习", "quiz", "expired"),
+    tasks: [task("task-today", 0, "梳理集合与关系的定义", "learn"),
+      { ...task("task-limits", 0, "回补洛必达法则并独立练习", "quiz"), href: "/practice?tab=weak&tag=洛必达法则",
+        payload: { source: "tcn_gap", node_id: "higher_math:洛必达法则" } }, task("task-overdue", -1, "补上等价关系练习", "quiz", "expired"),
       task("task-history", -2, "读完集合运算小节", "learn", "completed"), { ...task("task-locked", 2, "复盘三道关系判断题", "quiz"), locked: true },
       task("task-forward", 6, "整理偏序与全序的区别", "learn")],
     version: 1, preferences: { daily_minutes: 30, weekend_enabled: true, weekend_daily_minutes: 30, catchup_weekdays: [4], rest_weekdays: [6], blocked_dates: [], timezone: "Asia/Shanghai" },
@@ -129,7 +135,13 @@ const pageName = "workspace"
 const pluginPage = { name: pageName, title: "关系练习台", nav: "plugins", icon: "book" }
 const c6Page = { name: "interactive", title: "关系互动练习", nav: "plugins", icon: "layout" }
 const pluginSkills = () => state.pluginEnabled ? [{ plugin_id: pluginId, plugin_name: pluginName, name: "关系辨析", description: "用一个小例子复习关系的定义。", icon: "book" }] : []
-const pluginStatus = () => ({ builtin: [], external: [{
+const pluginStatus = () => ({ builtin: [{
+  plugin_id: "tcn", name: "可信认知网络", version: "0.3.1", tier: "core", preinstalled: true,
+  hide_from_market: true, nav_hidden: true, official: true, source: "builtin", author: "竹生万序",
+  enabled: state.tcnEnabled, state: state.tcnEnabled ? "ready" : "disabled", trust: "official",
+  routes: state.tcnEnabled ? ["summary", "gaps", "vulnerabilities", "lvr", "graph", "node", "check", "sync-status", "verify"] : [],
+  tools: [], prompt: false,
+}], external: [{
   plugin_id: pluginId, name: pluginName, description: "练习离散数学中的关系与映射。", version: "1.0.0",
   source: "external", author: "竹生万序", enabled: state.pluginEnabled, official: true, trust: "verified",
   state: state.pluginEnabled ? "ready" : "disabled", routes: state.pluginEnabled ? ["/exercise"] : [],
@@ -168,10 +180,13 @@ route("POST", "/__mock/config", ({ body }) => {
   return { planningMode: state.planningMode, triggerConflictOnce: state.triggerConflictOnce, expirePreviewOnce: state.expirePreviewOnce }
 })
 const authenticated = (req) => state.authenticated || req.headers.cookie?.split(/;\s*/).includes("zhujian_mock=1") === true
-const login = ({ body }) => response(200, { ok: true, username: body.username || account, email: body.username || account },
+const login = ({ body }) => {
+  if (state.tcnMode === "logged_out") state.tcnMode = "ready"
+  return response(200, { ok: true, username: body.username || account, email: body.username || account },
   { "Set-Cookie": "zhujian_mock=1; Path=/; HttpOnly; SameSite=Lax" })
+}
 get("/auth/status", ({ req }) => ({ configured: true, authenticated: authenticated(req), username: authenticated(req) ? account : null }))
-get("/auth/zhixu/status", ({ req }) => ({ configured: true, base_url: "https://preview.example.test", logged_in: authenticated(req), email: authenticated(req) ? account : null }))
+get("/auth/zhixu/status", ({ req }) => ({ configured: true, base_url: "https://preview.example.test", logged_in: state.tcnMode !== "logged_out" && authenticated(req), email: state.tcnMode !== "logged_out" && authenticated(req) ? account : null }))
 for (const path of ["/auth/login", "/auth/setup", "/auth/zhixu/login", "/auth/zhixu/device-session"]) post(path, login)
 post("/auth/logout", () => {
   state.authenticated = false
@@ -570,6 +585,135 @@ api("DELETE", "/notes/{id}", ({ params }) => ({ ok: state.notes.delete(params.id
 get("/system/mineru", { mode: "cloud", available: true, installed: false, api_token: "", api_base: "", model_version: "pipeline", pdf_parse_policy: "smart" })
 get("/system/ocr", { available: true, mineru: { available: true } })
 get("/system/llm", { provider: "zhixu", api_key: "", base_url: "", model: "", configured: true })
+// Diagnosis fixtures use the same node IDs for lists, edges, evidence and today's task.
+const subjects = { higher_math: "高等数学", discrete_math: "离散数学" }
+function fixtureGraph(domain, rows, focus) {
+  const id = (name) => domain + ":" + name
+  const nodes = rows.map(([name, score, before, correct = 0, wrong = 0, unknown = 0, familiar = false]) => {
+    const mastery = state.tcnMode === "empty" ? null : score
+    const visited = mastery !== null
+    const status = !visited ? "unseen" : familiar ? "familiar" : mastery >= 0.7 ? "mastered" : mastery < 0.6 ? "risk" : "verify"
+    return { id: id(name), name, mastery, visited, status, confidence: visited ? 0.76 : 0,
+      attempts: visited ? correct + wrong + unknown : 0,
+      correct: visited ? correct : 0, wrong: visited ? wrong : 0, unknown: visited ? unknown : 0 }
+  })
+  const edges = rows.flatMap(([name, , before]) => before.map((pre) => ({ source: id(pre), target: id(name) })))
+  const next = nodes.find(n => n.name === focus)
+  return { domain, domain_label: subjects[domain], updated_at: now, nodes, edges,
+    next_nodes: next.visited ? [{ id: next.id, name: next.name, mastery: next.mastery, reason: "先补基础再复测", kind: "prereq" }] : [] }
+}
+function graphs() {
+  return [
+    fixtureGraph("higher_math", [
+      ["极限概念", 0.85, [], 6, 1],
+      ["导数概念", 0.82, [], 5, 1],
+      ["无穷小量", 0.65, [], 2, 1],
+      ["数列收敛", 0.47, [], 1, 2, 1],
+      ["函数的连续性", 0.74, [], 4, 1],
+      ["单侧极限", null, []],
+      ["初等函数", 0.91, [], 7, 0],
+      ["洛必达法则", 0.38, ["极限概念", "导数概念"], 1, 3],
+      ["夹逼准则", 0.42, ["极限概念", "数列收敛"], 2, 4],
+      ["等价无穷小替换", 0.51, ["无穷小量"], 2, 2, 1],
+      ["微分中值定理", 0.82, ["洛必达法则", "导数概念"], 5, 1, 0, true],
+      ["泰勒公式", 0.77, ["洛必达法则"], 4, 1, 0, true],
+      ["0/0型不定式极限", 0.62, ["洛必达法则"], 1, 1],
+      ["泰勒展开的余项估计与近似计算", null, ["泰勒公式"]],
+      ["多元函数的局部线性近似", null, ["泰勒展开的余项估计与近似计算"]],
+      ["隐函数的高阶展开", null, ["多元函数的局部线性近似"]],
+    ], "洛必达法则"),
+    fixtureGraph("discrete_math", [
+      ["命题与联结词", 0.49, [], 2, 3],
+      ["集合运算", 0.86, [], 6, 1],
+      ["谓词逻辑", 0.83, ["命题与联结词"], 5, 1, 0, true],
+      ["二元关系", 0.57, ["集合运算"], 2, 2],
+      ["等价关系", 0.63, ["二元关系"], 1, 1, 1],
+      ["等价类与集合划分", null, ["等价关系"]],
+    ], "命题与联结词"),
+  ]
+}
+function detailFor(id) {
+  const g = graphs().find(g => g.nodes.some(n => n.id === id))
+  if (!g) return null
+  const n = g.nodes.find(n => n.id === id)
+  const matched = n.name === "0/0型不定式极限" || !n.visited ? 0 : 6
+  const related = (a, b) => g.edges.filter(e => e[a] === id).map(e => g.nodes.find(item => item.id === e[b]))
+  return { ...n, domain: g.domain, domain_label: g.domain_label, matched_question_count: matched,
+    matched_tags: matched ? [n.name] : [], prerequisites: related("target", "source"), dependents: related("source", "target"),
+    local_evidence: { correct: n.correct, wrong: n.wrong, unknown: n.unknown, last_answered_at: n.visited ? now : undefined } }
+}
+function tcnSync({ query }) {
+  const empty = state.tcnMode === "empty"
+  return { logged_in: state.tcnMode !== "logged_out", service_ok: state.tcnMode !== "error",
+    mode: !state.tcnEnabled ? "paused" : state.tcnMode === "error" ? "offline" : "ok",
+    updated_at: now, last_synced_at: empty ? null : now, queued: 0, synced: empty ? 0 : 86,
+    skipped_no_node: empty ? 0 : 11, skipped_unsupported_domain: 0, failed: 0,
+    session_result: query.has("session_id") ? { status: empty ? "skipped" : "synced", skipped_count: empty ? 4 : 0,
+      updated_nodes: empty ? [] : ["等价关系", "二元关系"].map(name => ({ id: "discrete_math:" + name, name })) } : undefined }
+}
+get("/plugins/tcn/sync-status", tcnSync)
+post("/plugins/tcn/check", ctx => ({ ...tcnSync(ctx), covered_domains: Object.keys(subjects) }))
+get("/plugins/tcn/summary", () => {
+  const empty = state.tcnMode === "empty"
+  return { overall_mastery: empty ? null : 0.647, global_lvr: empty ? 0 : 0.075, lvr_level: empty ? "none" : "medium",
+    total_steps: empty ? 0 : 86, updated_at: now, last_active_node: empty ? undefined : "higher_math:洛必达法则",
+    domain_summary: graphs().map(g => {
+      const visited = g.nodes.filter(n => n.visited)
+      return { domain: g.domain, domain_label: g.domain_label, user_related: true, node_count: g.nodes.length,
+        visited_count: visited.length, mastery_avg: visited.length ? visited.reduce((sum, n) => sum + n.mastery, 0) / visited.length : null }
+    }) }
+})
+get("/plugins/tcn/graph", ({ query }) => {
+  if (state.tcnMode === "no_graph") return fail(404, "完整图谱暂未上线")
+  const graph = graphs().find(g => g.domain === query.get("domain"))
+  if (!graph) return fail(404, "未找到该学科")
+  if (query.get("only_visited") === "1") {
+    graph.nodes = graph.nodes.filter(n => n.visited)
+    const ids = new Set(graph.nodes.map(n => n.id))
+    graph.edges = graph.edges.filter(e => ids.has(e.source) && ids.has(e.target))
+  }
+  return graph
+})
+get("/plugins/tcn/node", ({ query }) => state.tcnMode === "no_graph" ? fail(501, "请使用本地证据") :
+  detailFor(query.get("node_id")) ?? fail(404, "未找到知识点"))
+for (const kind of ["gaps", "vulnerabilities", "lvr"]) {
+  get("/plugins/tcn/" + kind, ({ query }) => {
+    if (kind === "vulnerabilities" && state.tcnMode === "partial_error") return fail(503, "暂时取不到复测明细")
+    const items = []
+    for (const g of graphs()) {
+      if (query.get("domain") && query.get("domain") !== g.domain) continue
+      for (const n of g.nodes.filter(n => n.visited)) {
+        const { prerequisites, dependents } = detailFor(n.id)
+        const base = { domain: g.domain, node_id: n.id, name: n.name, mastery: n.mastery, visited: true }
+        if (kind === "gaps" && n.mastery < Number(query.get("threshold") || 0.6)) {
+          items.push({ ...base, child_count: dependents.length, prereq_ids: prerequisites.map(p => p.id) })
+        }
+        if (n.status !== "familiar") continue
+        const weak = prerequisites.filter(p => p.status === "risk")
+        if (kind === "vulnerabilities") items.push({ ...base, vulnerability_score: 0.62,
+          weak_prereqs: weak.map(p => ({ node_id: p.id, name: p.name, mastery: p.mastery })) })
+        if (kind === "lvr") for (const p of weak) items.push({ domain: g.domain, parent_id: p.id,
+          parent_name: p.name, parent_mastery: p.mastery, child_id: n.id, child_name: n.name,
+          child_mastery: n.mastery, gap: Number((n.mastery - p.mastery).toFixed(2)) })
+      }
+    }
+    return { total: items.length, items: items.slice(0, Number(query.get("limit") || 50)),
+      ...(kind === "lvr" ? { global_lvr: items.length ? 0.075 : 0, lvr_level: items.length ? "medium" : "none" } : {}) }
+  })
+}
+post("/plugins/tcn/verify", ({ body }) => {
+  const node = detailFor(body.node_id)
+  if (!node || body.evidence_type !== "tina_check" || !["pass", "fail", "uncertain"].includes(body.outcome)) return fail(422, "核验信息不完整")
+  return { ok: true, node_id: node.id, status: node.status, mastery: node.mastery, updated_at: now }
+})
+api("PUT", "/system/plugins/tcn", ({ body }) => {
+  if (typeof body.enabled !== "boolean") return fail(422, "请指定启停状态")
+  state.tcnEnabled = body.enabled
+  if (body.enabled && state.tcnMode === "paused") state.tcnMode = "ready"
+  return pluginStatus()
+})
+api("DELETE", "/system/plugins/tcn", () => fail(400, "核心能力不可卸载，可在设置中暂停"))
+get("/system/plugins/market", { configured: true, plugins: [] })
 get("/system/plugins", pluginStatus)
 get(`/system/plugins/${pluginId}/logs`, { plugin_id: pluginId, lines: [] })
 api("PUT", `/system/plugins/${pluginId}`, ({ body }) => { state.pluginEnabled = Boolean(body.enabled); return pluginStatus() })
@@ -626,6 +770,18 @@ const server = createServer(async (req, res) => {
   if (req.method === "OPTIONS") { res.writeHead(204).end(); return }
   try {
     const { pathname, searchParams: query } = new URL(req.url, `http://127.0.0.1:${port}`)
+    const mode = query.get("tcn_mode") ?? (pathname === "/health" && req.headers.referer
+      ? new URL(req.headers.referer).searchParams.get("tcn_mode") : null)
+    if (mode !== null) {
+      if (!tcnModes.has(mode)) return send(res, fail(400, "Unknown tcn_mode"))
+      state.tcnMode = mode
+      state.tcnEnabled = mode !== "paused"
+    }
+    if (pathname.startsWith("/api/v1/plugins/tcn/") && !["check", "sync-status"].includes(pathname.split("/").at(-1))) {
+      if (!state.tcnEnabled) return send(res, fail(404, "智能诊断已暂停"))
+      if (state.tcnMode === "logged_out") return send(res, fail(401, "请登录账号"))
+      if (state.tcnMode === "error") return send(res, fail(503, "诊断服务暂不可用"))
+    }
     if (pathname.startsWith("/api/v1/planning/") && state.planningMode !== "enabled") {
       send(res, state.planningMode === "html"
         ? response(200, "<!doctype html><html><body>竹渐</body></html>", { "Content-Type": "text/html; charset=utf-8" })

@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom"
 import { Button } from "@/components/ui/button"
 ﻿/**
- * 知识图谱画布（Tina 工作台 · graph mode）。
+ * 章节导图画布（Tina 工作台 · graph mode）。
  *
  * 数据来源
  *   - 资料列表：壳层传入的 `props.docs`（缺省/演示时 `props.docsAreDemo === true`）。
@@ -522,7 +522,7 @@ function DocPicker(props: {
           <Network className="h-4 w-4" />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="font-display text-display-m text-ink">知识图谱</div>
+          <div className="font-display text-display-m text-ink">章节导图</div>
           <div className="text-caption text-ink-tertiary">
             选一本资料，把目录摊成一张图；点知识点可以直接问 Tina。
           </div>
@@ -539,7 +539,7 @@ function DocPicker(props: {
           <Library className="h-6 w-6 text-ink-disabled" />
           <div className="text-body text-ink">还没有可选资料</div>
           <div className="max-w-[260px] text-caption text-ink-tertiary">
-            上传并解析资料后，这里会按目录生成知识图谱。
+            上传并解析资料后，这里会按目录生成章节导图。
           </div>
           {props.onOpenMode && (
             <button
@@ -603,7 +603,7 @@ function readGraphMemory(docId: string): { threads?: Threads; selectedNodeId?: s
 export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
   const [localDocId, setLocalDocId] = useState(() => {
     if (props.selectedDocId !== undefined) return ""
-    // 学习画布「知识图谱」按钮会把当前资料写到这里，图谱打开时直接选中它
+    // 学习画布「章节导图」按钮会把当前资料写到这里，图谱打开时直接选中它
     try {
       return localStorage.getItem("zhishi.tina.graphDocId") ?? ""
     } catch {
@@ -1043,7 +1043,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
       }))
 
       // 把「资料 + 节点」带进提问，Tina 才知道用户在看哪一章；不带上下文会答非所问
-      const contextual = `【知识图谱】资料：《${graphTitle}》· 节点「${node.label}」\n${question}`
+      const contextual = `【章节导图】资料：《${graphTitle}》· 节点「${node.label}」\n${question}`
       try {
         const result = await requestTinaReply(
           onAskTina,
@@ -1102,7 +1102,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
       const parentText = parent?.fullText ? `父节点是「${parent.fullText}」。` : ""
       void askNode(
         node,
-        `这个知识点「${node.fullText}」是什么？${parentText}请结合它在知识图谱里的位置讲清楚。`,
+        `这个知识点「${node.fullText}」是什么？${parentText}请结合它在章节导图里的位置讲清楚。`,
       )
     },
     [askNode, focusNodeLeft, graph, threads],
@@ -1188,7 +1188,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
           <div className="flex h-full items-center justify-center p-4">
             <div className="flex items-center gap-2 bg-surface px-4 py-3 text-caption text-ink-secondary">
               <Loader2 className="h-4 w-4 animate-spin text-sea" />
-              正在把《{activeDocName}》拆成知识图谱…
+              正在把《{activeDocName}》拆成章节导图…
             </div>
           </div>
         ) : error ? (
@@ -1229,7 +1229,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
             <svg
               ref={svgRef}
               role="img"
-              aria-label={`《${graphTitle}》知识图谱`}
+              aria-label={`《${graphTitle}》章节导图`}
               className="h-full w-full touch-none select-none"
               style={{ cursor: panning ? "grabbing" : "grab" }}
               onPointerDown={handlePointerDown}
@@ -1443,7 +1443,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
                   <Button type="button" size="sm" onClick={() => props.onAskAboutNode?.({
                     documentName: activeDocName,
                     nodeTitle: selectedNode.fullText,
-                    prompt: `正在阅读《${activeDocName}》的知识图谱，选中了「${selectedNode.fullText}」。${defaultQuestionFor(selectedNode, activeDocName)}`,
+                    prompt: `正在阅读《${activeDocName}》的章节导图，选中了「${selectedNode.fullText}」。${defaultQuestionFor(selectedNode, activeDocName)}`,
                   })}>问 Tina</Button>
                   {!props.docsAreDemo && <Button asChild variant="ghost" size="sm">
                     <Link to={`/companion/doc/${encodeURIComponent(selectedDocId)}`}>打开原文</Link>

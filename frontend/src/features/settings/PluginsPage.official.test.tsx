@@ -136,6 +136,24 @@ beforeEach(() => {
 })
 
 describe("插件设置页 · 官方/预装展示", () => {
+  it("核心能力置顶，可从学情直达，停用前确认，隐藏卸载和原始日志", async () => {
+    const model = status()
+    model.external = [...(model.external ?? []), { ...THIRD_PARTY, plugin_id: "tcn", tier: "core", trust: "explicit", state: "ready" }]
+    vi.mocked(systemApi.getPlugins).mockResolvedValue(model)
+    vi.mocked(systemApi.setPluginEnabled).mockResolvedValue(model)
+    render(<MemoryRouter initialEntries={["/plugins?select=tcn"]}><PluginsPage /></MemoryRouter>)
+    expect(await screen.findByText("核心能力")).toBeTruthy()
+    expect(screen.getByText("连接与同步自检")).toBeTruthy()
+    expect(screen.queryByText("运行日志")).toBeNull()
+    expect(screen.queryByText("卸载")).toBeNull()
+    const toggle = screen.getByRole("switch", { name: "可信认知网络 开关" })
+    await userEvent.click(toggle)
+    await userEvent.click(screen.getByText("保持开启"))
+    expect(systemApi.setPluginEnabled).not.toHaveBeenCalled()
+    await userEvent.click(toggle)
+    await userEvent.click(screen.getByText("确认暂停"))
+    expect(systemApi.setPluginEnabled).toHaveBeenCalledWith("tcn", false)
+  })
   it("预装官方插件显示「官方 · 预装」且没有卸载按钮", async () => {
     renderPage()
 

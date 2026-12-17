@@ -21,6 +21,7 @@ import {
   Trash2,
   X,
 } from "lucide-react"
+import { QuizSyncLine } from "@/features/learning/cognitive/QuizSyncLine"
 import { AppShell } from "@/components/layout/AppShell"
 import { PageHeader } from "@/components/blocks/PageHeader"
 import { KbDocBrowser } from "@/components/blocks/KbDocBrowser"
@@ -1470,6 +1471,9 @@ export function QuizPage() {
                   <span>本次用时 {formatDuration(resultsSummary.totalTime)}</span>
                 )}
               </div>
+            )}
+            {resultsSummary && resultsSummary.correct + resultsSummary.wrong > 0 && (
+              <QuizSyncLine key={session.id} sessionId={session.id} />
             )}
             <div className="mt-4 flex justify-center gap-3">
               <Button variant="secondary" size="md" onClick={() => {

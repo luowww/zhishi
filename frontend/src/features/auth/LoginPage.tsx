@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react"
-import { Link, Navigate, useNavigate } from "react-router-dom"
+import { Link, Navigate, useNavigate, useLocation } from "react-router-dom"
 import { AlertCircle, Loader2, LogIn } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { authApi, isServerConfigured, type ZhixuStatus } from "@/lib/api"
@@ -23,6 +23,8 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
  */
 export function LoginPage() {
   const navigate = useNavigate()
+  const returnTo = useLocation().state?.returnTo
+  const analytics = typeof returnTo === "string" && /^\/analytics(?:[?#]|$)/.test(returnTo) ? returnTo : null
   const { authPhase, refreshAuth } = useAuth()
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
@@ -46,7 +48,7 @@ export function LoginPage() {
   }, [])
 
   if (!isServerConfigured()) return <Navigate to="/setup" replace />
-  if (authPhase === "authed") return <Navigate to="/" replace />
+  if (authPhase === "authed" && !analytics) return <Navigate to="/" replace />
 
   const submitCloud = async (e: FormEvent) => {
     e.preventDefault()
@@ -63,7 +65,7 @@ export function LoginPage() {
       // 后端把云端 token 存本地并建立本地会话，登录后 refreshAuth 即可进入应用
       await authApi.zhixuLogin({ username: mail, password })
       const phase = await refreshAuth()
-      if (phase === "authed") navigate("/", { replace: true })
+      if (phase === "authed") navigate(analytics ?? "/", { replace: true })
       else setError("登录差一步没连上，再试一次就好")
     } catch (err) {
       setError(humanizeError(err, { context: "auth" }).message)

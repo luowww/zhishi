@@ -6,7 +6,7 @@
  */
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { MemoryRouter, Route, Routes } from "react-router-dom"
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("@/components/layout/AppShell", () => ({
@@ -92,6 +92,22 @@ function renderPage() {
 
 afterEach(() => {
   vi.clearAllMocks()
+})
+
+it.each([
+  ["", ""], ["/overview", ""], ["/domains", "#domains"], ["/gaps", "&kind=risk#checklist"],
+  ["/vulnerabilities", "&kind=familiar#checklist"], ["/lvr", "&kind=prereq#checklist"],
+])("旧诊断入口 %s 直接跳转学情", async (path, suffix) => {
+  function Location() {
+    const { search, hash } = useLocation()
+    return <output>{search + hash}</output>
+  }
+  render(<MemoryRouter initialEntries={["/plugins/tcn/page" + path]}><Routes>
+    <Route path="/plugins/:pluginId/page/:pageName?" element={<PluginPage />} />
+    <Route path="/analytics" element={<Location />} />
+  </Routes></MemoryRouter>)
+  expect((await screen.findByRole("status")).textContent).toBe("?tab=overview" + suffix)
+  expect(pluginUiApi.getPage).not.toHaveBeenCalled()
 })
 
 describe("PluginPage 动态数据注入", () => {

@@ -51,7 +51,7 @@ function daysUntil(validUntil?: string | null): number | null {
 const MORE_LINKS = [
   { label: "笔记", href: "/notes" },
   { label: "学情", href: "/analytics" },
-  { label: "知识图谱", href: "/study/graph" },
+  { label: "章节导图", href: "/study/graph" },
   { label: "插件", href: "/plugins" },
   { label: "学习日历", href: "/calendar" },
   { label: "全屏 Tina", href: "/tina" },

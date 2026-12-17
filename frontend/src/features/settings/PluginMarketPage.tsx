@@ -8,6 +8,7 @@ import { SearchInput } from "@/components/ui/search-input"
 import { Button } from "@/components/ui/button"
 import { systemApi, type MarketPlugin, type PluginItem } from "@/lib/api"
 import { lifecycleHint } from "@/lib/pluginLifecycle"
+import { isCorePlugin } from "./pluginNav"
 import { notifyPluginsChanged } from "@/features/settings/pluginEvents"
 import { toast } from "sonner"
 
@@ -37,7 +38,7 @@ export function PluginMarketPage() {
     setError(null)
     try {
       const res = await systemApi.getMarketPlugins(keyword)
-      setItems(res.plugins || [])
+      setItems((res.plugins || []).filter((item) => !isCorePlugin(item) && !item.hide_from_market))
       if (!res.configured) setError(res.error || "插件市场未配置")
     } catch (err) {
       setItems([])

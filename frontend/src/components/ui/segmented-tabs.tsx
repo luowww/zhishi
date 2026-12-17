@@ -2,7 +2,7 @@ import type { LucideIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 interface SegmentedTabsProps {
-  tabs: { label: string; value: string; icon?: LucideIcon }[]
+  tabs: { label: string; value: string; icon?: LucideIcon; disabled?: boolean }[]
   value: string
   onChange: (v: string) => void
   className?: string
@@ -28,9 +28,10 @@ export function SegmentedTabs({ tabs, value, onChange, className, size = "md" }:
             type="button"
             role="tab"
             aria-selected={active}
+            disabled={tab.disabled}
             onClick={() => onChange(tab.value)}
             className={cn(
-              "inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 rounded-full font-medium transition-fine focus-ring active:scale-[0.98]",
+              "inline-flex items-center justify-center gap-1.5 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed shrink-0 rounded-full font-medium transition-fine focus-ring active:scale-[0.98]",
               size === "sm" ? "h-7 px-3 text-small" : "h-8 px-3.5 text-caption",
               active
                 ? "bg-surface text-primary shadow-sm"

@@ -1,6 +1,7 @@
 import { useMemo } from "react"
 import { Link } from "react-router-dom"
 import { InsetGroup } from "@/components/blocks/InsetGroup"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { addDays, format, parseISO } from "date-fns"
 import type { useTaskHistory } from "./useTaskHistory"
@@ -38,7 +39,11 @@ export function DailyTaskRow({
   const done = task.status === "completed"
   const content = (
     <div className="min-w-0">
-      <div className="text-[15.5px] font-medium text-ink md:text-[14px]">{task.title}</div>
+      <div className="flex flex-wrap items-center gap-2 text-[15.5px] font-medium text-ink md:text-[14px]">
+        <span>{task.title}</span>
+        {task.payload?.source === "tcn_gap" && <Badge variant="ember" size="sm">前置断点</Badge>}
+        {task.payload?.source === "tcn_vulnerability" && <Badge variant="warning" size="sm">复测验证</Badge>}
+      </div>
       {task.description && (
         <p className="mt-0.5 text-[13px] leading-relaxed text-ink-disabled md:text-[12.5px]">
           {task.description}

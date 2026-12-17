@@ -25,7 +25,9 @@ vi.mock("@/hooks/usePageSync", () => ({
   onPageSynced: () => () => {},
 }))
 
+vi.mock("@/context/AuthContext", () => ({ useAuth: () => ({ authPhase: "authed" }) }))
 vi.mock("@/lib/api", () => ({
+  systemApi: { getPlugins: async () => ({ builtin: [], external: [] }) },
   analyticsApi: {
     getStats: (...args: unknown[]) => getStatsMock(...args),
     getTagStats: (...args: unknown[]) => getTagStatsMock(...args),

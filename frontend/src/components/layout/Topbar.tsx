@@ -17,7 +17,7 @@ const titleMap: Record<string, string> = {
   "/knowledge/upload": "导入资料",
   "/quiz": "资料",
   "/study": "资料",
-  "/study/graph": "知识图谱",
+  "/study/graph": "章节导图",
   "/study/practice": "刷题",
   "/analytics": "学情",
   "/profile": "设置",

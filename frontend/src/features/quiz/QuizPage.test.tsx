@@ -4,6 +4,7 @@ import { Link, MemoryRouter } from "react-router-dom"
 import { beforeEach, expect, it, vi } from "vitest"
 import { QuizPage } from "./QuizPage"
 
+vi.mock("@/context/AuthContext", () => ({ useAuth: () => ({ authPhase: "need_login" }) }))
 vi.mock("@/context/UIContext", () => ({ useUI: () => ({ aiRailSide: "right" }) }))
 vi.mock("@/components/layout/AppShell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => children }))
 vi.mock("@/features/tutor/TutorPanel", () => ({ TutorPanel: () => null }))

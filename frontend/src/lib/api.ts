@@ -413,15 +413,18 @@ export async function request<T = any>(
     headers["Content-Type"] = "application/json"
   }
 
+  // Cloud diagnosis can expire independently of the local session.
+  const diagnosis = path.startsWith("/api/v1/plugins/tcn/")
   const res = await fetch(url, {
     method,
     headers,
+    ...(diagnosis ? { signal: AbortSignal.timeout(12000) } : {}),
     credentials: "include",
     body: isFormData ? (body as BodyInit) : body ? JSON.stringify(body) : undefined,
   })
 
   if (!res.ok) {
-    if (res.status === 401 && !path.startsWith("/api/v1/auth/")) {
+    if (res.status === 401 && !diagnosis && !path.startsWith("/api/v1/auth/")) {
       window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
     }
     throw _apiError(res.status, await res.text())
@@ -2421,6 +2424,9 @@ export type PluginConfigResult = {
 
 /** 一个插件（内置或外部）的展示信息 */
 export type PluginItem = {
+  tier?: "core" | "official" | "community"
+  hide_from_market?: boolean
+  nav_hidden?: boolean
   plugin_id: string
   name?: string
   description?: string
@@ -2551,7 +2557,7 @@ export type PluginSlotGroup = {
 
 /** 插件运行日志（环形缓冲，最近 500 行） */
 /** 市场目录里的一条（来自独立插件市场服务器） */
-export type MarketPlugin = {
+export type MarketPlugin = Pick<PluginItem, "tier" | "hide_from_market"> & {
   plugin_id: string
   name: string
   summary?: string

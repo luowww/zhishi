@@ -41,6 +41,15 @@ function status(builtin: PluginItem[] = [], external: PluginItem[] = []): Plugin
   }
 }
 
+it("核心能力和隐藏页不占用插件槽位", () => {
+  const pages = [{ name: "overview", title: "概览" }]
+  const ordinary = Array.from({ length: 5 }, (_, i) => plugin({ plugin_id: "regular" + i, pages }))
+  const result = buildPluginNavEntries(status([plugin({ plugin_id: "tcn", pages }),
+    plugin({ tier: "core", pages }), plugin({ plugin_id: "hidden", nav_hidden: true, pages })], ordinary))
+  expect(result.total).toBe(5)
+  expect(result.items.map(i => i.pluginId)).toEqual(ordinary.map(p => p.plugin_id))
+})
+
 describe("pluginPageIcon：icon 白名单映射", () => {
   it("已知 icon 名映射到对应图标", () => {
     expect(pluginPageIcon("book")).toBe(BookOpen)

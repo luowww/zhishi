@@ -273,7 +273,7 @@ describe("DashboardPage · 新版「今日」极简聚焦页（02.05.02）", () 
     for (const [name, href] of [
       ["笔记", "/notes"],
       ["学情", "/analytics"],
-      ["知识图谱", "/study/graph"],
+      ["章节导图", "/study/graph"],
       ["插件", "/plugins"],
       ["学习日历", "/calendar"],
       ["全屏 Tina", "/tina"],

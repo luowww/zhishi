@@ -45,6 +45,7 @@ vi.mock("@/lib/api", () => ({
     cleanup: () => Promise.resolve({ deleted: 0, freed_bytes: 0 }),
   },
   systemApi: {
+    getPlugins: async () => ({ builtin: [], external: [] }),
     getLlm: () => getLlmMock(),
     getMineru: () => Promise.reject(new Error("未就绪")),
     putMineru: () => Promise.resolve({}),

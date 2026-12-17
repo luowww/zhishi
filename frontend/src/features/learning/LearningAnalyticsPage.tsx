@@ -9,6 +9,10 @@ import {
   Loader2,
   Trophy,
 } from "lucide-react"
+import { SegmentedTabs } from "@/components/ui/segmented-tabs"
+import { useCognitiveDiagnosis } from "./cognitive/useCognitiveDiagnosis"
+import { CognitiveOverviewSection, DiagnosisNotice, DomainPicker, SyncButton } from "./cognitive/CognitiveOverviewSection"
+import { KnowledgeMapView, useWidth } from "./cognitive/KnowledgeMapView"
 import { AppShell } from "@/components/layout/AppShell"
 import { PageHeader } from "@/components/blocks/PageHeader"
 import { SectionHeader } from "@/components/blocks/SectionHeader"
@@ -44,6 +48,8 @@ function sessionStatusLabel(status: string) {
 
 export function LearningAnalyticsPage() {
   const navigate = useNavigate()
+  const d = useCognitiveDiagnosis()
+  const mobile = useWidth() < 768
   // 云端拉一次做题记录/计划进度（否则只显示本机视角）
   const [syncTick, setSyncTick] = useState(0)
   usePageSync(["quiz_answers", "chapter_study_plans", "chapter_study_plan_progress"])
@@ -105,6 +111,34 @@ export function LearningAnalyticsPage() {
 
   const accuracyDisplay = formatAccuracy(questions?.accuracy_rate)
 
+  const map = !!(d.map && d.summary && d.domain)
+  const controls = d.summary && d.domain && (
+    <div className="flex flex-wrap items-center justify-between gap-2 py-2">
+      <SegmentedTabs
+        className="max-md:[&_button]:min-h-11"
+        tabs={[{ label: "概览", value: "overview" }, { label: "知识地图", value: "map" }]}
+        value={map ? "map" : "overview"}
+        onChange={tab => d.change({ tab, node: undefined })}
+      />
+      <DomainPicker d={d} />
+    </div>
+  )
+  if (map) {
+    return (
+      <AppShell noPadding maxWidth={null}>
+        <div className="flex h-full flex-col max-md:pb-24 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-[90ms]">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 border-b border-line-light px-4">
+            <h1 className="text-[20px] font-semibold max-md:sr-only">学情</h1>
+            {controls}
+            <SyncButton d={d} />
+          </div>
+          {d.mode === "offline" && <DiagnosisNotice d={d} hasPractice={hasPractice} />}
+          <KnowledgeMapView key={d.domain} d={d} tags={byTag} />
+        </div>
+      </AppShell>
+    )
+  }
+
   if (loading) {
     return (
       <AppShell maxWidth={960}>
@@ -139,8 +173,9 @@ export function LearningAnalyticsPage() {
 
   return (
     <AppShell maxWidth={960} mobileSurface="grouped">
-      <PageHeader title="学情" subtitle="看看这段时间的进步，顺手找出最值得补的知识点">
-        <div className="flex items-center gap-2">
+      <PageHeader title="学情" subtitle={d.diagnosed ? "看清当前掌握状态与前置断点，随时加练复盘" : "看看这段时间的进步，顺手找出最值得补的知识点"}>
+        <div className="flex flex-wrap items-center gap-2">
+          {d.summary && <SyncButton d={d} />}
           <Button variant="primary" size="sm" onClick={() => navigate("/practice")}>
             去刷题
           </Button>
@@ -150,7 +185,12 @@ export function LearningAnalyticsPage() {
         </div>
       </PageHeader>
 
-      <div className="divide-y divide-line-light">
+      {controls}
+      <DiagnosisNotice d={d} hasPractice={hasPractice} />
+      <div className="divide-y divide-line-light motion-safe:animate-in motion-safe:fade-in motion-safe:duration-[90ms]">
+        {d.diagnosed && (
+          <CognitiveOverviewSection d={d} tags={byTag} mobile={mobile} documents={documentProgress} />
+        )}
         {/* ─── 学习报告（纯发丝线区，零外层大卡片盒） ─── */}
         <section className="py-6 first:pt-2">
           <SectionHeader title="学习报告" subtitle="AI 综合复盘薄弱点，完整报告单独一页阅读">
@@ -263,7 +303,7 @@ export function LearningAnalyticsPage() {
             </section>
 
             {/* ─── 知识点 Tag 诊断（发丝线行，点击直达薄弱专项刷题） ─── */}
-            {byTag.length > 0 && (
+            {!d.diagnosed && byTag.length > 0 && (
               <section className="py-6">
                 <SectionHeader title="各知识点掌握情况" subtitle="按知识点统计对错次数，点击直接进入薄弱专项练题">
                   <Button variant="ghost" size="sm" onClick={() => navigate("/practice?tab=weak")}>
@@ -306,7 +346,7 @@ export function LearningAnalyticsPage() {
             )}
 
             {/* ─── 按文档刷题进度（纯发丝线列表） ─── */}
-            <section className="py-6">
+            <section id="local-progress" className="py-6">
               <SectionHeader
                 title="按文档刷题进度"
                 subtitle={hasQuestions ? "每份文档的题库规模与作答完成度" : "暂无题目，请先在资料页出题"}

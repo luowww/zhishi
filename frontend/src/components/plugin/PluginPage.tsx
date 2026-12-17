@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Link, useNavigate, useParams } from "react-router-dom"
+import { Link, Navigate, useNavigate, useParams } from "react-router-dom"
 import { ArrowLeft, Loader2, Puzzle } from "lucide-react"
 import { toast } from "sonner"
 
@@ -51,6 +51,16 @@ function scalarContext(value: unknown): Record<string, string | number | boolean
  * 页面按钮的 host 动作通过命令式 ``send(text, context)`` 发给它。
  */
 export function PluginPage() {
+  const { pluginId, pageName } = useParams()
+  if (pluginId !== "tcn") return <PluginHost />
+  const destinations = new Map([
+    ["domains", "#domains"], ["gaps", "&kind=risk#checklist"],
+    ["vulnerabilities", "&kind=familiar#checklist"], ["lvr", "&kind=prereq#checklist"],
+  ])
+  return <Navigate replace to={"/analytics?tab=overview" + (destinations.get(pageName ?? "") ?? "")} />
+}
+
+function PluginHost() {
   const { pluginId = "", pageName } = useParams<{ pluginId: string; pageName?: string }>()
   const [plugin, setPlugin] = useState<PluginItem | null>(null)
   const [page, setPage] = useState<PluginPageEntry | null>(null)

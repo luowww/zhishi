@@ -41,6 +41,11 @@ const dynamic = new Set([
 ].map((item) => item.replace(" /", " /api/v1/plugins/english/")))
 for (const method of ["GET", "POST"]) dynamic.add(`${method} /api/v1/plugins/{param}{param}`)
 
+for (const route of ["GET summary", "GET gaps", "GET vulnerabilities", "GET lvr",
+  "POST check", "GET graph", "GET node", "GET sync-status", "POST verify"]) {
+  dynamic.add(route.replace(" ", " /api/v1/plugins/tcn/"))
+}
+
 const sources = files(join(frontend, "src")).filter((file) => /\.tsx?$/.test(file) && !/\.(?:test|spec|generated)\./.test(file))
 const configuration = ts.readConfigFile(join(frontend, "tsconfig.app.json"), ts.sys.readFile)
 const { options } = ts.parseJsonConfigFileContent(configuration.config, ts.sys, frontend)

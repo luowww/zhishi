@@ -85,7 +85,9 @@ def _snapshot_lock(account: str) -> threading.Lock:
 
 def build_snapshot(api=None, *, refresh: bool = False, include_report: bool = False) -> dict:
     """按账号串行构建快照，避免前端并发 5 个请求把上游打 5 遍。"""
-    lock = _snapshot_lock(bridge.current_account_key())
+    # 轻量快照（summary）与完整快照（gaps/graph 等）分开串行，避免前端并发时
+    # summary 被 1116 节点 report 的构建阻塞，导致前端先判成 offline。
+    lock = _snapshot_lock(f"{bridge.current_account_key()}:{'full' if include_report else 'basic'}")
     with lock:
         return _build_snapshot_unlocked(api, refresh=refresh, include_report=include_report)
 

@@ -23,6 +23,9 @@ _STATE_LOCK = threading.Lock()
 _STATE: dict[str, dict] = {}
 _MAX_SESSIONS = 50
 _ACTION = {"correct": "correct", "wrong": "incorrect"}
+_PERSIST_NAMESPACE = "tcn_sync"
+_PERSIST_RECORD = "state"
+_HYDRATED: set[str] = set()
 
 
 def _account_state(account: str) -> dict:
@@ -49,8 +52,64 @@ def reset_state(account: str | None = None) -> None:
     with _STATE_LOCK:
         if account is None:
             _STATE.clear()
+            _HYDRATED.clear()
         else:
             _STATE.pop(account, None)
+            _HYDRATED.discard(account)
+
+
+def _hydrate(api, account: str) -> None:
+    """从 PluginDataStore 恢复同步统计与会话回执（重启/停用后不丢）。"""
+    if api is None or account in _HYDRATED:
+        return
+    _HYDRATED.add(account)
+    try:
+        raw = api.data.get(_PERSIST_NAMESPACE, _PERSIST_RECORD)
+    except Exception:  # noqa: BLE001 - 未登录/沙箱/无权限时保持内存态
+        return
+    if not isinstance(raw, dict):
+        return
+    state = _account_state(account)
+    with _STATE_LOCK:
+        for key in ("synced", "skipped_no_node", "skipped_unsupported_domain", "failed"):
+            if isinstance(raw.get(key), int):
+                state[key] = raw[key]
+        state["last_synced_at"] = raw.get("last_synced_at")
+        state["updated_at"] = raw.get("updated_at")
+        state["last_error"] = str(raw.get("last_error") or "")
+        for item in raw.get("processed") or []:
+            if isinstance(item, list) and len(item) == 2:
+                state["processed"].add((str(item[0]), str(item[1])))
+        sessions = raw.get("sessions") or []
+        if isinstance(sessions, list):
+            for item in sessions[-_MAX_SESSIONS:]:
+                if isinstance(item, dict) and item.get("session_id"):
+                    record = _new_session(str(item["session_id"]))
+                    record.update({k: item.get(k) for k in ("status", "skipped_count", "failed_count", "pending")})
+                    record["updated_nodes"] = list(item.get("updated_nodes") or [])[:50]
+                    _session_set(state, str(item["session_id"]), record)
+
+
+def _persist(api, account: str) -> None:
+    if api is None:
+        return
+    state = _account_state(account)
+    with _STATE_LOCK:
+        payload = {
+            "synced": state["synced"],
+            "skipped_no_node": state["skipped_no_node"],
+            "skipped_unsupported_domain": state["skipped_unsupported_domain"],
+            "failed": state["failed"],
+            "last_synced_at": state["last_synced_at"],
+            "updated_at": state["updated_at"],
+            "last_error": state["last_error"],
+            "processed": [list(item) for item in list(state["processed"])[-2000:]],
+            "sessions": list(state["sessions"].values())[-_MAX_SESSIONS:],
+        }
+    try:
+        api.data.set(_PERSIST_NAMESPACE, _PERSIST_RECORD, payload)
+    except Exception:  # noqa: BLE001 - 持久化失败不影响作答与同步
+        return
 
 
 def _new_session(session_id: str) -> dict:
@@ -116,6 +175,7 @@ def handle_answer_graded(api, payload: Any) -> None:
     if not question_id:
         return
     account = bridge.current_account_key()
+    _hydrate(api, account)
     session_id = str(payload.get("session_id") or "").strip()
     state = _account_state(account)
     idem = (session_id, question_id)
@@ -175,6 +235,7 @@ def _finish_accounting(job: dict, outcome: str) -> None:
             elif outcome == "failed":
                 record["failed_count"] = int(record.get("failed_count", 0)) + 1
             _refresh_session_status(record)
+    _persist(job.get("api"), account)
 
 
 def _finish_failed(job: dict, message: str) -> None:
@@ -242,6 +303,7 @@ def wait_idle(timeout: float = 10.0) -> bool:
 
 def _sync_payload(api, *, session_id: str | None = None, probe: bool = False) -> dict:
     account = bridge.current_account_key()
+    _hydrate(api, account)
     sandbox = bridge.sandbox_restricted(api)
     token = "" if sandbox else bridge._token_for_current_user()
     logged_in = bool(token)

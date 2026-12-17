@@ -10,7 +10,8 @@
   "hide_from_market": true,
   "nav_hidden": true,
   "permissions": [
-    "events"
+    "events",
+    "plugin_data"
   ],
   "features": [
     "学情概览：综合掌握度、LVR 与薄弱/脆弱/先修断点",

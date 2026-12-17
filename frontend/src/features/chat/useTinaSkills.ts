@@ -76,6 +76,11 @@ export function useTinaSkills(sessionId: string | null) {
     return { message: "所选技能已失效，已取消选择，请重新发送。", action: undefined }
   }, [reload, update])
 
+  const clearSelected = useCallback(() => {
+    if (!sessionId) setDraft(undefined)
+    else update((next) => { delete next[sessionId] })
+  }, [sessionId, update])
+
   return {
     picker: {
       available,
@@ -87,6 +92,7 @@ export function useTinaSkills(sessionId: string | null) {
           else next[sessionId] = key
         })
       },
+      onClear: clearSelected,
     },
     selection: selected && { plugin_id: selected.plugin_id, name: selected.name },
     clearDraft,

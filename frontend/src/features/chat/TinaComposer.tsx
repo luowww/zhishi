@@ -1,5 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
-import { TinaSkillPicker, type TinaSkillPickerProps } from "./TinaSkillPicker"
+import {
+  clearSelectedSkill,
+  findSelectedSkill,
+  SelectedSkillBadge,
+  type TinaSkillPickerProps,
+} from "./TinaSkillPicker"
 import { ArrowUp } from "lucide-react"
 import {
   AttachMenuButton,
@@ -64,6 +69,7 @@ export function TinaComposer({
   const slashHits = slashQuery ? SLASH_COMMANDS.filter((c) => c.cmd.startsWith(slashQuery)) : []
   const slashOpen = slashHits.length > 0 && !disabled
   const canSend = (Boolean(input.trim()) || attachments.ids.length > 0) && !disabled && !attachments.uploading
+  const selectedSkill = findSelectedSkill(skills)
 
   const handleSend = () => {
     if (disabled || attachments.uploading) return
@@ -115,8 +121,18 @@ export function TinaComposer({
           <div className="flex items-end gap-2.5 p-2">
             <AttachMenuButton
               onFiles={attachments.addFiles}
-              disabled={disabled || attachments.uploading}
+              skills={skills}
+              disabled={disabled}
+              uploadDisabled={attachments.uploading}
             />
+            {selectedSkill && skills && (
+              <SelectedSkillBadge
+                skill={selectedSkill}
+                disabled={disabled}
+                onClear={() => clearSelectedSkill(skills)}
+                className="mb-1"
+              />
+            )}
             <textarea
               ref={inputRef}
               value={input}
@@ -176,7 +192,6 @@ export function TinaComposer({
             </button>
           </div>
         </div>
-        {skills && <TinaSkillPicker {...skills} disabled={disabled} />}
         {attachments.error && (
           <div className="text-small text-danger mt-2 text-center">{attachments.error}</div>
         )}

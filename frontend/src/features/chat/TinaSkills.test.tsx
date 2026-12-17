@@ -56,6 +56,21 @@ async function waitReady() {
   await waitFor(() => expect(screen.getByText("历史消息甲")).toBeInTheDocument())
 }
 
+type QueryScope = Pick<typeof screen, "findByRole" | "getByRole" | "queryByRole">
+
+async function openSkillsSubmenu(scope: QueryScope = screen) {
+  const trigger = await scope.findByRole("button", { name: "添加附件或技能" })
+  fireEvent.click(trigger)
+  const skillItem = await scope.findByRole("menuitem", { name: "技能" })
+  fireEvent.click(skillItem)
+  return scope.findByRole("menu", { name: "技能" })
+}
+
+async function pickSkill(name: string, scope: QueryScope = screen) {
+  const submenu = await openSkillsSubmenu(scope)
+  fireEvent.click(within(submenu).getByRole("menuitemradio", { name }))
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   localStorage.clear()
@@ -80,7 +95,7 @@ beforeEach(() => {
   vi.mocked(pluginUiApi.listSkills).mockResolvedValue({ skills: SKILLS } as never)
 })
 
-describe("Tina 输入框技能 chips（F11）", () => {
+describe("Tina 输入框「+」菜单技能与内联标签（F11）", () => {
   it("两个同时挂载的草稿各自持久化实际发出的技能", async () => {
     vi.mocked(chatApi.getSessions).mockResolvedValue({ sessions: [] } as never)
     const pending: Array<() => void> = []
@@ -101,10 +116,10 @@ describe("Tina 输入框技能 chips（F11）", () => {
       fireEvent.change(input, { target: { value: content } })
       fireEvent.keyDown(input, { key: "Enter" })
     }
-    fireEvent.click(await global.findByRole("button", { name: "词汇精讲" }))
-    expect(await embedded.findByRole("button", { name: "词汇精讲" })).toHaveAttribute("aria-pressed", "false")
+    await pickSkill("词汇精讲", global)
+    expect(embedded.queryByRole("button", { name: "取消技能 词汇精讲" })).not.toBeInTheDocument()
     send(global, "全局问题")
-    fireEvent.click(await embedded.findByRole("button", { name: "语法纠错" }))
+    await pickSkill("语法纠错", embedded)
     send(embedded, "插件问题")
     await waitFor(() => expect(pending).toHaveLength(2))
     await act(async () => {
@@ -119,50 +134,59 @@ describe("Tina 输入框技能 chips（F11）", () => {
     })
   })
 
-  it("有技能时渲染一行「技能」chips，默认未选中", async () => {
+  it("下方不渲染技能行；点开「+」→「技能」默认选中首项「自主模式」，其后依次列插件技能", async () => {
     renderPanel()
     await waitReady()
-    expect(await screen.findByText("词汇精讲")).toBeInTheDocument()
-    expect(screen.getByText("语法纠错")).toBeInTheDocument()
-    expect(screen.getByRole("group", { name: "技能" })).toBeInTheDocument()
-    expect(screen.getByRole("button", { name: "词汇精讲" })).toHaveAttribute(
-      "aria-pressed",
-      "false",
-    )
+    expect(screen.queryByText("词汇精讲")).not.toBeInTheDocument()
+
+    const submenu = await openSkillsSubmenu()
+    const items = within(submenu).getAllByRole("menuitemradio")
+    expect(items).toHaveLength(3)
+    expect(items[0]).toHaveTextContent(/自主模式/)
+    expect(items[0]).toHaveAttribute("aria-checked", "true")
+    expect(items[1]).toHaveTextContent("词汇精讲")
+    expect(items[1]).toHaveAttribute("aria-checked", "false")
+    expect(items[2]).toHaveTextContent("语法纠错")
+    expect(items[2]).toHaveAttribute("aria-checked", "false")
   })
 
-  it("没有技能时整行不渲染", async () => {
+  it("没有技能时「+」菜单里不出现「技能」入口", async () => {
     vi.mocked(pluginUiApi.listSkills).mockResolvedValue({ skills: [] } as never)
     renderPanel()
     await waitReady()
     await waitFor(() => expect(pluginUiApi.listSkills).toHaveBeenCalled())
-    expect(screen.queryByRole("group", { name: "技能" })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "添加附件" }))
+    expect(screen.queryByRole("menuitem", { name: "技能" })).not.toBeInTheDocument()
     expect(screen.queryByText("词汇精讲")).not.toBeInTheDocument()
   })
 
-  it("单选：点第二个会取消第一个；点已选中的 chip 可关闭", async () => {
+  it("单选切换技能、内联标签可一键取消，也可在二级菜单切回「自主模式」", async () => {
     renderPanel()
     await waitReady()
-    const vocab = await screen.findByRole("button", { name: "词汇精讲" })
-    const grammar = screen.getByRole("button", { name: "语法纠错" })
 
-    fireEvent.click(vocab)
-    expect(vocab).toHaveAttribute("aria-pressed", "true")
-    expect(grammar).toHaveAttribute("aria-pressed", "false")
+    await pickSkill("词汇精讲")
+    expect(screen.getByRole("button", { name: "取消技能 词汇精讲" })).toBeInTheDocument()
 
-    fireEvent.click(grammar)
-    expect(vocab).toHaveAttribute("aria-pressed", "false")
-    expect(grammar).toHaveAttribute("aria-pressed", "true")
+    // 切换为第二个技能
+    await pickSkill("语法纠错")
+    expect(screen.queryByRole("button", { name: "取消技能 词汇精讲" })).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "取消技能 语法纠错" })).toBeInTheDocument()
 
-    // 已选中的 chip 再点一次 = 关闭（清除选择）
-    fireEvent.click(grammar)
-    expect(grammar).toHaveAttribute("aria-pressed", "false")
+    // 通过二级菜单第一项「自主模式」清除选择
+    const submenu = await openSkillsSubmenu()
+    fireEvent.click(within(submenu).getByRole("menuitemradio", { name: /自主模式/ }))
+    expect(screen.queryByRole("button", { name: "取消技能 语法纠错" })).not.toBeInTheDocument()
+
+    // 再选中后，通过输入框内联标签的 × 一键清除
+    await pickSkill("词汇精讲")
+    fireEvent.click(screen.getByRole("button", { name: "取消技能 词汇精讲" }))
+    expect(screen.queryByRole("button", { name: "取消技能 词汇精讲" })).not.toBeInTheDocument()
   })
 
   it("选中后聊天请求带 skills，且按会话持久（不随发送重置）", async () => {
     renderPanel()
     await waitReady()
-    fireEvent.click(await screen.findByRole("button", { name: "词汇精讲" }))
+    await pickSkill("词汇精讲")
 
     const box = screen.getByPlaceholderText("有什么想问 Tina 的…")
     fireEvent.change(box, { target: { value: "看看 apple" } })
@@ -171,8 +195,8 @@ describe("Tina 输入框技能 chips（F11）", () => {
     await waitFor(() => expect(chatApi.sendStream).toHaveBeenCalledTimes(1))
     const payload = vi.mocked(chatApi.sendStream).mock.calls[0][0]
     expect(payload.skills).toEqual([{ plugin_id: "skill-demo", name: "词汇精讲" }])
-    // 发送后选中态还在（按会话持续，不影响下一条）
-    expect(await screen.findByRole("button", { name: "词汇精讲", pressed: true })).toBeInTheDocument()
+    // 发送后内联标签仍在（按会话持续，不影响下一条）
+    expect(await screen.findByRole("button", { name: "取消技能 词汇精讲" })).toBeInTheDocument()
     // 落盘的是当前会话（s1）的选择
     const stored = JSON.parse(localStorage.getItem("zhishi_chat_skill_selection") || "{}")
     expect(stored["s1"]).toBe("skill-demo::词汇精讲")
@@ -190,7 +214,6 @@ describe("Tina 输入框技能 chips（F11）", () => {
   })
 
   it("首拉失败时持久化选择不隐形生效，恢复后才恢复（P2 复核项）", async () => {
-    // 用户上次在该会话选过技能；这次首拉失败（网络/后端 reload 窗口）
     localStorage.setItem(
       "zhishi_chat_skill_selection",
       JSON.stringify({ s1: "skill-demo::词汇精讲" }),
@@ -199,20 +222,20 @@ describe("Tina 输入框技能 chips（F11）", () => {
 
     renderPanel()
     await waitReady()
-    // 列表不可用 → 不渲染 chips，也不把旧选择带进请求
-    expect(screen.queryByRole("group", { name: "技能" })).not.toBeInTheDocument()
+    // 列表不可用 → 不渲染内联标签，也不把旧选择带进请求
+    expect(screen.queryByRole("button", { name: "取消技能 词汇精讲" })).not.toBeInTheDocument()
     let box = screen.getByPlaceholderText("有什么想问 Tina 的…")
     fireEvent.change(box, { target: { value: "第一条" } })
     fireEvent.keyDown(box, { key: "Enter" })
     await waitFor(() => expect(chatApi.sendStream).toHaveBeenCalledTimes(1))
     expect(vi.mocked(chatApi.sendStream).mock.calls[0][0].skills).toBeUndefined()
 
-    // 恢复（窗口重新聚焦 → 列表拿到）→ 从持久化恢复选择，chips 出现且已选中
+    // 恢复（窗口重新聚焦 → 列表拿到）→ 从持久化恢复选择，内联标签出现
     await act(async () => {
       window.dispatchEvent(new Event("focus"))
     })
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "词汇精讲", pressed: true })).toBeInTheDocument(),
+      expect(screen.getByRole("button", { name: "取消技能 词汇精讲" })).toBeInTheDocument(),
     )
 
     // 此后发送才会带上 skills
@@ -225,11 +248,11 @@ describe("Tina 输入框技能 chips（F11）", () => {
     ])
   })
 
-  it("插件停用/卸载后 chips 立即消失，选中态一并清掉", async () => {
+  it("插件停用/卸载后技能入口与内联标签立即消失，选中态一并清掉", async () => {
     renderPanel()
     await waitReady()
-    fireEvent.click(await screen.findByRole("button", { name: "词汇精讲" }))
-    expect(screen.getByRole("group", { name: "技能" })).toBeInTheDocument()
+    await pickSkill("词汇精讲")
+    expect(screen.getByRole("button", { name: "取消技能 词汇精讲" })).toBeInTheDocument()
 
     // 插件被停用/卸载：下一次拉到空列表（窗口重新聚焦时刷新）
     vi.mocked(pluginUiApi.listSkills).mockResolvedValue({ skills: [] } as never)
@@ -237,7 +260,9 @@ describe("Tina 输入框技能 chips（F11）", () => {
       window.dispatchEvent(new Event("focus"))
     })
 
-    await waitFor(() => expect(screen.queryByRole("group", { name: "技能" })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole("button", { name: "取消技能 词汇精讲" })).not.toBeInTheDocument())
+    fireEvent.click(screen.getByRole("button", { name: "添加附件" }))
+    expect(screen.queryByRole("menuitem", { name: "技能" })).not.toBeInTheDocument()
     const stored = JSON.parse(localStorage.getItem("zhishi_chat_skill_selection") || "{}")
     expect(stored["s1"]).toBeUndefined()
   })
@@ -257,7 +282,7 @@ describe("Tina 输入框技能 chips（F11）", () => {
 
     renderPanel()
     await waitReady()
-    fireEvent.click(await screen.findByRole("button", { name: "词汇精讲" }))
+    await pickSkill("词汇精讲")
     const box = screen.getByPlaceholderText("有什么想问 Tina 的…")
     fireEvent.change(box, { target: { value: "看看 apple" } })
     fireEvent.keyDown(box, { key: "Enter" })
@@ -265,10 +290,7 @@ describe("Tina 输入框技能 chips（F11）", () => {
     // 错误提示友好化，且选择被清掉
     await waitFor(() => expect(screen.getByText(/已取消选择/)).toBeInTheDocument())
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "词汇精讲" })).toHaveAttribute(
-        "aria-pressed",
-        "false",
-      ),
+      expect(screen.queryByRole("button", { name: "取消技能 词汇精讲" })).not.toBeInTheDocument(),
     )
     const stored = JSON.parse(localStorage.getItem("zhishi_chat_skill_selection") || "{}")
     expect(stored["s1"]).toBeUndefined()
@@ -285,16 +307,16 @@ describe("Tina 输入框技能 chips（F11）", () => {
   it("listSkills 瞬断（网络失败）不清空已有选择（P4-7）", async () => {
     renderPanel()
     await waitReady()
-    fireEvent.click(await screen.findByRole("button", { name: "词汇精讲" }))
-    expect(screen.getByRole("button", { name: "词汇精讲", pressed: true })).toBeInTheDocument()
+    await pickSkill("词汇精讲")
+    expect(screen.getByRole("button", { name: "取消技能 词汇精讲" })).toBeInTheDocument()
 
     vi.mocked(pluginUiApi.listSkills).mockRejectedValueOnce(new Error("网络抖动"))
     await act(async () => {
       window.dispatchEvent(new Event("focus"))
     })
 
-    // 选择与列表都保留，不会被一次失败清掉
-    expect(await screen.findByRole("button", { name: "词汇精讲", pressed: true })).toBeInTheDocument()
+    // 选择与内联标签都保留，不会被一次失败清掉
+    expect(await screen.findByRole("button", { name: "取消技能 词汇精讲" })).toBeInTheDocument()
     const stored = JSON.parse(localStorage.getItem("zhishi_chat_skill_selection") || "{}")
     expect(stored["s1"]).toBe("skill-demo::词汇精讲")
   })
@@ -303,7 +325,7 @@ describe("Tina 输入框技能 chips（F11）", () => {
     renderPanel()
     await waitReady()
     fireEvent.click(screen.getByText("新对话"))
-    fireEvent.click(await screen.findByRole("button", { name: "词汇精讲" }))
+    await pickSkill("词汇精讲")
 
     const box = screen.getByPlaceholderText("有什么想问 Tina 的…")
     fireEvent.change(box, { target: { value: "第一条" } })
@@ -318,10 +340,7 @@ describe("Tina 输入框技能 chips（F11）", () => {
     // 再开一个新对话：不继承上一次的技能
     fireEvent.click(screen.getByText("新对话"))
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "词汇精讲" })).toHaveAttribute(
-        "aria-pressed",
-        "false",
-      ),
+      expect(screen.queryByRole("button", { name: "取消技能 词汇精讲" })).not.toBeInTheDocument(),
     )
   })
 })

@@ -1,5 +1,10 @@
 import { useLayoutEffect, useRef } from "react"
-import { TinaSkillPicker, type TinaSkillPickerProps } from "@/features/chat/TinaSkillPicker"
+import {
+  clearSelectedSkill,
+  findSelectedSkill,
+  SelectedSkillBadge,
+  type TinaSkillPickerProps,
+} from "@/features/chat/TinaSkillPicker"
 import { ArrowUp } from "lucide-react"
 import { AttachMenuButton, AttachmentThumbnails } from "@/components/blocks/ImageAttachments"
 import { Button } from "@/components/ui/button"
@@ -26,6 +31,9 @@ export function AiComposer({
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const multiline = value.includes("\n")
   const canSend = !disabled && !attachments?.uploading && (value.trim() || attachments?.ids.length)
+  const hasSkills = Boolean(skills && skills.available.length > 0)
+  const selectedSkill = findSelectedSkill(skills)
+  const showPlusMenu = Boolean(attachments || hasSkills)
 
   useLayoutEffect(() => {
     if (multiline) syncTextareaHeight(inputRef.current, 140)
@@ -49,9 +57,23 @@ export function AiComposer({
       <div className={cn(
         "flex min-h-[46px] items-center gap-1 rounded-capsule border border-line-strong bg-surface pr-0 md:gap-2 md:px-1.5",
         "transition-[border-color,box-shadow,background-color] duration-[140ms] ease-out-snappy focus-within:border-sea/50",
-        !attachments && "pl-3.5 md:pl-3.5",
+        !showPlusMenu && "pl-3.5 md:pl-3.5",
       )}>
-        {attachments && <AttachMenuButton onFiles={attachments.addFiles} disabled={disabled || attachments.uploading} />}
+        {showPlusMenu && (
+          <AttachMenuButton
+            onFiles={attachments?.addFiles}
+            skills={skills}
+            disabled={disabled}
+            uploadDisabled={attachments?.uploading}
+          />
+        )}
+        {selectedSkill && skills && (
+          <SelectedSkillBadge
+            skill={selectedSkill}
+            disabled={disabled}
+            onClear={() => clearSelectedSkill(skills)}
+          />
+        )}
         <textarea
           ref={inputRef}
           aria-label="给 Tina 发消息"
@@ -83,7 +105,6 @@ export function AiComposer({
           <ArrowUp aria-hidden />
         </Button>
       </div>
-      {skills && <TinaSkillPicker {...skills} disabled={disabled} />}
     </form>
   )
 }

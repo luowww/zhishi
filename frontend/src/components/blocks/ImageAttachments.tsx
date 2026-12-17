@@ -1,53 +1,133 @@
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { Camera, ImagePlus, Plus, X } from "lucide-react"
+import { Camera, ChevronLeft, ChevronRight, ImagePlus, Plus, Sparkles, X } from "lucide-react"
+import {
+  findSelectedSkill,
+  TinaSkillMenuItems,
+  type TinaSkillPickerProps,
+} from "@/features/chat/TinaSkillPicker"
 import { uploadUrl } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import type { AttachmentItem } from "@/hooks/useImageAttachments"
 
-/** 统一的圆形「+」附件入口（图二风格）：点开弹出「上传图片 / 拍照上传」菜单。
+function findRightClipEdge(el: HTMLElement | null): number {
+  let edge = typeof window !== "undefined" ? window.innerWidth : 0
+  let node = el?.parentElement ?? null
+  while (node && node !== document.body) {
+    const style = window.getComputedStyle(node)
+    if (
+      style.overflowX === "hidden" ||
+      style.overflowX === "clip" ||
+      style.overflowX === "auto" ||
+      style.overflowX === "scroll"
+    ) {
+      const rect = node.getBoundingClientRect()
+      if (rect.width > 0) edge = Math.min(edge, rect.right)
+    }
+    node = node.parentElement
+  }
+  return edge
+}
+
+/** 统一的圆形「+」入口：点开弹出「上传图片 / 拍照上传」以及可选的「技能 ›」二级菜单。
  *  依然使用原生 <label> 包裹 <input type="file">，保证手机浏览器稳定调起相册/相机。 */
 export function AttachMenuButton({
   onFiles,
+  skills,
   disabled,
+  uploadDisabled,
   className,
 }: {
-  onFiles: (files: FileList) => void
+  onFiles?: (files: FileList) => void
+  skills?: TinaSkillPickerProps
   disabled?: boolean
+  uploadDisabled?: boolean
   className?: string
 }) {
   const [open, setOpen] = useState(false)
+  const [skillsOpen, setSkillsOpen] = useState(false)
+  const [submenuMode, setSubmenuMode] = useState<"side" | "drill">("side")
   const rootRef = useRef<HTMLDivElement>(null)
-  const menuOpen = open && !disabled
+  const menuRef = useRef<HTMLDivElement>(null)
+
+  const hasFiles = Boolean(onFiles)
+  const hasSkills = Boolean(skills && skills.available.length > 0)
+  const selectedSkill = findSelectedSkill(skills)
+  const fileInputsDisabled = Boolean(disabled || uploadDisabled)
+  const menuOpen = open && !disabled && (hasFiles || hasSkills)
+  const showSkillsSubmenu = menuOpen && skillsOpen && hasSkills
+
+  const closeAll = useCallback(() => {
+    setSkillsOpen(false)
+    setOpen(false)
+  }, [])
+
+  const openSkillsSubmenu = useCallback(() => {
+    const menuEl = menuRef.current
+    if (menuEl && typeof window !== "undefined") {
+      const rect = menuEl.getBoundingClientRect()
+      if (rect.width > 0) {
+        const rightSpace = findRightClipEdge(menuEl) - rect.right
+        setSubmenuMode(rightSpace >= 184 ? "side" : "drill")
+      } else {
+        setSubmenuMode("side")
+      }
+    } else {
+      setSubmenuMode("side")
+    }
+    setSkillsOpen(true)
+  }, [])
+
+  const supportsFineHover = () =>
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(hover: hover) and (pointer: fine)").matches
 
   useEffect(() => {
     if (!menuOpen) return
     const onDown = (e: PointerEvent) => {
       if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false)
+        closeAll()
       }
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false)
+      if (e.key === "Escape") {
+        e.preventDefault()
+        e.stopPropagation()
+        closeAll()
+      }
     }
     document.addEventListener("pointerdown", onDown)
-    window.addEventListener("keydown", onKey)
+    window.addEventListener("keydown", onKey, true)
     return () => {
       document.removeEventListener("pointerdown", onDown)
-      window.removeEventListener("keydown", onKey)
+      window.removeEventListener("keydown", onKey, true)
     }
-  }, [menuOpen])
+  }, [menuOpen, closeAll])
+
+  if (!hasFiles && !hasSkills) return null
+
+  const triggerLabel = hasFiles && hasSkills ? "添加附件或技能" : hasSkills ? "选择技能" : "添加附件"
+  const triggerTitle =
+    hasFiles && hasSkills
+      ? "添加图片、拍照或选择技能（也可直接粘贴截图）"
+      : hasSkills
+        ? "选择技能"
+        : "添加图片或拍照（也可直接粘贴截图）"
 
   return (
     <div ref={rootRef} className={cn("relative shrink-0", className)}>
       <button
         type="button"
         disabled={disabled}
-        onClick={() => setOpen((v) => !v)}
-        aria-label="添加附件"
+        onClick={() => {
+          if (menuOpen) closeAll()
+          else setOpen(true)
+        }}
+        aria-label={triggerLabel}
         aria-expanded={menuOpen}
         aria-haspopup="menu"
-        title="添加图片或拍照（也可直接粘贴截图）"
+        title={triggerTitle}
         className={cn(
           "inline-flex size-11 md:size-8 items-center justify-center rounded-full bg-paper-2 text-ink transition-fine focus-ring active:scale-[0.96]",
           "can-hover:hover:bg-paper-deep disabled:opacity-45 disabled:pointer-events-none",
@@ -62,47 +142,132 @@ export function AttachMenuButton({
 
       {menuOpen && (
         <div
+          ref={menuRef}
           role="menu"
-          className="absolute left-0 bottom-full mb-2.5 w-40 rounded-md bg-surface-elevated p-1.5 shadow-float z-30 animate-in fade-in-0 zoom-in-95 duration-150"
+          aria-label={triggerLabel}
+          className="absolute left-0 bottom-full mb-2.5 w-[152px] rounded-md border border-line bg-surface-elevated p-1.5 shadow-float z-30 animate-in fade-in-0 zoom-in-95 duration-150"
         >
-          <label
-            role="menuitem"
-            className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-small font-medium text-ink transition-colors can-hover:hover:bg-paper-2"
-          >
-            <ImagePlus className="h-4 w-4 text-ink-soft shrink-0" strokeWidth={2} />
-            <span>上传图片</span>
-            <input
-              type="file"
-              accept="image/*"
-              multiple
-              disabled={disabled}
-              className="sr-only"
-              onChange={(e) => {
-                if (e.target.files?.length) onFiles(e.target.files)
-                e.target.value = ""
-                setOpen(false)
-              }}
-            />
-          </label>
-          <label
-            role="menuitem"
-            className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-small font-medium text-ink transition-colors can-hover:hover:bg-paper-2"
-          >
-            <Camera className="h-4 w-4 text-ink-soft shrink-0" strokeWidth={2} />
-            <span>拍照上传</span>
-            <input
-              type="file"
-              accept="image/*"
-              capture="environment"
-              disabled={disabled}
-              className="sr-only"
-              onChange={(e) => {
-                if (e.target.files?.length) onFiles(e.target.files)
-                e.target.value = ""
-                setOpen(false)
-              }}
-            />
-          </label>
+          {submenuMode === "drill" && showSkillsSubmenu && skills ? (
+            <div>
+              <button
+                type="button"
+                onClick={() => setSkillsOpen(false)}
+                className="flex min-h-11 w-full items-center gap-1.5 rounded-sm px-2.5 py-2 text-small font-medium text-ink-soft transition-colors can-hover:hover:bg-paper-2 can-hover:hover:text-ink focus-ring md:[@media(pointer:fine)]:min-h-8"
+              >
+                <ChevronLeft className="h-4 w-4 shrink-0" strokeWidth={2} aria-hidden />
+                <span>技能</span>
+              </button>
+              <div role="separator" className="my-1 border-t border-line-light" />
+              <div role="menu" aria-label="技能">
+                <TinaSkillMenuItems skills={skills} disabled={disabled} onPicked={closeAll} />
+              </div>
+            </div>
+          ) : (
+            <>
+              {onFiles && (
+                <>
+                  <label
+                    role="menuitem"
+                    className={cn(
+                      "flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-2 text-small font-medium text-ink transition-colors can-hover:hover:bg-paper-2 md:[@media(pointer:fine)]:min-h-9",
+                      fileInputsDisabled && "pointer-events-none opacity-45",
+                    )}
+                  >
+                    <ImagePlus className="h-4 w-4 text-ink-soft shrink-0" strokeWidth={2} />
+                    <span>上传图片</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      disabled={fileInputsDisabled}
+                      className="sr-only"
+                      onChange={(e) => {
+                        if (e.target.files?.length) onFiles(e.target.files)
+                        e.target.value = ""
+                        closeAll()
+                      }}
+                    />
+                  </label>
+                  <label
+                    role="menuitem"
+                    className={cn(
+                      "flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-sm px-2.5 py-2 text-small font-medium text-ink transition-colors can-hover:hover:bg-paper-2 md:[@media(pointer:fine)]:min-h-9",
+                      fileInputsDisabled && "pointer-events-none opacity-45",
+                    )}
+                  >
+                    <Camera className="h-4 w-4 text-ink-soft shrink-0" strokeWidth={2} />
+                    <span>拍照上传</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      disabled={fileInputsDisabled}
+                      className="sr-only"
+                      onChange={(e) => {
+                        if (e.target.files?.length) onFiles(e.target.files)
+                        e.target.value = ""
+                        closeAll()
+                      }}
+                    />
+                  </label>
+                </>
+              )}
+
+              {hasFiles && hasSkills && (
+                <div role="separator" className="my-1 border-t border-line-light" />
+              )}
+
+              {hasSkills && skills && (
+                <div
+                  className="relative"
+                  onMouseEnter={() => {
+                    if (supportsFineHover()) openSkillsSubmenu()
+                  }}
+                  onMouseLeave={() => {
+                    if (supportsFineHover() && submenuMode === "side") setSkillsOpen(false)
+                  }}
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    aria-haspopup="menu"
+                    aria-expanded={showSkillsSubmenu}
+                    onClick={() => {
+                      if (showSkillsSubmenu) setSkillsOpen(false)
+                      else openSkillsSubmenu()
+                    }}
+                    className={cn(
+                      "flex min-h-11 w-full items-center gap-2.5 rounded-sm px-2.5 py-2 text-small font-medium text-ink transition-colors can-hover:hover:bg-paper-2 focus-ring md:[@media(pointer:fine)]:min-h-9",
+                      showSkillsSubmenu && "bg-paper-2",
+                    )}
+                  >
+                    <Sparkles
+                      className={cn("h-4 w-4 shrink-0", selectedSkill ? "text-sea" : "text-ink-soft")}
+                      strokeWidth={2}
+                      aria-hidden
+                    />
+                    <span className="flex-1 text-left">技能</span>
+                    {selectedSkill && (
+                      <span className="size-1.5 shrink-0 rounded-full bg-sea" aria-hidden />
+                    )}
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-ink-disabled" strokeWidth={2} aria-hidden />
+                  </button>
+
+                  {showSkillsSubmenu && submenuMode === "side" && (
+                    <div className="absolute left-full bottom-0 z-40 pl-1.5">
+                      <div
+                        role="menu"
+                        aria-label="技能"
+                        className="w-[176px] max-h-[260px] overflow-y-auto rounded-md border border-line bg-surface-elevated p-1.5 shadow-float animate-in fade-in-0 zoom-in-95 duration-150"
+                      >
+                        <TinaSkillMenuItems skills={skills} disabled={disabled} onPicked={closeAll} />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
         </div>
       )}
     </div>

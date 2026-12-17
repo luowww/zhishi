@@ -142,6 +142,14 @@ def official_plugins_source_root() -> Path:
     return resource_dir() / OFFICIAL_PLUGINS_DIRNAME
 
 
+def is_core_plugin(plugin_id: str) -> bool:
+    """仅「官方预装包源 + manifest tier=core」才算核心能力插件（第三方不能自封）。"""
+    if not is_preinstalled_official(plugin_id):
+        return False
+    manifest, err = read_manifest(plugin_dir(plugin_id))
+    return bool(manifest and not err and str(manifest.get("tier") or "").lower() == "core")
+
+
 def plugin_dir(plugin_id: str) -> Path:
     """某个外部插件的安装目录：``<device_storage_dir>/plugins/<plugin_id>``。"""
     return plugins_root() / plugin_id
@@ -463,6 +471,10 @@ def validate_manifest(raw: Any) -> tuple[Optional[dict], Optional[str]]:
     if entities is not None and not isinstance(entities, list):
         return None, "entities 必须是数组"
 
+    tier_raw = str(raw.get("tier") or "").strip().lower()
+    if tier_raw and tier_raw not in {"core", "official", "community"}:
+        return None, f"tier 不支持：{tier_raw}（只能是 core/official/community）"
+
     manifest = {
         "id": plugin_id,
         "name": str(raw["name"]).strip(),
@@ -477,6 +489,11 @@ def validate_manifest(raw: Any) -> tuple[Optional[dict], Optional[str]]:
         # 设置项声明：设置页按它渲染表单，值存 storage/plugins/<id>/config.json
         "settings": settings,
         "official": bool(raw.get("official") or False),
+        # tier / hide_from_market 的信任判定在 registry.status 里做：
+        # 只有官方预装来源才允许输出 core / 生效 hide_from_market（第三方自声明无效）
+        "tier": tier_raw or None,
+        "hide_from_market": bool(raw.get("hide_from_market") or False),
+        "nav_hidden": bool(raw.get("nav_hidden") or False),
         "min_app_version": min_app or None,
         "permissions": [str(p) for p in (permissions or [])],
         # 插件系统扩展字段（P1）：不认识的字段仍然忽略，但这几个会被保留下来

@@ -1,0 +1,6 @@
+{
+  "CANARY_TCN_API_KEY": "sk-canary-tcn-secret-999888",
+  "CANARY_USER_HASH": "uhash_canary_deadbeef_001",
+  "CANARY_INTERNAL_URL": "http://10.99.88.77:18080/internal",
+  "CANARY_BEARER_TOKEN": "eyJ.canary.jwt.token"
+}

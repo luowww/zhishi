@@ -1,0 +1,276 @@
+{
+  "domain": "higher_math",
+  "domain_label": "高等数学",
+  "nodes": [
+    {
+      "id": "higher_math:实数与极限",
+      "name": "实数与极限",
+      "stage": 1,
+      "mastery": 0.88,
+      "visited": true,
+      "status": "mastered",
+      "correct": 4,
+      "wrong": 0,
+      "unknown": 0
+    },
+    {
+      "id": "higher_math:导数概念",
+      "name": "导数概念",
+      "stage": 2,
+      "mastery": 0.82,
+      "visited": true,
+      "status": "mastered",
+      "correct": 3,
+      "wrong": 1,
+      "unknown": 0
+    },
+    {
+      "id": "higher_math:洛必达法则",
+      "name": "洛必达法则",
+      "stage": 2,
+      "mastery": 0.38,
+      "visited": true,
+      "status": "risk",
+      "correct": 1,
+      "wrong": 3,
+      "unknown": 0
+    },
+    {
+      "id": "higher_math:0/0型不定式极限",
+      "name": "0/0型不定式极限",
+      "stage": 3,
+      "mastery": 0.42,
+      "visited": true,
+      "status": "risk",
+      "correct": 2,
+      "wrong": 3,
+      "unknown": 0
+    },
+    {
+      "id": "higher_math:微分中值定理",
+      "name": "微分中值定理",
+      "stage": 3,
+      "mastery": 0.81,
+      "visited": true,
+      "status": "familiar",
+      "vulnerability_score": 0.62,
+      "correct": 5,
+      "wrong": 1,
+      "unknown": 0
+    },
+    {
+      "id": "higher_math:泰勒公式",
+      "name": "泰勒公式",
+      "stage": 4,
+      "mastery": 0.64,
+      "visited": true,
+      "status": "verify",
+      "correct": 1,
+      "wrong": 0,
+      "unknown": 0
+    },
+    {
+      "id": "higher_math:曲率与曲率半径",
+      "name": "曲率与曲率半径",
+      "stage": 5,
+      "mastery": null,
+      "visited": false,
+      "status": "unseen",
+      "correct": 0,
+      "wrong": 0,
+      "unknown": 0
+    },
+    {
+      "id": "higher_math:无穷小量",
+      "name": "无穷小量",
+      "stage": 1,
+      "mastery": 0.65,
+      "visited": true,
+      "status": "verify",
+      "correct": 1,
+      "wrong": 1,
+      "unknown": 0
+    },
+    {
+      "id": "higher_math:函数的连续性",
+      "name": "函数的连续性",
+      "stage": 2,
+      "mastery": 0.74,
+      "visited": true,
+      "status": "mastered",
+      "correct": 4,
+      "wrong": 1,
+      "unknown": 0
+    },
+    {
+      "id": "higher_math:夹逼准则",
+      "name": "夹逼准则",
+      "stage": 3,
+      "mastery": 0.51,
+      "visited": true,
+      "status": "risk",
+      "correct": 2,
+      "wrong": 2,
+      "unknown": 0
+    },
+    {
+      "id": "higher_math:等价无穷小替换",
+      "name": "等价无穷小替换",
+      "stage": 3,
+      "mastery": 0.55,
+      "visited": true,
+      "status": "risk",
+      "correct": 1,
+      "wrong": 1,
+      "unknown": 0
+    },
+    {
+      "id": "higher_math:泰勒展开的余项估计与近似计算",
+      "name": "泰勒展开的余项估计与近似计算",
+      "stage": 5,
+      "mastery": null,
+      "visited": false,
+      "status": "unseen"
+    },
+    {
+      "id": "higher_math:多元函数的局部线性近似",
+      "name": "多元函数的局部线性近似",
+      "stage": 6,
+      "mastery": null,
+      "visited": false,
+      "status": "unseen"
+    },
+    {
+      "id": "higher_math:隐函数的高阶展开",
+      "name": "隐函数的高阶展开",
+      "stage": 6,
+      "mastery": null,
+      "visited": false,
+      "status": "unseen"
+    },
+    {
+      "id": "higher_math:单侧极限",
+      "name": "单侧极限",
+      "stage": 2,
+      "mastery": null,
+      "visited": false,
+      "status": "unseen"
+    },
+    {
+      "id": "higher_math:初等函数",
+      "name": "初等函数",
+      "stage": 1,
+      "mastery": 0.91,
+      "visited": true,
+      "status": "mastered",
+      "correct": 7,
+      "wrong": 0,
+      "unknown": 0
+    },
+    {
+      "id": "higher_math:导数与微分在近似计算中的应用",
+      "name": "导数与微分在近似计算中的应用",
+      "stage": 4,
+      "mastery": null,
+      "visited": false,
+      "status": "unseen"
+    },
+    {
+      "id": "higher_math:高阶导数",
+      "name": "高阶导数",
+      "stage": 4,
+      "mastery": null,
+      "visited": false,
+      "status": "unseen"
+    }
+  ],
+  "inner_edges": [
+    {
+      "source": "higher_math:实数与极限",
+      "target": "higher_math:导数概念",
+      "weight": 0.9
+    },
+    {
+      "source": "higher_math:实数与极限",
+      "target": "higher_math:函数的连续性",
+      "weight": 0.8
+    },
+    {
+      "source": "higher_math:实数与极限",
+      "target": "higher_math:夹逼准则",
+      "weight": 0.7
+    },
+    {
+      "source": "higher_math:导数概念",
+      "target": "higher_math:微分中值定理",
+      "weight": 0.9
+    },
+    {
+      "source": "higher_math:导数概念",
+      "target": "higher_math:洛必达法则",
+      "weight": 0.8
+    },
+    {
+      "source": "higher_math:洛必达法则",
+      "target": "higher_math:0/0型不定式极限",
+      "weight": 0.95
+    },
+    {
+      "source": "higher_math:洛必达法则",
+      "target": "higher_math:微分中值定理",
+      "weight": 0.95
+    },
+    {
+      "source": "higher_math:洛必达法则",
+      "target": "higher_math:泰勒公式",
+      "weight": 0.9
+    },
+    {
+      "source": "higher_math:无穷小量",
+      "target": "higher_math:等价无穷小替换",
+      "weight": 0.9
+    },
+    {
+      "source": "higher_math:等价无穷小替换",
+      "target": "higher_math:泰勒公式",
+      "weight": 0.6
+    },
+    {
+      "source": "higher_math:泰勒公式",
+      "target": "higher_math:泰勒展开的余项估计与近似计算",
+      "weight": 0.8
+    },
+    {
+      "source": "higher_math:泰勒展开的余项估计与近似计算",
+      "target": "higher_math:多元函数的局部线性近似",
+      "weight": 0.7
+    },
+    {
+      "source": "higher_math:多元函数的局部线性近似",
+      "target": "higher_math:隐函数的高阶展开",
+      "weight": 0.7
+    },
+    {
+      "source": "higher_math:洛必达法则",
+      "target": "higher_math:ghost_node",
+      "weight": 0.5
+    },
+    {
+      "source": "higher_math:单侧极限",
+      "target": "higher_math:函数的连续性",
+      "weight": 0.5
+    },
+    {
+      "source": "higher_math:导数概念",
+      "target": "higher_math:高阶导数",
+      "weight": 0.6
+    }
+  ],
+  "cross_edges": [
+    {
+      "source": "higher_math:定积分物理应用",
+      "target": "physics:功与能定理",
+      "weight": 0.95
+    }
+  ]
+}

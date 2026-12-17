@@ -1,0 +1,107 @@
+{
+ "accounting": {
+  "node_count": 32,
+  "edge_count": 33,
+  "cross_count": 0
+ },
+ "analog_elec": {
+  "node_count": 20,
+  "edge_count": 20,
+  "cross_count": 0
+ },
+ "c_lang": {
+  "node_count": 40,
+  "edge_count": 51,
+  "cross_count": 0
+ },
+ "cet_english": {
+  "node_count": 22,
+  "edge_count": 25,
+  "cross_count": 0
+ },
+ "circuit_analysis": {
+  "node_count": 18,
+  "edge_count": 19,
+  "cross_count": 9
+ },
+ "computer_org": {
+  "node_count": 43,
+  "edge_count": 47,
+  "cross_count": 0
+ },
+ "data_structure": {
+  "node_count": 69,
+  "edge_count": 79,
+  "cross_count": 15
+ },
+ "database": {
+  "node_count": 34,
+  "edge_count": 39,
+  "cross_count": 5
+ },
+ "digital_elec": {
+  "node_count": 18,
+  "edge_count": 20,
+  "cross_count": 0
+ },
+ "discrete_math": {
+  "node_count": 100,
+  "edge_count": 143,
+  "cross_count": 0
+ },
+ "higher_math": {
+  "node_count": 233,
+  "edge_count": 261,
+  "cross_count": 34
+ },
+ "linear_algebra": {
+  "node_count": 39,
+  "edge_count": 49,
+  "cross_count": 4
+ },
+ "math": {
+  "node_count": 83,
+  "edge_count": 89,
+  "cross_count": 55
+ },
+ "ml_intro": {
+  "node_count": 30,
+  "edge_count": 34,
+  "cross_count": 8
+ },
+ "network": {
+  "node_count": 44,
+  "edge_count": 46,
+  "cross_count": 3
+ },
+ "os": {
+  "node_count": 50,
+  "edge_count": 51,
+  "cross_count": 8
+ },
+ "physics": {
+  "node_count": 87,
+  "edge_count": 99,
+  "cross_count": 0
+ },
+ "politics": {
+  "node_count": 46,
+  "edge_count": 47,
+  "cross_count": 0
+ },
+ "probability": {
+  "node_count": 32,
+  "edge_count": 40,
+  "cross_count": 7
+ },
+ "software_eng": {
+  "node_count": 29,
+  "edge_count": 28,
+  "cross_count": 3
+ },
+ "univ_physics": {
+  "node_count": 47,
+  "edge_count": 44,
+  "cross_count": 7
+ }
+}

@@ -340,7 +340,7 @@ export function PdfReader({ docId, fileUrl, className, initialPage, onPageChange
       <div className={cn("relative", className)} data-tip-doc={docId || undefined}>
       {/* 顶部工具条：页码 + 跳转（外部已有时不重复渲染） */}
       {!hideToolbar && (
-      <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-line-light bg-paper/95 px-3 py-1.5 backdrop-blur">
+      <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-line-light bg-paper px-3 py-1.5">
         <span className="text-caption text-ink-tertiary">
           {loading ? "加载 PDF…" : `第 ${currentPage} / ${pageCount} 页`}
         </span>
@@ -406,7 +406,7 @@ export function PdfReader({ docId, fileUrl, className, initialPage, onPageChange
           <div
             key={pageNo}
             data-page-placeholder={pageNo}
-            className="relative overflow-hidden bg-white shadow-[0_1px_3px_rgba(0,0,0,0.12)]"
+            className="relative overflow-hidden bg-white shadow-xs"
             style={{
               // 1 = 适应宽度：跟着画布宽度一起变；放大时按百分比横向溢出
               width: `${Math.round(zoom * 100)}%`,

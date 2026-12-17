@@ -149,7 +149,7 @@ export function LandingView({
                   type="button"
                   disabled={busy}
                   onClick={() => onOpenSession(session.id)}
-                  className="flex w-full items-center gap-3 rounded-xl border border-line-soft bg-paper px-3.5 py-2.5 text-left transition-all duration-150 hover:border-sea/35 hover:bg-surface-soft disabled:opacity-60"
+                  className="flex w-full items-center gap-3 rounded-xl border border-line-soft bg-paper px-3.5 py-2.5 text-left transition-[background-color,border-color,color,opacity] duration-150 hover:border-sea/35 hover:bg-surface-soft disabled:opacity-60"
                 >
                   <span
                     className={cn(
@@ -232,7 +232,7 @@ function LastSessionCard({
       <div className="mt-2.5 flex items-center gap-2">
         <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-line-light">
           <div
-            className={cn("h-full rounded-full transition-all duration-300", completed ? "bg-success/70" : "bg-sea")}
+            className={cn("h-full rounded-full transition-[width] duration-300", completed ? "bg-success/70" : "bg-sea")}
             style={{ width: `${completed ? 100 : percent}%` }}
           />
         </div>

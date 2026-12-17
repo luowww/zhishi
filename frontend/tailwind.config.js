@@ -5,12 +5,18 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        // 竹渐客户端 1:1 外部端（zhishi-web）雾感学术双模设计令牌
+        // 竹渐 Scheme C「雾感学术 × 无框桌面 × iOS 26 双层玻璃」冻结令牌
         // 所有主色走 rgb(var(--x-rgb) / <alpha-value>)，支持 /xx 透明度修饰符。
+        shell: "rgb(var(--shell-rgb) / <alpha-value>)",
+        "ios-grouped": "rgb(var(--ios-grouped-rgb) / <alpha-value>)",
+        "ios-card": "rgb(var(--ios-card-rgb) / <alpha-value>)",
+        "hover-soft": "rgb(var(--hover-soft-rgb) / <alpha-value>)",
+        "active-nav": "rgb(var(--active-nav-rgb) / <alpha-value>)",
         ink: {
           DEFAULT: "rgb(var(--ink-rgb) / <alpha-value>)",
           soft: "rgb(var(--ink-soft-rgb) / <alpha-value>)",
           disabled: "rgb(var(--ink-disabled-rgb) / <alpha-value>)",
+          quaternary: "var(--ink-quaternary)",
           primary: "rgb(var(--ink-rgb) / <alpha-value>)",
           secondary: "rgb(var(--ink-soft-rgb) / <alpha-value>)",
           tertiary: "rgb(var(--ink-disabled-rgb) / <alpha-value>)",
@@ -24,7 +30,9 @@ module.exports = {
         // L1 悬浮卡片 / 抬升工作面
         surface: {
           DEFAULT: "rgb(var(--surface-rgb) / <alpha-value>)",
+          subtle: "rgb(var(--surface-subtle-rgb) / <alpha-value>)",
           soft: "rgb(var(--surface-soft-rgb) / <alpha-value>)",
+          elevated: "rgb(var(--popover-rgb) / <alpha-value>)",
           hover: "var(--surface-hover)",
         },
         // 品牌雾青（sea 为高对比文字色，sea-bright 为实心主色）
@@ -134,6 +142,8 @@ module.exports = {
       // 1:1 外部端（zhishi-web）圆角刻度：8 / 12 / 12 / 16 / 20 / 24 / 999 + workspace 12
       borderRadius: {
         workspace: "var(--radius-workspace)",
+        capsule: "var(--radius-capsule)",
+        sheet: "var(--radius-sheet)",
         xs: "var(--radius-xs)",
         sm: "var(--radius-sm)",
         md: "var(--radius-md)",
@@ -168,11 +178,12 @@ module.exports = {
         micro: ["11px", { lineHeight: "16px", fontWeight: "400" }],
         overline: ["10px", { lineHeight: "14px", letterSpacing: "0.06em", fontWeight: "600" }],
       },
-      // 1:1 外部端字体族：Noto Sans SC 优先
+      // Apple HIG 光学字体栈：西文与数字优先 SF Pro / Inter，中文回退 Noto Sans SC / PingFang SC
       fontFamily: {
-        display: ['"Noto Sans SC"', '"PingFang SC"', '"Microsoft YaHei"', '"Segoe UI"', 'sans-serif'],
-        sans: ['"Noto Sans SC"', '"PingFang SC"', '"Microsoft YaHei"', '"Segoe UI"', 'sans-serif'],
-        mono: ['"JetBrains Mono"', 'ui-monospace', '"SFMono-Regular"', 'Menlo', 'Consolas', 'monospace'],
+        display: ['-apple-system', 'BlinkMacSystemFont', '"SF Pro Display"', '"Inter"', '"Noto Sans SC"', '"PingFang SC"', '"Microsoft YaHei"', '"Segoe UI"', 'sans-serif'],
+        sans: ['-apple-system', 'BlinkMacSystemFont', '"SF Pro Text"', '"Inter"', '"Noto Sans SC"', '"PingFang SC"', '"Microsoft YaHei"', '"Segoe UI"', 'sans-serif'],
+        serif: ['"New York"', '"Noto Serif SC"', '"Noto Sans SC"', 'Georgia', 'serif'],
+        mono: ['"SF Mono"', '"JetBrains Mono"', 'ui-monospace', '"SFMono-Regular"', 'Menlo', 'Consolas', 'monospace'],
       },
       transitionDuration: {
         "120": "120ms",
@@ -185,6 +196,8 @@ module.exports = {
         "400": "400ms",
       },
       transitionTimingFunction: {
+        fluid: "var(--ease-fluid)",
+        "out-snappy": "var(--ease-out-snappy)",
         "ease-out-expo": "cubic-bezier(0.22, 1, 0.36, 1)",
         "ease-spring": "cubic-bezier(0.34, 1.56, 0.64, 1)",
       },

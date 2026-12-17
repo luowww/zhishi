@@ -15,8 +15,8 @@ export function NoteCard({ note, onClick, className }: NoteCardProps) {
       type="button"
       onClick={onClick}
       className={cn(
-        "group text-left bg-surface border border-line-light rounded-xl p-5 shadow-card focus-ring",
-        "can-hover:hover:shadow-md can-hover:hover:border-line-strong transition-all duration-160 ease-ease-out-expo active:scale-[0.992]",
+        "group w-full text-left bg-surface border-b border-line-light px-3.5 py-4 focus-ring",
+        "can-hover:hover:bg-hover-soft/70 transition-colors",
         className
       )}
     >

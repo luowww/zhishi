@@ -158,7 +158,7 @@ describe("登录页（移动端 / 云端账号）", () => {
     await userEvent.type(screen.getByPlaceholderText("邮箱"), "not-an-email")
     await userEvent.type(screen.getByPlaceholderText("密码"), "test1234")
     await userEvent.click(screen.getByRole("button", { name: "登录" }))
-    await waitFor(() => expect(screen.getByText("邮箱格式不对")).toBeTruthy())
+    await waitFor(() => expect(screen.getByText("请输入完整的邮箱地址")).toBeTruthy())
     expect(zhixuLoginMock).not.toHaveBeenCalled()
   })
 })

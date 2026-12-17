@@ -1,22 +1,20 @@
+import { AiComposer } from "@/components/blocks/AiComposer"
+import { AiRailHeader, AiRailSwapButton } from "@/components/blocks/AiRailShell"
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react"
-import { ArrowUp, ChevronDown, ChevronRight, Loader2, X } from "lucide-react"
+import { ChevronDown, ChevronRight, Loader2, X } from "lucide-react"
 import { tutorApi } from "@/lib/api"
 import type { TutorMessage, TutorSession } from "@/types"
 import {
-  AttachMenuButton,
-  AttachmentThumbnails,
   MessageImages,
 } from "@/components/blocks/ImageAttachments"
 import { useImageAttachments } from "@/hooks/useImageAttachments"
 import {
   MarkdownWithMath,
   markdownProseClass,
-  markdownProseInvertClass,
 } from "@/components/blocks/MarkdownWithMath"
 import { ThinkingLabel, ThinkingPeek } from "@/components/blocks/ThinkingLabel"
 import { StreamingInk } from "@/components/blocks/StreamingInk"
 import { cn } from "@/lib/utils"
-import { isPlainEnterSubmit, syncTextareaHeight } from "@/lib/sanitizeHtml"
 import { humanizeError, humanizeStreamErrorText } from "@/lib/errors"
 import { InlineErrorCard } from "@/components/blocks/InlineErrorCard"
 
@@ -80,7 +78,7 @@ function TutorMessageBody({
           })()
         ) : (
           <MarkdownWithMath
-            proseClass={role === "user" ? markdownProseInvertClass : markdownProseClass}
+            proseClass={markdownProseClass}
           >
             {content}
           </MarkdownWithMath>
@@ -116,15 +114,11 @@ export const TutorPanel = forwardRef<TutorPanelHandle, TutorPanelProps>(function
   const [error, setError] = useState<string | null>(null)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
-  const inputRef = useRef<HTMLTextAreaElement>(null)
   const userScrolledUpRef = useRef(false)
   const pendingMessageRef = useRef<string | null>(null)
   const sessionRef = useRef<TutorSession | null>(null)
   const sendingRef = useRef(false)
 
-  useEffect(() => {
-    syncTextareaHeight(inputRef.current, 140)
-  }, [input])
 
   const isAtBottom = () => {
     const el = scrollContainerRef.current
@@ -283,140 +277,82 @@ export const TutorPanel = forwardRef<TutorPanelHandle, TutorPanelProps>(function
   return (
     <div
       className={cn(
-        "flex flex-col h-full min-h-0 overflow-hidden bg-surface border border-line-soft rounded-lg",
+        "flex flex-col h-full min-h-0 overflow-hidden bg-surface",
         className,
       )}
     >
-      <div className="flex items-center gap-2 px-4 py-3 border-b border-line-soft shrink-0">
-        <div className="flex-1 min-w-0 text-card-title font-semibold text-ink-primary">
-          AI辅导
+      <AiRailHeader>
+        <div className="flex-1 min-w-0 text-[14.5px] font-semibold tracking-[-0.01em] text-ink">
+          Tina 辅导
         </div>
+        <AiRailSwapButton />
         {onClose && (
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-md flex items-center justify-center text-ink-tertiary hover:text-ink-primary hover:bg-surface-soft"
+            className="size-11 md:size-8 rounded-sm flex items-center justify-center text-ink-soft hover:text-ink hover:bg-hover-soft transition-colors"
+            aria-label="收起辅导"
           >
-            <X className="w-4 h-4" strokeWidth={2} />
+            <X className="w-4 h-4" strokeWidth={1.8} />
           </button>
         )}
-      </div>
+      </AiRailHeader>
 
       <div
         ref={scrollContainerRef}
         onScroll={handleScroll}
-        className="flex-1 min-h-0 overflow-y-auto scroll-thin p-4 space-y-3"
+        className="ios-scroll flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-5 text-[14px] leading-[1.78] select-text"
       >
         {loading ? (
-          <div className="flex items-center justify-center py-8 text-ink-tertiary gap-2">
-            <Loader2 className="w-5 h-5 animate-spin" />
-            <span className="text-body">准备辅导中...</span>
+          <div className="flex items-center justify-center py-8 text-ink-soft gap-2">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            <span className="text-[13.5px]">准备辅导中…</span>
           </div>
         ) : error ? (
-          <div className="text-body text-danger">{error}</div>
+          <div className="text-[13.5px] text-danger">{error}</div>
         ) : messages.length === 0 ? (
-          <div className="text-small text-ink-tertiary text-center py-6">
-            说说哪里不懂，AI 辅导会结合原文引导你思考
+          <div className="text-[13px] text-ink-disabled py-4 leading-relaxed">
+            说说哪一步卡住了，Tina 会结合本题思路带你定位前置断点。
           </div>
         ) : (
           messages.map((m, i) => (
             <div
               key={i}
               className={cn(
-                "text-body leading-relaxed",
-                m.role === "user"
-                  ? "flex justify-end"
-                  : "flex mr-2"
+                m.role === "user" ? "flex justify-end" : "text-ink",
               )}
             >
-              <div
-                className={cn(
-                  "rounded-lg px-3 py-2 max-w-[85%]",
-                  m.role === "user"
-                    ? "bg-action text-white dark:bg-paper-2 dark:text-ink dark:border dark:border-line rounded-tr-xs shadow-xs"
-                    : "bg-surface border border-line-soft text-ink-primary rounded-tl-xs"
-                )}
-              >
-                {m.role === "user" && m.attachments && m.attachments.length > 0 && (
-                  <MessageImages ids={m.attachments} className="mb-2" />
-                )}
-                <TutorMessageBody
-                  content={m.content}
-                  reasoningContent={m.reasoning_content}
-                  role={m.role}
-                  isStreamingPlaceholder={sending && i === messages.length - 1 && m.role === "assistant"}
-                />
-              </div>
+              {m.role === "user" ? (
+                <div className="max-w-[88%] border-l border-line-light pl-3.5 text-[13.5px] text-ink">
+                  {m.attachments && m.attachments.length > 0 && (
+                    <MessageImages ids={m.attachments} className="mb-2" />
+                  )}
+                  <TutorMessageBody
+                    content={m.content}
+                    reasoningContent={m.reasoning_content}
+                    role={m.role}
+                    isStreamingPlaceholder={false}
+                  />
+                </div>
+              ) : (
+                <div className="min-w-0 text-ink">
+                  <TutorMessageBody
+                    content={m.content}
+                    reasoningContent={m.reasoning_content}
+                    role={m.role}
+                    isStreamingPlaceholder={sending && i === messages.length - 1 && m.role === "assistant"}
+                  />
+                </div>
+              )}
             </div>
           ))
         )}
         <div ref={messagesEndRef} aria-hidden />
       </div>
 
-      <div className="p-3 border-t border-line-soft shrink-0 space-y-2">
-        {attachments.error && <div className="text-small text-danger">{attachments.error}</div>}
-        <div className="rounded-[28px] border border-line bg-surface shadow-xs focus-within:border-line-strong focus-within:shadow-card transition-fine">
-          {attachments.items.length > 0 && (
-            <AttachmentThumbnails items={attachments.items} onRemove={attachments.remove} className="px-4 pt-3" />
-          )}
-          <div className="flex items-end gap-2.5 p-2">
-            <AttachMenuButton
-              onFiles={attachments.addFiles}
-              disabled={loading || !!error || sending || attachments.uploading}
-            />
-            <textarea
-              ref={inputRef}
-              value={input}
-              onChange={(e) => {
-                setInput(e.target.value)
-                syncTextareaHeight(e.currentTarget, 140)
-              }}
-              onPaste={(e) => {
-                const files = e.clipboardData?.files
-                if (files?.length && Array.from(files).some((f) => f.type.startsWith("image/"))) {
-                  e.preventDefault()
-                  void attachments.addFiles(files)
-                }
-              }}
-              onKeyDown={(e) => {
-                if (isPlainEnterSubmit(e)) {
-                  e.preventDefault()
-                  handleSend()
-                }
-              }}
-              placeholder="输入你的疑问…（可粘贴或添加图片）"
-              rows={1}
-              disabled={loading || !!error || sending}
-              style={{ overflowY: "hidden" }}
-              className="flex-1 min-h-[36px] max-h-[140px] resize-none bg-transparent py-1.5 text-[15px] text-ink placeholder:text-ink-disabled focus:outline-none leading-6"
-            />
-            <button
-              type="button"
-              onClick={handleSend}
-              disabled={
-                (!input.trim() && attachments.ids.length === 0) ||
-                loading ||
-                !!error ||
-                sending ||
-                attachments.uploading
-              }
-              aria-label="发送"
-              className={cn(
-                "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition-fine focus-ring active:scale-[0.96]",
-                (input.trim() || attachments.ids.length > 0) &&
-                  !loading &&
-                  !error &&
-                  !sending &&
-                  !attachments.uploading
-                  ? "bg-action text-action-foreground can-hover:hover:bg-action-hover"
-                  : "bg-paper-2/90 text-ink-disabled cursor-not-allowed",
-              )}
-            >
-              <ArrowUp className="h-[18px] w-[18px]" strokeWidth={2} />
-            </button>
-          </div>
-        </div>
-      </div>
+      <AiComposer value={input} onChange={setInput} onSend={handleSend}
+        attachments={attachments} disabled={loading || !!error || sending}
+        className="shrink-0 border-t border-line-light px-4 py-3" />
     </div>
   )
 })

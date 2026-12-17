@@ -81,7 +81,7 @@ export function RegisterPage() {
     setNotice("")
     const mail = email.trim()
     if (!mail) return setError("请先填写邮箱")
-    if (!EMAIL_RE.test(mail)) return setError("邮箱格式不对")
+    if (!EMAIL_RE.test(mail)) return setError("请输入完整的邮箱地址")
     setSending(true)
     try {
       await authApi.zhixuSendCode({ email: mail })
@@ -105,11 +105,11 @@ export function RegisterPage() {
       setError("请填写邮箱、验证码和密码")
       return
     }
-    if (!EMAIL_RE.test(mail)) return setError("邮箱格式不对")
+    if (!EMAIL_RE.test(mail)) return setError("请输入完整的邮箱地址")
     if (password.length < 6) return setError("密码至少 6 位")
     // 全角符号在密码里与半角不等价，注册时存进去、之后自己都复现不出来
     if (hasFullWidthChars(password)) {
-      return setError("密码里含全角符号，已切换明文显示，请改成半角后重试")
+      return setError("密码里混入了全角字符，换回半角再试试")
     }
     if (password !== confirm) return setError("两次输入的密码不一致")
     // 服务端会以 422 ADULT_CONFIRM_REQUIRED 拒绝，前端先拦一次，省一次请求
@@ -164,7 +164,7 @@ export function RegisterPage() {
       }
     } catch {
       // 注册本身成功了，别让用户以为失败要重注册
-      toast.error("注册成功，但自动登录失败，请手动登录")
+      toast.error("账号已注册，登录差一步没连上，请用新账号登录")
       navigate("/login", { replace: true })
     } finally {
       setBusy(false)
@@ -179,11 +179,11 @@ export function RegisterPage() {
 
   return (
     <AuthScaffold>
-      <div className="w-full rounded-2xl border border-line-soft bg-surface/95 backdrop-blur-sm p-6 shadow-float sm:p-8">
+      <div className="w-full rounded-2xl border border-line-soft bg-surface/95 p-6 shadow-float sm:p-8">
         <AuthMobileHeader />
 
         <div className="mb-6 flex flex-col items-center text-center">
-          <AppLogo size="lg" className="mb-3.5 shadow-card" />
+          <AppLogo size="lg" className="mb-3.5" />
           <h2 className="text-section-title font-semibold text-ink-primary">创建账号</h2>
           <p className="text-caption text-ink-secondary mt-1.5 leading-relaxed">
             用邮箱注册{BRAND_CONFIG.name}账号，学习记录将在多台设备间自动同步

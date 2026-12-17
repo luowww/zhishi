@@ -14,7 +14,7 @@ import { TipDeck } from "@/features/notes/TipDeck"
 import { cn } from "@/lib/utils"
 import type { Note } from "@/types"
 
-const EMBED_LABEL: Record<string, string> = { tip: "tip", question: "题目", material: "材料" }
+const EMBED_LABEL: Record<string, string> = { tip: "阅读摘录", question: "题目", material: "材料" }
 
 function toExcerpt(raw: string): string {
   const counts: Record<string, number> = {}
@@ -182,7 +182,7 @@ export function NotesPage() {
 
   return (
     <AppShell maxWidth={1180}>
-      <PageHeader title="笔记" subtitle="长内容笔记、学习报告与划选 tip 卡片" />
+      <PageHeader title="笔记" subtitle="整理笔记、阅读摘录和学习报告" />
 
       {/* 固定左锚点分段切换 + 固定右操作位：切换笔记 / tip 时横向与纵向均零跳动 */}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-5 min-h-[40px]">
@@ -191,7 +191,7 @@ export function NotesPage() {
           onChange={(v) => setTab(v === "tips" ? "tips" : "notes")}
           tabs={[
             { value: "notes", label: `笔记 ${notes.length}` },
-            { value: "tips", label: `tip ${tips.length}` },
+            { value: "tips", label: `阅读摘录 ${tips.length}` },
           ]}
         />
         <div className="flex items-center gap-2 shrink-0 min-h-[36px]">
@@ -256,19 +256,19 @@ export function NotesPage() {
               })}
             </div>
           )}
-          <div className="rounded-2xl border border-line-light bg-surface shadow-card p-5 lg:p-6">
+          <div className="border-t border-line-light pt-5">
             {tips.length === 0 ? (
               <EmptyState
                 icon={StickyNote}
-                title="还没有 tip"
-                description="划选文字后点 tip，左侧改摘录，右侧选资料和 tag。"
+                title="还没有阅读摘录"
+                description="看讲义时划一下重点就能收在这里"
                 size="md"
               />
             ) : shownTips.length === 0 ? (
               <EmptyState
                 icon={StickyNote}
-                title="没有同时带这些 tag 的 tip"
-                description="多选是「且」关系：只显示同时包含所选 tag 的卡片。点「全部」清空筛选。"
+                title="没有符合这些标签的阅读摘录"
+                description="试着少选一个标签，或点「全部」看看。"
                 size="md"
               />
             ) : (
@@ -292,8 +292,8 @@ export function NotesPage() {
       ) : (
         <section>
           <div className="flex items-center gap-3 mb-4">
-            <div className="flex-1 max-w-md">
-              <SearchInput placeholder="搜索笔记..." value={query} onChange={(e) => setQuery(e.target.value)} />
+            <div className="w-full md:w-auto">
+              <SearchInput placeholder="搜索笔记" value={query} onChange={(e) => setQuery(e.target.value)} />
             </div>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-[200px_minmax(0,1fr)] gap-5">
@@ -318,7 +318,7 @@ export function NotesPage() {
             </aside>
             <div className="min-w-0">
               {filteredNotes.length === 0 ? (
-                <div className="rounded-2xl border border-line-light bg-surface shadow-card p-5">
+                <div className="border-t border-line-light py-8">
                   <EmptyState
                     icon={NotebookPen}
                     title={notes.length === 0 ? "还没有笔记" : "这个文件夹里没有笔记"}
@@ -331,17 +331,14 @@ export function NotesPage() {
                   />
                 </div>
               ) : (
-                <div className="rounded-2xl border border-line-light bg-surface shadow-card p-5">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-                    {filteredNotes.map((n) => (
-                      <NoteCard
-                        key={n.id}
-                        note={toNote(n)}
-                        onClick={() => navigate(`/notes/${n.id}`)}
-                        className="bg-paper-2/60 border-line-light shadow-none"
-                      />
-                    ))}
-                  </div>
+                <div className="border-t border-line-light">
+                  {filteredNotes.map((n) => (
+                    <NoteCard
+                      key={n.id}
+                      note={toNote(n)}
+                      onClick={() => navigate(`/notes/${n.id}`)}
+                    />
+                  ))}
                 </div>
               )}
             </div>

@@ -1,5 +1,5 @@
 /**
- * 知拾 Web 端 — API 客户端
+ * 竹渐 Web 端 — API 客户端
  * 去登录模式：后端地址由用户在设置页输入服务器 IP，保存在 localStorage
  */
 
@@ -11,6 +11,8 @@ import type {
   DocumentPageList,
   PageQuestionResult,
 } from "@/types"
+
+import { resetPlanningCapability } from "./planningCapability"
 
 const API_BASE_STORAGE_KEY = "zhishi_api_base"
 const NICKNAME_STORAGE_KEY = "zhishi_nickname"
@@ -55,16 +57,20 @@ export function getStoredApiBase(): string {
 }
 
 export function setApiBase(input: string) {
+  const previous = getApiBase()
   const normalized = normalizeApiBase(input)
   if (normalized) {
     localStorage.setItem(API_BASE_STORAGE_KEY, normalized)
   } else {
     localStorage.removeItem(API_BASE_STORAGE_KEY)
   }
+  if (previous !== getApiBase()) resetPlanningCapability()
 }
 
 export function clearApiBase() {
+  const previous = getApiBase()
   localStorage.removeItem(API_BASE_STORAGE_KEY)
+  if (previous !== getApiBase()) resetPlanningCapability()
 }
 
 export function getApiBase(): string {
@@ -145,6 +151,7 @@ export interface AuthStatus {
 
 /** 会话失效事件：AuthContext 监听后跳登录页 */
 export const UNAUTHORIZED_EVENT = "zhishi-unauthorized"
+export const CHAT_SESSION_DELETED_EVENT = "zhishi:chat-session-deleted"
 
 // ─── 云端账号（zhixu）─────────────────────────────────────
 // 前端只跟本地后端说话，本地后端再代理到 zhixu 服务器（见 docs/architecture/zhixu-sync-contract.md）。
@@ -812,8 +819,10 @@ export const chatApi = {
     return request<any>("GET", "/api/v1/chat/sessions")
   },
 
-  deleteSession(sessionId: string) {
-    return request<any>("DELETE", `/api/v1/chat/sessions/${sessionId}`)
+  async deleteSession(sessionId: string) {
+    const result = await request<any>("DELETE", `/api/v1/chat/sessions/${sessionId}`)
+    window.dispatchEvent(new CustomEvent(CHAT_SESSION_DELETED_EVENT, { detail: sessionId }))
+    return result
   },
 
   /** 刷题模式：把「当前在刷哪场会话/哪道题」告诉后端，题目信息会带进对话 */
@@ -1484,7 +1493,7 @@ export const tasksApi = {
     } | null>("GET", "/api/v1/me/goal")
   },
 
-  putGoal(data: { text: string; attributes?: Record<string, unknown>; valid_until?: string | null }) {
+  putGoal(data: { text: string; attributes?: Record<string, unknown> | null; valid_until?: string | null }) {
     return request<any>("PUT", "/api/v1/me/goal", data)
   },
 
@@ -1517,7 +1526,13 @@ export type UserProfile = {
   role?: string | null
   onboarding_status: string
   has_goal: boolean
-  goal?: { id: string; text: string; status?: string } | null
+  goal?: {
+    id: string
+    text: string
+    status?: string
+    attributes?: Record<string, unknown> | null
+    valid_until?: string | null
+  } | null
   onboarding_session_id?: string | null
   tina_style?: "default" | "tsundere" | string
   /** 学习强度档位：gentle（温柔：少题）/ normal（标准）/ strict（严格：多题、多易错） */
@@ -2410,7 +2425,7 @@ export type PluginItem = {
   name?: string
   description?: string
   version?: string
-  /** 开发者：清单里的 author，内置插件默认「知拾官方」 */
+  /** 开发者：清单里的 author，内置插件默认「竹渐官方」 */
   author?: string
   homepage?: string | null
   /** 这个插件能干什么（清单里的 features，逐条展示） */

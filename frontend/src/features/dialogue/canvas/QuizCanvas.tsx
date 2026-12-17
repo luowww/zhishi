@@ -459,7 +459,7 @@ export function QuizCanvas({
             <button
               type="button"
               onClick={() => chooseAnswerMode("instant")}
-              className="flex w-full items-center gap-3 rounded-xl border border-line-soft bg-surface px-3.5 py-3 text-left transition-all hover:border-sea/40 hover:bg-surface-soft"
+              className="flex w-full items-center gap-3 rounded-xl border border-line-soft bg-surface px-3.5 py-3 text-left transition-[background-color,border-color,color] hover:border-sea/40 hover:bg-surface-soft"
             >
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-sea-subtle text-sea">
                 <Zap className="h-5 w-5" strokeWidth={1.8} />
@@ -473,7 +473,7 @@ export function QuizCanvas({
             <button
               type="button"
               onClick={() => chooseAnswerMode("deferred")}
-              className="flex w-full items-center gap-3 rounded-xl border border-line-soft bg-surface px-3.5 py-3 text-left transition-all hover:border-sea/40 hover:bg-surface-soft"
+              className="flex w-full items-center gap-3 rounded-xl border border-line-soft bg-surface px-3.5 py-3 text-left transition-[background-color,border-color,color] hover:border-sea/40 hover:bg-surface-soft"
             >
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-sea-subtle text-sea">
                 <ListChecks className="h-5 w-5" strokeWidth={1.8} />
@@ -487,7 +487,7 @@ export function QuizCanvas({
             <button
               type="button"
               onClick={choosePaper}
-              className="flex w-full items-center gap-3 rounded-xl border border-line-soft bg-surface px-3.5 py-3 text-left transition-all hover:border-sea/40 hover:bg-surface-soft"
+              className="flex w-full items-center gap-3 rounded-xl border border-line-soft bg-surface px-3.5 py-3 text-left transition-[background-color,border-color,color] hover:border-sea/40 hover:bg-surface-soft"
             >
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-sea-subtle text-sea">
                 <FileText className="h-5 w-5" strokeWidth={1.8} />
@@ -539,7 +539,7 @@ export function QuizCanvas({
                     setPaperDocId(doc.id)
                     setPhase("paperSetup")
                   }}
-                  className="flex w-full items-center gap-3 rounded-xl border border-line-soft bg-paper px-3.5 py-3 text-left transition-all duration-150 hover:border-sea/35 hover:bg-surface-soft"
+                  className="flex w-full items-center gap-3 rounded-xl border border-line-soft bg-paper px-3.5 py-3 text-left transition-[background-color,border-color,color] duration-150 hover:border-sea/35 hover:bg-surface-soft"
                 >
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-sea-subtle text-sea">
                     <FileText className="h-4 w-4" strokeWidth={2} />

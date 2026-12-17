@@ -274,7 +274,7 @@ export const LocalPreviewPane = forwardRef<LocalPreviewHandle, Props>(function L
         </div>
       </div>
 
-      <div className="sticky top-0 z-10 mb-2 flex items-center justify-between gap-2 border-b border-line-soft bg-paper/95 py-2 backdrop-blur">
+      <div className="sticky top-0 z-10 mb-2 flex items-center justify-between gap-2 border-b border-line-soft bg-paper py-2">
         <span className="inline-flex items-center gap-1 text-caption text-ink-tertiary">
           <FileText className="h-3.5 w-3.5" />
           {pageNo} / {total} 页

@@ -97,16 +97,16 @@ export function PluginMarketPage() {
 
   return (
     <AppShell maxWidth={1120}>
-      <PageHeader title="插件市场" subtitle="从远程仓库检索并安装插件；也可以上传本地 zip。" />
+      <PageHeader title="插件市场" subtitle="给竹渐添置词典、发音和顺手的练习工具" />
 
-      <div className="mb-3 flex items-center gap-2">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
         <Button variant="ghost" size="sm" onClick={() => navigate("/plugins")}>
           <ArrowLeft className="mr-1 h-3.5 w-3.5" strokeWidth={2} />
           返回插件
         </Button>
-        <div className="flex-1">
+        <div className="w-full md:mr-auto md:w-auto">
           <SearchInput
-            placeholder="搜索市场插件（回车）"
+            placeholder="搜索插件"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {

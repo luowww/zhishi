@@ -453,7 +453,7 @@ export function QuizDocDetailPage() {
     try {
       await kbApi.deleteDocument(docId)
       toast.success("资料已删除")
-      navigate("/quiz", { replace: true })
+      navigate("/library", { replace: true })
     } catch (err: unknown) {
       setDeleteError(err instanceof Error ? err.message : "删除失败，请稍后重试")
     } finally {
@@ -531,9 +531,9 @@ export function QuizDocDetailPage() {
     return (
       <AppShell>
         <div className="max-w-4xl mx-auto py-10">
-          <Button variant="ghost" size="md" onClick={() => navigate("/quiz")}><ArrowLeft className="w-4 h-4" />返回资料</Button>
+          <Button variant="ghost" size="md" onClick={() => navigate("/library")}><ArrowLeft className="w-4 h-4" />返回资料</Button>
           <EmptyState icon={FileText} title="文档不存在" description="未找到该文档，可能已被删除"
-            primaryAction={{ label: "返回资料", onClick: () => navigate("/quiz") }} />
+            primaryAction={{ label: "返回资料", onClick: () => navigate("/library") }} />
         </div>
       </AppShell>
     )
@@ -553,7 +553,7 @@ export function QuizDocDetailPage() {
     <AppShell maxWidth={1100}>
       {/* 顶部导航 */}
       <div className="flex flex-wrap items-center gap-2 md:gap-3 mb-4 md:mb-6 short:mb-4">
-        <Button variant="ghost" size="md" onClick={() => navigate("/quiz")}>
+        <Button variant="ghost" size="md" onClick={() => navigate("/library")}>
           <ArrowLeft className="w-4 h-4" />返回
         </Button>
         {/* 手机：只留「阅读 / 查看题目」，「重新解析 / 导出 / 删除」收进 ⋯ */}
@@ -667,7 +667,7 @@ export function QuizDocDetailPage() {
       <div className="grid grid-cols-1 md:grid-cols-[minmax(0,240px)_minmax(0,1fr)] gap-6 md:gap-8 mb-8 short:mb-6">
         {/* 左侧：封面 */}
         <div className="space-y-3">
-          <div className="aspect-[3/4] max-h-[340px] short:max-h-[300px] rounded-xl overflow-hidden border border-line-soft bg-gradient-to-br from-primary/10 to-surface-soft shadow-xs flex items-center justify-center">
+          <div className="aspect-[3/4] max-h-[340px] short:max-h-[300px] rounded-xl overflow-hidden border border-line-soft bg-gradient-to-br from-primary/10 to-surface-soft flex items-center justify-center">
             {failedCoverId === doc.id ? (
               <div className="flex flex-col items-center gap-2 px-4 text-center text-ink-tertiary">
                 <FileText className="w-12 h-12" strokeWidth={1.5} />
@@ -705,12 +705,12 @@ export function QuizDocDetailPage() {
             </div>
           </div>
           {stats && stats.total > 0 && (
-            <div className="bg-surface border border-line-light rounded-2xl shadow-card p-4 text-center">
+            <div className="bg-surface border-t border-line-light p-4 text-center">
               <div className="relative w-24 h-24 mx-auto mb-2">
                 <svg className="w-24 h-24 -rotate-90" viewBox="0 0 120 120">
                   <circle cx="60" cy="60" r="52" fill="none" stroke="var(--color-line-soft)" strokeWidth="8" />
                   <circle cx="60" cy="60" r="52" fill="none" stroke="var(--color-primary)" strokeWidth="8"
-                    strokeDasharray={`${(progress / 100) * 326.7} 326.7`} strokeLinecap="round" className="transition-all duration-500" />
+                    strokeDasharray={`${(progress / 100) * 326.7} 326.7`} strokeLinecap="round" className="transition-[stroke-dasharray] duration-[140ms] ease-out-snappy" />
                 </svg>
                 <div className="absolute inset-0 flex items-center justify-center">
                   <span className="text-card-title font-bold text-primary">{progress}%</span>
@@ -732,7 +732,7 @@ export function QuizDocDetailPage() {
               <button
                 type="button"
                 onClick={() => navigate(`/quiz/doc/${doc.id}/questions`)}
-                className="text-left rounded-2xl focus-ring"
+                className="text-left rounded-sm focus-ring"
               >
                 <StatCard icon={FileText} label="总题数" value={stats.total} hint="点击查看题目" tone="primary" />
               </button>
@@ -779,7 +779,7 @@ export function QuizDocDetailPage() {
                 </p>
               </>
             ) : (
-              <div className="bg-surface border border-line-light rounded-2xl shadow-card p-5 text-center">
+              <div className="bg-surface border-t border-line-light p-5 text-center">
                 {doc.question_gen_status === "processing" || genJobs.length > 0 ? (
                   <div className="flex items-center justify-center gap-2 text-ink-tertiary">
                     <Loader2 className="w-4 h-4 animate-spin" /><span>文档正在出题中，请稍后再来</span>

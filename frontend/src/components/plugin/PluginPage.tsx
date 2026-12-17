@@ -181,8 +181,8 @@ export function PluginPage() {
   return (
     <AppShell maxWidth={1180}>
       <PageHeader
-        title={page?.title || plugin?.name || pluginId}
-        subtitle={plugin?.name || pluginId}
+        title={page?.title || plugin?.name || "插件页面"}
+        subtitle={page?.title ? plugin?.name : undefined}
       >
         <Button variant="secondary" size="sm" asChild>
           <Link to="/plugins">

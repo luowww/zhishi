@@ -3,23 +3,24 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 
 /**
- * 竹渐状态标签 · 1:1 外部端（zhishi-web）胶囊徽章
+ * 竹渐状态标签 · 02.05.03 克制轻柔徽章（每卡片不超过 2~3 枚）
  */
 const badgeVariants = cva(
   "inline-flex items-center gap-1 rounded-full font-medium whitespace-nowrap tabular-nums",
   {
     variants: {
       variant: {
-        neutral: "bg-surface-soft text-ink-soft border border-line-soft",
-        primary: "bg-primary-soft text-primary border border-primary/20",
-        success: "bg-success-soft text-success border border-success/20",
-        warning: "bg-warning-soft text-warning border border-warning/20",
-        danger: "bg-danger-soft text-danger border border-danger/20",
-        info: "bg-info-soft text-info border border-info/20",
+        neutral: "bg-surface-subtle text-ink-soft",
+        primary: "bg-sea-subtle text-sea",
+        ember: "bg-ember-subtle text-ember",
+        success: "bg-success-soft text-success",
+        warning: "bg-warning-soft text-warning",
+        danger: "bg-danger-soft text-danger",
+        info: "bg-info-soft text-info",
       },
       size: {
-        sm: "h-5 px-2.5 text-micro leading-none",
-        md: "h-6 px-3 text-small leading-none",
+        sm: "h-5 px-2 text-[11.5px] leading-none",
+        md: "h-6 px-2.5 text-[12px] leading-none",
       },
     },
     defaultVariants: { variant: "neutral", size: "sm" },

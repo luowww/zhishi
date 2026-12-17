@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useUI } from "@/context/UIContext"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react"
+import { RailResizeHandle, useResizableRailWidth } from "@/components/blocks/RailResizeHandle"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import {
   AlertCircle,
@@ -45,6 +47,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { StatCard } from "@/components/ui/stat-card"
 import { questionsApi, quizApi } from "@/lib/api"
+import { getBlankRedoPref, setBlankRedoPref } from "@/lib/blankRedo"
 import { notifyCompletedTasks } from "@/lib/taskNotify"
 import { cn } from "@/lib/utils"
 import { useKbDocuments } from "@/hooks/useKbDocuments"
@@ -110,7 +113,9 @@ export function QuizPage() {
   // 嵌在 Tina 画布 iframe 里时，左侧已有 Tina，不再渲染旧辅导面板/手机辅导 tab
   const embedded = typeof window !== "undefined" && window.self !== window.top
   const navigate = useNavigate()
-  const [searchParams] = useSearchParams()
+  const { aiRailSide } = useUI()
+  const tutorRail = useResizableRailWidth({ storageKey: "zhishi.quiz.tutorWidth", minMainWidth: 380 })
+  const [searchParams, setSearchParams] = useSearchParams()
   const {
     collections,
     selectedCollectionId,
@@ -134,6 +139,9 @@ export function QuizPage() {
 
   const [phase, setPhase] = useState<Phase>("setup")
   const [session, setSession] = useState<QuizSession | null>(null)
+  const sessionRequestRef = useRef(0)
+  const [sessionLoadError, setSessionLoadError] = useState<string | null>(null)
+  const [sessionLoadAttempt, setSessionLoadAttempt] = useState(0)
   const [currentIndex, setCurrentIndex] = useState(0)
   const [selectedOption, setSelectedOption] = useState<string | null>(null)
   const [textAnswer, setTextAnswer] = useState("")
@@ -144,6 +152,7 @@ export function QuizPage() {
   // 统一结算模式：本题答案已记录，等用户点「下一题」
   const [deferredSaved, setDeferredSaved] = useState<QuizAnswerResult | null>(null)
   const attachments = useImageAttachments()
+  const clearAttachments = attachments.clear
   // 手机：题目 / 辅导 二选一（桌面两栏并排）
   const [mobilePane, setMobilePane] = useState<"question" | "tutor">("question")
   const [reviewItems, setReviewItems] = useState<QuizReviewItem[]>([])
@@ -165,16 +174,53 @@ export function QuizPage() {
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
   const [deletingQuestions, setDeletingQuestions] = useState(false)
   const [streakDialog, setStreakDialog] = useState<{ open: boolean; streak: number }>({ open: false, streak: 0 })
-
-  // 如果 URL 中有 session_id，直接加载该会话（从 /quiz/doc/:docId 跳转过来）
+  const blankFromUrl = searchParams.get("blank")
   const sessionIdFromUrl = searchParams.get("session_id")
+  const [blankRedo, setBlankRedo] = useState(() => blankFromUrl === "1" || (blankFromUrl !== "0" && getBlankRedoPref()))
+  const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({})
+
+  useEffect(() => {
+    setBlankRedo(blankFromUrl === "1" || (blankFromUrl !== "0" && getBlankRedoPref()))
+    setRevealedIds({})
+  }, [blankFromUrl, sessionIdFromUrl, sessionLoadAttempt])
+
+  const toggleBlankRedo = () => {
+    setBlankRedo((prev) => {
+      const next = !prev
+      setBlankRedoPref(next)
+      return next
+    })
+  }
+
+  // 在新地址显示前清理旧会话，并使上一场仍在途的请求失效。
+  useLayoutEffect(() => {
+    setSession(null)
+    setPhase("setup")
+    setSessionLoadError(null)
+    setError(null)
+    setSetupAlert(null)
+    setStarting(false)
+    setSubmitting(false)
+    setLastResult(null)
+    setDeferredSaved(null)
+    setReviewItems([])
+    setResultsSummary(null)
+    setStreakDialog({ open: false, streak: 0 })
+    setMobilePane("question")
+    clearAttachments()
+    return () => { sessionRequestRef.current += 1 }
+  }, [clearAttachments, sessionIdFromUrl, sessionLoadAttempt])
+
   useEffect(() => {
     if (!sessionIdFromUrl) return
+    const request = sessionRequestRef.current
     quizApi
       .getSession(sessionIdFromUrl)
       .then((res) => {
+        if (request !== sessionRequestRef.current) return
         const s = res as unknown as QuizSession
         setSession(s)
+        setQuestionStartTime(Date.now())
         // 定位到「最后答过的那题之后」：progress_index 记的是最后一次作答的位置，
         // 回看旧题会让它倒退，看起来像进度丢了。这里改用「已答题的最大下标 + 1」，
         // 无论中间回看过哪几题，都停在「接着往下做」的位置。
@@ -188,9 +234,9 @@ export function QuizPage() {
         setPhase("quiz")
       })
       .catch(() => {
-        setSetupAlert("会话加载失败，请重新选择资料开始练习")
+        if (request === sessionRequestRef.current) setSessionLoadError("练习会话加载失败")
       })
-  }, [sessionIdFromUrl])
+  }, [sessionIdFromUrl, sessionLoadAttempt])
 
   const questionIdsFromUrl = searchParams.get("question_ids")
   useEffect(() => {
@@ -199,6 +245,7 @@ export function QuizPage() {
     if (!ids.length) return
     const documentId = searchParams.get("document_id") || undefined
     const taskId = searchParams.get("task_id") || undefined
+    const request = sessionRequestRef.current
     let cancelled = false
     quizApi
       .createSession({
@@ -209,16 +256,17 @@ export function QuizPage() {
         task_id: taskId,
       })
       .then((res) => {
-        if (cancelled) return
+        if (cancelled || request !== sessionRequestRef.current) return
         const s = res as unknown as QuizSession
         setSession(s)
         setCurrentIndex(s.answered_count)
         setPhase("quiz")
         // 换成 session_id，刷新/再进都续刷，不再新建
-        navigate(`/quiz/session?session_id=${encodeURIComponent(s.id)}`, { replace: true })
+        const blankQuery = searchParams.get("blank") ? `&blank=${encodeURIComponent(searchParams.get("blank")!)}` : ""
+        navigate(`/quiz/session?session_id=${encodeURIComponent(s.id)}${blankQuery}`, { replace: true })
       })
       .catch(() => {
-        if (!cancelled) setSetupAlert("任务题目加载失败，请从首页再进一次")
+        if (!cancelled && request === sessionRequestRef.current) setSetupAlert("任务题目加载失败，请从首页再进一次")
       })
     return () => {
       cancelled = true
@@ -393,7 +441,9 @@ export function QuizPage() {
   const handleSessionExpired = () => {
     setSession(null)
     setPhase("setup")
-    setSetupAlert("练习会话已失效（可能因后端重启或数据变更），请重新选择资料并开始练习。")
+    const message = "练习会话已失效，请重新选择练习。"
+    if (sessionIdFromUrl) setSessionLoadError(message)
+    else setSetupAlert(message)
   }
 
   const addReviewItem = useCallback(
@@ -435,7 +485,7 @@ export function QuizPage() {
     setTextAnswer("")
     setSelectedOption(null)
     setCustomAnswers({})
-  }, [currentQuestion?.question_id])
+  }, [session?.id, currentQuestion?.question_id])
 
   const docReadyForQuiz =
     selectedDocument &&
@@ -463,8 +513,10 @@ export function QuizPage() {
     setStarting(true)
     setError(null)
     setSetupAlert(null)
+    const request = sessionRequestRef.current
     try {
       const res = await quizApi.createSession({ document_id: selectedDocumentId })
+      if (request !== sessionRequestRef.current) return
       const s = res as unknown as QuizSession
       setSession(s)
       setCurrentIndex(0)
@@ -478,6 +530,7 @@ export function QuizPage() {
       setQuestionStartTime(Date.now())
       setPhase("quiz")
     } catch (err: unknown) {
+      if (request !== sessionRequestRef.current) return
       const msg = err instanceof Error ? err.message : "创建练习会话失败"
       if (msg.includes("尚未出题") || msg.includes("没有可用题目") || msg.includes("409")) {
         setSetupAlert(msg)
@@ -485,7 +538,7 @@ export function QuizPage() {
         setError(msg)
       }
     } finally {
-      setStarting(false)
+      if (request === sessionRequestRef.current) setStarting(false)
     }
   }
 
@@ -517,13 +570,16 @@ export function QuizPage() {
     (questionListData?.total ?? selectedDocument?.questionCount ?? 0) > 0
 
   const finishSession = async (sessionId: string) => {
+    const request = sessionRequestRef.current
     try {
       await quizApi.completeSession(sessionId)
     } catch {
       /* ignore */
     }
+    if (request !== sessionRequestRef.current) return
     try {
       const res = await quizApi.getResults(sessionId)
+      if (request !== sessionRequestRef.current) return
       setResultsSummary({
         correct: Number(res.correct_count) || 0,
         wrong: Number(res.wrong_count) || 0,
@@ -537,6 +593,7 @@ export function QuizPage() {
     } catch {
       /* ignore */
     }
+    if (request !== sessionRequestRef.current) return
     setPhase("done")
     if (selectedDocumentId) loadQuestionList(selectedDocumentId)
   }
@@ -555,6 +612,7 @@ export function QuizPage() {
 
   const advanceOrFinish = async (result: QuizAnswerResult) => {
     if (!session) return
+    const request = sessionRequestRef.current
     const nextIndex = currentIndex + 1
     if (result.session_status === "completed" || nextIndex >= session.total_questions) {
       // 统一结算模式：先把 pending 的答案判出来，再出结果
@@ -565,6 +623,7 @@ export function QuizPage() {
           /* 结算失败也要让用户看到页面，finishSession 会再拉结果 */
         }
       }
+      if (request !== sessionRequestRef.current) return
       await finishSession(session.id)
       return
     }
@@ -598,6 +657,7 @@ export function QuizPage() {
     setError(null)
     const timeSpent = Math.round((Date.now() - questionStartTime) / 1000)
     const isDeferred = (session.mode || "instant") === "deferred"
+    const request = sessionRequestRef.current
     try {
       const res = await quizApi.submitAnswer(session.id, {
         question_id: currentQuestion.question_id,
@@ -608,6 +668,7 @@ export function QuizPage() {
         // 统一结算：只记答案，判题留到最后
         defer_grade: isDeferred || undefined,
       })
+      if (request !== sessionRequestRef.current) return
       const result = res as unknown as QuizAnswerResult
       notifyCompletedTasks(result)
       setSession((prev) =>
@@ -630,11 +691,12 @@ export function QuizPage() {
       }
       addReviewItem(result, currentQuestion.stem, payload)
     } catch (err: unknown) {
+      if (request !== sessionRequestRef.current) return
       const msg = err instanceof Error ? err.message : "提交失败"
       if (isSessionExpiredError(msg)) handleSessionExpired()
       else setError(msg)
     } finally {
-      setSubmitting(false)
+      if (request === sessionRequestRef.current) setSubmitting(false)
     }
   }
 
@@ -651,12 +713,14 @@ export function QuizPage() {
     setSubmitting(true)
     setError(null)
     const timeSpent = Math.round((Date.now() - questionStartTime) / 1000)
+    const request = sessionRequestRef.current
     try {
       const res = await quizApi.submitAnswer(session.id, {
         question_id: currentQuestion.question_id,
         status: "unknown",
         time_spent_seconds: timeSpent,
       })
+      if (request !== sessionRequestRef.current) return
       const result = res as unknown as QuizAnswerResult
       notifyCompletedTasks(result)
       setSession((prev) =>
@@ -674,16 +738,18 @@ export function QuizPage() {
       setLastResult(result)
       // 统一结算模式没有辅导面板，就不用切 tab / 发消息了
       if ((session.mode || "instant") !== "deferred") {
+        setRevealedIds((prev) => ({ ...prev, [currentQuestion.question_id]: true }))
         // 发送辅导消息到当前题的 TutorPanel（手机上同时切到「辅导」）
         setMobilePane("tutor")
         tutorPanelRef.current?.sendMessage("我不会做这道题，请给我一些提示")
       }
     } catch (err: unknown) {
+      if (request !== sessionRequestRef.current) return
       const msg = err instanceof Error ? err.message : "标记失败"
       if (isSessionExpiredError(msg)) handleSessionExpired()
       else setError(msg)
     } finally {
-      setSubmitting(false)
+      if (request === sessionRequestRef.current) setSubmitting(false)
     }
   }
 
@@ -691,11 +757,13 @@ export function QuizPage() {
     if (!session || !currentQuestion || submitting) return
     setSubmitting(true)
     setError(null)
+    const request = sessionRequestRef.current
     try {
       const res = await quizApi.submitAnswer(session.id, {
         question_id: currentQuestion.question_id,
         status: "unknown",
       })
+      if (request !== sessionRequestRef.current) return
       const result = res as unknown as QuizAnswerResult
       notifyCompletedTasks(result)
       setLastResult(result)
@@ -707,11 +775,12 @@ export function QuizPage() {
         tutorPanelRef.current?.sendMessage("这道题我做错了，请帮我讲解一下")
       }
     } catch (err: unknown) {
+      if (request !== sessionRequestRef.current) return
       const msg = err instanceof Error ? err.message : "标记失败"
       if (isSessionExpiredError(msg)) handleSessionExpired()
       else setError(msg)
     } finally {
-      setSubmitting(false)
+      if (request === sessionRequestRef.current) setSubmitting(false)
     }
   }
 
@@ -790,6 +859,25 @@ export function QuizPage() {
     unknown: questionListData?.unknown_count ?? 0,
   }
 
+  if (sessionIdFromUrl && session?.id !== sessionIdFromUrl) {
+    return (
+      <AppShell maxWidth={1180}>
+        {sessionLoadError ? (
+          <Alert variant="destructive">
+            <AlertCircle className="size-4" />
+            <AlertTitle>{sessionLoadError}</AlertTitle>
+            <AlertDescription className="mt-2 flex flex-wrap gap-2">
+              <Button size="sm" onClick={() => setSessionLoadAttempt((attempt) => attempt + 1)}>重试</Button>
+              <Button asChild size="sm" variant="secondary"><Link to="/practice">返回刷题</Link></Button>
+            </AlertDescription>
+          </Alert>
+        ) : (
+          <p role="status" className="py-4 text-small text-ink-soft">正在加载练习会话…</p>
+        )}
+      </AppShell>
+    )
+  }
+
   return (
     <AppShell maxWidth={1180}>
       {phase !== "quiz" ? (
@@ -797,7 +885,7 @@ export function QuizPage() {
           title="题库页"
           subtitle="按知识库文档浏览题目，选中后开始练习，答题时可随时使用 AI 辅导"
         >
-          <Button variant="secondary" size="md" onClick={() => navigate("/quiz")}>
+          <Button variant="secondary" size="md" onClick={() => navigate("/library")}>
             返回资料
           </Button>
         </PageHeader>
@@ -805,11 +893,11 @@ export function QuizPage() {
         <div className="flex justify-end mb-1">
           <button
             type="button"
-            onClick={() => navigate("/quiz")}
+            onClick={() => navigate("/practice")}
             className="inline-flex items-center gap-1 text-small text-ink-soft hover:text-sea"
           >
             <ChevronLeft className="w-4 h-4" strokeWidth={2} />
-            返回资料
+            返回刷题
           </button>
         </div>
       )}
@@ -841,7 +929,7 @@ export function QuizPage() {
               icon={Brain}
               title="暂无知识库分区"
               description="请先在知识库上传学习区文档并等待分段完成"
-              primaryAction={{ label: "去资料", onClick: () => navigate("/quiz") }}
+              primaryAction={{ label: "去资料", onClick: () => navigate("/library") }}
             />
           ) : (
             <>
@@ -851,7 +939,7 @@ export function QuizPage() {
                   <AlertTitle>暂时无法开始练习</AlertTitle>
                   <AlertDescription className="text-ink-secondary">
                     {setupAlert}{" "}
-                    <Link to="/quiz" className="text-primary hover:underline">
+                    <Link to="/library" className="text-primary hover:underline">
                       前往资料查看文档状态
                     </Link>
                   </AlertDescription>
@@ -869,12 +957,12 @@ export function QuizPage() {
                   onDocumentSelect={handleDocumentSelect}
                   emptyTitle="该分区还没有文档"
                   emptyDescription="上传资料并完成分段后，可在此刷题练习"
-                  emptyAction={{ label: "去资料", onClick: () => navigate("/quiz") }}
+                  emptyAction={{ label: "去资料", onClick: () => navigate("/library") }}
                 />
 
                 <div className="flex flex-col min-h-0">
                   {!selectedDocument ? (
-                    <div className="bg-surface border border-line-light rounded-2xl shadow-card flex-1 flex items-center justify-center p-8">
+                    <div className="bg-surface border-t border-line-light flex-1 flex items-center justify-center p-8">
                       <EmptyState
                         icon={FileText}
                         title="选择一份文档"
@@ -883,7 +971,7 @@ export function QuizPage() {
                       />
                     </div>
                   ) : (
-                    <div className="bg-surface border border-line-light rounded-2xl shadow-card flex flex-col flex-1 min-h-0 overflow-hidden">
+                    <div className="bg-surface border-t border-line-light flex flex-col flex-1 min-h-0 overflow-hidden">
                       <div className="px-5 py-4 border-b border-line-soft shrink-0">
                         <div className="text-body font-medium text-ink-primary truncate mb-2">
                           {selectedDocument.name}
@@ -1014,13 +1102,15 @@ export function QuizPage() {
 
       {phase === "quiz" && session && currentQuestion && (
         <div
+          ref={tutorRail.containerRef}
+          style={{ "--rail-w": `${tutorRail.width}px` } as CSSProperties}
           className={cn(
-            "flex flex-col gap-3 lg:grid lg:gap-6 lg:h-[calc(100dvh-9rem)] min-h-0",
-            embedded && "h-[calc(100dvh-24px)] lg:h-[calc(100dvh-24px)]",
+            "flex flex-col gap-3 md:grid md:gap-0 md:h-[calc(100dvh-9rem)] min-h-0",
+            embedded && "h-[calc(100dvh-24px)] md:h-[calc(100dvh-24px)]",
             // 统一结算模式不需要辅导（没有即时反馈，问了也没意义），题目占满宽度
             embedded || (session.mode || "instant") === "deferred"
-              ? "lg:grid-cols-1"
-              : "lg:grid-cols-[1fr_340px]",
+              ? "md:grid-cols-1"
+              : aiRailSide === "left" ? "md:grid-cols-[var(--rail-w)_minmax(0,1fr)]" : "md:grid-cols-[minmax(0,1fr)_var(--rail-w)]",
           )}
           data-tip-doc={selectedDocumentId || undefined}
           data-tip-doc-name={selectedDocument?.name || undefined}
@@ -1029,7 +1119,7 @@ export function QuizPage() {
         >
           {/* 手机：题目 / 辅导 二选一，避免「题目 + 420px 辅导」上下堆叠 */}
           {!embedded && (session.mode || "instant") !== "deferred" && (
-            <div role="tablist" className="lg:hidden flex items-center gap-1 rounded-full border border-line-light bg-paper-2 p-1 shrink-0">
+            <div role="tablist" className="md:hidden flex items-center gap-1 rounded-full border border-line-light bg-paper-2 p-1 shrink-0">
               {([["question", "题目"], ["tutor", "辅导"]] as const).map(([key, label]) => (
                 <button
                   key={key}
@@ -1038,7 +1128,7 @@ export function QuizPage() {
                   aria-selected={mobilePane === key}
                   onClick={() => setMobilePane(key)}
                   className={cn(
-                    "flex-1 h-8 rounded-full text-caption font-medium transition-fine focus-ring",
+                    "flex-1 h-8 min-h-[44px] lg:min-h-0 rounded-full text-caption font-medium transition-fine focus-ring",
                     mobilePane === key ? "bg-black/[0.06] dark:bg-white/[0.08] text-ink shadow-none" : "text-ink-soft",
                   )}
                 >
@@ -1049,14 +1139,15 @@ export function QuizPage() {
           )}
           <div
             className={cn(
-              "bg-surface border border-line-light rounded-2xl shadow-card flex-col min-h-0 overflow-hidden",              embedded && "flex-1",
-              mobilePane === "question" ? "flex" : "hidden lg:flex",
+              "bg-surface flex-col min-h-0 overflow-hidden",
+              embedded && "flex-1",
+              mobilePane === "question" ? "flex" : "hidden md:flex",
             )}
           >
             {/* 顶部答题细进度条 */}
             <div className="h-[3px] w-full bg-paper-2 shrink-0 overflow-hidden">
               <div
-                className="h-full bg-sea-bright transition-all duration-300 ease-ease-out-expo"
+                className="h-full bg-sea-bright transition-[width] duration-300 ease-ease-out-expo"
                 style={{
                   width: `${
                     session.total_questions > 0
@@ -1101,6 +1192,21 @@ export function QuizPage() {
                     统一结算
                   </Badge>
                 ) : null}
+                <button
+                  type="button"
+                  onClick={toggleBlankRedo}
+                  aria-pressed={blankRedo}
+                  title="隐藏本题历史耗时与辅导提示，独立提交后再展开解析"
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12px] font-medium transition-colors border",
+                    blankRedo
+                      ? "bg-primary text-white border-primary"
+                      : "bg-surface text-ink-secondary border-line-soft hover:bg-hover-soft",
+                  )}
+                >
+                  <span className={cn("h-1.5 w-1.5 rounded-full", blankRedo ? "bg-white" : "bg-ink-disabled")} />
+                  空白二刷
+                </button>
               </div>
               <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 min-w-0">
                 <Button
@@ -1184,7 +1290,8 @@ export function QuizPage() {
                 <AttachmentThumbnails items={attachments.items} onRemove={attachments.remove} />
               )}
               {attachments.error && <div className="text-small text-danger">{attachments.error}</div>}
-              {currentQuestion.last_time_spent_seconds != null &&
+              {!blankRedo &&
+                currentQuestion.last_time_spent_seconds != null &&
                 currentQuestion.last_time_spent_seconds > 0 && (
                   <p className="text-caption text-ink-tertiary">
                     上次本题用时 {formatDuration(currentQuestion.last_time_spent_seconds)}
@@ -1278,23 +1385,48 @@ export function QuizPage() {
           {!embedded && (session.mode || "instant") !== "deferred" && (
             <div
               className={cn(
-                "flex-col min-h-0 overflow-hidden",
-                mobilePane === "tutor" ? "flex h-[65dvh]" : "hidden lg:flex lg:h-full",
+                "relative flex-col min-h-0 overflow-hidden md:overflow-visible md:border-line-light",
+                !tutorRail.dragging && "transition-[opacity,transform] [transition-duration:220ms] ease-fluid",
+                aiRailSide === "left" ? "md:order-first md:border-r" : "md:border-l",
+                mobilePane === "tutor" ? "flex h-[65dvh] md:h-full" : "hidden md:flex md:h-full",
               )}
             >
+              <RailResizeHandle rail={tutorRail} side={aiRailSide} />
+              {blankRedo && !lastResult && !revealedIds[currentQuestion.question_id] ? (
+                <div className="flex flex-1 flex-col items-center justify-center bg-surface px-6 py-8 text-center">
+                  <p className="text-[14px] font-medium text-ink-primary">空白二刷模式</p>
+                  <p className="mt-1.5 text-[12.5px] leading-relaxed text-ink-secondary">
+                    已隐藏本题历史辅导与提示，方便独立作答。提交答案后将自动展开解析。
+                  </p>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    className="mt-4"
+                    onClick={() =>
+                      setRevealedIds((prev) => ({ ...prev, [currentQuestion.question_id]: true }))
+                    }
+                  >
+                    展开历史辅导
+                  </Button>
+                </div>
+              ) : null}
               <TutorPanel
                 ref={tutorPanelRef}
-                key={currentQuestion.question_id}
+                key={`${session.id}:${currentQuestion.question_id}`}
                 questionId={currentQuestion.question_id}
                 quizSessionId={session.id}
-                className="flex-1 min-h-0"
+                className={cn(
+                  "flex-1 min-h-0",
+                  blankRedo && !lastResult && !revealedIds[currentQuestion.question_id] && "hidden",
+                )}
               />
             </div>
           )}
         </div>
       )}
-      {phase === "quiz" && reviewItems.length > 0 && (
-        <div className="mt-4 bg-surface border border-line-light rounded-2xl shadow-card">
+      {phase === "quiz" && reviewItems.length > 0 && (!blankRedo || !!lastResult) && (
+        <div className="mt-4 border-t border-line-light pt-3">
           <button
             type="button"
             onClick={() => setReviewOpen((v) => !v)}
@@ -1324,7 +1456,7 @@ export function QuizPage() {
 
       {phase === "done" && session && (
         <div className="space-y-6">
-          <div className="bg-surface border border-line-light rounded-2xl shadow-card p-6 text-center">
+          <div className="bg-surface border-t border-line-light p-6 text-center">
             <CheckCircle2 className="w-12 h-12 text-success mx-auto mb-3" strokeWidth={1.5} />
             <div className="text-card-title font-semibold text-ink-primary mb-2">本轮练习完成</div>
             {resultsSummary && (
@@ -1340,7 +1472,15 @@ export function QuizPage() {
               </div>
             )}
             <div className="mt-4 flex justify-center gap-3">
-              <Button variant="secondary" size="md" onClick={() => setPhase("setup")}>
+              <Button variant="secondary" size="md" onClick={() => {
+                if (sessionIdFromUrl) {
+                  const params = new URLSearchParams(searchParams)
+                  params.delete("session_id")
+                  setSearchParams(params, { replace: true })
+                } else {
+                  setPhase("setup")
+                }
+              }}>
                 <ChevronLeft className="w-4 h-4" />
                 返回文档列表
               </Button>
@@ -1348,7 +1488,7 @@ export function QuizPage() {
           </div>
 
           {reviewItems.length > 0 && (
-            <div className="bg-surface border border-line-light rounded-2xl shadow-card p-5">
+            <div className="bg-surface border-t border-line-light p-5">
               <div className="text-card-title font-semibold text-ink-primary mb-4">错题汇总</div>
               <QuizReviewPanel items={reviewItems} />
             </div>

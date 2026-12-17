@@ -1,74 +1,103 @@
 ﻿import type { NavGroup } from "@/types"
 import {
-  Home,
-  MessageSquare,
+  Compass,
+  FolderOpen,
+  PenLine,
   NotebookPen,
-  Library,
-  GraduationCap,
   BarChart3,
   Puzzle,
-  Settings,
-  ListChecks,
-  Network,
 } from "lucide-react"
 
 /**
- * 侧栏分组。
+ * 新版冻结主导航（02.05.02 · 方案 1 纯 2 字闭环 + 插件生态入口）：
+ * 1. 今日（/）         — 今日任务与居中 Tina 随时问
+ * 2. 资料（/library）   — 讲义、教材、真题原件；单书内含阅读伴读与知识图谱
+ * 3. 刷题（/practice）  — 统一做题大厅：开始刷题 / 错题本（含空白二刷）/ 薄弱专项
+ * 4. 笔记（/notes）     — 个人沉淀笔记与题解摘录
+ * 5. 学情（/analytics） — 活跃时长、正确率趋势、薄弱诊断与学习报告
+ * 6. 插件（/plugins）   — 本地客户端扩展插件中心与市场（已启用的带页插件动态挂载在侧栏下方）
  *
- * 「首页」= Dashboard（/home）；默认入口 `/` 现在直接进 Tina 工作台（/tina），
- * 首页入口保留在侧栏第一项，方便回到任务/目标概览。
- * 「学习」是一级入口（/study = 学习首页，列进行中/已完成的章节关卡）；
- * 「知识图谱」是资料关系的独立页面（/study/graph），画布里也能以 graph 模式打开。
- * 「资料」语义收窄成「看资料 / 管理 / 出题」（/quiz）。
- * 原来的「刷题 → /quiz/practice」不再单独占一行：它的入口收进学习首页
- * （学习首页右上角「刷题记录」→ /study/practice），避免两个侧栏入口指向同一功能。
+ * Tina 伴读仅由右上角单入口（及 Ctrl+J）呼出，左侧栏不再重复放置；
+ * 在 /tina、/chat、/quiz/session、/companion 等自带专属对话流的页面自动隐藏全局 Tina 栏。
  */
 export const navGroups: NavGroup[] = [
   {
     title: "",
-    items: [{ label: "首页", to: "/home", icon: Home }],
-  },
-  {
-    title: "主要",
     items: [
-      { label: "Tina", to: "/tina", icon: MessageSquare },
-      { label: "笔记", to: "/notes", icon: NotebookPen },
-      { label: "学习", to: "/study", icon: GraduationCap },
-      { label: "资料", to: "/quiz", icon: Library, end: true },
-    ],
-  },
-  {
-    title: "学习",
-    items: [
-      { label: "知识图谱", to: "/study/graph", icon: Network },
-      { label: "任务", to: "/tasks", icon: ListChecks },
-      { label: "进度", to: "/analytics", icon: BarChart3 },
-    ],
-  },
-  {
-    title: "个人",
-    items: [
-      // 插件是独立的一级入口：装/卸/开关都在这里，不再藏在设置里
-      { label: "插件", to: "/plugins", icon: Puzzle },
-      { label: "设置", to: "/settings", icon: Settings },
+      { label: "今日", to: "/", icon: Compass, end: true },
+      { label: "资料", to: "/library", icon: FolderOpen, end: false },
+      { label: "刷题", to: "/practice", icon: PenLine, end: false },
+      { label: "笔记", to: "/notes", icon: NotebookPen, end: false },
+      { label: "学情", to: "/analytics", icon: BarChart3, end: false },
+      { label: "插件", to: "/plugins", icon: Puzzle, end: false },
     ],
   },
 ]
 
 export const TINA_PATH = "/tina"
 
-/** 危机彩蛋：侧栏里除 Tina 外、尚未被藏起的入口名。 */
-export function remainingCrisisPages(deleted: Set<string>): string[] {
-  return navGroups
-    .flatMap((g) => g.items)
-    .filter((item) => item.to !== TINA_PATH && !deleted.has(item.to))
-    .map((item) => item.label)
+/** 单对话流铁律：页面已内置独立 AI 对话或题面辅导流时，不再叠加全局 Tina 侧栏 */
+export function hasDedicatedAiStream(pathname: string): boolean {
+  return (
+    pathname === "/tina" ||
+    pathname.startsWith("/tina/") ||
+    pathname === "/chat" ||
+    pathname.startsWith("/chat/") ||
+    pathname.startsWith("/quiz/session") ||
+    pathname.startsWith("/quiz/question/") ||
+    pathname.startsWith("/study/chapter/") ||
+    pathname.startsWith("/training/targeted/session/") ||
+    pathname.startsWith("/companion")
+  )
+}
+
+/** 桌面侧栏与移动端底栏共用的单一路由归属判定（避免两端漂移） */
+export function isNavSectionActive(sectionTo: string, pathname: string): boolean {
+  if (sectionTo === "/") return ["/", "/home", "/calendar", "/tasks"].includes(pathname.replace(/\/+$/, "") || "/")
+  if (sectionTo === "/library") {
+    return (
+      (pathname === "/library" || pathname.startsWith("/library/")) ||
+      pathname.startsWith("/knowledge") ||
+      pathname === "/quiz" ||
+      pathname.startsWith("/quiz/doc/") ||
+      pathname.startsWith("/quiz/question/") ||
+      pathname.startsWith("/quiz/group") ||
+      pathname.startsWith("/study/workspace") ||
+      pathname.startsWith("/study/chapter") ||
+      pathname.startsWith("/study/graph") ||
+      pathname === "/study" ||
+      pathname.startsWith("/companion") ||
+      pathname.startsWith("/question-gen") ||
+      pathname.startsWith("/doc-parse")
+    )
+  }
+  if (sectionTo === "/practice") {
+    return (
+      pathname.startsWith("/practice") ||
+      pathname.startsWith("/errors") ||
+      pathname.startsWith("/study/practice") ||
+      pathname.startsWith("/quiz/session") ||
+      pathname.startsWith("/exam-papers") ||
+      pathname.startsWith("/training")
+    )
+  }
+  if (sectionTo === "/analytics") {
+    return pathname.startsWith("/analytics")
+  }
+  if (sectionTo === "/plugins") {
+    return pathname === "/plugins" || pathname === "/plugins/market"
+  }
+  return pathname.startsWith(sectionTo)
+}
+
+/** 兼容旧引用：已移除破坏性危机彩蛋，始终返回空列表 */
+export function remainingCrisisPages(_deleted: Set<string>): string[] {
+  return []
 }
 
 export const userInfo = {
-  name: "啊噗",
+  name: "学习者",
   role: "学生",
-  avatar: "啊",
-  streak: 5,
+  avatar: "学",
+  streak: 0,
 }
-

@@ -1,40 +1,42 @@
-import { useState, useEffect } from "react"
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react"
 import { Link, useNavigate } from "react-router-dom"
-import { ArrowRight, CheckCircle2, Clock, Flame, Pencil, Target } from "lucide-react"
+import {
+  ArrowUp,
+  BookOpen,
+  Camera,
+  ChevronRight,
+  CheckCircle2,
+  Ellipsis,
+  Pencil,
+  RefreshCw,
+  RotateCcw,
+  Settings,
+  Upload,
+} from "lucide-react"
 import { toast } from "sonner"
 import { AppShell } from "@/components/layout/AppShell"
-import { DayCompleteCard, TaskRefillHint, TodayTaskSection } from "@/components/blocks/DayCompleteCard"
-import { TaskAgentWriting } from "@/components/blocks/TaskAgentWriting"
+import { InsetGroup } from "@/components/blocks/InsetGroup"
+import { BottomSheet } from "@/components/ui/bottom-sheet"
+import { usePluginNav } from "@/features/settings/usePluginNav"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
+import { DailyTaskRow, resolveTaskRoute } from "@/features/tasks/TasksPage"
+import { useTaskHistory } from "@/features/tasks/useTaskHistory"
+import { CalendarSwitch } from "@/features/calendar/CalendarControls"
+import { asDailyTask, dayTasks, monday, reconcilePlanDays, shift, shortDate, unplannedTasks, usePlanningIdentity } from "@/features/calendar/calendarModel"
+import { refreshSchedule, useSchedule } from "@/features/calendar/useSchedule"
+import { WeekRhythmStrip } from "@/features/calendar/WeekRhythmStrip"
+import { useDayMotion } from "@/features/calendar/useDayMotion"
 import { useAuth } from "@/context/AuthContext"
-import { analyticsApi, authApi, tasksApi, profileApi } from "@/lib/api"
+import { useUI } from "@/context/UIContext"
+import { analyticsApi, authApi, profileApi, tasksApi } from "@/lib/api"
 import { onPageSynced, usePageSync } from "@/hooks/usePageSync"
-import { formatAccuracy } from "@/lib/utils"
 import { isTodayTasksSnapshot, noticeTodayTasks, TASKS_EVENT } from "@/lib/taskNotify"
-import type { ActivityStats, LearningStats, StreakStats, TodayTasksResult } from "@/types"
-
-const GOAL_FOOTER_PILL_CLASS =
-  "inline-flex items-center gap-1.5 rounded-full bg-paper-2 px-3 py-1.5 text-xs font-medium text-ink-soft transition-fine can-hover:hover:bg-primary-soft can-hover:hover:text-primary focus-ring"
-
-function getTimeGreeting(): string {
-  const hour = new Date().getHours()
-  if (hour < 6) return "深夜好"
-  if (hour < 9) return "早上好"
-  if (hour < 12) return "上午好"
-  if (hour < 14) return "中午好"
-  if (hour < 18) return "下午好"
-  return "晚上好"
-}
-
-function formatStudyDuration(seconds: number): { value: string; unit: string } {
-  if (seconds < 60) return { value: seconds > 0 ? "<1" : "0", unit: "分钟" }
-  const mins = Math.round(seconds / 60)
-  if (mins < 60) return { value: String(mins), unit: "分钟" }
-  const hours = (mins / 60).toFixed(1).replace(/\.0$/, "")
-  return { value: hours, unit: "小时" }
-}
+import { taskDayISO } from "@/lib/taskDay"
+import { formatAccuracy } from "@/lib/utils"
+import type { ActivityStats, DailyTaskItem, LearningStats, StreakStats, TodayTasksResult } from "@/types"
 
 function daysUntil(validUntil?: string | null): number | null {
   if (!validUntil) return null
@@ -46,21 +48,73 @@ function daysUntil(validUntil?: string | null): number | null {
   return Math.round((target.getTime() - today.getTime()) / (24 * 60 * 60 * 1000))
 }
 
+const MORE_LINKS = [
+  { label: "笔记", href: "/notes" },
+  { label: "学情", href: "/analytics" },
+  { label: "知识图谱", href: "/study/graph" },
+  { label: "插件", href: "/plugins" },
+  { label: "学习日历", href: "/calendar" },
+  { label: "全屏 Tina", href: "/tina" },
+  { label: "设置", href: "/settings" },
+]
+
+/**
+ * 新版「今日」主页（02.05.02 & 02.05.03 冻结标准）：
+ * - 桌面端：Claude 式极简聚焦（考情目标倒计时 + 居中输入框直发 Tina + 发丝线今日自动核销任务）
+ * - 移动端：Apple iOS 26 Grouped Inset（30px Large Title + 当前优先焦点卡 + 双列指标卡 + 待核销分组列表）
+ * - 100% 接入真实 profileApi / tasksApi / analyticsApi，无手动勾选 Checkbox
+ */
 export function DashboardPage() {
+  const identity = usePlanningIdentity()
+  return <DashboardWorkspace key={JSON.stringify([identity.account, identity.api?.generation])} {...identity} />
+}
+
+function DashboardWorkspace({ api, account }: ReturnType<typeof usePlanningIdentity>) {
   const navigate = useNavigate()
   const { user } = useAuth()
-  const [greetingName, setGreetingName] = useState(user?.nickname || "")
-  const [today, setToday] = useState<TodayTasksResult | null>(null)
+  const { openTinaWithPrompt, openTinaCamera } = useUI()
+  const [selectedDay, setSelectedDay] = useState<string>()
+  const [weekAnchor, setWeekAnchor] = useState(taskDayISO)
+  const weekStart = monday(weekAnchor)
+  const schedule = useSchedule(api, weekStart, shift(weekStart, 6))
+  if (monday(schedule.today) !== weekStart) setWeekAnchor(schedule.today)
+  const selected = selectedDay ?? schedule.today
+  const { animateSelection, dayMotionClass } = useDayMotion(selected)
+  function selectDay(date: string) {
+    animateSelection(date)
+    setSelectedDay(date === schedule.today ? undefined : date)
+  }
+  const viewingToday = selected === schedule.today
+  const useHistory = Boolean(account && (schedule.unavailable || schedule.error) && selected <= schedule.today)
+  const mounted = useRef(false)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
+  const current = () => mounted.current && (!api || api.isCurrent())
+  const history = useTaskHistory(useHistory, 7, account ?? "", schedule.today, () => refreshSchedule(api, current))
+
+  const [snapshot, setSnapshot] = useState<{ data: TodayTasksResult; day: string }>()
+  const snapshotRevision = useRef(0)
+  const effectiveDay = useRef(schedule.today)
+  useLayoutEffect(() => { effectiveDay.current = schedule.today }, [schedule.today])
+  const today = snapshot?.day === schedule.today ? snapshot.data : undefined
+  const setToday = (data: TodayTasksResult) => setSnapshot({ data, day: effectiveDay.current })
   const [activity, setActivity] = useState<ActivityStats | null>(null)
   const [streak, setStreak] = useState<StreakStats | null>(null)
   const [stats, setStats] = useState<LearningStats | null>(null)
+  const [goalText, setGoalText] = useState("")
+  const [loading, setLoading] = useState(true)
+  const [promptInput, setPromptInput] = useState("")
+  const [moreOpen, setMoreOpen] = useState(false)
+  const pluginPages = usePluginNav(moreOpen)?.items ?? []
+  const [goalEditorOpen, setGoalEditorOpen] = useState(false)
   const [goalDraft, setGoalDraft] = useState("")
   const [savingGoal, setSavingGoal] = useState(false)
-  const [checkingGoal, setCheckingGoal] = useState(true)
-  const [tasksLoading, setTasksLoading] = useState(false)
-  const [editingGoal, setEditingGoal] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
+  const [restoringId, setRestoringId] = useState<string | null>(null)
+  const goalTrigger = useRef<HTMLButtonElement>(null)
 
-  // 切到首页时拉一次档案 + 目标，拉完重新读 profile
   usePageSync(["user_profiles", "goals"])
   useEffect(
     () =>
@@ -68,7 +122,7 @@ export function DashboardPage() {
         profileApi
           .get()
           .then((profile) => {
-            if (profile.goal?.text) setGoalDraft(profile.goal.text)
+            if (profile.goal?.text) setGoalText(profile.goal.text)
           })
           .catch(() => {})
       }),
@@ -76,25 +130,31 @@ export function DashboardPage() {
   )
 
   useEffect(() => {
+    const onTasks = (ev: Event) => {
+      const detail = (ev as CustomEvent<TodayTasksResult>).detail
+      if (current() && isTodayTasksSnapshot(detail) && Array.isArray(detail.tasks)) {
+        snapshotRevision.current += 1
+        setToday(detail)
+      }
+    }
+    window.addEventListener(TASKS_EVENT, onTasks)
+    return () => window.removeEventListener(TASKS_EVENT, onTasks)
+  }, [api])
+
+  useEffect(() => {
     let cancelled = false
-    // 新设备/独立 APK 登录后本地档案还是 pending，直接查会误跳新手引导。
-    // 先拉一次 user_profiles + goals，再决定是否真的需要引导。
     authApi
       .zhixuPull(["user_profiles", "goals"])
       .catch(() => null)
       .then(() => profileApi.get())
       .then((profile) => {
-        if (cancelled) return
+        if (cancelled || !current()) return
         if (!profile.has_goal && profile.onboarding_status !== "completed") {
           navigate("/onboarding", { replace: true })
           return
         }
-        if (profile.nickname) setGreetingName(profile.nickname)
-        if (profile.goal?.text) setGoalDraft(profile.goal.text)
-        setCheckingGoal(false)
-        setTasksLoading(true)
+        if (profile.goal?.text) setGoalText(profile.goal.text)
 
-        // 并行拉取首页轻量学情数据，各自容错不阻塞主任务渲染
         analyticsApi.getActivity().then((r) => !cancelled && setActivity(r)).catch(() => {})
         analyticsApi.getStreak().then((r) => !cancelled && setStreak(r)).catch(() => {})
         analyticsApi.getStats().then((r) => !cancelled && setStats(r)).catch(() => {})
@@ -102,295 +162,474 @@ export function DashboardPage() {
         return tasksApi.ensureToday()
       })
       .then((res) => {
-        if (cancelled || !res) return
+        if (cancelled || !current() || !res) return
         setToday(res)
-        if (res.goal?.text) setGoalDraft(res.goal.text)
+        if (res.goal?.text) setGoalText(res.goal.text)
         noticeTodayTasks(res)
+        schedule.reload()
       })
-      .catch(() => {
-        if (!cancelled) setCheckingGoal(false)
-      })
+      .catch(() => {})
       .finally(() => {
-        if (!cancelled) setTasksLoading(false)
+        if (!cancelled) setLoading(false)
       })
 
     return () => {
       cancelled = true
     }
-  }, [navigate])
+  }, [navigate, api, schedule.reload])
 
   useEffect(() => {
-    const onTasks = (ev: Event) => {
-      const res = (ev as CustomEvent<TodayTasksResult>).detail
-      if (!isTodayTasksSnapshot(res) || !res.tasks) return
-      setToday((prev) => ({ ...(prev || res), ...res }))
-      if (res.goal?.text) setGoalDraft(res.goal.text)
-    }
-    window.addEventListener(TASKS_EVENT, onTasks)
-    return () => window.removeEventListener(TASKS_EVENT, onTasks)
-  }, [])
+    if (!account) return
+    let active = true
+    const revision = snapshotRevision.current
+    void tasksApi.getToday().then((data) => {
+      if (active && current() && data && revision === snapshotRevision.current) noticeTodayTasks(data, "read")
+    }).catch(() => {})
+    return () => { active = false }
+  }, [account, api, schedule.today])
+
+  const planDays = reconcilePlanDays(schedule.plan?.days ?? [], today?.tasks ?? [])
+  const planToday = planDays.find((day) => day.date === schedule.today)
+  const selectedPlanDay = planDays.find((day) => day.date === selected)
+  const legacy = unplannedTasks(planDays, history.tasks)
+  const tasks = [...(planToday?.tasks.map(asDailyTask) ?? []),
+    ...unplannedTasks(planDays, today?.tasks ?? dayTasks(legacy, schedule.today))]
+  const visibleTasks = viewingToday ? tasks : [...(selectedPlanDay?.tasks.map(asDailyTask) ?? []),
+    ...(selected < schedule.today ? dayTasks(legacy, selected) : [])]
+  const doneCount = tasks.filter((task) => task.status === "completed").length
+  const dayComplete = tasks.length > 0 ? doneCount === tasks.length : Boolean(today?.day_complete)
+  const primaryTask = tasks.find((task) => task.status === "pending")
+  const tasksBusy = loading || refreshing || restoringId !== null || savingGoal
+  const remainingDays = daysUntil(today?.goal?.valid_until)
+  const accuracyText =
+    stats && typeof stats.questions?.accuracy_rate === "number"
+      ? formatAccuracy(stats.questions.accuracy_rate)
+      : "—"
+  const streakDays = streak?.current_streak ?? 0
+  const todayMinutes = Math.round((activity?.today_active_seconds ?? 0) / 60)
+
+  const openGoalEditor = (event: MouseEvent<HTMLButtonElement>) => {
+    goalTrigger.current = event.currentTarget
+    setGoalDraft(goalText)
+    setGoalEditorOpen(true)
+  }
 
   const saveGoal = async () => {
     const text = goalDraft.trim()
     if (!text || savingGoal) return
     setSavingGoal(true)
     try {
-      await tasksApi.putGoal({ text })
-      const res = await tasksApi.ensureToday()
-      setToday(res)
-      setEditingGoal(false)
+      const goal = today?.goal
+      await tasksApi.putGoal({
+        text,
+        ...(goal?.attributes ? { attributes: goal.attributes } : {}),
+        ...(goal?.valid_until ? { valid_until: goal.valid_until } : {}),
+      })
+      if (!current()) return
+      setGoalText(text)
+      setGoalEditorOpen(false)
+      toast.success("学习目标已更新")
+      void tasksApi.ensureToday().then((res) => {
+        if (!current()) return
+        const updated = { ...res, goal: res.goal ? { ...res.goal, text } : today?.goal ?? null }
+        setToday(updated)
+        noticeTodayTasks(updated)
+        schedule.reload()
+      }).catch(() => null)
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "保存学习目标失败，请稍后重试")
+      toast.error(err instanceof Error ? err.message : "保存学习目标失败")
     } finally {
       setSavingGoal(false)
     }
   }
 
-  useEffect(() => {
-    if (user?.nickname) setGreetingName(user.nickname)
-  }, [user])
-
-  if (checkingGoal) {
-    return (
-      <AppShell maxWidth={1180}>
-        <div className="space-y-5 sm:space-y-6">
-          <Skeleton className="h-9 w-48 rounded-lg" />
-          <Skeleton className="h-36 rounded-2xl" />
-          <div className="space-y-3">
-            <Skeleton className="h-6 w-36 rounded-md" />
-            <Skeleton className="h-24 rounded-2xl" />
-            <Skeleton className="h-24 rounded-2xl" />
-          </div>
-        </div>
-      </AppShell>
-    )
+  const refreshTasks = async () => {
+    if (tasksBusy) return
+    setRefreshing(true)
+    try {
+      const res = await tasksApi.ensureToday()
+      if (!current()) return
+      setToday(res)
+      if (res.goal?.text) setGoalText(res.goal.text)
+      noticeTodayTasks(res)
+      schedule.reload()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "刷新今日任务失败")
+    } finally {
+      setRefreshing(false)
+    }
   }
 
-  const goalText = today?.goal?.text || goalDraft.trim()
-  const hasGoal = Boolean(goalText)
-  const daysLeft = hasGoal ? daysUntil(today?.goal?.valid_until) : null
-  const allTasks = today?.tasks || []
-  const doneCount = allTasks.filter((t) => t.status === "completed").length
-  const totalCount = allTasks.length
-  const studyDur = formatStudyDuration(activity?.today_active_seconds ?? 0)
-  const accStr = formatAccuracy(stats?.questions?.accuracy_rate)
-  const answeredTotal = stats?.questions?.answered ?? 0
-  const chatHref = today?.onboarding_session_id
-    ? `/chat?session=${encodeURIComponent(today.onboarding_session_id)}`
-    : "/chat"
+  const restoreTask = async (task: DailyTaskItem) => {
+    if (tasksBusy) return
+    setRestoringId(task.id)
+    try {
+      const res = await tasksApi.restore(task.id)
+      if (!current()) return
+      setSnapshot((prev) => {
+        if (!prev) return prev
+        const nextTasks = prev.data.tasks.map((item) => item.id === res.task.id ? res.task : item)
+        return {
+          ...prev, data: { ...prev.data,
+          tasks: nextTasks,
+          pending_count: nextTasks.filter((item) => item.status === "pending").length,
+          expired_count: nextTasks.filter((item) => item.status === "expired").length,
+          day_complete: nextTasks.every((item) => item.status === "completed"),
+        } }
+      })
+      noticeTodayTasks({ tasks: [res.task], completed_tasks: res.completed_tasks })
+      schedule.reload()
+      if (res.task.status === "pending") toast.success("已恢复，今天内可继续完成")
+    } catch (err) {
+      if (current()) toast.error("这项任务暂时没能恢复，再试一次就好。")
+    } finally {
+      setRestoringId(null)
+    }
+  }
+
+  const handleAskTina = () => {
+    const q = promptInput.trim()
+    if (!q) {
+      toast.info("输入你想攻克的题目或问题，按回车发给 Tina")
+      return
+    }
+    setPromptInput("")
+    openTinaWithPrompt(q)
+  }
+
+  const taskActions = viewingToday ? (
+    <div className="flex shrink-0 items-center gap-1">
+      <Button type="button" variant="ghost" size="sm" disabled={tasksBusy}
+        onClick={() => void refreshTasks()} className="max-lg:min-h-11 max-lg:min-w-11">
+        <RefreshCw className="size-3.5" />
+        {refreshing ? "刷新中…" : "刷新任务"}
+      </Button>
+    </div>
+  ) : (
+    <Button variant="ghost" size="sm" className="max-lg:min-h-11 max-lg:min-w-11" onClick={() => selectDay(schedule.today)}>回到今天</Button>
+  )
+  const taskRows = visibleTasks.map((task) => (
+    <DailyTaskRow key={task.id} task={task} restoringId={restoringId ?? history.restoringId} restoreDisabled={tasksBusy}
+      onRestore={(item) => viewingToday ? void restoreTask(item) : void history.restore(item)} />
+  ))
+  const completionBanner = viewingToday && dayComplete && (
+    <p role="status" className="flex items-center gap-2 border-t border-line-light px-1 py-3 text-[13.5px] font-medium text-success">
+      <CheckCircle2 className="size-4 shrink-0" />
+      今日任务已完成
+    </p>
+  )
+  const refillBanner = viewingToday && today?.refill_pending && (
+    <p role="status" className="border-t border-line-light px-1 py-2.5 text-[12.5px] text-ink-soft">
+      Tina 正在评估是否补充新任务…
+    </p>
+  )
+  const taskSectionTitle = viewingToday ? "今日任务" : `${shortDate(selected)} 的学习任务`
+  const weekStrip = <WeekRhythmStrip today={schedule.today} selected={selected} days={planDays}
+    fallbackTasks={[...legacy, ...unplannedTasks(planDays, today?.tasks ?? []).map((task) => ({ ...task, for_date: schedule.today }))]} onSelect={selectDay} />
+  const selectedDayStatus = <>
+    {schedule.error && <div className="py-2 text-[13.5px] text-ink-soft">
+      暂时没取到学习排期。<Button variant="ghost" size="sm" onClick={schedule.reload}>再试一次</Button>
+    </div>}
+    {!viewingToday && visibleTasks.length === 0 && <p role="status" className="py-4 text-[13.5px] text-ink-soft">
+      {selected > schedule.today && (schedule.unavailable || schedule.error) ? "这一天还没有排好学习计划。"
+        : history.loading || schedule.loading ? "正在读取这一天的安排…"
+        : history.historyFailed ? "任务记录暂时没取到，可以稍后再来看看。"
+        : "这一天没有学习任务。"}
+    </p>}
+  </>
 
   return (
-    <AppShell maxWidth={1180}>
-      <div className="space-y-5 sm:space-y-6">
-        {/* 1:1 外部端裸露 28px 问候标题（无卡片外框） */}
-        <header>
-          <h1 className="text-page-title text-ink">
-            {getTimeGreeting()}，{greetingName || "同学"}
-          </h1>
-        </header>
+    <AppShell maxWidth={960} mobileSurface="grouped">
+      {/* ================= 移动端原生 Apple iOS 26 视图 (<md) ================= */}
+      <div className="space-y-4 md:hidden">
+        <div className="flex items-end justify-between gap-2 px-1 pt-1">
+          <div className="min-w-0">
+            <button type="button" onClick={openGoalEditor} aria-label="编辑学习目标"
+              className="flex min-h-[44px] min-w-[44px] items-center gap-1.5 rounded-lg text-left text-[12.5px] font-medium tabular-nums text-sea hover:underline">
+              <span>
+                {goalText || "设置学习目标"}
+                {remainingDays !== null && remainingDays >= 0 ? ` · 距目标 ${remainingDays} 天` : ""}
+              </span>
+              <Pencil aria-hidden="true" className="size-3 shrink-0" />
+            </button>
+            <h1 className="text-[30px] font-bold leading-[1.15] tracking-[-0.028em] text-ink">今日</h1>
+          </div>
+          <div className="flex shrink-0 gap-1">
+            <Button type="button" variant="ghost" size="icon" onClick={() => setMoreOpen(true)}
+              aria-label="更多" aria-haspopup="dialog" aria-expanded={moreOpen} className="min-h-[44px] min-w-[44px] text-sea">
+              <Ellipsis aria-hidden="true" />
+            </Button>
+            <Button asChild variant="ghost" size="icon" className="min-h-[44px] min-w-[44px] text-sea">
+              <Link to="/settings" aria-label="设置"><Settings aria-hidden="true" /></Link>
+            </Button>
+          </div>
+        </div>
+        <div className="flex justify-end"><CalendarSwitch /></div>
 
-        {/* 1:1 外部端通栏 24px 大圆角「我的目标」主卡片 */}
-        <section
-          aria-label="我的目标"
-          className="rounded-2xl border border-line-soft bg-surface p-4 shadow-sm sm:p-6"
-        >
-          {hasGoal && !editingGoal ? (
+        {/* Hero 当前优先焦点卡 */}
+        <div className="rounded-[22px] border border-line-light bg-ios-card p-4">
+          {loading ? (
+            <div className="space-y-2.5">
+              <Skeleton className="h-4 w-28" />
+              <Skeleton className="h-6 w-3/4" />
+              <Skeleton className="h-11 w-full rounded-[14px]" />
+            </div>
+          ) : primaryTask ? (
             <>
-              <div className="flex flex-col gap-3.5 sm:flex-row sm:items-start sm:justify-between sm:gap-5">
-                <div className="min-w-0 flex-1">
-                  <p className="text-overline font-semibold text-primary">当前学习目标</p>
-                  <p className="mt-1 break-words text-base font-semibold leading-snug text-ink sm:text-lg">
-                    {goalText}
-                  </p>
-                  <p className="mt-1.5 text-micro text-ink-disabled">
-                    {daysLeft == null
-                      ? "按当前目标持续推进"
-                      : daysLeft > 0
-                        ? `距目标还有 ${daysLeft} 天`
-                        : daysLeft === 0
-                          ? "目标日期就是今天"
-                          : `目标日期已过 ${Math.abs(daysLeft)} 天`}
-                  </p>
-                </div>
-
-                <div className="flex flex-col gap-2.5 border-t border-line-soft/60 pt-3 sm:shrink-0 sm:flex-row sm:items-center sm:justify-end sm:border-0 sm:pt-0">
-                  {answeredTotal > 0 && accStr !== "—" ? (
-                    <Link
-                      to="/analytics"
-                      aria-label={`累计正确率 ${accStr}，前往进度`}
-                      className="inline-flex self-start items-baseline gap-2 rounded-xl px-1 py-0.5 transition-fine can-hover:hover:bg-paper focus-ring sm:self-auto sm:flex-col sm:items-end sm:gap-0 sm:px-2.5 sm:py-1 sm:text-right"
-                    >
-                      <span className="text-overline text-ink-disabled">正确率</span>
-                      <span className="text-lg font-bold leading-tight tabular-nums text-primary sm:text-xl">
-                        {accStr}
-                      </span>
-                    </Link>
-                  ) : (
-                    <Link
-                      to="/analytics"
-                      aria-label="学情进度待诊断，前往进度"
-                      className="inline-flex self-start items-center gap-1.5 rounded-full bg-paper-2 px-3 py-1.5 text-micro text-ink-soft transition-fine can-hover:hover:bg-primary-soft can-hover:hover:text-primary focus-ring sm:self-auto"
-                    >
-                      <span>学情</span>
-                      <span className="font-semibold text-ink">待诊断</span>
-                    </Link>
-                  )}
-
-                  <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center sm:gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setGoalDraft(goalText)
-                        setEditingGoal(true)
-                      }}
-                      className="inline-flex h-9 items-center justify-center gap-1 rounded-full border border-line-soft bg-paper px-3.5 text-xs font-medium text-ink-soft transition-fine can-hover:hover:border-primary/40 can-hover:hover:text-primary focus-ring"
-                    >
-                      <Pencil className="size-3 shrink-0" strokeWidth={2} aria-hidden="true" />
-                      编辑目标
-                    </button>
-
-                    <Link
-                      to={chatHref}
-                      className="inline-flex h-9 items-center justify-center rounded-full border border-line-soft bg-paper px-3.5 text-xs font-medium text-ink-soft transition-fine can-hover:hover:border-primary/40 can-hover:hover:text-primary focus-ring"
-                    >
-                      和 Tina 调整目标
-                    </Link>
-                  </div>
-                </div>
+              <div className="flex items-center justify-between text-[12px]">
+                <span className="font-medium text-sea">当前优先任务</span>
+                <span className="font-mono tabular-nums text-success">
+                  {doneCount} / {tasks.length} 已核销
+                </span>
               </div>
-
-              {/* 目标卡底部轻量节奏胶囊条（收口本地端学习时长与连续天数，保持首页安静） */}
-              <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-line-soft/80 pt-3.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Link to="/analytics" className={`${GOAL_FOOTER_PILL_CLASS} tabular-nums`}>
-                    <Clock className="size-3.5 shrink-0 text-primary" strokeWidth={2} aria-hidden="true" />
-                    <span>今日学习 {studyDur.value} {studyDur.unit}</span>
-                  </Link>
-                  {streak && (
-                    <Link to="/analytics" className={`${GOAL_FOOTER_PILL_CLASS} tabular-nums`}>
-                      <Flame className="size-3.5 shrink-0 text-ember" strokeWidth={2} aria-hidden="true" />
-                      <span>连续学习 {streak.current_streak} 天</span>
-                    </Link>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <Link to="/study" className={GOAL_FOOTER_PILL_CLASS}>
-                    <span>进入学习关卡</span>
-                    <ArrowRight className="size-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
-                  </Link>
-                  <Link to="/quiz" className={GOAL_FOOTER_PILL_CLASS}>
-                    <span>打开资料库</span>
-                  </Link>
-                </div>
-              </div>
+              <h2 className="mt-2 text-[17px] font-semibold leading-[1.4] tracking-[-0.01em] text-ink">
+                {primaryTask.title}
+              </h2>
+              {primaryTask.description && (
+                <p className="mt-1 text-[13px] leading-[1.55] text-ink-soft">
+                  {primaryTask.description}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => navigate(resolveTaskRoute(primaryTask))}
+                className="mt-4 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-[14px] bg-action text-[15px] font-medium text-action-foreground transition-transform active:scale-[0.98]"
+              >
+                开始完成
+                <ChevronRight className="h-4 w-4" strokeWidth={2.2} />
+              </button>
             </>
           ) : (
-            <div className="flex flex-col justify-between gap-3">
-              <div>
-                <p className="inline-flex items-center gap-1.5 text-overline font-semibold text-primary">
-                  <Target className="size-3.5" strokeWidth={2} aria-hidden="true" />
-                  {hasGoal ? "编辑当前学习目标" : "写下这段时间要学什么"}
-                </p>
-                <p className="mt-1 text-caption text-ink-soft">
-                  一句话即可，Tina 会围绕它排布每日行动
-                </p>
+            <>
+              <div className="text-[12px] font-medium text-sea">快速开始</div>
+              <h2 className="mt-1.5 text-[17px] font-semibold text-ink">
+                拍一道卡壳的题，或打开讲义开始伴读
+              </h2>
+              <div className="mt-3.5 grid grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  onClick={openTinaCamera}
+                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-[14px] bg-action text-[13.5px] font-medium text-action-foreground active:scale-[0.98]"
+                >
+                  <Camera className="h-4 w-4" />
+                  拍题问 Tina
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate("/library")}
+                  className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-[14px] bg-sea-subtle text-[13.5px] font-medium text-sea active:scale-[0.98]"
+                >
+                  <BookOpen className="h-4 w-4" />
+                  进入资料
+                </button>
               </div>
-              <div className="flex flex-col sm:flex-row gap-2.5">
-                <Input
-                  type="text"
-                  value={goalDraft}
-                  onChange={(e) => setGoalDraft(e.target.value)}
-                  placeholder="例如：备考 408，先把四门课过一轮"
-                  className="flex-1"
-                />
-                <div className="flex gap-2 shrink-0">
-                  <Button onClick={() => void saveGoal()} disabled={savingGoal || !goalDraft.trim()}>
-                    {today?.goal ? "更新" : "保存"}
-                  </Button>
-                  {hasGoal ? (
-                    <Button variant="ghost" onClick={() => setEditingGoal(false)}>
-                      取消
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-            </div>
+            </>
           )}
-        </section>
+        </div>
 
-        {/* 1:1 外部端「今日任务」区块 */}
-        <section aria-label="今日任务">
-          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-            <div className="flex flex-wrap items-baseline gap-2.5">
-              <h2 className="text-lg font-bold text-ink">今日任务</h2>
-              <span className="text-micro text-ink-disabled tabular-nums">
-                {tasksLoading
-                  ? "正在排期…"
-                  : totalCount > 0
-                    ? `已完成 ${doneCount}/${totalCount}`
-                    : "按学习节奏自动安排"}
+        {/* 双列 Apple Health 风格核心指标卡 */}
+        <div className="grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={() => navigate("/analytics")}
+            className="min-h-[44px] rounded-[20px] border border-line-light bg-ios-card p-3.5 text-left transition-transform active:scale-[0.98]"
+          >
+            <div className="text-[12px] font-medium text-ink-disabled">综合正确率</div>
+            <div className="mt-1.5 text-[24px] font-bold tracking-[-0.02em] tabular-nums text-ink">
+              {accuracyText}
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate("/analytics")}
+            className="min-h-[44px] rounded-[20px] border border-line-light bg-ios-card p-3.5 text-left transition-transform active:scale-[0.98]"
+          >
+            <div className="text-[12px] font-medium text-ink-disabled">连续学习 / 今日</div>
+            <div className="mt-1.5 flex items-baseline gap-1.5">
+              <span className="text-[24px] font-bold tracking-[-0.02em] tabular-nums text-sea">
+                {streakDays}
               </span>
+              <span className="text-[12px] text-ink-soft tabular-nums">天 · {todayMinutes}m</span>
             </div>
-            <button
-              type="button"
-              onClick={() => navigate("/tasks")}
-              className="inline-flex items-center gap-1 text-xs font-medium text-primary transition-fine can-hover:hover:underline focus-ring"
-            >
-              <span>全部任务</span>
-              <ArrowRight className="size-3.5" strokeWidth={2} aria-hidden="true" />
-            </button>
-          </div>
+          </button>
+        </div>
 
-          {!allTasks.length && !today?.refill_pending && !today?.day_complete ? (
-            tasksLoading ? (
-              <TaskAgentWriting />
-            ) : (
-              <div className="rounded-2xl border border-line-soft bg-surface p-6 shadow-sm text-center">
-                <CheckCircle2 className="mx-auto mb-2.5 w-7 h-7 text-ink-disabled" strokeWidth={1.6} />
-                <p className="text-body text-ink-soft">
-                  {goalText
-                    ? "今天暂未生成待办任务，可刷新拉取或直接进入学习关卡。"
-                    : "今天的任务列表为空，设置目标后 Tina 会自动为你派发。"}
-                </p>
-                <div className="mt-4 flex items-center justify-center gap-2.5">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => {
-                      setTasksLoading(true)
-                      void tasksApi
-                        .ensureToday()
-                        .then((res) => {
-                          setToday(res)
-                          noticeTodayTasks(res)
-                        })
-                        .catch((err: unknown) => {
-                          toast.error(err instanceof Error ? err.message : "刷新任务失败，请稍后重试")
-                        })
-                        .finally(() => setTasksLoading(false))
-                    }}
-                  >
-                    刷新任务
-                  </Button>
-                  <Button variant="primary" size="sm" onClick={() => navigate("/study")}>
-                    进入学习关卡
-                  </Button>
-                </div>
-              </div>
-            )
-          ) : (
-            <TodayTaskSection
-              tasks={allTasks}
-              dayComplete={today?.day_complete}
-              onGo={(task) => navigate(task.href || "/quiz")}
-            >
-              {today?.day_complete ? <DayCompleteCard /> : null}
-              {today?.refill_pending ? <TaskRefillHint /> : null}
-            </TodayTaskSection>
-          )}
+        <section>
+          {weekStrip}
+          <div key={selected} className={dayMotionClass}>
+            <div className="flex items-center justify-between gap-2 px-1">
+              <h2 className="text-[13px] font-semibold text-ink-soft">{taskSectionTitle}</h2>
+              {taskActions}
+            </div>
+            {completionBanner}
+            {refillBanner}
+            {selectedDayStatus}
+            {visibleTasks.length > 0 && <InsetGroup>{taskRows}</InsetGroup>}
+          </div>
         </section>
       </div>
+
+      {/* ================= 桌面端 Claude 风格极简聚焦视图 (md+) ================= */}
+      <div className="hidden flex-col items-center justify-start pb-10 pt-2 md:flex">
+        <div className="flex w-full justify-end"><CalendarSwitch /></div>
+        <div className="mt-[clamp(18px,4.5vh,48px)] w-full max-w-[660px]">
+          <div className="text-center">
+            <div className="flex items-center justify-center gap-2 text-[12.5px] tabular-nums text-ink-disabled">
+              <span>
+                {goalText || `${user?.nickname || "学习者"} · 个人认知学习工作台`}
+                {remainingDays !== null && remainingDays >= 0 ? ` · 距目标 ${remainingDays} 天` : ""}
+              </span>
+              <Button type="button" variant="ghost" size="sm" onClick={openGoalEditor} className="text-sea">
+                {goalText ? "编辑学习目标" : "设置学习目标"}
+              </Button>
+            </div>
+            <h1 className="mt-2.5 font-serif text-[30px] font-semibold tracking-[-0.02em] text-ink">
+              今天想攻克哪一道题？
+            </h1>
+          </div>
+
+          <div className="mt-7 rounded-2xl border border-line-light bg-surface px-4 pb-3 pt-3.5">
+            <textarea
+              rows={2}
+              value={promptInput}
+              onChange={(e) => setPromptInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  handleAskTina()
+                }
+              }}
+              placeholder="哪道题卡住了？发给我一起看"
+              className="w-full resize-none bg-transparent text-[14.5px] leading-relaxed text-ink outline-none placeholder:text-ink-disabled"
+            />
+            <div className="mt-2 flex items-center justify-between">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={openTinaCamera}
+                  className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[12px] text-ink-soft transition-colors hover:bg-hover-soft hover:text-ink"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  拍题问 Tina
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate("/practice?tab=errors")}
+                  className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[12px] text-ink-soft transition-colors hover:bg-hover-soft hover:text-ink"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  错题空白二刷
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate("/knowledge/upload")}
+                  className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[12px] text-ink-soft transition-colors hover:bg-hover-soft hover:text-ink"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  导入讲义/真题
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={handleAskTina}
+                aria-label="发送给 Tina"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-action text-action-foreground transition-transform active:scale-95"
+              >
+                <ArrowUp className="h-4 w-4" strokeWidth={2.2} />
+              </button>
+            </div>
+          </div>
+
+          <section className="mt-9">
+            {weekStrip}
+            <div key={selected} className={dayMotionClass}>
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-[15px] font-semibold text-ink">{taskSectionTitle}</h2>
+                {taskActions}
+              </div>
+              {viewingToday && <p className="mb-3 text-[12px] tabular-nums text-ink-disabled">
+                今日已学 {todayMinutes} 分钟 · 连续 {streakDays} 天 · 正确率 {accuracyText}
+              </p>}
+
+              {completionBanner}
+              {refillBanner}
+              {selectedDayStatus}
+              {viewingToday && loading ? (
+                <div className="space-y-3 border-t border-line-light pt-3">
+                  <Skeleton className="h-12 w-full rounded-xl" />
+                  <Skeleton className="h-12 w-full rounded-xl" />
+                </div>
+              ) : viewingToday && visibleTasks.length === 0 ? (
+                <div className="flex items-center justify-between gap-4 border-t border-line-light py-4 text-[13.5px] text-ink-soft">
+                  <span>暂无待办任务，打开讲义或完成练习即可积累学习记录。</span>
+                  <Link to="/library" className="shrink-0 font-medium text-sea hover:underline">
+                    前往资料 →
+                  </Link>
+                </div>
+              ) : visibleTasks.length > 0 && (
+                <div className="divide-y divide-line-light border-t border-line-light">{taskRows}</div>
+              )}
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <BottomSheet open={moreOpen} onClose={() => setMoreOpen(false)} title="更多"
+        className="[&_button]:min-h-[44px] [&_button]:min-w-[44px]">
+        <div className="divide-y divide-line-light">
+          {MORE_LINKS.map(({ label, href }) => (
+            <Link
+              key={href}
+              to={href}
+              onClick={() => setMoreOpen(false)}
+              className="flex min-h-[52px] items-center justify-between px-1 text-[15px] font-medium text-ink transition-colors hover:bg-hover-soft"
+            >
+              <span>{label}</span>
+              <ChevronRight aria-hidden="true" className="size-4 text-ink-disabled" />
+            </Link>
+          ))}
+        </div>
+        {pluginPages.length > 0 && (
+          <nav aria-label="插件页面" className="mt-3 divide-y divide-line-light border-t border-line-light">
+            <h2 className="px-1 pt-3 text-caption text-ink-soft">插件页面</h2>
+            {pluginPages.map(({ key, to, label }) => (
+              <Link key={key} to={to} onClick={() => setMoreOpen(false)}
+                className="flex min-h-[52px] items-center justify-between gap-2 px-1 text-[15px] font-medium text-ink transition-colors hover:bg-hover-soft">
+                {label}
+                <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-ink-disabled" />
+              </Link>
+            ))}
+          </nav>
+        )}
+      </BottomSheet>
+
+      <Dialog open={goalEditorOpen} onOpenChange={(open) => !savingGoal && setGoalEditorOpen(open)}>
+        <DialogContent showCloseButton={false}
+          className="rounded-xl border-0 bg-surface-elevated shadow-float"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            goalTrigger.current?.focus()
+          }}>
+          <DialogTitle>编辑学习目标</DialogTitle>
+          <DialogDescription>今日任务会参考你的学习目标。</DialogDescription>
+          <form className="space-y-4" onSubmit={(event) => {
+            event.preventDefault()
+            void saveGoal()
+          }}>
+            <label className="block text-[13px] text-ink-soft">
+              学习目标
+              <Input value={goalDraft} onChange={(event) => setGoalDraft(event.target.value)}
+                className="mt-1 min-h-[44px] md:min-h-0" />
+            </label>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" disabled={savingGoal} onClick={() => setGoalEditorOpen(false)}
+                className="min-h-[44px] md:min-h-0">取消</Button>
+              <Button type="submit" disabled={savingGoal || !goalDraft.trim()}
+                className="min-h-[44px] md:min-h-0">{savingGoal ? "保存中…" : "保存目标"}</Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
     </AppShell>
   )
 }

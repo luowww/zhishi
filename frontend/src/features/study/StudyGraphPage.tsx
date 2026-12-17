@@ -1,36 +1,31 @@
-/**
- * 知识图谱独立页（/study/graph）。
- *
- * 画布本身和 /tina 的 graph 模式是同一个组件（见 canvas/types.ts 契约），
- * 这里只补三件事：AppShell 页面骨架、资料选择、（可选）整页放大。
- *
- * 页内「问 Tina」不在这里开对话，而是把问题带回 /tina（?draft= 预填输入框），
- * 保证对话只有一份、不出现两个消息流。
- */
-
-import { useCallback, useEffect, useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { useCallback, useEffect, useLayoutEffect, useState } from "react"
+import { useNavigate, useSearchParams } from "react-router-dom"
 import { createPortal } from "react-dom"
 import { toast } from "sonner"
 
 import { AppShell } from "@/components/layout/AppShell"
 import { GraphCanvas } from "@/features/dialogue/canvas/GraphCanvas"
 import { useTinaDocs } from "@/features/dialogue/useTinaDocs"
-import { chatApi } from "@/lib/api"
+import { useUI } from "@/context/UIContext"
 import type { CanvasMode } from "@/features/dialogue/canvas/types"
 
 export function StudyGraphPage() {
   const navigate = useNavigate()
+  const { openTinaWithPrompt, setTinaContextLabel } = useUI()
+  const [searchParams] = useSearchParams()
+  const docFromQuery = searchParams.get("doc") || null
   const { docs, docsAreDemo } = useTinaDocs()
-  const [selectedDocId, setSelectedDocId] = useState("")
+  const [requestedDocId, setRequestedDocId] = useState(docFromQuery)
   const [full, setFull] = useState(false)
 
-  // 资料列表到位后默认选第一本；刷新后如果当前这本还在，保持选中
-  useEffect(() => {
-    if (docs.length === 0) return
-    if (selectedDocId && docs.some((doc) => doc.id === selectedDocId)) return
-    setSelectedDocId(docs[0].id)
-  }, [docs, selectedDocId])
+  // 仅在链接参数变化时重新选书。未指定或资料已移除时选第一本，点「换一本」时保留选择页。
+  useEffect(() => setRequestedDocId(docFromQuery), [docFromQuery])
+  const selectedDocId = requestedDocId === ""
+    ? ""
+    : docs.find((doc) => doc.id === requestedDocId)?.id ?? docs[0]?.id ?? ""
+
+  // 在新资料显示前清除旧节点，离开图谱页时也清除。
+  useLayoutEffect(() => () => setTinaContextLabel(null), [selectedDocId, docFromQuery, setTinaContextLabel])
 
   const onToast = useCallback((message: string, kind: "info" | "success" | "error" = "info") => {
     if (!message) return
@@ -39,50 +34,35 @@ export function StudyGraphPage() {
     else toast(message)
   }, [])
 
-  // 图谱里的「问 Tina」→ 回工作台，问题预填在输入框（不自动发，避免偷跑 token）。
-  // 运行时返回一个 Promise<string>：GraphCanvas 会优先复用它做节点气泡，
-  // 否则它拿不到返回值会自己再发一次 chatApi 请求（我们马上就要跳走，纯浪费）。
-  // 图谱里的「和 Tina 一起展开」在当前图谱打开 Tina 浮窗，不再跳 /tina?draft=。
-  const onAskTina = useCallback(async (text: string) => {
-    const content = text.trim()
-    if (!content) return "（问题为空）"
-    try {
-      const res = (await chatApi.send({ content, stream: false })) as { content?: string } | null
-      return String(res?.content || "Tina 没有返回内容。")
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      return `（Tina 暂时没回上：${message.slice(0, 160)}）`
-    }
-  }, [])
-
-  // 画布内部想切去学习/刷题/资料：都回 /tina 的对应画布模式
   const onOpenMode = useCallback(
     (mode: CanvasMode) => {
       if (mode === "graph") return
-      navigate(`/tina?canvas=${mode}`)
+      navigate(mode === "quiz" ? "/practice" : "/library")
     },
     [navigate],
   )
-
 
   const graphCanvas = (
     <GraphCanvas
       docs={docs}
       docsAreDemo={docsAreDemo}
-      onAskTina={onAskTina}
-      full={full}
-      onMaximize={setFull}
+      onAskAboutNode={({ documentName, nodeTitle, prompt }) => {
+        setTinaContextLabel(`《${documentName}》 · ${nodeTitle}`, "document")
+        openTinaWithPrompt(prompt)
+      }}
       onToast={onToast}
       onOpenMode={onOpenMode}
-      initialDocId={selectedDocId || undefined}
+      full={full}
+      onMaximize={setFull}
+      selectedDocId={selectedDocId}
+      onSelectedDocChange={setRequestedDocId}
       fill
     />
   )
 
-  // 整页模式：直接 portal 到 body，覆盖 Sidebar/Topbar，整个软件只剩画布
   if (full) {
     return createPortal(
-      <div className="fixed inset-0 z-[100] flex flex-col bg-paper p-2">
+      <div data-tip-doc={selectedDocId || undefined} className="fixed inset-0 z-[100] flex flex-col bg-paper p-2">
         {graphCanvas}
       </div>,
       document.body,
@@ -91,10 +71,8 @@ export function StudyGraphPage() {
 
   return (
     <AppShell noPadding maxWidth={null}>
-      <div className="flex h-full min-h-0 flex-col px-4 py-2 md:px-6 lg:px-8">
-        <div className="min-h-0 flex-1 overflow-hidden rounded-2xl border border-line-soft bg-surface/40">
-          {graphCanvas}
-        </div>
+      <div data-tip-doc={selectedDocId || undefined} className="flex h-full min-h-0 flex-col bg-surface">
+        {graphCanvas}
       </div>
     </AppShell>
   )

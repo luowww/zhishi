@@ -73,7 +73,7 @@ export function StatusRail() {
             </div>
             <div className="h-1.5 rounded-full bg-paper-2 overflow-hidden">
               <div
-                className="h-full rounded-full bg-sea-bright transition-all duration-300 ease-ease-out-expo"
+                className="h-full rounded-full bg-sea-bright transition-[width] duration-300 ease-fluid"
                 style={{ width: `${pct}%` }}
               />
             </div>

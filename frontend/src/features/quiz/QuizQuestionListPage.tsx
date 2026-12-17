@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useNavigate, useParams } from "react-router-dom"
-import { ArrowLeft, Filter, Loader2, Search } from "lucide-react"
+import { ArrowLeft, Filter, Loader2 } from "lucide-react"
 import { AppShell } from "@/components/layout/AppShell"
+import { SearchInput } from "@/components/ui/search-input"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { MarkdownWithMath } from "@/components/blocks/MarkdownWithMath"
@@ -188,7 +189,7 @@ export function QuizQuestionListPage() {
         >
           <div className="shrink-0 px-3 py-2.5 border-b border-line space-y-2">
             <div className="flex items-center gap-2">
-              <Button variant="ghost" size="sm" onClick={() => navigate(`/quiz/doc/${docId}`)}>
+              <Button variant="ghost" size="sm" onClick={() => navigate(docId ? `/quiz/doc/${encodeURIComponent(docId)}` : "/library")}>
                 <ArrowLeft className="w-4 h-4" strokeWidth={2} />
                 资料
               </Button>
@@ -205,16 +206,11 @@ export function QuizQuestionListPage() {
               </Button>
             </div>
 
-            <div className="relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-disabled" strokeWidth={2} />
-              <input
-                type="search"
-                value={keyword}
-                onChange={(e) => setKeyword(e.target.value)}
-                placeholder="搜索题干、标签"
-                className="w-full h-9 pl-9 pr-3 rounded-sm bg-paper-2 border border-line text-small text-ink placeholder:text-ink-disabled focus:outline-none focus:border-sea"
-              />
-            </div>
+            <SearchInput
+              value={keyword}
+              onChange={(e) => setKeyword(e.target.value)}
+              placeholder="搜索题干、标签"
+            />
 
             {/* 状态筛选常驻；题型/难度收进「筛选」 */}
             <div className="flex flex-wrap gap-1.5">

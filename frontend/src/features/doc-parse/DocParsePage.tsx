@@ -180,7 +180,7 @@ export function DocParsePage() {
               onDrop={onDrop}
               onClick={() => fileInputRef.current?.click()}
               className={cn(
-                "border-2 border-dashed rounded-2xl p-12 text-center transition-all cursor-pointer",
+                "border-2 border-dashed rounded-2xl p-12 text-center transition-[background-color,border-color] duration-[140ms] ease-out-snappy cursor-pointer",
                 "border-line bg-surface can-hover:hover:border-primary/40 can-hover:hover:bg-surface-soft/50"
               )}
             >
@@ -277,7 +277,7 @@ export function DocParsePage() {
               {pages.map((p) => {
                   const isEdit = !!editing[p.page]
                   return (
-                    <div key={p.page} className="rounded-2xl border border-line-light bg-surface shadow-card p-4 md:p-5">
+                    <div key={p.page} className="border-t border-line-light bg-surface p-4 md:p-5">
                       <div className="flex items-center justify-between mb-3">
                         <span className="text-small font-semibold text-ink-primary">第 {p.page} 页</span>
                         <div className="flex items-center gap-1.5">

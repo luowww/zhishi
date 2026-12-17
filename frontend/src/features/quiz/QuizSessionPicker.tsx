@@ -10,7 +10,7 @@ function ProgressBar({ value, total }: { value: number; total: number }) {
   const pct = total > 0 ? Math.min(100, Math.round((value / total) * 100)) : 0
   return (
     <div className="h-1.5 w-full rounded-full bg-line-soft overflow-hidden">
-      <div className="h-full rounded-full bg-sea transition-all" style={{ width: `${pct}%` }} />
+      <div className="h-full rounded-full bg-sea transition-[width] duration-300 ease-fluid" style={{ width: `${pct}%` }} />
     </div>
   )
 }

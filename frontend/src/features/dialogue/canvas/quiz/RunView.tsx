@@ -363,7 +363,7 @@ export function RunView({
 
       <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-line-light">
         <div
-          className="h-full rounded-full bg-sea transition-all duration-300"
+          className="h-full rounded-full bg-sea transition-[width] duration-300"
           style={{ width: `${total > 0 ? ((index + 1) / total) * 100 : 0}%` }}
         />
       </div>

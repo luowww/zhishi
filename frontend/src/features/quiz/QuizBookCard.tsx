@@ -90,7 +90,7 @@ function CardAction({
       aria-label={ariaLabel}
       className={cn(
         "inline-flex h-8 w-8 items-center justify-center rounded-lg bg-surface/90 text-ink-tertiary",
-        "shadow-xs backdrop-blur-sm transition-all",
+        "transition-[background-color,color] duration-[140ms] ease-out-snappy",
         tone === "danger"
           ? "hover:bg-danger-soft hover:text-danger"
           : "hover:bg-primary-soft hover:text-primary",
@@ -116,7 +116,7 @@ export function QuizBookCard({ doc, stats, onClick, onDelete, onReparse, cloudSt
       disabled={processing}
       className={cn(
         "group relative flex flex-col rounded-xl border border-line-soft bg-surface shadow-xs overflow-hidden text-left w-full",
-        "transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
+        "transition-[border-color,background-color,box-shadow,transform] duration-[140ms] ease-out-snappy focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
         processing
           ? "cursor-wait opacity-70 saturate-50"
           : "hover:shadow-md hover:border-primary/30 hover:-translate-y-0.5",
@@ -165,13 +165,13 @@ export function QuizBookCard({ doc, stats, onClick, onDelete, onReparse, cloudSt
 
         {/* 浮动统计覆盖层：hover 时从底部浮出。
             原来是「深黑渐变 + 白字」，和纸本风格不搭；改成与进度角标同款：
-            浅色面 + backdrop-blur + 墨色字，细轨道，只占底部一条。 */}
+            浅色面 + + 墨色字，细轨道，只占底部一条。 */}
         {stats && stats.total > 0 && (
           <div
             className="pointer-events-none absolute inset-x-0 bottom-0 z-[1] p-3
-                       bg-surface/90 backdrop-blur-sm border-t border-line-soft
+                       bg-surface/90 border-t border-line-soft
                        translate-y-1.5 opacity-0 group-hover:translate-y-0 group-hover:opacity-100
-                       transition-all duration-200"
+                       transition-[opacity,transform] duration-[140ms] ease-out-snappy"
           >
             <div className="text-small space-y-1">
               <div className="flex items-center justify-between text-ink-secondary">
@@ -180,7 +180,7 @@ export function QuizBookCard({ doc, stats, onClick, onDelete, onReparse, cloudSt
               </div>
               <div className="h-1 rounded-full bg-surface-soft overflow-hidden">
                 <div
-                  className="h-full bg-primary rounded-full transition-all duration-300"
+                  className="h-full bg-primary rounded-full transition-[width] duration-300 ease-fluid"
                   style={{ width: `${progress}%` }}
                 />
               </div>
@@ -194,7 +194,7 @@ export function QuizBookCard({ doc, stats, onClick, onDelete, onReparse, cloudSt
 
         {/* 进度角标（一直显示） */}
         {stats && stats.total > 0 && (
-          <div className="absolute top-2 right-2 bg-surface/90 backdrop-blur-sm rounded-full px-2 py-0.5 text-caption font-medium text-ink-primary shadow-xs">
+          <div className="absolute top-2 right-2 bg-surface/90 rounded-full px-2 py-0.5 text-caption font-medium text-ink-primary shadow-xs">
             {stats.answered}/{stats.total}
           </div>
         )}

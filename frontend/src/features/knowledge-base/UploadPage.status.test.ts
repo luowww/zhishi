@@ -1,6 +1,44 @@
-import { describe, expect, it } from "vitest"
+import { createElement } from "react"
+import { fireEvent, render, screen } from "@testing-library/react"
+import { MemoryRouter } from "react-router-dom"
+import { describe, expect, it, vi } from "vitest"
 
-import { terminalErrorMessage } from "./UploadPage"
+import { terminalErrorMessage, UploadPage } from "./UploadPage"
+
+const upload = vi.hoisted(() => vi.fn())
+
+vi.mock("@/components/layout/AppShell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => children }))
+vi.mock("@/lib/api", () => ({
+  kbApi: { upload, getConfig: async () => ({}), listCollections: async () => ({ collections: [] }) },
+  systemApi: { getPlugins: async () => ({ kinds: [] }) },
+}))
+
+describe("UploadPage 解析进度", () => {
+  it("有上传任务后才显示队列，每个失败文件都保留原因", async () => {
+    upload.mockRejectedValue(new Error("文件损坏"))
+    render(createElement(MemoryRouter, null, createElement(UploadPage)))
+    expect(screen.queryByText("导入进度")).toBeNull()
+    fireEvent.drop(screen.getByRole("button", { name: /拖拽文件到这里/ }), {
+      dataTransfer: { files: [new File(["data"], "one.txt"), new File(["data"], "two.txt")] },
+    })
+
+    expect(await screen.findAllByText("文件损坏")).toHaveLength(2)
+    expect(screen.getByText("导入进度")).toBeInTheDocument()
+    expect(screen.queryByText("已添加到资料")).toBeNull()
+  })
+
+  it("批次同时显示重复文件和失败文件的各自结果", async () => {
+    upload.mockRejectedValueOnce(new Error("文件损坏"))
+      .mockResolvedValueOnce({ status: "duplicate", batch_id: "existing", document_id: "doc-1" })
+    render(createElement(MemoryRouter, null, createElement(UploadPage)))
+    fireEvent.drop(screen.getByRole("button", { name: /拖拽文件到这里/ }), {
+      dataTransfer: { files: [new File(["data"], "one.txt"), new File(["data"], "existing.txt")] },
+    })
+
+    expect(await screen.findByText("该文件已上传过，跳过")).toBeInTheDocument()
+    expect(screen.getByText("文件损坏")).toBeInTheDocument()
+  })
+})
 
 /**
  * 上传任务状态判定：只有 processing/pending/queued 算「还在处理」。
@@ -16,8 +54,8 @@ describe("terminalErrorMessage", () => {
 
   it("blocked 且没有任何原因：给一句可操作的兜底", () => {
     const msg = terminalErrorMessage({ status: "blocked" }, "blocked")
-    expect(msg).toContain("OCR")
-    expect(msg).toContain("MinerU")
+    expect(msg).toContain("扫描件")
+    expect(msg).toContain("换小一点的 PDF")
   })
 
   it("failed 优先用 error_message", () => {

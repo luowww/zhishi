@@ -235,7 +235,7 @@ export function TinaCanvasPanel({
               onClick={() => onModeChange(item)}
               title={itemMeta.title}
               className={cn(
-                "inline-flex h-8 shrink-0 items-center justify-center rounded-full transition-all duration-200",
+                "inline-flex h-8 shrink-0 items-center justify-center rounded-full transition-[background-color,border-color,color] duration-200",
                 active
                   ? "gap-1.5 bg-sea px-3 text-paper shadow-sm"
                   : "w-8 text-ink-tertiary hover:bg-surface-soft hover:text-ink",

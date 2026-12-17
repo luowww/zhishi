@@ -113,7 +113,7 @@ export function DocumentViewPage() {
           {exporting ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Download className="h-4 w-4 mr-2" />}
           导出书本+题库
         </Button>
-        <Button variant="ghost" size="md" onClick={() => navigate("/quiz")}>
+        <Button variant="ghost" size="md" onClick={() => navigate("/library")}>
           <ArrowLeft className="h-4 w-4 mr-2" />
           返回资料
         </Button>

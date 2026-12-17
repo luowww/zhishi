@@ -8,7 +8,6 @@ import { AppShell } from "@/components/layout/AppShell"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card } from "@/components/ui/card"
 import { EmptyState } from "@/components/ui/empty-state"
 import { ReportHistoryPanel } from "@/features/learning/ReportHistoryPanel"
 import {
@@ -117,7 +116,7 @@ export function LearningReportPage() {
         </Alert>
       ) : null}
 
-      <Card className="overflow-hidden rounded-2xl shadow-md">
+      <article className="overflow-hidden border-t border-line-light">
         {loading ? (
           <p className="px-6 py-20 text-center text-body text-ink-tertiary">正在读取报告…</p>
         ) : !latest ? (
@@ -169,7 +168,7 @@ export function LearningReportPage() {
             </div>
           </>
         )}
-      </Card>
+      </article>
     </AppShell>
   )
 }

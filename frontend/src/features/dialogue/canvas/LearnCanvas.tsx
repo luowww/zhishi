@@ -44,6 +44,7 @@ import {
   errorText,
   isPlanPending,
   isPlanReady,
+  levelsFromKeyPoints,
   levelsFromPlan,
   mapChapters,
   hasDocProgress,
@@ -324,6 +325,7 @@ export function LearnCanvas({
     setQuizLevelIndex(null)
 
     if (!chapter.hasRealId) {
+      setLevels(levelsFromKeyPoints(chapter))
       setPlanPhase("fallback")
       setPlanWarning("目录里这一章没有章节 ID，无法生成学习计划；请先刷新目录。")
       return
@@ -331,7 +333,7 @@ export function LearnCanvas({
 
     const fallback = (reason: string, reusable = false) => {
       if (run !== planRunRef.current) return
-      setLevels([])
+      setLevels(levelsFromKeyPoints(chapter))
       setPlanFallbackReusable(reusable)
       setPlanPhase("fallback")
       setPlanWarning(reason)
@@ -862,7 +864,7 @@ export function LearnCanvas({
           {levels.length > 0 && (
             <div className="mb-4 h-1.5 overflow-hidden rounded-full bg-paper-2">
               <div
-                className="h-full rounded-full bg-success transition-all duration-300"
+                className="h-full rounded-full bg-success transition-[width] duration-300"
                 style={{ width: `${progressPercent}%` }}
               />
             </div>
@@ -1136,7 +1138,7 @@ function LearnDocCard({
         type="button"
         onClick={() => onOpen(doc)}
         className={cn(
-          "group flex w-full items-start gap-3 rounded-xl border border-line-soft bg-surface p-3.5 text-left shadow-xs transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
+          "group flex w-full items-start gap-3 rounded-xl border border-line-soft bg-surface p-3.5 text-left shadow-xs transition-[background-color,border-color,color,box-shadow] duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50",
           processing
             ? "cursor-progress opacity-75 saturate-50"
             : "hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-md",

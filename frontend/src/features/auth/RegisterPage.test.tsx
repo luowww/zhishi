@@ -127,7 +127,7 @@ describe("注册页（云端账号）", () => {
     renderRegister()
     await user.type(screen.getByPlaceholderText("邮箱"), "nope")
     await user.click(screen.getByRole("button", { name: "发送验证码" }))
-    expect(await screen.findByText("邮箱格式不对")).toBeInTheDocument()
+    expect(await screen.findByText("请输入完整的邮箱地址")).toBeInTheDocument()
     expect(sendCodeMock).not.toHaveBeenCalled()
   })
 

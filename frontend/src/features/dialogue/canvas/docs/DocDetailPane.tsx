@@ -45,7 +45,7 @@ type Props = {
 function Cover({ doc }: { doc: DocLite }) {
   return (
     <span
-      className="flex h-[92px] w-[66px] shrink-0 flex-col justify-between rounded-[4px] bg-gradient-to-br from-[#dce7e4] to-[#b9ccc7] p-2 text-[10px] font-semibold tracking-wider text-[#4f6b67] shadow-xs"
+      className="flex h-[92px] w-[66px] shrink-0 flex-col justify-between rounded-[4px] bg-gradient-to-br from-sea-subtle to-sea/25 p-2 text-[10px] font-semibold tracking-wider text-sea shadow-xs"
       aria-hidden="true"
     >
       <span className="line-clamp-3 break-all leading-tight opacity-80">{doc.name}</span>

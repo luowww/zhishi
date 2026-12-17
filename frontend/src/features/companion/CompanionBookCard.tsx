@@ -48,8 +48,8 @@ export function CompanionBookCard({
     <button
       type="button"
       onClick={onClick}
-      className="group relative flex flex-col rounded-xl border border-line-light bg-paper shadow-xs overflow-hidden
-                 transition-all duration-200 hover:shadow-md hover:border-sea/30 hover:-translate-y-0.5
+      className="group relative flex flex-col rounded-xl border border-line-light bg-paper overflow-hidden
+                 transition-[background-color,border-color] duration-[140ms] ease-out-snappy hover:border-sea/30 hover:bg-paper-2
                  focus:outline-none focus-visible:ring-2 focus-visible:ring-sea/50 text-left w-full"
     >
       {/* 封面 */}
@@ -70,7 +70,7 @@ export function CompanionBookCard({
 
         {/* 进度角标 */}
         {progress != null && (
-          <div className="absolute top-2 right-2 bg-paper/90 backdrop-blur-sm rounded-full px-2 py-0.5 text-caption font-medium text-ink shadow-xs">
+          <div className="absolute top-2 right-2 bg-paper/90 rounded-full px-2 py-0.5 text-caption font-medium text-ink shadow-xs">
             {progressLabel}
           </div>
         )}

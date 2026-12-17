@@ -1,4 +1,4 @@
-import { render, screen, waitFor, act } from "@testing-library/react"
+import { render, screen, waitFor, act, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter } from "react-router-dom"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -10,6 +10,15 @@ const mocks = vi.hoisted(() => ({
   zhixuSyncStatus: vi.fn(),
   zhixuSync: vi.fn(),
   authPhase: "authed" as "authed" | "need_login",
+  theme: "light",
+  setTheme: vi.fn(),
+}))
+
+vi.mock("next-themes", () => ({
+  useTheme: () => ({
+    theme: mocks.theme,
+    setTheme: mocks.setTheme,
+  }),
 }))
 
 vi.mock("@/context/AuthContext", () => ({
@@ -25,6 +34,7 @@ vi.mock("@/lib/api", () => ({
     zhixuStatus: (...args: unknown[]) => mocks.zhixuStatus(...args),
     zhixuSyncStatus: (...args: unknown[]) => mocks.zhixuSyncStatus(...args),
     zhixuSync: (...args: unknown[]) => mocks.zhixuSync(...args),
+    storage: vi.fn().mockResolvedValue({ used_bytes: 0, limit_bytes: 1024 }),
     points: vi.fn().mockResolvedValue({
       balance: 100,
       available: 100,
@@ -84,7 +94,8 @@ describe("T4 · CloudSyncPill 侧栏云同步状态微胶囊", () => {
     expect(trigger.querySelector("[data-sync-dot='synced']")).toBeTruthy()
 
     await user.click(trigger)
-    expect(await screen.findByText("me@example.com")).toBeInTheDocument()
+    const popover = await screen.findByRole("dialog")
+    expect(within(popover).getByText("me@example.com")).toBeInTheDocument()
     expect(screen.getByText("2026-01-02 09:30")).toBeInTheDocument()
 
     await user.click(screen.getByRole("button", { name: /立即同步/ }))
@@ -142,5 +153,20 @@ describe("T4 · CloudSyncPill 侧栏云同步状态微胶囊", () => {
     expect(await screen.findByText(MSG_UNSUPPORTED)).toBeInTheDocument()
     expect(screen.getByText(/本地功能一切照常/)).toBeInTheDocument()
     expect(screen.getByRole("button", { name: /重试同步/ })).toBeInTheDocument()
+  })
+
+  it("弹层提供外观三态切换与唯一设置入口，低占用时不展示存储进度条", async () => {
+    const user = userEvent.setup()
+    renderPill()
+
+    const trigger = await screen.findByRole("button", { name: /云同步状态/ })
+    await user.click(trigger)
+    const popover = await screen.findByRole("dialog")
+
+    expect(within(popover).getByRole("button", { name: "设置" })).toBeInTheDocument()
+    expect(within(popover).queryByText(/存储空间/)).toBeNull()
+
+    await user.click(within(popover).getByRole("button", { name: "深色模式" }))
+    expect(mocks.setTheme).toHaveBeenCalledWith("dark")
   })
 })

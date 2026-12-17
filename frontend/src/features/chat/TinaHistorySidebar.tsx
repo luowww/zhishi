@@ -84,7 +84,7 @@ export function TinaHistoryList({
         </span>
         <button
           onClick={(e) => onDelete(s, e)}
-          className="w-8 h-8 rounded flex items-center justify-center opacity-100 can-hover:opacity-0 can-hover:group-hover:opacity-100 hover:bg-danger-soft hover:text-danger transition-all"
+          className="size-11 md:size-8 rounded flex items-center justify-center opacity-100 can-hover:opacity-0 can-hover:group-hover:opacity-100 focus-within:opacity-100 focus-visible:opacity-100 hover:bg-danger-soft hover:text-danger transition-[opacity,color,background-color] duration-[140ms] ease-out-snappy"
           title="删除会话"
         >
           <Trash2 className="w-3 h-3" strokeWidth={2} />

@@ -250,7 +250,7 @@ type FormMessage = { kind: "success" | "error"; text: string }
 const FIELD_INPUT_CLASS =
   "h-10 w-full rounded-md border border-line bg-surface px-3.5 text-body text-ink-primary " +
   "placeholder:text-ink-tertiary focus:outline-none focus:border-primary/50 " +
-  "focus:ring-2 focus:ring-primary/10 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+  "focus:ring-2 focus:ring-primary/10 transition-[border-color,box-shadow,opacity] duration-[140ms] ease-out-snappy disabled:opacity-50 disabled:cursor-not-allowed"
 
 /**
  * 渲染一个 C2 表单；``submitForm`` 由页面宿主注入，没有时表单只读并提示。

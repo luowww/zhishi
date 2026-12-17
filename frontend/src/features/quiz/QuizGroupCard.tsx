@@ -22,7 +22,7 @@ export function QuizGroupCard({ group, onClick }: QuizGroupCardProps) {
       type="button"
       onClick={onClick}
       className="group relative flex flex-col rounded-xl border border-line-soft bg-surface shadow-xs overflow-hidden
-                 transition-all duration-200 hover:shadow-md hover:border-primary/30 hover:-translate-y-0.5
+                 transition-[transform,box-shadow,border-color] duration-[140ms] ease-out-snappy hover:shadow-md hover:border-primary/30 hover:-translate-y-0.5
                  focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 text-left w-full"
     >
       <div className="relative aspect-[3/4] bg-gradient-to-br from-sea/15 to-surface-soft overflow-hidden">

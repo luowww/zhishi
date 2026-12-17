@@ -54,9 +54,9 @@ export function LoginPage() {
     setError("")
     const mail = email.trim()
     if (!mail || !password) return setError("请输入邮箱和密码")
-    if (!EMAIL_RE.test(mail)) return setError("邮箱格式不对")
+    if (!EMAIL_RE.test(mail)) return setError("请输入完整的邮箱地址")
     if (hasFullWidthChars(password)) {
-      return setError("密码里含全角符号，已切换明文显示，请改成半角后重试")
+      return setError("密码里混入了全角字符，换回半角再试试")
     }
     setBusy(true)
     try {
@@ -64,7 +64,7 @@ export function LoginPage() {
       await authApi.zhixuLogin({ username: mail, password })
       const phase = await refreshAuth()
       if (phase === "authed") navigate("/", { replace: true })
-      else setError("云端登录成功，但本地会话未建立，请重试")
+      else setError("登录差一步没连上，再试一次就好")
     } catch (err) {
       setError(humanizeError(err, { context: "auth" }).message)
     } finally {
@@ -74,11 +74,11 @@ export function LoginPage() {
 
   return (
     <AuthScaffold>
-      <div className="w-full rounded-2xl border border-line-soft bg-surface/95 backdrop-blur-sm p-6 shadow-float sm:p-8">
+      <div className="w-full rounded-2xl border border-line-soft bg-surface/95 p-6 shadow-float sm:p-8">
         <AuthMobileHeader />
 
         <div className="mb-7 flex flex-col items-center text-center">
-          <AppLogo size="lg" className="mb-3.5 shadow-card" />
+          <AppLogo size="lg" className="mb-3.5" />
           <h2 className="text-section-title font-semibold text-ink-primary">欢迎回来</h2>
           <p className="text-caption text-ink-secondary mt-1.5 leading-relaxed">
             登录你的{BRAND_CONFIG.name}账号，学习记录将在多台设备间自动同步

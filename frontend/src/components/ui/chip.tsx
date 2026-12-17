@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils"
  * 竹渐筛选 Chip · 保持利落胶囊与双模高对比
  */
 const chipVariants = cva(
-  "inline-flex items-center gap-1.5 rounded-full font-medium transition-all duration-160 ease-ease-out-expo cursor-pointer select-none whitespace-nowrap active:scale-[0.98] [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-3.5",
+  "inline-flex items-center gap-1.5 rounded-full font-medium transition-[transform,background-color,border-color,color] duration-[140ms] ease-out-snappy cursor-pointer select-none whitespace-nowrap active:scale-[0.98] [&_svg]:pointer-events-none [&_svg:not([class*='size-'])]:size-3.5",
   {
     variants: {
       variant: {

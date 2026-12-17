@@ -2,6 +2,7 @@ import type { ReactNode } from "react"
 import { MessagesSquare, Network, Route, type LucideIcon } from "lucide-react"
 import { AppLogo } from "@/components/layout/AppLogo"
 import { BRAND_CONFIG } from "@/lib/brand"
+import { useRouteTransitionKind } from "@/lib/routeMotion"
 import { cn } from "@/lib/utils"
 
 function BrandCapability({
@@ -15,7 +16,7 @@ function BrandCapability({
 }) {
   return (
     <li className="flex items-start gap-4">
-      <span className="w-11 h-11 rounded-xl border border-line-soft bg-surface/85 text-primary shadow-xs flex items-center justify-center shrink-0 backdrop-blur-[2px]">
+      <span className="w-11 h-11 rounded-xl border border-line-soft bg-surface/85 text-primary shadow-xs flex items-center justify-center shrink-0 ">
         <Icon className="w-5 h-5" strokeWidth={2} />
       </span>
       <div className="min-w-0 pt-0.5">
@@ -107,6 +108,8 @@ export function AuthScaffold({
   children: ReactNode
   layout?: "split" | "centered"
 }) {
+  const transition = useRouteTransitionKind()
+  const motionClass = transition === "modal" ? "animate-page-modal" : undefined
   return (
     <main
       className="relative flex min-h-full w-full flex-col overflow-y-auto scroll-thin bg-paper text-ink"
@@ -130,7 +133,7 @@ export function AuthScaffold({
 
       {layout === "centered" ? (
         <div className="relative flex min-h-0 flex-1 items-center justify-center px-5 py-8">
-          <div className="w-full max-w-[420px] rounded-xl border border-line-soft bg-surface/95 backdrop-blur-sm shadow-float p-6 sm:p-8 animate-page-in">
+          <div className={cn("w-full max-w-[420px] rounded-xl border border-line-soft bg-surface/95 shadow-float p-6 sm:p-8", motionClass)}>
             {children}
           </div>
         </div>
@@ -138,7 +141,7 @@ export function AuthScaffold({
         <div className="relative flex min-h-0 flex-1 flex-col md:flex-row">
           <AuthBrandPanel />
           <section className="relative flex min-w-0 flex-1 items-center justify-center px-5 py-6 sm:p-10">
-            <div className="w-full max-w-[440px] animate-page-in">{children}</div>
+            <div className={cn("w-full max-w-[440px]", motionClass)}>{children}</div>
           </section>
         </div>
       )}
@@ -151,9 +154,9 @@ export function AuthScaffold({
  */
 export const AUTH_INPUT_CLASS = cn(
   "w-full h-12 sm:h-10 px-3.5 rounded-sm border bg-surface text-[16px] lg:text-body text-ink shadow-xs",
-  "placeholder:text-ink-disabled focus:border-sea-bright/60 focus:ring-2 focus:ring-sea-bright/15 outline-none transition-all border-line",
+  "placeholder:text-ink-disabled focus:border-sea-bright/60 focus:ring-2 focus:ring-sea-bright/15 outline-none transition-[border-color,box-shadow] border-line",
 )
 
 /** 未登录页的主按钮：8px 现代圆角，手机 48px 高 */
 export const AUTH_BUTTON_CLASS =
-  "h-12 sm:h-10 rounded-sm text-body font-medium transition-all duration-150 inline-flex items-center justify-center gap-2 active:scale-[0.98]"
+  "h-12 sm:h-10 rounded-sm text-body font-medium transition-[transform,color,background-color,border-color,opacity] duration-150 inline-flex items-center justify-center gap-2 active:scale-[0.98] motion-reduce:active:scale-100"

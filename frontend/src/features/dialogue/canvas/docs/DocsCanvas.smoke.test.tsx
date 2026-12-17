@@ -7,6 +7,7 @@ import { DocsCanvas } from "../DocsCanvas"
 import type { DocsCanvasHandle, DocLite } from "../types"
 
 vi.mock("@/lib/api", () => ({
+  systemApi: { getPlugins: vi.fn().mockResolvedValue({ builtin: [], external: [] }) },
   kbApi: {
     getDocumentPages: vi.fn().mockResolvedValue({
       document_id: "doc-1",

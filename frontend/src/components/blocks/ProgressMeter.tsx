@@ -32,7 +32,7 @@ export function ProgressMeter({ label, value, warningBelow = 50, className, show
       </div>
       <div className="h-2 rounded-full bg-surface-soft overflow-hidden">
         <div
-          className={cn("h-full rounded-full transition-all duration-500", barColor)}
+          className={cn("h-full rounded-full transition-[width,background-color] duration-[140ms] ease-out-snappy", barColor)}
           style={{ width: `${value}%` }}
         />
       </div>

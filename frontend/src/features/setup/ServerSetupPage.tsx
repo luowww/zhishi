@@ -57,17 +57,17 @@ export function ServerSetupPage() {
 
   return (
     <AuthScaffold>
-      <div className="w-full rounded-xl border border-line-soft bg-surface/95 backdrop-blur-sm p-6 shadow-float sm:p-8">
+      <div className="w-full rounded-xl border border-line-soft bg-surface/95 p-6 shadow-float sm:p-8">
         <AuthMobileHeader />
 
         <div className="mb-6 flex flex-col items-center text-center">
-          <AppLogo size="lg" className="mb-3.5 shadow-card" />
+          <AppLogo size="lg" className="mb-3.5" />
           <div className="inline-flex items-center gap-1.5 text-section-title font-semibold text-ink-primary">
             <Server className="w-[18px] h-[18px] text-sea" strokeWidth={2} />
-            <h2>服务地址配置</h2>
+            <h2>连接学习服务</h2>
           </div>
           <p className="text-caption text-ink-secondary mt-1.5 leading-relaxed">
-            输入本地或自定义后端地址（如 127.0.0.1:7777），保存后自动检测连接状态。
+            输入学习服务的地址，保存时会帮你检查能否连上。
           </p>
         </div>
 

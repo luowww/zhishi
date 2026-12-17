@@ -1,10 +1,10 @@
-﻿import { useEffect, useState } from "react"
-import { Routes, Route, Navigate, useParams } from "react-router-dom"
+﻿import { lazy, Suspense, useEffect, useState } from "react"
+import { Routes, Route, Navigate, useLocation, useParams } from "react-router-dom"
 import { useAuth } from "@/context/AuthContext"
 import { isServerConfigured } from "@/lib/api"
 import { DashboardPage } from "@/features/dashboard/DashboardPage"
+import { CalendarPage } from "@/features/calendar/CalendarPage"
 import { OnboardingPage } from "@/features/onboarding/OnboardingPage"
-import { ChatPage } from "@/features/chat/ChatPage"
 import { NotesPage } from "@/features/notes/NotesPage"
 import { NoteDetailPage } from "@/features/notes/NoteDetailPage"
 import { NoteEditorPage } from "@/features/notes/NoteEditorPage"
@@ -24,24 +24,26 @@ import { LoginPage } from "@/features/auth/LoginPage"
 import { RegisterPage } from "@/features/auth/RegisterPage"
 import { LegalPage } from "@/features/legal/LegalPage"
 import { AuthScaffold } from "@/components/layout/AuthScaffold"
-import { QuizBookListPage } from "@/features/quiz/QuizBookListPage"
 import { QuizDocDetailPage } from "@/features/quiz/QuizDocDetailPage"
 import { QuizQuestionDetailPage } from "@/features/quiz/QuizQuestionDetailPage"
 import { QuizQuestionListPage } from "@/features/quiz/QuizQuestionListPage"
 import { QuizGroupDetailPage } from "@/features/quiz/QuizGroupDetailPage"
-import { QuizPracticePage } from "@/features/quiz/QuizPracticePage"
 import { StudyPlanPage } from "@/features/quiz/StudyPlanPage"
 import { StudyGraphPage } from "@/features/study/StudyGraphPage"
 import { StudyHistoryPage } from "@/features/study/StudyHistoryPage"
-import { StudyHomePage } from "@/features/study/StudyHomePage"
 import { StudyWorkspacePage } from "@/features/study/StudyWorkspacePage"
 import { QuizPage } from "@/features/quiz/QuizPage"
 import { QuestionGenDocPage } from "@/features/question-gen/QuestionGenDocPage"
 import { CompanionReadPage } from "@/features/companion/CompanionReadPage"
 import { DocParsePage } from "@/features/doc-parse/DocParsePage"
-import { TasksPage } from "@/features/tasks/TasksPage"
 import { ExamPaperDetailPage, ExamPaperOverviewPage } from "@/features/exam-papers/ExamPaperPages"
 import { DialogueFirstPage } from "@/features/dialogue/DialogueFirstPage"
+import { LibraryHubPage } from "@/features/library/LibraryHubPage"
+import { PracticeHubPage } from "@/features/practice/PracticeHubPage"
+
+const DevDesignSystemPage = import.meta.env.DEV
+  ? lazy(() => import("@/features/dev-showcase/DesignSystemPage"))
+  : null
 
 function ExamPaperDetailPageRoute() {
   const { documentId = "" } = useParams()
@@ -100,40 +102,62 @@ function LegacyStudyPlanRedirect() {
   const { planId } = useParams<{ planId: string }>()
   return (
     <Navigate
-      to={planId ? `/study/chapter/${encodeURIComponent(planId)}` : "/study"}
+      to={planId ? `/study/chapter/${encodeURIComponent(planId)}` : "/library"}
       replace
     />
   )
 }
 
+function LegacyHubRedirect({ to, defaultTab }: { to: string; defaultTab?: string }) {
+  const { search } = useLocation()
+  const incoming = new URLSearchParams(search)
+  if (defaultTab && !incoming.has("tab")) incoming.set("tab", defaultTab)
+  const nextSearch = incoming.toString()
+  return <Navigate to={{ pathname: to, search: nextSearch ? `?${nextSearch}` : "" }} replace />
+}
+
 export function AppRoutes() {
   return (
     <Routes>
+      {DevDesignSystemPage && (
+        <Route
+          path="/dev/design-system"
+          element={
+            <Suspense fallback={<div className="p-8 text-body text-ink-soft">加载设计系统活展板…</div>}>
+              <DevDesignSystemPage />
+            </Suspense>
+          }
+        />
+      )}
       <Route path="/setup" element={<ServerSetupPage />} />
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
       <Route path="/terms" element={<LegalPage doc="terms" />} />
       <Route path="/privacy" element={<LegalPage doc="privacy" />} />
       <Route path="/onboarding" element={<RequireServer><OnboardingPage /></RequireServer>} />
-      {/* 默认入口：对话优先的 Tina 工作台。Dashboard 保留在 /home（侧栏「首页」） */}
-      <Route path="/" element={<Navigate to="/tina" replace />} />
-      <Route path="/home" element={<RequireServer><DashboardPage /></RequireServer>} />
-      <Route path="/chat" element={<RequireServer><ChatPage /></RequireServer>} />
+      {/* 02.05.02 方案 1 纯 2 字主路由：/ 今日、/library 资料、/practice 刷题、/notes 笔记、/analytics 学情 */}
+      <Route path="/" element={<RequireServer><DashboardPage /></RequireServer>} />
+      <Route path="/home" element={<Navigate to="/" replace />} />
+      <Route path="/library" element={<RequireServer><LibraryHubPage /></RequireServer>} />
+      <Route path="/practice" element={<RequireServer><PracticeHubPage /></RequireServer>} />
+      <Route path="/errors" element={<Navigate to="/practice?tab=errors" replace />} />
+      <Route path="/chat" element={<LegacyHubRedirect to="/tina" />} />
       <Route path="/tina" element={<RequireServer><DialogueFirstPage /></RequireServer>} />
       <Route path="/notes" element={<RequireServer><NotesPage /></RequireServer>} />
       <Route path="/notes/new" element={<RequireServer><NoteEditorPage /></RequireServer>} />
       <Route path="/notes/:noteId/edit" element={<RequireServer><NoteEditorPage /></RequireServer>} />
       <Route path="/notes/:noteId" element={<RequireServer><NoteDetailPage /></RequireServer>} />
-      <Route path="/knowledge" element={<Navigate to="/quiz" replace />} />
+      <Route path="/knowledge" element={<Navigate to="/library" replace />} />
       <Route path="/knowledge/doc/:docId" element={<RequireServer><DocumentViewPage /></RequireServer>} />
       <Route path="/knowledge/upload" element={<RequireServer><UploadPage /></RequireServer>} />
-      <Route path="/tasks" element={<RequireServer><TasksPage /></RequireServer>} />
+      <Route path="/calendar" element={<RequireServer><CalendarPage /></RequireServer>} />
+      <Route path="/tasks" element={<LegacyHubRedirect to="/calendar" />} />
       <Route path="/analytics" element={<RequireServer><LearningAnalyticsPage /></RequireServer>} />
       <Route path="/analytics/report" element={<RequireServer><LearningReportPage /></RequireServer>} />
       <Route path="/analytics/report/:reportId" element={<RequireServer><LearningReportPage /></RequireServer>} />
       <Route path="/training/targeted/*" element={<RequireServer><TargetedTrainingPage /></RequireServer>} />
       <Route path="/achievements" element={<Navigate to="/analytics" replace />} />
-      <Route path="/plans" element={<Navigate to="/home" replace />} />
+      <Route path="/plans" element={<Navigate to="/" replace />} />
       <Route path="/profile" element={<RequireServer><ProfilePage /></RequireServer>} />
       <Route path="/settings" element={<RequireServer><SettingsPage /></RequireServer>} />
       <Route path="/settings/prompts/:category?/:name?" element={<RequireServer><PromptsPage /></RequireServer>} />
@@ -145,28 +169,28 @@ export function AppRoutes() {
       <Route path="/plugins/:pluginId/page/:pageName" element={<RequireServer><PluginPage /></RequireServer>} />
       <Route path="/settings/plugins" element={<Navigate to="/plugins" replace />} />
       {/* ─── 学习：学习首页 / 章节关卡 / 刷题记录 ─── */}
-      <Route path="/study" element={<RequireServer><StudyHomePage /></RequireServer>} />
+      <Route path="/study" element={<LegacyHubRedirect to="/library" defaultTab="studying" />} />
       <Route path="/study/graph" element={<RequireServer><StudyGraphPage /></RequireServer>} />
       <Route path="/study/workspace/:docId" element={<RequireServer><StudyWorkspacePage /></RequireServer>} />
       <Route path="/study/chapter/:planId" element={<RequireServer><StudyPlanPage /></RequireServer>} />
       <Route path="/study/history/:planId" element={<RequireServer><StudyHistoryPage /></RequireServer>} />
-      <Route path="/study/practice" element={<RequireServer><QuizPracticePage /></RequireServer>} />
-      <Route path="/quiz" element={<RequireServer><QuizBookListPage /></RequireServer>} />
+      <Route path="/study/practice" element={<LegacyHubRedirect to="/practice" />} />
+      <Route path="/quiz" element={<LegacyHubRedirect to="/library" />} />
       {/* 旧路径兜底：刷题、章节关卡都搬到了 /study 下，老链接不能 404 */}
-      <Route path="/quiz/practice" element={<Navigate to="/study/practice" replace />} />
-      <Route path="/quiz/ongoing" element={<Navigate to="/study/practice" replace />} />
+      <Route path="/quiz/practice" element={<Navigate to="/practice" replace />} />
+      <Route path="/quiz/ongoing" element={<Navigate to="/practice" replace />} />
       <Route path="/quiz/study-plan/:planId" element={<LegacyStudyPlanRedirect />} />
       <Route path="/quiz/group/:groupId" element={<RequireServer><QuizGroupDetailPage /></RequireServer>} />
       <Route path="/quiz/doc/:docId" element={<RequireServer><QuizDocDetailPage /></RequireServer>} />
       <Route path="/quiz/doc/:docId/questions" element={<RequireServer><QuizQuestionListPage /></RequireServer>} />
       <Route path="/quiz/question/:questionId" element={<RequireServer><QuizQuestionDetailPage /></RequireServer>} />
       <Route path="/quiz/session" element={<RequireServer><QuizPage /></RequireServer>} />
-        <Route path="/exam-papers" element={<Navigate to="/quiz?tab=papers" replace />} />
+        <Route path="/exam-papers" element={<Navigate to="/library?tab=papers" replace />} />
         <Route path="/exam-papers/:documentId" element={<RequireServer><ExamPaperOverviewPageRoute /></RequireServer>} />
         <Route path="/exam-papers/:documentId/paper" element={<RequireServer><ExamPaperDetailPageRoute /></RequireServer>} />
-      <Route path="/question-gen" element={<Navigate to="/quiz" replace />} />
+      <Route path="/question-gen" element={<Navigate to="/library" replace />} />
       <Route path="/question-gen/doc/:documentId" element={<RequireServer><QuestionGenDocPage /></RequireServer>} />
-      <Route path="/companion" element={<Navigate to="/quiz" replace />} />
+      <Route path="/companion" element={<Navigate to="/library" replace />} />
       <Route path="/companion/doc/:docId" element={<RequireServer><CompanionReadPage /></RequireServer>} />
       <Route path="/doc-parse" element={<RequireServer><DocParsePage /></RequireServer>} />
       <Route path="/settings/diagnostics" element={<Navigate to="/settings" replace />} />

@@ -119,7 +119,7 @@ export function QuizGroupDetailPage() {
     try {
       await kbApi.deleteGroup(groupId)
       toast.success("已解散资料组，文档仍保留")
-      navigate("/quiz")
+      navigate("/library")
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "解散失败")
     } finally {
@@ -179,7 +179,7 @@ export function QuizGroupDetailPage() {
         title={group?.name || "资料组"}
         subtitle={group?.description || "系列资料混合刷题"}
       >
-        <Button variant="ghost" size="sm" onClick={() => navigate("/quiz")}>
+        <Button variant="ghost" size="sm" onClick={() => navigate("/library")}>
           <ChevronLeft className="w-4 h-4" />
           返回
         </Button>

@@ -94,7 +94,7 @@ export function NoteDetailPage() {
           打开笔记…
         </div>
       ) : missing || !note ? (
-        <div className="rounded-2xl border border-line-light bg-surface shadow-card p-8 text-center text-ink-soft">
+        <div className="border-t border-line-light bg-surface p-8 text-center text-ink-soft">
           找不到这条笔记。
           <div className="mt-3">
             <Link to="/notes" className="text-sea can-hover:hover:underline">
@@ -103,7 +103,7 @@ export function NoteDetailPage() {
           </div>
         </div>
       ) : (
-        <article className="rounded-2xl border border-line-light bg-surface p-6 md:p-8 shadow-card">
+        <article className="border-t border-line-light bg-surface p-6 md:p-8">
           <div className="flex items-start justify-between gap-3 mb-3">
             <h1 className="font-display text-[1.6rem] font-semibold leading-snug text-ink">{note.title || "无标题"}</h1>
             {isManual ? (

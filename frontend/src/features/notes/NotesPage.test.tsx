@@ -34,7 +34,7 @@ describe("NotesPage · 笔记与 tip 切换稳定性与统一胶囊", () => {
     expect(tablist.className).toContain("rounded-full")
 
     const notesTab = screen.getByRole("tab", { name: "笔记 0" })
-    const tipsTab = screen.getByRole("tab", { name: "tip 0" })
+    const tipsTab = screen.getByRole("tab", { name: "阅读摘录 0" })
     expect(notesTab).toHaveAttribute("aria-selected", "true")
     expect(notesTab.className).toContain("rounded-full")
     expect(notesTab.className).toContain("bg-surface")
@@ -43,7 +43,7 @@ describe("NotesPage · 笔记与 tip 切换稳定性与统一胶囊", () => {
     await user.click(tipsTab)
 
     expect(screen.getByRole("tablist")).toBe(tablist)
-    expect(screen.getByRole("tab", { name: "tip 0" })).toHaveAttribute("aria-selected", "true")
+    expect(screen.getByRole("tab", { name: "阅读摘录 0" })).toHaveAttribute("aria-selected", "true")
     expect(screen.getByRole("heading", { name: "笔记" })).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /新建笔记/ })).toBeNull()
   })

@@ -1,4 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { cn } from "@/lib/utils"
+import { AppShell } from "@/components/layout/AppShell"
+import { useUI } from "@/context/UIContext"
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react"
+import { RailResizeHandle, useResizableRailWidth } from "@/components/blocks/RailResizeHandle"
 import { useNavigate, useParams } from "react-router-dom"
 import {
   Brain,
@@ -36,6 +40,10 @@ import type {
 type Phase = "loading" | "quiz" | "done"
 
 export function TargetedTrainingSessionPage() {
+  const { aiRailSide } = useUI()
+  const tutorRail = useResizableRailWidth({
+    storageKey: "zhishi.quiz.tutorWidth", reservedWidth: 280, minMainWidth: 380,
+  })
   const { sessionId } = useParams<{ sessionId: string }>()
   const navigate = useNavigate()
   const [phase, setPhase] = useState<Phase>("loading")
@@ -207,18 +215,22 @@ export function TargetedTrainingSessionPage() {
 
   const weakTags: WeakTag[] = trainingMeta?.weak_tags ?? []
 
+  const workspace = (content: React.ReactNode) => (
+    <AppShell noPadding maxWidth={null} mobileSurface="paper" hideMobileBar>{content}</AppShell>
+  )
+
   if (phase === "loading" && !error) {
-    return (
-      <div className="h-full min-h-[calc(100dvh-3rem)] flex flex-col items-center justify-center bg-bg gap-4">
+    return workspace(
+      <div className="h-full min-h-0 flex flex-col items-center justify-center bg-bg gap-4">
         <div className="w-12 h-12 border-2 border-primary/30 border-t-primary rounded-full animate-spin" />
-        <p className="text-body text-ink-primary font-medium">加载训练会话…</p>
+        <p className="text-body text-ink-primary font-medium">正在准备练习…</p>
       </div>
     )
   }
 
   if (error && !session) {
-    return (
-      <div className="h-full min-h-[calc(100dvh-3rem)] flex flex-col items-center justify-center bg-bg gap-4 px-6">
+    return workspace(
+      <div className="h-full min-h-0 flex flex-col items-center justify-center bg-bg gap-4 px-6">
         <p className="text-body text-danger text-center max-w-md">{error}</p>
         <div className="flex gap-3">
           <Button variant="secondary" onClick={exitToReport}>
@@ -238,12 +250,12 @@ export function TargetedTrainingSessionPage() {
     )
   }
 
-  return (
-    <div className="h-full min-h-[calc(100dvh-3rem)] flex flex-col bg-bg">
+  return workspace(
+    <div className="h-full min-h-0 flex flex-col bg-bg">
       <header className="shrink-0 border-b border-line-soft bg-surface px-4 py-3 flex items-center justify-between gap-4">
         <div className="flex items-center gap-2">
           <Target className="w-5 h-5 text-primary" strokeWidth={2} />
-          <h1 className="text-body font-semibold text-ink-primary">针对训练</h1>
+          <h1 className="text-body font-semibold text-ink-primary">薄弱专项训练</h1>
           {session && phase === "quiz" && (
             <Badge variant="primary" size="sm">
               {session.answered_count}/{session.total_questions}
@@ -300,8 +312,13 @@ export function TargetedTrainingSessionPage() {
           </Card>
         </div>
       ) : (
-        <div className="flex-1 grid grid-cols-1 lg:grid-cols-[280px_minmax(0,1fr)_320px] gap-0 min-h-0 overflow-hidden">
-          <aside className="border-r border-line-soft bg-surface overflow-y-auto scroll-thin p-4 hidden lg:block">
+        <div
+          ref={tutorRail.containerRef}
+          style={{ "--rail-w": `${tutorRail.width}px` } as CSSProperties}
+          className="flex-1 min-h-0 overflow-y-auto md:flex md:overflow-hidden"
+        >
+          <aside hidden={!tutorRail.reservedWidth} style={{ width: tutorRail.reservedWidth }}
+            className="shrink-0 border-r border-line-soft bg-surface overflow-y-auto scroll-thin p-4">
             <h2 className="text-small font-semibold text-ink-primary mb-3">薄弱知识点</h2>
             {weakTags.length === 0 ? (
               <p className="text-small text-ink-tertiary">暂无 tag 统计</p>
@@ -335,7 +352,8 @@ export function TargetedTrainingSessionPage() {
             </ul>
           </aside>
 
-          <main className="overflow-y-auto scroll-thin p-4 lg:p-6 min-h-0">
+          <section aria-label="训练题目" className={cn("min-w-0 flex-1 md:overflow-y-auto scroll-thin p-4 lg:p-6 min-h-0",
+            aiRailSide === "left" && "md:order-last")}>
             {session && currentQuestion ? (
               <div className="max-w-2xl mx-auto">
                 <div className="flex flex-wrap items-center gap-2 mb-4">
@@ -401,12 +419,16 @@ export function TargetedTrainingSessionPage() {
             ) : (
               <div className="flex items-center justify-center h-full text-ink-tertiary gap-2">
                 <Brain className="w-5 h-5" />
-                暂无题目
+                这组练习暂时没有题目
               </div>
             )}
-          </main>
+          </section>
 
-          <aside className="border-l border-line-soft bg-surface min-h-[320px] lg:min-h-0 flex flex-col overflow-hidden">
+          <aside className={cn("relative md:w-[var(--rail-w)] shrink-0 border-line-light bg-surface min-h-[320px] md:min-h-0 flex flex-col overflow-hidden md:overflow-visible",
+            !tutorRail.dragging && "transition-[opacity,transform] [transition-duration:220ms] ease-fluid",
+            aiRailSide === "left" ? "md:border-r" : "md:border-l",
+          )}>
+            <RailResizeHandle rail={tutorRail} side={aiRailSide} />
             {trainingMeta?.agent_session_id ? (
               <TrainingTutorPanel
                 agentSessionId={trainingMeta.agent_session_id}
@@ -421,7 +443,7 @@ export function TargetedTrainingSessionPage() {
                 className="flex-1 min-h-0"
               />
             ) : (
-              <div className="p-4 text-small text-ink-tertiary">AI 教练加载中…</div>
+              <div className="p-4 text-small text-ink-tertiary">Tina 正在准备辅导…</div>
             )}
           </aside>
         </div>

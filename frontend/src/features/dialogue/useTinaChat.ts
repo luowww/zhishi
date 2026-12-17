@@ -2,7 +2,7 @@
  * 工作台对话状态：追加消息 + 调 chatApi + 会话续接。
  *
  * 关键约束（产品要求）：
- * - /tina 每次进入都是新对话：hook 不读 localStorage、不拉历史，session 只存在内存 ref 里
+ * - 本地缓存上次对话，恢复有会话 ID 的记录前先读取服务端历史
  * - 消息只追加不清空（失败提示也是追加一条，不覆盖/回滚）
  * - 第一轮不带 session_id，拿到响应里的 session_id 后同一对话继续
  * - **流式回复**：走 chatApi.sendStream（XHR/SSE，Android WebView 也能逐字），
@@ -10,8 +10,10 @@
  * - busy 期间禁止并发发送，避免后端一次建出两个会话
  */
 
+import { useTinaSkills } from "@/features/chat/useTinaSkills"
 import { useCallback, useEffect, useRef, useState } from "react"
-import { chatApi, normalizeChatHistory } from "@/lib/api"
+import { toast } from "sonner"
+import { ApiError, CHAT_SESSION_DELETED_EVENT, chatApi, normalizeChatHistory } from "@/lib/api"
 import { createSmoothStream } from "@/features/chat/smoothStream"
 import type { ChatMessage } from "@/types"
 import type { ChatQuestionWidget } from "@/features/chat/ChatQuestionCard"
@@ -37,7 +39,7 @@ export type TinaChatMessage = {
 }
 
 const CHAT_TIMEOUT_MS = 90_000
-const FALLBACK_REPLY = "我在。可以让我带你学一章、开一组题，或者点右上角画布直接翻资料。"
+const FALLBACK_REPLY = "我在。可以让我带你学一章，或者开一组题。"
 
 function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -97,21 +99,14 @@ function conversationTitle(messages: TinaChatMessage[]): string {
 export type TinaLastConversation = SavedConversation | null
 
 export function useTinaChat() {
-  const savedRef = useRef<SavedConversation | null>(typeof window === "undefined" ? null : readSavedConversation())
-  const autoRestore =
-    typeof window !== "undefined" && sessionStorage.getItem(WORKSPACE_ACTIVE_KEY) === "1"
-  const [messages, setMessages] = useState<TinaChatMessage[]>(
-    autoRestore && savedRef.current ? savedRef.current.messages : [],
-  )
-  const [lastConversation, setLastConversation] = useState<SavedConversation | null>(
-    autoRestore ? null : savedRef.current,
-  )
-  const [sessionId, setSessionId] = useState<string | null>(
-    autoRestore && savedRef.current ? savedRef.current.sessionId : null,
-  )
+  const [messages, setMessages] = useState<TinaChatMessage[]>([])
+  const [lastConversation, setLastConversation] = useState(readSavedConversation)
+  const [sessionId, setSessionId] = useState<string | null>(null)
+  const { picker, selection, clearDraft, bindDraft, recoverSkill } = useTinaSkills(sessionId)
   const [busy, setBusy] = useState(false)
   const [streaming, setStreaming] = useState(false)
-  const sessionIdRef = useRef<string | null>(autoRestore && savedRef.current ? savedRef.current.sessionId : null)
+  const sessionIdRef = useRef<string | null>(null)
+  const pendingHistoryRef = useRef<{ sessionId: string } | null>(null)
   const busyRef = useRef(false)
 
   useEffect(() => {
@@ -131,9 +126,7 @@ export function useTinaChat() {
     setLastConversation(saved)
   }, [messages, sessionId])
 
-  const startNew = useCallback(() => {
-    const current = readSavedConversation()
-    if (current) setLastConversation(current)
+  const clearActiveSession = useCallback(() => {
     setMessages([])
     sessionIdRef.current = null
     setSessionId(null)
@@ -144,39 +137,95 @@ export function useTinaChat() {
     }
   }, [])
 
-  const restoreLast = useCallback(() => {
+  const startNew = useCallback(() => {
+    clearDraft()
+    pendingHistoryRef.current = null
+    clearActiveSession()
     const saved = readSavedConversation()
-    if (!saved) return
-    setMessages(saved.messages)
-    sessionIdRef.current = saved.sessionId
-    setSessionId(saved.sessionId)
-    setLastConversation(saved)
-    try {
-      sessionStorage.setItem(WORKSPACE_ACTIVE_KEY, "1")
-    } catch {
-      /* ignore */
-    }
-  }, [])
+    if (saved) setLastConversation(saved)
+  }, [clearActiveSession, clearDraft])
 
-  const loadSession = useCallback(async (sid: string) => {
-    const res = await chatApi.getHistory(sid)
-    const rows = normalizeChatHistory(res) as Array<Record<string, unknown>>
-    const loaded: TinaChatMessage[] = rows.map((m, index) => ({
-      id: String(m.id || `h-${index}`),
-      role: m.role === "assistant" ? "ai" : "user",
-      text: String(m.content || ""),
-      payload: (m.payload as TinaChatMessage["payload"]) || undefined,
-      attachments: Array.isArray(m.attachments) ? (m.attachments as string[]) : undefined,
-    }))
-    sessionIdRef.current = sid
-    setSessionId(sid)
-    setMessages(loaded)
-    try {
-      sessionStorage.setItem(WORKSPACE_ACTIVE_KEY, "1")
-    } catch {
-      /* ignore */
+  const forgetSession = useCallback((sid: string) => {
+    if (pendingHistoryRef.current?.sessionId === sid) pendingHistoryRef.current = null
+    if (readSavedConversation()?.sessionId === sid) {
+      try {
+        localStorage.removeItem(WORKSPACE_CHAT_KEY)
+        sessionStorage.removeItem(WORKSPACE_ACTIVE_KEY)
+      } catch {
+        /* 存储不可用时仍重置当前会话 */
+      }
     }
-  }, [])
+    setLastConversation((current) => current?.sessionId === sid ? null : current)
+    if (sessionIdRef.current === sid) clearActiveSession()
+  }, [clearActiveSession])
+
+  const loadSession = useCallback(async (sid: string, cachedMessages?: TinaChatMessage[]) => {
+    const pending = { sessionId: sid }
+    pendingHistoryRef.current = pending
+    try {
+      const rows = normalizeChatHistory(await chatApi.getHistory(sid))
+      if (pendingHistoryRef.current !== pending) return
+      // 已删除的会话也可能返回 200，但原本有消息的会话不会再有历史记录。
+      if (rows.length === 0 && (cachedMessages || readSavedConversation()?.sessionId === sid)) {
+        throw new ApiError("会话不存在", 404)
+      }
+      sessionIdRef.current = sid
+      setSessionId(sid)
+      setMessages(rows.length > 0
+        ? rows.map((m, index) => ({
+            id: String(m.id || `h-${index}`),
+            role: m.role === "assistant" ? "ai" : "user",
+            text: String(m.content || ""),
+            payload: (m.payload as TinaChatMessage["payload"]) || undefined,
+            attachments: Array.isArray(m.attachments) ? (m.attachments as string[]) : undefined,
+          }))
+        : (cachedMessages ?? []))
+    } catch (err) {
+      if (pendingHistoryRef.current === pending) {
+        if (err instanceof ApiError && err.status === 404) forgetSession(sid)
+        clearActiveSession()
+      }
+      throw err
+    } finally {
+      if (pendingHistoryRef.current === pending) pendingHistoryRef.current = null
+    }
+  }, [forgetSession])
+
+  const restoreSaved = useCallback(async () => {
+    const saved = readSavedConversation()
+    if (saved?.sessionId) {
+      await loadSession(saved.sessionId, saved.messages)
+    } else if (saved) {
+      pendingHistoryRef.current = null
+      sessionIdRef.current = null
+      setSessionId(null)
+      setMessages(saved.messages)
+    }
+  }, [loadSession])
+
+  const restoreLast = useCallback(() => {
+    void restoreSaved().catch((err) => {
+      toast.error(err instanceof ApiError && err.status === 404 ? "会话不存在" : "会话加载失败，请重试")
+    })
+  }, [restoreSaved])
+
+  useEffect(() => {
+    const onSessionDeleted = (event: Event) => forgetSession((event as CustomEvent<string>).detail)
+    window.addEventListener(CHAT_SESSION_DELETED_EVENT, onSessionDeleted)
+    try {
+      if (sessionStorage.getItem(WORKSPACE_ACTIVE_KEY) === "1") {
+        void restoreSaved().catch(() => {
+          // 临时网络错误时保留「继续上次对话」供手动重试。
+        })
+      }
+    } catch {
+      /* 存储不可用时跳过自动恢复 */
+    }
+    return () => {
+      window.removeEventListener(CHAT_SESSION_DELETED_EVENT, onSessionDeleted)
+      pendingHistoryRef.current = null
+    }
+  }, [forgetSession, restoreSaved])
 
   const append = useCallback((message: Omit<TinaChatMessage, "id">) => {
     setMessages((prev) => [...prev, { ...message, id: newMessageId() }])
@@ -202,6 +251,9 @@ export function useTinaChat() {
       if (!content && attachmentIds.length === 0) return null
       if (busyRef.current) return null
 
+      pendingHistoryRef.current = null
+      const activeSessionId = sessionIdRef.current
+      let skillSessionId = activeSessionId
       const assistantId = newMessageId()
       pushUser(opts.displayText?.trim() || content, attachmentIds)
       setMessages((prev) => [...prev, { id: assistantId, role: "ai", text: "", streaming: true }])
@@ -227,12 +279,18 @@ export function useTinaChat() {
         const raw = await withTimeout(
           chatApi.sendStream({
             content,
-            session_id: sessionIdRef.current ?? undefined,
+            session_id: activeSessionId ?? undefined,
+            skills: selection ? [selection] : undefined,
             attachments: attachmentIds.length ? attachmentIds : undefined,
             onChunk: (chunk) => {
-              if (chunk.session_id && !sessionIdRef.current) {
+              if (chunk.session_id && !activeSessionId && !sessionIdRef.current) {
                 const sid = String(chunk.session_id)
-                if (sid) { sessionIdRef.current = sid; setSessionId(sid) }
+                if (sid) {
+                  bindDraft(sid, selection)
+                  skillSessionId = sid
+                  sessionIdRef.current = sid
+                  setSessionId(sid)
+                }
               }
               // 只把正文塞进打字机；reasoning 不展示
               if (typeof chunk.content === "string") {
@@ -306,7 +364,7 @@ export function useTinaChat() {
         )
         return reply
       } catch (err) {
-        const reason = toReadableError(err, "消息没发出去")
+        const reason = (selection && recoverSkill(err, skillSessionId)?.message) || toReadableError(err, "消息没发出去")
         setMessages((prev) =>
           prev.map((m) =>
             m.id === assistantId
@@ -327,7 +385,7 @@ export function useTinaChat() {
         setStreaming(false)
       }
     },
-    [pushUser],
+    [bindDraft, pushUser, recoverSkill, selection],
   )
 
   const updateMessage = useCallback(
@@ -343,6 +401,7 @@ export function useTinaChat() {
     streaming,
     sessionId,
     lastConversation,
+    skills: picker,
     send,
     pushUser,
     pushAi,

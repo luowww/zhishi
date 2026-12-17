@@ -280,7 +280,7 @@ export function CompanionReadPage() {
   const warningBanner =
     viewMode === "pdf" ? (
       <div className="shrink-0 px-4 py-2 border-b border-line-light bg-warning-soft/60 text-caption text-ink-soft flex items-center gap-3 flex-wrap">
-        <span>原 PDF 内无法划选或点选图片 tip。需要 tip 请切到解析稿。</span>
+        <span>想保存阅读摘录？切到整理后的文本，就能划选文字和插图。</span>
         {canToggleParsed && (
           <button
             type="button"
@@ -293,7 +293,7 @@ export function CompanionReadPage() {
       </div>
     ) : preferParsed && canToggleParsed ? (
       <div className="shrink-0 px-4 py-2 border-b border-line-light bg-sea-subtle/50 text-caption text-ink-soft flex items-center gap-3 flex-wrap">
-        <span>当前为解析稿，可划选文字或点选插图收入 tip。</span>
+        <span>划选文字或点一下插图，就能保存为阅读摘录。</span>
         <button
           type="button"
           className="text-sea font-medium hover:underline"
@@ -370,8 +370,8 @@ export function CompanionReadPage() {
             ? "text-sea bg-sea-subtle"
             : "text-ink-disabled hover:bg-paper-2 hover:text-ink"
         )}
-        aria-label="打开 Tip"
-        title="本资料 Tip"
+        aria-label="打开阅读摘录"
+        title="本资料的阅读摘录"
       >
         <FileText className="w-4 h-4" strokeWidth={2} />
       </button>
@@ -398,7 +398,7 @@ export function CompanionReadPage() {
         {!fullscreen && (
           <button
             type="button"
-            onClick={() => navigate(docId ? `/quiz/doc/${docId}` : "/quiz")}
+            onClick={() => navigate(docId ? `/quiz/doc/${docId}` : "/library")}
             className="w-9 h-9 rounded-md flex items-center justify-center text-ink-disabled hover:text-ink hover:bg-paper-2 transition-colors shrink-0"
             aria-label="返回资料"
           >
@@ -492,10 +492,10 @@ export function CompanionReadPage() {
         {showToc && (
           <aside
             className={cn(
-              "shrink-0 border-r border-line-light bg-paper flex flex-col transition-all duration-200 overflow-hidden",
-              railOpen ? "w-56" : "w-0",
+              "shrink-0 border-r border-line-light bg-paper flex flex-col transition-[width] ease-fluid overflow-hidden",
+              railOpen ? "w-56 [transition-duration:var(--dur-panel-open)]" : "w-0 [transition-duration:var(--dur-panel-close)]",
               // 手机：目录也做覆盖层，不要挤压正文（关闭时 w-0 自然不可见）
-              "max-lg:fixed max-lg:inset-y-0 max-lg:left-0 max-lg:z-[70] max-lg:shadow-xl max-lg:pt-[env(safe-area-inset-top)]",
+              "max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-[70] max-md:shadow-xl max-md:pt-[env(safe-area-inset-top)]",
             )}
           >
             <div className="flex items-center justify-between px-3 h-12 border-b border-line-light shrink-0">

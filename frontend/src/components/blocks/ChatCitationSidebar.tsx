@@ -22,7 +22,7 @@ export function ChatCitationSidebar({ open, onOpenChange, citation }: ChatCitati
       )}
       <div
         className={cn(
-          "shrink-0 border-l border-line-soft bg-surface/60 flex-col transition-all duration-200",
+          "shrink-0 border-l border-line-soft bg-surface/60 flex-col transition-[width,border-color] duration-200 ease-fluid",
           open ? "w-[320px] flex" : "w-[44px] flex max-lg:hidden",
           open && "max-lg:fixed max-lg:inset-y-0 max-lg:right-0 max-lg:z-[70] max-lg:w-[88%] max-lg:max-w-[380px] max-lg:bg-paper max-lg:shadow-xl max-lg:pt-[env(safe-area-inset-top)] max-lg:pb-[env(safe-area-inset-bottom)]",
         )}

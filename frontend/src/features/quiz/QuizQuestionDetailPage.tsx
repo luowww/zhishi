@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useUI } from "@/context/UIContext"
+import { cn } from "@/lib/utils"
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react"
+import { RailResizeHandle, useResizableRailWidth } from "@/components/blocks/RailResizeHandle"
 import { Link, useNavigate, useParams } from "react-router-dom"
 import {
   ArrowLeft,
@@ -7,7 +10,6 @@ import {
   Loader2,
   MessageSquare,
   Play,
-  X,
 } from "lucide-react"
 import { toast } from "sonner"
 import { AppShell } from "@/components/layout/AppShell"
@@ -372,7 +374,7 @@ export function QuestionDetailBody({ questionId }: { questionId: string }) {
             {provenance.map((p, i) => (
               <Link
                 key={`${p.document_id || "unknown"}-${i}`}
-                to={p.document_id ? `/knowledge/doc/${p.document_id}` : "/quiz"}
+                to={p.document_id ? `/knowledge/doc/${p.document_id}` : "/library"}
                 className="flex items-center gap-2 rounded-lg border border-line-soft bg-paper px-3 py-2 hover:border-sea/40 transition-colors"
               >
                 <FileText className="w-4 h-4 text-ink-tertiary shrink-0" strokeWidth={2} />
@@ -396,6 +398,8 @@ export function QuestionDetailBody({ questionId }: { questionId: string }) {
 
 /** 单题详情整页：题目 + 累计统计 + 历次作答（含拍照）+ 思路 + 来源。 */
 export function QuizQuestionDetailPage() {
+  const { aiRailSide } = useUI()
+  const tutorRail = useResizableRailWidth({ storageKey: "zhishi.quiz.tutorWidth", minMainWidth: 380 })
   const { questionId = "" } = useParams()
   const navigate = useNavigate()
   const [tutorOpen, setTutorOpen] = useState(false)
@@ -415,11 +419,12 @@ export function QuizQuestionDetailPage() {
 
   return (
     <AppShell maxWidth={1180} noPadding>
-      <div className="flex h-full">
+      <div ref={tutorRail.containerRef} className="flex h-full"
+        style={{ "--rail-w": `${tutorRail.width}px` } as CSSProperties}>
         <div className="flex-1 min-w-0 overflow-y-auto scroll-thin">
           <div className="p-4 md:p-6 max-w-[880px] mx-auto">
             <div className="flex flex-wrap items-center gap-2 mb-4">
-              <Button variant="ghost" size="sm" onClick={() => navigate("/quiz")}>
+              <Button variant="ghost" size="sm" onClick={() => navigate("/library")}>
                 <ArrowLeft className="w-4 h-4" strokeWidth={2} />
                 资料
               </Button>
@@ -445,21 +450,12 @@ export function QuizQuestionDetailPage() {
 
         {/* 问 Tina：手机全屏层 / 桌面右栏（按需挂载，避免白建会话） */}
         {tutorOpen && (
-          <div className="fixed inset-0 z-[80] bg-paper flex flex-col lg:static lg:inset-auto lg:z-auto lg:w-[380px] lg:shrink-0 lg:border-l lg:border-line pt-[env(safe-area-inset-top)] lg:pt-0 pb-[env(safe-area-inset-bottom)] lg:pb-0">
-            <div className="shrink-0 flex items-center gap-2 px-3 py-2 border-b border-line lg:hidden">
-              <span className="flex-1 text-card-title font-semibold text-ink">问 Tina 这道题</span>
-              <button
-                type="button"
-                onClick={() => setTutorOpen(false)}
-                className="w-8 h-8 rounded-md flex items-center justify-center text-ink-soft"
-                aria-label="关闭"
-              >
-                <X className="w-4 h-4" strokeWidth={2} />
-              </button>
-            </div>
-            <div className="flex-1 min-h-0">
-              <TutorPanel questionId={questionId} className="h-full rounded-none border-0" />
-            </div>
+          <div className={cn(
+            "fixed inset-0 z-[80] flex flex-col bg-surface pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] md:relative md:z-auto md:w-[var(--rail-w)] md:shrink-0 md:border-line-light md:pb-0 md:pt-0",
+            aiRailSide === "left" ? "md:order-first md:border-r" : "md:border-l",
+          )}>
+            <RailResizeHandle rail={tutorRail} side={aiRailSide} />
+            <TutorPanel questionId={questionId} onClose={() => setTutorOpen(false)} />
           </div>
         )}
       </div>

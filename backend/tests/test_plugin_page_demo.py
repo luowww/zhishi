@@ -61,10 +61,10 @@ def test_demo_plugin_loads_and_exposes_page_and_slot(demo_plugin):
     assert item["state"] == "ready"
     # 插件页入口：status 里能看到页面摘要和扩展槽名
     assert item["pages"] == [
-        {"name": "demo", "title": "页面演示", "icon": "layout"},
-        {"name": "dynamic", "title": "动态数据", "icon": "layout"},
-        {"name": "split", "title": "Tina 分栏", "icon": "layout"},
-        {"name": "form", "title": "表单演示", "icon": "layout"},
+        {"name": "demo", "title": "页面演示", "icon": "layout", "nav": "plugins"},
+        {"name": "dynamic", "title": "动态数据", "icon": "layout", "nav": "plugins"},
+        {"name": "split", "title": "Tina 分栏", "icon": "layout", "nav": "plugins"},
+        {"name": "form", "title": "表单演示", "icon": "layout", "nav": "plugins"},
     ]
     assert item["extensions"] == [_SLOT]
     # verified 信任 → host 组件可用，但必须点名含 host 的页面

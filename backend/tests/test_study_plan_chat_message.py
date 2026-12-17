@@ -6,13 +6,15 @@
 3. ``chat_session_id`` 为空时会话会被建出来并写回计划；
 4. 章节标题为空时，会话标题退化成文档名，不出现 chapter_id。
 
-只用临时 SQLite（见 conftest.py），不碰 data/zhishi.db；编排关掉 LLM 走规则版。
+只用临时 SQLite（见 conftest.py），模型选题返回固定的两关，真实写入会话。
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+
+import pytest
 
 from src.models import (
     ChapterStudyPlan,
@@ -22,14 +24,30 @@ from src.models import (
     GlobalQuestion,
     QuestionProvenance,
 )
-from src.services.chat import chat_service
+
+
+@pytest.fixture()
+def agent_plan_service(service, monkeypatch):
+    async def fake_agent_levels(_db, _plan, _title, _key_points):
+        return [
+            {
+                "index": 0,
+                "knowledge_point": {"title": "单链表", "points": ["单链表"]},
+                "question_ids": ["q_test_1", "q_test_3"],
+            },
+            {
+                "index": 1,
+                "knowledge_point": {"title": "顺序表", "points": ["顺序表"]},
+                "question_ids": ["q_test_2"],
+            },
+        ]
+
+    monkeypatch.setattr(service, "_agent_levels", fake_agent_levels)
+    return service
 
 
 def _seed_chapter(db, *, chapter_title: str = "第2章 线性表", chapter_id: str = "ch1") -> None:
-    """造一份目录 + 该章 3 道题（带溯源），让规则版编排能排出两关。
-
-    题目数 >= MIN_CHAPTER_QUESTIONS(3)，避免走到「补题」分支（测试里没有模型）。
-    """
+    """建立章节和模型返回的两关所引用的三道题。"""
     db.add(
         DocumentLearningPath(
             document_id="doc_test",
@@ -103,10 +121,10 @@ def _generate(db, service, *, document_id: str = "doc_test", chapter_id: str = "
     return db.get(ChapterStudyPlan, plan.id)
 
 
-def test_generate_writes_structured_message(db, service):
+def test_generate_writes_structured_message(db, agent_plan_service):
     """编排完成后会话里有一条 study_plan 消息，plan_id / 关卡数对得上。"""
     _seed_chapter(db)
-    plan = _generate(db, service)
+    plan = _generate(db, agent_plan_service)
 
     assert plan.status == "ready"
     assert plan.chat_session_id, "生成成功后应挂一条 Tina 会话"
@@ -121,7 +139,7 @@ def test_generate_writes_structured_message(db, service):
     assert payload["document_id"] == "doc_test"
     assert payload["chapter_id"] == "ch1"
     assert payload["chapter_title"] == "第2章 线性表"
-    assert payload["model"] == "rule-based"
+    assert payload["model"] == "agent-selection"
     assert payload["level_count"] == len(payload["levels"]) == 2
 
     first = payload["levels"][0]
@@ -129,7 +147,7 @@ def test_generate_writes_structured_message(db, service):
     assert first["title"] == "单链表"
     assert "单链表" in first["points"]
     assert first["question_count"] == 2
-    assert first["doubts"] == []  # 规则版没有疑惑插入点
+    assert first["doubts"] == []
     assert payload["levels"][1]["question_count"] == 1
 
     # 正文是给用户看的一句话，不是说明书
@@ -143,17 +161,17 @@ def test_generate_writes_structured_message(db, service):
     assert listed[0]["chat_session_id"] == plan.chat_session_id
 
 
-def test_generate_twice_does_not_duplicate_message(db, service):
+def test_generate_twice_does_not_duplicate_message(db, agent_plan_service):
     """同一份计划重复生成 → 消息原地更新，不追加。"""
     _seed_chapter(db)
-    plan = _generate(db, service)
+    plan = _generate(db, agent_plan_service)
 
     messages = _plan_messages(db, plan.chat_session_id)
     assert len(messages) == 1
     first_id = messages[0]["id"]
 
     # 再跑一遍编排（模拟重复调度 / 手工重跑）
-    asyncio.run(service.generate_plan(plan.id))
+    asyncio.run(agent_plan_service.generate_plan(plan.id))
     db.expire_all()
 
     again = _plan_messages(db, db.get(ChapterStudyPlan, plan.id).chat_session_id)
@@ -170,7 +188,7 @@ def test_generate_twice_does_not_duplicate_message(db, service):
     )
 
 
-def test_missing_chat_session_is_created_and_written_back(db, service):
+def test_missing_chat_session_is_created_and_written_back(db, agent_plan_service):
     """chat_session_id 为空 → 生成时建会话、写回计划、写消息。"""
     _seed_chapter(db)
     plan = ChapterStudyPlan(
@@ -184,7 +202,7 @@ def test_missing_chat_session_is_created_and_written_back(db, service):
     db.refresh(plan)
     assert plan.chat_session_id is None
 
-    asyncio.run(service.generate_plan(plan.id))
+    asyncio.run(agent_plan_service.generate_plan(plan.id))
     db.expire_all()
     plan = db.get(ChapterStudyPlan, plan.id)
 
@@ -199,10 +217,10 @@ def test_missing_chat_session_is_created_and_written_back(db, service):
     assert messages[0]["payload"]["plan_id"] == plan.id
 
 
-def test_session_title_falls_back_to_document_name(db, service):
+def test_session_title_falls_back_to_document_name(db, agent_plan_service):
     """章节标题为空 → 会话标题用文档名，不出现 chapter_id 乱码。"""
     _seed_chapter(db, chapter_title="")
-    plan = _generate(db, service)
+    plan = _generate(db, agent_plan_service)
 
     assert plan.chapter_title in (None, "")
     session = db.get(ChatSession, plan.chat_session_id)
@@ -224,10 +242,10 @@ def test_session_title_plain_when_document_missing(db, service):
     assert service._chat_session_title(db, plan) == "关卡学习"
 
 
-def test_old_message_without_payload_still_readable(db, service):
+def test_old_message_without_payload_still_readable(db, agent_plan_service):
     """老消息 payload 为 null 时，history 照样能读（前端渲染要注意这点）。"""
     _seed_chapter(db)
-    plan = _generate(db, service)
+    plan = _generate(db, agent_plan_service)
 
     session = db.get(ChatSession, plan.chat_session_id)
     db.add(

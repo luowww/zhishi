@@ -4,7 +4,7 @@
 1. 连点两次 → 同一份计划，第二次 created=False；
 2. 最近一份已通关 → 再点会新建（**不会**复用更旧的那份）；
 3. force_new=True → 一定新建；
-4. 最近一份失败 → 新建（失败的计划不参与复用）；
+4. 最近一份模型计划失败 → 复用并重试；
 5. 乱填 reason 落库为 unknown；status=unknown 作答会写一条 reason=unknown 的卡住记录。
 
 只用临时 SQLite（见 conftest.py），不碰 data/zhishi.db。
@@ -40,7 +40,7 @@ def _make_plan(
         chapter_id=chapter_id,
         chapter_title="第一章 加法",
         status=status,
-        model="rule-based",
+        model="agent-selection",
         plan_json=json.dumps(
             {
                 "levels": [

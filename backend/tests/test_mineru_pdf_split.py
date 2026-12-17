@@ -65,7 +65,7 @@ def test_small_pdf_not_split(no_fitz):
 
 
 def test_gateway_chunks_and_offsets_pages(monkeypatch, no_fitz):
-    """>200 页时分段请求，合并后的页码要带偏移，不能每段都从 1 开始。"""
+    """>50 页时分段请求，合并后的页码必须连续。"""
     calls: list[int] = []
 
     monkeypatch.setattr(gateway_service, "ocr_via_gateway_enabled", lambda: True)
@@ -88,13 +88,11 @@ def test_gateway_chunks_and_offsets_pages(monkeypatch, no_fitz):
 
     monkeypatch.setattr(gateway_service, "ocr_via_gateway_sync", fake_ocr)
 
-    out = mineru_service._parse_pdf_via_gateway(make_pdf(450), filename="book.pdf")
+    out = mineru_service._parse_pdf_via_gateway(make_pdf(125), filename="book.pdf")
 
-    assert calls == [200, 200, 50]
-    assert out["total_pages"] == 450
-    assert out["page_mds"][0]["page"] == 1
-    assert out["page_mds"][200]["page"] == 201
-    assert out["page_mds"][-1]["page"] == 450
+    assert calls == [50, 50, 25]
+    assert out["total_pages"] == 125
+    assert [page["page"] for page in out["page_mds"]] == list(range(1, 126))
 
 
 def test_gateway_single_request_when_small(monkeypatch, no_fitz):

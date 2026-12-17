@@ -246,6 +246,7 @@ def rpc_plugin(monkeypatch):
         # M6 媒体签名 URL：bundle 内的图片/音频（内容只需可预测的 ASCII 字节）
         "ui/media/pic.png": "fake-png-bytes-0123456789",
         "ui/media/song.mp3": _MEDIA_PAYLOAD,
+        "ui/media/empty.mp3": "",
         "ui/media/other.mp3": "other-media-bytes",
     }
     with _write_plugin(monkeypatch, _RPC_PLUGIN_ID, files) as target:
@@ -360,6 +361,16 @@ def _media_url(
     """直接签发 media token 并拼媒体签名 URL（模拟 RPC 换 URL 的结果）。"""
     token, _ = c6.issue_media_token(plugin_id, bundle)
     return c6.build_media_url(plugin_id, token, rel_path)
+
+
+def _assert_media_headers(response) -> None:
+    assert response.headers["accept-ranges"] == "bytes"
+    assert response.headers["cache-control"] == "private, max-age=300"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert response.headers["x-frame-options"] == "DENY"
+    csp = response.headers["content-security-policy"]
+    assert "default-src 'none'" in csp and "sandbox" in csp
 
 
 def _post_media(client: TestClient, token: str, path: object, **extra):
@@ -1174,24 +1185,64 @@ def test_media_endpoint_serves_bytes_with_range_and_cache_headers(rpc_plugin):
     assert full.status_code == 200, full.text
     assert full.content == expected
     assert full.headers["content-type"].startswith("audio/mpeg")
-    assert full.headers["accept-ranges"] == "bytes"
-    assert full.headers["cache-control"] == "private, max-age=300"
-    assert full.headers["x-content-type-options"] == "nosniff"
-    assert full.headers["referrer-policy"] == "no-referrer"
-    assert full.headers["x-frame-options"] == "DENY"
-    csp = full.headers["content-security-policy"]
-    assert "default-src 'none'" in csp and "sandbox" in csp
+    _assert_media_headers(full)
     # Range：单区间 206 + Content-Range + 精确切片；不可满足区间 416
     ranged = client.get(url, headers={"Range": "bytes=0-3"})
     assert ranged.status_code == 206, ranged.text
     assert ranged.content == expected[:4]
     assert ranged.headers["content-range"] == f"bytes 0-3/{len(expected)}"
+    assert ranged.headers["content-length"] == "4"
+    assert ranged.headers["content-type"].startswith("audio/mpeg")
+    _assert_media_headers(ranged)
+    for header, expected_slice in [("bytes=5-", expected[5:]), ("bytes=-4", expected[-4:])]:
+        partial = client.get(url, headers={"Range": header})
+        assert partial.status_code == 206
+        assert partial.content == expected_slice
+        _assert_media_headers(partial)
+    stale = client.get(url, headers={"Range": "bytes=0-3", "If-Range": '"stale"'})
+    assert stale.status_code == 200
+    assert stale.content == expected
+    _assert_media_headers(stale)
     bad_range = client.get(url, headers={"Range": "bytes=99999-100000"})
     assert bad_range.status_code == 416, bad_range.text
+    assert bad_range.content == b""
+    assert bad_range.headers["content-range"] == f"bytes */{len(expected)}"
+    assert bad_range.headers["content-length"] == "0"
+    assert bad_range.headers["content-type"].startswith("audio/mpeg")
+    _assert_media_headers(bad_range)
     # 图片 MIME 按扩展名正确下发
     png = client.get(_media_url(rel_path="ui/media/pic.png"))
     assert png.status_code == 200
     assert png.headers["content-type"].startswith("image/png")
+
+
+def test_media_endpoint_handles_empty_file_and_malformed_range(rpc_plugin):
+    client = _client()
+    empty_url = _media_url(rel_path="ui/media/empty.mp3")
+    full = client.get(empty_url)
+    assert full.status_code == 200, full.text
+    assert full.content == b""
+    assert full.headers["content-length"] == "0"
+    assert full.headers["content-type"].startswith("audio/mpeg")
+    _assert_media_headers(full)
+
+    unsatisfiable = client.get(empty_url, headers={"Range": "bytes=0-0"})
+    assert unsatisfiable.status_code == 416, unsatisfiable.text
+    assert unsatisfiable.content == b""
+    assert unsatisfiable.headers["content-range"] == "bytes */0"
+    assert unsatisfiable.headers["content-length"] == "0"
+    assert unsatisfiable.headers["content-type"].startswith("audio/mpeg")
+    _assert_media_headers(unsatisfiable)
+
+    expected = _MEDIA_PAYLOAD.encode("utf-8")
+    url = _media_url()
+    for range_header in ("bytes=abc", "bytes=", "bytes=1-2-3"):
+        malformed = client.get(url, headers={"Range": range_header})
+        assert malformed.status_code == 200, (range_header, malformed.text)
+        assert malformed.content == expected
+        assert malformed.headers["content-length"] == str(len(expected))
+        assert malformed.headers["content-type"].startswith("audio/mpeg")
+        _assert_media_headers(malformed)
 
 
 def test_media_endpoint_rejects_bad_expired_and_mixed_tokens(rpc_plugin):

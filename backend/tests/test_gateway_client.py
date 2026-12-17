@@ -2,8 +2,8 @@
 
 覆盖四块：
 
-1. 登录保存网关凭据（``api_key`` / ``llm_base_url``），``api_key`` 为 null 时保留旧值
-2. ``resolve_llm_config``：优先网关、fallback ``tina.env``
+1. 登录后领取并保存绑定设备的短效网关凭据（``api_key`` / ``llm_base_url``）
+2. ``resolve_llm_config``：仅接受可用的网关凭据
 3. 扫描件：网关 OCR 成功 / 失败回退本地 MinerU / 开关关闭 / 未登录
 4. 设置页接口：反映「现在走哪条路」
 
@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -80,7 +81,7 @@ def _reset_login_failures():
 
 
 @pytest.fixture()
-def api(db):
+def api(db, isolate_login_background):
     """auth 路由（登录保存凭据用）。"""
     with _minimal_app(auth_api.router, db) as client:
         yield client
@@ -108,8 +109,28 @@ def _add_account(db, *, api_key=GATEWAY_KEY, llm_base_url=GATEWAY_BASE) -> Zhixu
     return account
 
 
-def _login(api, handler_payload: dict, monkeypatch):
-    _use_transport(monkeypatch, lambda request: httpx.Response(200, json=handler_payload))
+def _login(api, token_payload, monkeypatch, *, issued_key=None):
+    def handler(request):
+        if request.url.path == "/api/v1/auth/token":
+            return httpx.Response(200, json=token_payload)
+        if request.url.path == "/api/v1/auth/users/me":
+            return httpx.Response(200, json={"id": 1})
+        assert request.url.path == "/api/v1/auth/gateway-key"
+        assert request.method == "POST"
+        assert request.headers["authorization"] == f"Bearer {token_payload['access_token']}"
+        assert request.headers["x-device-id"]
+        assert request.headers["x-key-timestamp"] == "0"
+        if issued_key is None:
+            return httpx.Response(503, json={"detail": "gateway not ready"})
+        now = datetime.now(timezone.utc)
+        return httpx.Response(200, json={
+            "api_key": issued_key,
+            "llm_base_url": GATEWAY_BASE,
+            "issued_at": now.isoformat(),
+            "expires_at": (now + timedelta(minutes=5)).isoformat(),
+        })
+
+    _use_transport(monkeypatch, handler)
     return api.post(
         "/api/v1/auth/zhixu/login",
         json={"username": "u@example.com", "password": "pw123456"},
@@ -120,15 +141,12 @@ def _login(api, handler_payload: dict, monkeypatch):
 
 
 def test_zhixu_login_saves_gateway_credentials(api, db, monkeypatch):
-    """首次登录：zhixu 下发明文 api_key + llm_base_url，落进本地表。"""
+    """首次登录后，客户端从网关端点领取凭据并保存有效期。"""
     resp = _login(
         api,
-        {
-            "access_token": "tok-1",
-            "api_key": GATEWAY_KEY,
-            "llm_base_url": GATEWAY_BASE,
-        },
+        {"access_token": "tok-1"},
         monkeypatch,
+        issued_key=GATEWAY_KEY,
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["gateway"] is True
@@ -136,42 +154,51 @@ def test_zhixu_login_saves_gateway_credentials(api, db, monkeypatch):
     account = db.query(ZhixuAccount).one()
     assert account.api_key == GATEWAY_KEY
     assert account.llm_base_url == GATEWAY_BASE
+    assert account.api_key_expires_at - account.api_key_issued_at == timedelta(minutes=5)
 
 
-def test_zhixu_login_keeps_api_key_when_response_has_none(api, db, monkeypatch):
-    """第二次登录：zhixu 只给 api_key_prefix（api_key=null），本地旧 key 不能被清掉。"""
+def test_zhixu_login_rotates_short_lived_key_when_token_response_has_none(api, db, monkeypatch):
+    """重登后独立领取新 key，即使 token 响应没有附带明文 key。"""
     assert _login(
         api,
-        {"access_token": "tok-1", "api_key": GATEWAY_KEY, "llm_base_url": GATEWAY_BASE},
+        {"access_token": "tok-1"},
         monkeypatch,
+        issued_key=GATEWAY_KEY,
     ).status_code == 200
 
+    rotated_key = "sk-zhixu-rotated-test"
     resp = _login(
         api,
         {
             "access_token": "tok-2",
             "api_key": None,
             "api_key_prefix": "sk-zhixu-abcd",
-            # 这次连 llm_base_url 都没给
         },
         monkeypatch,
+        issued_key=rotated_key,
     )
     assert resp.status_code == 200, resp.text
 
     db.expire_all()
     account = db.query(ZhixuAccount).one()
     assert account.access_token == "tok-2"
-    assert account.api_key == GATEWAY_KEY  # ← 保留
-    assert account.llm_base_url == GATEWAY_BASE  # ← 也保留
+    assert account.api_key == rotated_key
+    assert account.llm_base_url == GATEWAY_BASE
+    assert gateway.gateway_credentials(db) == (rotated_key, GATEWAY_BASE)
 
 
-def test_login_without_gateway_fields_leaves_columns_empty(api, db, monkeypatch):
-    """老版 zhixu（还没网关）登录：两列都是 NULL，LLM 自然 fallback tina.env。"""
-    assert _login(api, {"access_token": "tok-1"}, monkeypatch).status_code == 200
+def test_login_without_short_lived_gateway_key_leaves_columns_empty(api, db, monkeypatch):
+    """签发暂不可用时仍可登录，token 响应里的旧凭据不能被用于 LLM。"""
+    resp = _login(api, {
+        "access_token": "tok-1", "api_key": "legacy-test-key", "llm_base_url": GATEWAY_BASE,
+    }, monkeypatch)
+    assert resp.status_code == 200
+    assert resp.json()["gateway"] is False
 
     account = db.query(ZhixuAccount).one()
     assert account.api_key is None
     assert account.llm_base_url is None
+    assert gateway.gateway_credentials(db) is None
 
 
 # ---------------------------------------------------------------- 2. resolve_llm_config
@@ -186,7 +213,7 @@ def test_resolve_llm_config_prefers_gateway(db):
     )
 
 
-def test_resolve_llm_config_falls_back_to_tina_env(db, monkeypatch):
+def test_resolve_llm_config_requires_login_even_with_tina_env(db, monkeypatch):
     monkeypatch.setattr(
         tina_env,
         "read_env",
@@ -196,22 +223,18 @@ def test_resolve_llm_config_falls_back_to_tina_env(db, monkeypatch):
             "MODEL_NAME": "deepseek-chat",
         },
     )
-    assert gateway.resolve_llm_config(db) == (
-        "sk-local-deepseek",
-        "https://api.deepseek.com",
-        "deepseek-chat",
-    )
+    assert gateway.resolve_llm_config(db) == ("", "", "")
 
 
 def test_resolve_llm_config_ignores_incomplete_account(db, monkeypatch):
-    """登录了但没拿到 api_key（老账号 / 老服务端）→ 仍走 tina.env。"""
+    """已登录的账号也必须拿到完整网关凭据才能使用 LLM。"""
     _add_account(db, api_key=None)
     monkeypatch.setattr(
         tina_env,
         "read_env",
         lambda path=None: {"LLM_API_KEY": "sk-local", "BASE_URL": "https://local.test", "MODEL_NAME": "m1"},
     )
-    assert gateway.resolve_llm_config(db) == ("sk-local", "https://local.test", "m1")
+    assert gateway.resolve_llm_config(db) == ("", "", "")
 
 
 def test_resolve_llm_config_without_db_opens_own_session(db):
@@ -239,7 +262,7 @@ def test_create_llm_uses_gateway(db, monkeypatch):
     assert llm._BaseAPI__api_key == GATEWAY_KEY  # noqa: SLF001 - tina 内部字段，仅测试断言
 
 
-def test_create_llm_falls_back_to_tina_env(db, monkeypatch):
+def test_create_llm_fails_closed_with_tina_env(db, monkeypatch):
     monkeypatch.setattr(
         tina_env,
         "read_env",
@@ -249,9 +272,10 @@ def test_create_llm_falls_back_to_tina_env(db, monkeypatch):
             "MODEL_NAME": "deepseek-chat",
         },
     )
-    llm = create_llm()
-    assert llm.model == "deepseek-chat"
-    assert llm.base_url == "https://api.deepseek.com/chat/completions"
+    with pytest.raises(AppError) as excinfo:
+        create_llm()
+    assert excinfo.value.status_code == 503
+    assert excinfo.value.code == "LLM_NOT_READY"
 
 
 # ---------------------------------------------------------------- 3. 网关 OCR
@@ -305,18 +329,55 @@ def test_split_markdown_pages_single_page_when_unmarked():
     assert pages == [{"page": 1, "markdown": "没有分页标记的一整篇"}]
 
 
-def test_ocr_via_gateway_quota_429_is_friendly(monkeypatch):
-    _use_gateway_http(
-        monkeypatch,
-        lambda request: httpx.Response(429, json={"detail": "daily page quota exceeded"}),
-    )
+@pytest.mark.parametrize(
+    ("status", "error_body", "expected"),
+    [
+        (
+            429,
+            {"json": {"detail": "今日 OCR 页数已达上限（4998/5000 页），请明天再试"}},
+            "今日 OCR 页数已达上限（4998/5000 页），请明天再试",
+        ),
+        (
+            429,
+            {"json": {"detail": "quota"}},
+            "云端 OCR 今日页数额度已用完，请明天再试或改用本地 MinerU：quota",
+        ),
+        (
+            429,
+            {"json": {"detail": "Try again in 10 seconds"}},
+            "云端 OCR 请求过于频繁，请稍后重试：Try again in 10 seconds",
+        ),
+        (
+            413,
+            {"json": {"detail": "Maximum file size is 25 MB"}},
+            "文件超过云端 OCR 大小上限，请压缩或分段后重试：Maximum file size is 25 MB",
+        ),
+        (
+            413,
+            {"json": {"detail": "too large", "error": {"message": "单次上传不得超过 25MB"}}},
+            "单次上传不得超过 25MB",
+        ),
+        (413, {"text": "此文件超过上游 25MB 限制"}, "此文件超过上游 25MB 限制"),
+        (413, {"json": {"detail": ""}}, "文件超过云端 OCR 大小上限，请压缩或分段后重试"),
+    ],
+    ids=[
+        "gateway-quota",
+        "english-quota",
+        "english-rate-limit",
+        "english-size",
+        "gateway-size",
+        "plain-text-size",
+        "generic-size",
+    ],
+)
+def test_ocr_via_gateway_reports_limit_errors(monkeypatch, status, error_body, expected):
+    _use_gateway_http(monkeypatch, lambda request: httpx.Response(status, **error_body))
 
     with pytest.raises(AppError) as excinfo:
         gateway.ocr_via_gateway_sync(GATEWAY_KEY, GATEWAY_BASE, b"%PDF", "a.pdf")
 
-    assert excinfo.value.status_code == 429
-    assert "额度" in excinfo.value.message
-    assert "500 页/天" in excinfo.value.message
+    assert excinfo.value.status_code == status
+    assert excinfo.value.message == expected
 
 
 def test_ocr_via_gateway_rejects_oversize_before_upload(monkeypatch):
@@ -430,9 +491,10 @@ def test_parse_pdf_skips_gateway_when_not_logged_in(db, monkeypatch, fake_local)
 def test_parse_pdf_reports_gateway_reason_when_local_unavailable(db, monkeypatch):
     """网关额度用完 + 本机没装 MinerU：错误里两条信息都要有。"""
     _add_account(db)
+    detail = "今日 OCR 页数已达上限（5000/5000 页），请明天再试"
     _use_gateway_http(
         monkeypatch,
-        lambda request: httpx.Response(429, json={"detail": "quota"}),
+        lambda request: httpx.Response(429, json={"detail": detail}),
     )
 
     def _no_local(self, content, *, port, lang, formula_enable, parse_method="auto"):  # noqa: ARG001
@@ -445,7 +507,7 @@ def test_parse_pdf_reports_gateway_reason_when_local_unavailable(db, monkeypatch
 
     message = excinfo.value.message
     assert "云端 OCR 不可用" in message
-    assert "额度" in message
+    assert detail in message
     assert "本机未安装 MinerU" in message
 
 

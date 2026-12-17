@@ -53,24 +53,26 @@ def test_cancel_stops_before_next_chunk(monkeypatch, no_fitz, tmp_path):
     monkeypatch.setattr(gateway_service, "ocr_via_gateway_sync", ocr)
 
     # 第 1 段之后「文档被删除」
-    done = {"chunks": 0}
-    def should_cancel() -> bool:
-        return done["chunks"] >= 1
+    seen: list[tuple[int, int]] = []
 
-    def progress(d, t):
-        done["chunks"] += 1
+    def should_cancel() -> bool:
+        return seen[-1][0] >= 50 if seen else False
+
+    def progress(done, total):
+        seen.append((done, total))
 
     with pytest.raises(ParseCancelled):
         mineru_service._parse_pdf_via_gateway(
-            make_pdf(450),
+            make_pdf(125),
             filename="book.pdf",
             progress=progress,
             cache_dir=tmp_path,
             should_cancel=should_cancel,
         )
 
-    # 450 页本应 3 段；取消后只发了 1 段
-    assert calls == [200]
+    # 125 页本应 3 段；取消后只发了 1 段
+    assert seen == [(0, 125), (50, 125)]
+    assert calls == [50]
 
 
 def test_cancel_flags_helper():

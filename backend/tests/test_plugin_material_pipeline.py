@@ -493,13 +493,15 @@ def test_classify_llm_failure_and_timeout_are_swallowed(monkeypatch):
     result = material_pipeline.classify("正文", meta={}, kinds=kinds, deadline=deadline)
     assert result["matched"] is False
     assert result["status"] == "error"
-    assert "网关 502" in result["reason"]
+    assert result["reason"] == "网络不好，识别服务异常，已进入待补队列"
+    assert result["error"] == "网关 502"
 
     monkeypatch.setattr(material_pipeline, "CLASSIFY_TIMEOUT_SECONDS", 0.1)
     monkeypatch.setattr(material_pipeline, "_call_classifier", lambda prompt: time.sleep(1) or "{}")
     result = material_pipeline.classify("正文", meta={}, kinds=kinds, deadline=deadline)
     assert result["matched"] is False and result["status"] == "error"
     assert "超时" in result["reason"]
+    assert result["error"] == "timeout"
 
 
 def test_classify_prompt_is_injection_resistant():

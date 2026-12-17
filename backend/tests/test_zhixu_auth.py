@@ -47,7 +47,7 @@ def _reset_login_failures():
 
 
 @pytest.fixture()
-def api(db, monkeypatch):
+def api(db, isolate_login_background):
     """最小 FastAPI 应用：只挂 auth 路由，db 依赖指向测试会话。"""
     app = FastAPI()
     app.include_router(auth_api.router)
@@ -272,14 +272,15 @@ def test_zhixu_login_upserts_single_row(api, db, monkeypatch):
     tokens = iter(["tok-1", "tok-2"])
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if "users/me" in str(request.url):
+        if request.url.path == "/api/v1/auth/users/me":
             return httpx.Response(200, json={"id": 7})
-        # 登录只回 access_token（api_key=null）→ 客户端会主动建一把网关 key
-        if "api-keys" in str(request.url):
+        if request.url.path == "/api/v1/auth/gateway-key":
+            token = request.headers["authorization"].removeprefix("Bearer ")
             return httpx.Response(
                 200,
-                json={"api_key": "sk-zhixu-newkey", "prefix": "sk-zhixu-new"},
+                json={"api_key": f"sk-zhixu-{token}", "llm_base_url": "http://zhixu.test/v1"},
             )
+        assert request.url.path == "/api/v1/auth/token"
         return httpx.Response(200, json={"access_token": next(tokens)})
 
     _use_transport(monkeypatch, handler)
@@ -294,6 +295,7 @@ def test_zhixu_login_upserts_single_row(api, db, monkeypatch):
     rows = db.query(ZhixuAccount).all()
     assert len(rows) == 1
     assert rows[0].access_token == "tok-2"
+    assert rows[0].api_key == "sk-zhixu-tok-2"
     # 本地账号也只建一个
     assert db.query(AuthUser).count() == 1
 

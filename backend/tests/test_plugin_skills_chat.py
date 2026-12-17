@@ -411,12 +411,23 @@ def test_keyword_action_in_plugin_text_cannot_swallow_later_blocks(skill_plugin)
 
 
 @pytest.fixture()
-def fake_chat_agent(monkeypatch):
+def fake_chat_agent(db, monkeypatch):
     """把 send_message 里的 create_agent 换成假 agent（不调真模型）。
 
     返回 ``(created_agents, create_kwargs)``，后者可断言工具集等创建参数。
     """
+    from src.models import ZhixuAccount
     from src.services import chat as chat_module
+
+    db.add(ZhixuAccount(
+        user_id=1,
+        email="skills@example.test",
+        access_token="test-access-token",
+        base_url="https://gateway.test",
+        api_key="test-gateway-key",
+        llm_base_url="https://gateway.test/v1",
+    ))
+    db.commit()
 
     created: list[_FakeAgent] = []
     calls: list[dict] = []

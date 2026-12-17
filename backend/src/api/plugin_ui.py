@@ -46,9 +46,10 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from ..core.errors import AppError
@@ -963,6 +964,70 @@ _MEDIA_SECURITY_HEADERS = {
 }
 
 
+def _read_media_range(path: Path, start: int, length: int):
+    with path.open("rb") as stream:
+        stream.seek(start)
+        while length > 0:
+            chunk = stream.read(min(length, FileResponse.chunk_size))
+            if not chunk:
+                break
+            length -= len(chunk)
+            yield chunk
+
+
+def _media_range_response(
+    response: FileResponse,
+    request: Request,
+    path: Path,
+    total: int,
+    range_header: str,
+) -> Response:
+    """由宿主统一处理 Range，避免新版 Starlette 原生 416/400 丢失安全头。"""
+    headers = dict(response.headers)
+    match = re.fullmatch(
+        r"bytes=([0-9]{0,20})-([0-9]{0,20})",
+        range_header.strip(),
+        flags=re.IGNORECASE,
+    )
+    if match is None or not any(match.groups()):
+        return StreamingResponse(
+            _read_media_range(path, 0, total),
+            status_code=200,
+            headers=headers,
+        )
+    if_range = request.headers.get("if-range")
+    if if_range is not None and if_range not in (
+        response.headers.get("etag"),
+        response.headers.get("last-modified"),
+    ):
+        return StreamingResponse(
+            _read_media_range(path, 0, total),
+            status_code=200,
+            headers=headers,
+        )
+
+    first, last = match.groups()
+    if first:
+        start = int(first)
+        end = min(int(last), total - 1) if last else total - 1
+    else:
+        start = max(0, total - int(last))
+        end = total - 1
+    if start > end:
+        headers["content-range"] = f"bytes */{total}"
+        headers["content-length"] = "0"
+        return Response(status_code=416, headers=headers)
+
+    length = end - start + 1
+    headers["content-range"] = f"bytes {start}-{end}/{total}"
+    headers["content-length"] = str(length)
+    return StreamingResponse(
+        _read_media_range(path, start, length),
+        status_code=206,
+        headers=headers,
+    )
+
+
 @router.get("/c6/media/{plugin_id}/{token}/{path:path}")
 def serve_c6_media(plugin_id: str, token: str, path: str, request: Request) -> Response:
     """服务 C6 插件 bundle 内的媒体文件（图片/音频/视频；**支持 Range**）。
@@ -973,8 +1038,10 @@ def serve_c6_media(plugin_id: str, token: str, path: str, request: Request) -> R
     （仍加载 + ``ui_c6`` + 内置/verified/official，403）→ 真实路径解析（符号链接
     逃逸/黑名单/不存在 404）。
 
-    响应由 ``FileResponse`` 实现 HTTP Range：单区间 206 + ``Content-Range``；
-    不可满足的区间 416；多区间 ``multipart/byteranges``。``Cache-Control:
+    带 ``Range`` 的请求统一由宿主解析：单字节区间返回 206 + ``Content-Range``，
+    不可满足或越界区间返回 416；语法无效或未支持的多区间按 RFC 9110 忽略，
+    返回完整 200。所有分支都保留安全头与 ``Accept-Ranges: bytes``，不把
+    Range 交回 Starlette 原生 ``FileResponse``。``Cache-Control:
     private, max-age=300`` 与 token TTL 对齐（private 防共享缓存保存签名 URL），
     并带 ``nosniff`` / CSP ``sandbox`` / ``Referrer-Policy: no-referrer``。
     token 不写日志、不拼进错误文案。
@@ -995,14 +1062,26 @@ def serve_c6_media(plugin_id: str, token: str, path: str, request: Request) -> R
     if file_path is None:
         raise HTTPException(status_code=404, detail="资源不存在")
     try:
-        if file_path.stat().st_size > c6.MAX_MEDIA_FILE_BYTES:
+        stat_result = file_path.stat()
+        if stat_result.st_size > c6.MAX_MEDIA_FILE_BYTES:
             raise HTTPException(status_code=404, detail="资源不存在")
     except OSError:
         raise HTTPException(status_code=404, detail="资源不存在") from None
-    return FileResponse(
+    response = FileResponse(
         path=file_path,
         media_type=media_type,
-        headers=dict(_MEDIA_SECURITY_HEADERS),
+        headers={**_MEDIA_SECURITY_HEADERS, "Accept-Ranges": "bytes"},
+        stat_result=stat_result,
+    )
+    range_header = request.headers.get("range")
+    if range_header is None:
+        return response
+    return _media_range_response(
+        response,
+        request,
+        file_path,
+        stat_result.st_size,
+        range_header,
     )
 
 

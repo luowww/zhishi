@@ -222,10 +222,10 @@ def test_generate_ready_enqueues_plan_and_initial_progress(db, service, monkeypa
 
     levels = [_levels()[0]]
 
-    async def fake_build_levels(_db, _plan):
-        return levels, None
+    async def fake_agent_levels(_db, _plan, _title, _key_points):
+        return levels
 
-    monkeypatch.setattr(service, "_build_levels", fake_build_levels)
+    monkeypatch.setattr(service, "_agent_levels", fake_agent_levels)
     monkeypatch.setattr(service, "_ensure_chat_session", lambda _db, _plan: None)
     monkeypatch.setattr(service, "_sync_plan_message", lambda *_args: None)
 

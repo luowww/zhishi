@@ -1,6 +1,6 @@
 """断点续跑 + OCR 进度：一段 OCR 要 2 分钟，失败重试不能重头再来。
 
-实测场景：800 页的书分 4 段，第 3 段遇到 504，整本重跑 → 又白烧 400 页额度。
+任务中途失败后重跑时，已成功的页段必须复用磁盘缓存，避免重复消耗额度。
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ import sys
 
 import pytest
 
+from src.core.errors import AppError
 from src.services import gateway as gateway_service
 from src.services import kb as kb_service
 from src.services.mineru import mineru_service
@@ -54,54 +55,55 @@ def fake_gateway(monkeypatch):
     return calls
 
 
-def test_progress_callback_reports_running_total(monkeypatch, no_fitz, fake_gateway, tmp_path):
+def test_progress_callback_reports_running_total(no_fitz, fake_gateway, tmp_path):
     seen: list[tuple[int, int]] = []
 
     mineru_service._parse_pdf_via_gateway(
-        make_pdf(450),
+        make_pdf(125),
         filename="book.pdf",
         progress=lambda done, total: seen.append((done, total)),
         cache_dir=tmp_path,
     )
 
-    assert seen == [(200, 450), (400, 450), (450, 450)]
+    assert seen == [(0, 125), (50, 125), (100, 125), (125, 125)]
 
 
 def test_resume_skips_already_done_chunks(monkeypatch, no_fitz, fake_gateway, tmp_path):
-    """第一次：第 2 段失败；第二次：只补第 2 段，第 1 段直接复用缓存。"""
+    """第一次：第 2 段配额不足。恢复后复用第 1 段，只请求后两段。"""
     good = gateway_service.ocr_via_gateway_sync
-    state = {"calls": 0}
+    content = make_pdf(125)
 
     def flaky(api_key, base_url, content, filename="document.pdf"):
-        state["calls"] += 1
-        if state["calls"] == 2:
-            raise RuntimeError("HTTP 504")
+        if fake_gateway:
+            raise AppError("OCR 额度不足", status_code=429)
         return good(api_key, base_url, content, filename)
 
     monkeypatch.setattr(gateway_service, "ocr_via_gateway_sync", flaky)
 
-    with pytest.raises(Exception):
+    with pytest.raises(AppError, match="第 51–100 页云端 OCR 失败"):
         mineru_service._parse_pdf_via_gateway(
-            make_pdf(450), filename="book.pdf", cache_dir=tmp_path
+            content, filename="book.pdf", cache_dir=tmp_path
         )
 
     # 第 1 段的结果必须已经落盘
     cached = sorted(p.name for p in tmp_path.glob("ocr_*.json"))
-    assert cached == ["ocr_00001_00200.json"]
+    assert cached == ["ocr_00001_00050.json"]
+    assert [pages for pages, _ in fake_gateway] == [50]
 
     # 第二次：只应该请求后两段
-    calls_before = state["calls"]
+    fake_gateway.clear()
     monkeypatch.setattr(gateway_service, "ocr_via_gateway_sync", good)
     out = mineru_service._parse_pdf_via_gateway(
-        make_pdf(450), filename="book.pdf", cache_dir=tmp_path
+        content, filename="book.pdf", cache_dir=tmp_path
     )
 
-    assert out["total_pages"] == 450
-    assert state["calls"] == calls_before  # 第二次没再打网络（除被替换的 good 外）
+    assert out["total_pages"] == 125
+    assert [page["page"] for page in out["page_mds"]] == list(range(1, 126))
+    assert [pages for pages, _ in fake_gateway] == [50, 25]
     assert sorted(p.name for p in tmp_path.glob("ocr_*.json")) == [
-        "ocr_00001_00200.json",
-        "ocr_00201_00400.json",
-        "ocr_00401_00450.json",
+        "ocr_00001_00050.json",
+        "ocr_00051_00100.json",
+        "ocr_00101_00125.json",
     ]
 
 

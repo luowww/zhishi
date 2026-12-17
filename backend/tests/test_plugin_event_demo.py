@@ -23,6 +23,7 @@ import time
 import zipfile
 
 import pytest
+from starlette.datastructures import Address
 
 from src.core.config import config
 from src.plugins import events, external, hooks, log_buffer
@@ -61,9 +62,10 @@ def _status_item() -> dict:
 
 
 class _JsonRequest:
-    """最小 Request 替身：只用到 install_plugin 的 headers / json()。"""
+    """从本机请求安装本地目录，与桌面客户端的请求一致。"""
 
     headers = {"content-type": "application/json"}
+    client = Address("127.0.0.1", 30000)
 
     def __init__(self, body: dict) -> None:
         self._body = body

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from src.core.storage import storage
 from src.models import ExamPaper
 from src.plugins.builtin.english import listening
 
@@ -27,6 +28,8 @@ def test_listening_bind_and_list(db):
     data = _FakeData()
     api = type("FakeApi", (), {"data": data})()
     routes = {path: handler for path, handler, _ in listening.build_routes(api)}
+    first_audio = storage.save_upload("a.mp3", b"first audio")
+    second_audio = storage.save_upload("b.mp3", b"second audio")
 
     result = routes["/listening/bind"](
         listening.ListeningBindIn(
@@ -38,7 +41,7 @@ def test_listening_bind_and_list(db):
         db=db,
     )
     assert result["ok"] is True
-    listed = routes["/listening"]()
+    listed = routes["/listening"](db=db)
     assert listed["total"] == 1
     assert listed["units"][0]["section_id"] == "0"
 
@@ -51,7 +54,15 @@ def test_listening_bind_and_list(db):
         ),
         db=db,
     )
-    assert len(routes["/listening"]()["units"]) == 1
+    listed = routes["/listening"](db=db)
+    assert listed["total"] == 1
+    assert listed["units"][0]["media_url"] == "/api/v1/media/audio/b.mp3"
+
+    # 音频只存在于另一台设备时，本机保留绑定但不展示无法播放的条目。
+    first_audio.unlink()
+    second_audio.unlink()
+    assert routes["/listening"](db=db)["units"] == []
+    assert data.rows["doc_test"]["units"][0]["media_url"] == "/api/v1/media/audio/b.mp3"
 
 
 def test_listening_page_has_dynamic_list():

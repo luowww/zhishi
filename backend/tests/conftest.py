@@ -55,6 +55,16 @@ def _reset_current_user():
         switch_user(None, persist=False)
 
 
+@pytest.fixture()
+def isolate_login_background(monkeypatch):
+    """登录接口测试只跑请求内的逻辑，避免后台同步跨用例访问重建中的库。"""
+    from src.api import auth
+    from src.services import gateway_key_refresher
+
+    monkeypatch.setattr(auth, "_post_login_sync_background", lambda: None)
+    monkeypatch.setattr(gateway_key_refresher, "start_refresher", lambda *args, **kwargs: None)
+
+
 @pytest.fixture(scope="session")
 def engine():
     """测试用的 SQLite 引擎（每个用例前重建表）。"""

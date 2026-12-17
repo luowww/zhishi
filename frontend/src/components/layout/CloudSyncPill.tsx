@@ -18,6 +18,7 @@ import { authApi } from "@/lib/api"
 import { useSyncStatus, type CloudSyncVisualState } from "@/context/SyncStatusContext"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { StorageDialog } from "./StorageDialog"
+import { normalizePointsDisplay, type PointsSnapshot } from "@/lib/pointsDisplay"
 import { cn } from "@/lib/utils"
 
 const DOT_CLASS: Record<CloudSyncVisualState, string> = {
@@ -63,13 +64,7 @@ export function CloudSyncPill({
     useSyncStatus()
   const [open, setOpen] = useState(false)
   const [storageOpen, setStorageOpen] = useState(false)
-  const [points, setPoints] = useState<{
-    balance: number
-    available: number
-    frozen_amount: number
-    display_balance: number
-    currency: string
-  } | null>(null)
+  const [points, setPoints] = useState<PointsSnapshot | null>(null)
   const [pointsError, setPointsError] = useState("")
   const [storage, setStorage] = useState<{
     used_bytes: number
@@ -254,19 +249,40 @@ export function CloudSyncPill({
                 onNavigate?.()
                 navigate("/settings#sync")
               }}
-              className="flex h-[32px] w-full items-center justify-between gap-2 rounded-[6px] px-2.5 text-[12.5px] text-ink-soft transition-colors can-hover:hover:bg-hover-soft can-hover:hover:text-ink outline-none focus-visible:ring-2 focus-visible:ring-sea/35"
+              className="flex min-h-8 w-full flex-col justify-center rounded-[6px] px-2.5 py-1 text-left text-[12.5px] text-ink-soft transition-colors can-hover:hover:bg-hover-soft can-hover:hover:text-ink outline-none focus-visible:ring-2 focus-visible:ring-sea/35"
             >
-              <span className="inline-flex items-center gap-2">
-                <Coins className="h-3.5 w-3.5 text-ink-disabled" strokeWidth={1.8} />
-                积分余额
+              <span className="flex w-full items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2">
+                  <Coins className="h-3.5 w-3.5 text-ink-disabled" strokeWidth={1.8} />
+                  积分余额
+                </span>
+                <span className="tabular-nums font-medium text-ink">
+                  {(() => {
+                    if (!points) return pointsError ? "不可用" : "—"
+                    const normalized = normalizePointsDisplay(points)
+                    return normalized.total !== null ? normalized.total.toLocaleString("zh-CN") : "—"
+                  })()}
+                </span>
               </span>
-              <span className="tabular-nums font-medium text-ink">
-                {points
-                  ? Math.round(points.display_balance ?? points.available ?? points.balance)
-                  : pointsError
-                    ? "不可用"
-                    : "—"}
-              </span>
+              {(() => {
+                if (!points) return null
+                const normalized = normalizePointsDisplay(points)
+                if (normalized.frozen !== null) {
+                  return (
+                    <span className="self-end break-all text-right text-[11px] leading-normal tabular-nums text-ink-disabled">
+                      可用 {normalized.available !== null ? normalized.available.toLocaleString("zh-CN") : "—"} · 冻结 {normalized.frozen.toLocaleString("zh-CN")}
+                    </span>
+                  )
+                }
+                if (normalized.total === null && normalized.available !== null) {
+                  return (
+                    <span className="self-end break-all text-right text-[11px] leading-normal tabular-nums text-ink-disabled">
+                      可用 {normalized.available.toLocaleString("zh-CN")}
+                    </span>
+                  )
+                }
+                return null
+              })()}
             </button>
           )}
 

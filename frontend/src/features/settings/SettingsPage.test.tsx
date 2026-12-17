@@ -1,17 +1,15 @@
-import { render, screen, waitFor } from "@testing-library/react"
+import { render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter } from "react-router-dom"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { SettingsPage } from "./SettingsPage"
 
-/**
- * 设置页「云端同步」卡片：账号 / 上次同步时间 / 待同步条数 / 立即同步。
- * 页面很大，这里只关心这张卡片 —— AppShell 与档案接口都 mock 掉。
- */
 const zhixuStatusMock = vi.fn()
 const zhixuSyncStatusMock = vi.fn()
 const zhixuSyncMock = vi.fn()
+const pointsMock = vi.fn()
+const getLlmMock = vi.fn()
 const toastSuccessMock = vi.fn()
 const toastErrorMock = vi.fn()
 const getProfileMock = vi.fn()
@@ -47,16 +45,8 @@ vi.mock("@/lib/api", () => ({
     cleanup: () => Promise.resolve({ deleted: 0, freed_bytes: 0 }),
   },
   systemApi: {
-    getLlm: () =>
-      Promise.resolve({
-        api_key: "",
-        api_key_set: false,
-        base_url: "https://api.deepseek.com",
-        model_name: "deepseek-chat",
-        env_path: "/tmp/tina.env",
-      }),
+    getLlm: () => getLlmMock(),
     getMineru: () => Promise.reject(new Error("未就绪")),
-    putLlm: () => Promise.resolve({}),
     putMineru: () => Promise.resolve({}),
     installMineru: () => Promise.resolve({ state: "idle", log: [] }),
     releaseMineru: () => Promise.resolve({}),
@@ -66,6 +56,8 @@ vi.mock("@/lib/api", () => ({
     zhixuStatus: (...args: unknown[]) => zhixuStatusMock(...args),
     zhixuSyncStatus: (...args: unknown[]) => zhixuSyncStatusMock(...args),
     zhixuSync: (...args: unknown[]) => zhixuSyncMock(...args),
+    points: () => pointsMock(),
+    storage: () => Promise.resolve({ used_bytes: 0, limit_bytes: 1024 }),
   },
 }))
 
@@ -80,6 +72,8 @@ function renderSettings() {
 describe("设置页 · 云端同步卡片", () => {
   beforeEach(() => {
     getProfileMock.mockReset().mockResolvedValue({ nickname: "Tina", role: "", goal: null })
+    getLlmMock.mockReset().mockResolvedValue({ provider: "tina_env", env_path: "/tmp/tina.env" })
+    pointsMock.mockReset().mockResolvedValue({ balance: 0, available: 0, frozen_amount: 0, display_balance: 0 })
     putGoalMock.mockReset().mockResolvedValue({})
     zhixuStatusMock.mockReset()
     zhixuSyncStatusMock.mockReset()
@@ -137,6 +131,64 @@ describe("设置页 · 云端同步卡片", () => {
     expect(screen.getByText("未连接")).toBeInTheDocument()
   })
 
+  it.each([
+    { available: 20, frozen: 80, description: "100 积分（可用 20 · 处理中冻结 80）" },
+    { available: 100, frozen: 0, description: "100 积分（可用 100）" },
+  ])("积分冻结额为 $frozen 时显示对应余额明细", async ({ available, frozen, description }) => {
+    pointsMock.mockResolvedValue({ balance: 120, available, frozen_amount: frozen, display_balance: 100 })
+    renderSettings()
+
+    expect(await screen.findByText(description)).toBeInTheDocument()
+  })
+
+  it("未登录时提示获取短效网关 Key 的方式，网关分组没有保存按钮", async () => {
+    zhixuStatusMock.mockResolvedValue({ configured: true, logged_in: false })
+    const user = userEvent.setup()
+    renderSettings()
+
+    await user.click(await screen.findByRole("button", { name: "高级与开发者选项" }))
+    const heading = screen.getByRole("heading", { name: "云端 LLM 网关" })
+    const group = within(heading.closest("section")!)
+    expect(group.getByText("需登录竹渐账号以获取云端短效网关 Key。")).toBeInTheDocument()
+    expect(group.queryByRole("button", { name: "保存" })).toBeNull()
+    expect(group.queryByText(/tina\.env/)).toBeNull()
+  })
+
+  it("display_balance 缺失时不会把 available 伪装成总额，且仍展示可用与冻结", async () => {
+    pointsMock.mockResolvedValue({
+      balance: 150,
+      available: 0,
+      frozen_amount: 100,
+      display_balance: null,
+      currency: "POINT",
+    })
+    renderSettings()
+    expect(await screen.findByText("—（可用 0 · 处理中冻结 100）")).toBeInTheDocument()
+  })
+
+  it("网关状态读取失败时明确提示读取失败，展开高级选项会重新拉取", async () => {
+    getLlmMock
+      .mockRejectedValueOnce(new Error("timeout"))
+      .mockResolvedValueOnce({ provider: "gateway", model_name: "deepseek-flash" })
+    const user = userEvent.setup()
+    renderSettings()
+
+    await waitFor(() => expect(getLlmMock).toHaveBeenCalledTimes(1))
+    await user.click(await screen.findByRole("button", { name: "高级与开发者选项" }))
+    await waitFor(() => expect(getLlmMock).toHaveBeenCalledTimes(2))
+    expect(await screen.findByText("deepseek-flash")).toBeInTheDocument()
+  })
+
+  it("网关就绪时显示云端模型名和短效 Key 自动续期", async () => {
+    getLlmMock.mockResolvedValue({ provider: "gateway", model_name: "deepseek-flash" })
+    const user = userEvent.setup()
+    renderSettings()
+
+    await user.click(await screen.findByRole("button", { name: "高级与开发者选项" }))
+    expect(await screen.findByText("deepseek-flash")).toBeInTheDocument()
+    expect(screen.getByText(/短效 Key 由客户端自动续期/)).toBeInTheDocument()
+  })
+
   it("点「立即同步」→ 调 /sync/run → toast 结果", async () => {
     const user = userEvent.setup()
     renderSettings()
@@ -189,12 +241,13 @@ describe("设置页 · 云端同步卡片", () => {
     }
     expect(screen.getByText("Tina 服务运行正常")).toBeInTheDocument()
     expect(screen.queryByText("插件与扩展管理")).toBeNull()
-    expect(screen.queryByRole("heading", { name: "LLM 网关与自定义 Key" })).toBeNull()
+    expect(screen.queryByRole("heading", { name: "云端 LLM 网关" })).toBeNull()
     await user.click(screen.getByRole("button", { name: "高级与开发者选项" }))
-    for (const name of ["LLM 网关与自定义 Key", "MinerU 备用识别引擎", "本地与云端服务地址"]) {
+    for (const name of ["云端 LLM 网关", "MinerU 备用识别引擎", "本地与云端服务地址"]) {
       expect(screen.getByRole("heading", { name })).toBeInTheDocument()
     }
     expect(screen.getByRole("button", { name: /Tina 工作规则/ })).toBeInTheDocument()
+    expect(await screen.findByText(/OCR 不扣积分，单文件上限 200MB.*30MB \/ 50 页.*每日页数上限以云端网关配额为准/)).toBeInTheDocument()
 
     const lightBtn = screen.getByRole("button", { name: "浅色" })
     expect(lightBtn.parentElement?.className).toContain("self-start")

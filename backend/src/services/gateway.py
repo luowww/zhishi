@@ -1,18 +1,15 @@
 """zhixu **LLM 网关**（OpenAI 兼容 + MinerU OCR 代理）的客户端封装。
 
-zhixu 上线网关后，用户**不用再自己配 DeepSeek key / MinerU token**：
-登录 zhixu 时 ``/auth/token`` 会下发 ``api_key``（``sk-zhixu-xxx``）和
-``llm_base_url``（``https://xxx/v1``），存在本地 ``zhixu_accounts`` 表里，
-本模块就是「怎么用这对凭据」的唯一入口：
+登录竹渐账号后，客户端获取网关短效 Key 并自动续期。凭据和网关地址保存在
+本地 ``zhixu_accounts`` 表，由本模块统一读取。
 
-- :func:`resolve_llm_config`：LLM 调用优先走网关，没登录才 fallback ``tina.env``
+- :func:`resolve_llm_config`：LLM 调用固定走云端网关，不回退本地 ``tina.env`` 的凭据
 - :func:`ocr_via_gateway` / :func:`ocr_via_gateway_sync`：扫描件走 ``POST /v1/ocr``
-- :func:`gateway_status`：给设置页看的「现在是哪条路」
-
-两条约定（都是 zhixu 那边的限制，我们只做翻译）：
+- :func:`gateway_status`：提供网关就绪状态及设置接口所需的配置摘要
 
 - 网关只接受注册表里的 ``model_id``（默认 ``deepseek-flash``）
-- OCR 限 **500 页/用户/天**、**50MB/次**；超限是 429 / 413，要翻成人话
+- 云端 OCR 不扣积分，单文件上限为 200MB，日页数额度由云端网关配置；
+  MineruService 通常按约 30MB / 50 页分片，超限时优先展示网关返回的说明。
 
 本模块只读凭据、不发 LLM 请求（LLM 由 tina 的 ``BaseAPI`` 发，见 ``core/llm.py``）。
 """
@@ -37,18 +34,14 @@ from ..models import ZhixuAccount
 logger = logging.getLogger(__name__)
 
 #: 网关的默认模型（zhixu 注册表里的 model_id）。
-#: 只有「登录了网关」时才用它；用户自己配 tina.env 时模型名仍以 MODEL_NAME 为准。
 #: 实际取值见 ``config.gateway_model``（可用 ZHIXU_GATEWAY_MODEL / config.yml 覆盖）。
 GATEWAY_MODEL = "deepseek-flash"
 
 #: 扫描件 OCR 的接口路径（llm_base_url 已经带了 ``/v1``，所以拼 ``/ocr``）
 OCR_PATH = "/ocr"
 
-#: 网关 OCR 的单次上限（zhixu 侧限制，仅用于提前给友好提示）
-# 单文件上限：MinerU 云端硬限 200MB，客户端不再收得比它更紧
-# （教科书扫描件动辄 100~180MB，卡 50MB 会让用户「上传了但永远解析不了」）
+#: 网关 OCR 单文件大小上限，用于上传前检查。
 OCR_MAX_BYTES = 200 * 1024 * 1024
-OCR_DAILY_PAGES = 500
 
 _OCR_TIMEOUT = float(os.environ.get("ZHISHI_OCR_TIMEOUT") or 300.0)  # 单段 OCR 上限；超时写失败原因，不无限挂起
 _OCR_CONNECT_TIMEOUT = 15.0
@@ -67,18 +60,14 @@ def _session(db: Optional[Session] = None):
 
 
 def get_gateway_account(db: Optional[Session] = None) -> Optional[ZhixuAccount]:
-    """当前库里的 zhixu 账号（读不到返回 None，**不抛异常**）。
-
-    这里刻意吞掉异常：数据库还没初始化 / 表还没建时，LLM 调用应该安静地
-    fallback 到 tina.env，而不是让整个对话挂掉。
-    """
+    """读取当前库里的云端账号；查询失败时按网关凭据未就绪处理。"""
     from . import zhixu_auth
 
     session, owned = _session(db)
     try:
         return zhixu_auth.get_account(session)
     except Exception:  # noqa: BLE001 - 读不到凭据不算错误
-        logger.debug("读取 zhixu 账号失败（将 fallback tina.env）", exc_info=True)
+        logger.debug("读取云端账号失败，网关凭据未就绪", exc_info=True)
         return None
     finally:
         if owned:
@@ -136,7 +125,7 @@ def gateway_credentials(db: Optional[Session] = None) -> Optional[tuple[str, str
 
 
 def resolve_llm_config(db: Optional[Session] = None) -> tuple[str, str, str]:
-    """LLM 调用固定走 zhixu 网关；不再回退本地 tina.env key。"""
+    """读取自动续期的云端网关凭据，凭据未就绪时返回空配置。"""
     creds = gateway_credentials(db)
     if creds is not None:
         return creds[0], creds[1], config.gateway_model
@@ -144,7 +133,7 @@ def resolve_llm_config(db: Optional[Session] = None) -> tuple[str, str, str]:
 
 
 def gateway_status(db: Optional[Session] = None) -> dict:
-    """设置页用：现在 LLM 走哪条路、网关凭据是什么（key 已脱敏）。"""
+    """返回网关就绪状态和脱敏凭据，保留旧设置接口所需的本地配置摘要。"""
     account = get_gateway_account(db)
     creds = gateway_credentials(db)
     env = tina_env.read_env()
@@ -266,30 +255,39 @@ def _ocr_request(
 
 def _error_detail(resp: httpx.Response) -> str:
     """把网关的错误翻成人话（429 额度 / 413 体积 / 401 凭据）。"""
-    detail = ""
+    is_limit_error = resp.status_code in (429, 413)
     try:
         body = resp.json()
     except ValueError:
-        body = None
-    if isinstance(body, dict):
-        raw = body.get("detail") or body.get("message") or body.get("error")
-        if isinstance(raw, dict):
-            raw = raw.get("message")
-        detail = str(raw or "").strip()
-    elif isinstance(body, str):
-        detail = body.strip()[:200]
+        content_type = resp.headers.get("content-type", "").partition(";")[0]
+        body = resp.text if is_limit_error and content_type in ("", "text/plain") else None
 
-    if resp.status_code == 429:
-        return (
-            f"云端 OCR 今日额度已用完（{OCR_DAILY_PAGES} 页/天）"
-            "，可改用本地 MinerU 或明天再试"
-            + (f"：{detail}" if detail else "")
-        )
-    if resp.status_code == 413:
-        return (
-            f"文件超过云端 OCR 上限（{OCR_MAX_BYTES // (1024 * 1024)}MB），请压缩后重试"
-            + (f"：{detail}" if detail else "")
-        )
+    if isinstance(body, dict):
+        candidates = [body.get(field) for field in ("detail", "message", "error")]
+    else:
+        candidates = [body]
+    details = []
+    for candidate in candidates:
+        if isinstance(candidate, dict):
+            candidate = candidate.get("message")
+        if isinstance(candidate, str) and candidate.strip():
+            details.append(candidate.strip())
+
+    if is_limit_error:
+        for detail in details:
+            if re.search(r"[\u3400-\u9fff]", detail):
+                return detail
+        detail = details[0] if details else ""
+        if resp.status_code == 429:
+            if detail and re.search(r"daily|page|quota", detail, re.IGNORECASE):
+                return f"云端 OCR 今日页数额度已用完，请明天再试或改用本地 MinerU：{detail}"
+            if detail:
+                return f"云端 OCR 请求过于频繁，请稍后重试：{detail}"
+            return "云端 OCR 今日页数额度已用完或请求过于频繁，请稍后重试或改用本地 MinerU"
+        base_413 = "文件超过云端 OCR 大小上限，请压缩或分段后重试"
+        return f"{base_413}：{detail}" if detail else base_413
+
+    detail = details[0] if details else ""
     if resp.status_code in (401, 403):
         return "网关凭据无效，请退出后重新登录 zhixu" + (f"：{detail}" if detail else "")
     return detail or f"网关 OCR 失败（HTTP {resp.status_code}）"

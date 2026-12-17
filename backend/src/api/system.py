@@ -116,12 +116,11 @@ class MineruSettingsUpdate(BaseModel):
     ocr_via_gateway: Optional[bool] = None
 
 
-# ---- LLM（zhixu 网关 优先 / tina.env 兜底）----
+# ---- LLM（云端网关路由状态 + 兼容旧 tina.env 视图）----
 #
-# 登录了 zhixu 的用户不用配 key：网关凭据（sk-zhixu-xxx + https://xxx/v1）在登录时
-# 存进本地表，LLM 与扫描件 OCR 都走它（见 services/gateway.py）。
-# 没登录 / 没拿到网关 key 时才回落到 `tina.env`（Android 上用户拿不到这个文件，
-# 只能通过设置页填）。
+# 运行时所有 AI 调用均固定走云端网关（短效 Key 自动续期，缺凭据时返回
+# 503 LLM_NOT_READY，不再回退本地 tina.env）；以下 `tina_env` 字段仅作为
+# 旧接口兼容视图保留。
 
 
 class LlmSettingsOut(BaseModel):
@@ -130,11 +129,11 @@ class LlmSettingsOut(BaseModel):
     base_url: str = ""
     model_name: str = ""
     env_path: str = ""
-    # 「现在是哪条路」：gateway=zhixu 云端网关；tina_env=本地配置文件
+    # 路由状态：gateway=云端网关就绪；tina_env=旧接口兼容视图（运行时不会自动回退 tina.env）
     provider: Literal["gateway", "tina_env"] = "tina_env"
     gateway_ready: bool = False
     gateway_email: Optional[str] = None
-    # tina.env 里有没有用户自己填的 key（网关挂了好回退）
+    # 旧配置视图：tina.env 里是否残留本地 key（仅兼容展示，运行时不生效）
     local_key_set: bool = False
     # 扫描件是否用云端 OCR（网关）—— 和 MinerU 设置里的是同一个开关
     ocr_via_gateway: bool = True
@@ -163,7 +162,7 @@ def _write_tina_env(updates: dict) -> None:
 
 
 def _llm_out(db: Optional[Session] = None) -> LlmSettingsOut:
-    """LLM 配置视图：登录了网关就显示网关（key 脱敏），否则显示 tina.env。"""
+    """LLM 配置视图：网关就绪时显示云端网关（key 脱敏），否则返回旧接口兼容的 tina.env 视图。"""
     from ..services import gateway
 
     status = gateway.gateway_status(db)
@@ -216,7 +215,7 @@ def mineru_release():
 
 @router.get("/llm", response_model=LlmSettingsOut)
 def get_llm_settings(db: Session = Depends(get_db)) -> LlmSettingsOut:
-    """LLM 配置：登录了 zhixu 就显示网关（key 脱敏），否则显示 tina.env。"""
+    """LLM 状态与兼容配置视图：网关就绪返回云端网关信息，否则返回旧接口兼容的 tina_env 视图。"""
     return _llm_out(db)
 
 
@@ -224,10 +223,10 @@ def get_llm_settings(db: Session = Depends(get_db)) -> LlmSettingsOut:
 def put_llm_settings(
     body: LlmSettingsUpdate, db: Session = Depends(get_db)
 ) -> LlmSettingsOut:
-    """保存 LLM 配置。
+    """保存 LLM 兼容配置。
 
-    - ``api_key`` / ``base_url`` / ``model_name`` 写进 ``tina.env``（**兜底**配置；
-      走网关时这些不生效，但网关挂了能自动回落）
+    - ``api_key`` / ``base_url`` / ``model_name`` 仅写入旧版 ``tina.env``（兼容保留；
+      运行时 LLM 固定走云端网关，不会自动回退 ``tina.env``）
     - ``ocr_via_gateway`` 写进 ``config.yml``（扫描件是否优先走网关 OCR）
     """
     updates: dict = {}

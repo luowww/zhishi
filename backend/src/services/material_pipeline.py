@@ -1714,9 +1714,12 @@ def _generate_text(prompt: str, *, system_prompt: str, timeout: float) -> str:
     （review P1-2 已记录）。**测试永远 monkeypatch 上层 ``_call_classifier`` /
     ``_generate_text``**，不要在单测里走到这里（会产生真实费用）。
     """
-    from ..core.llm import create_agent, visible_assistant_delta
+    from ..core.llm import LONG_OUTPUT_MAX_TOKENS, create_agent, visible_assistant_delta
 
-    agent = create_agent(system_prompt=system_prompt)
+    agent = create_agent(
+        system_prompt=system_prompt,
+        max_tokens=LONG_OUTPUT_MAX_TOKENS,
+    )
     chunks: list[str] = []
     started = time.monotonic()
 

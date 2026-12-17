@@ -1,4 +1,4 @@
-# 知拾本地配置示例：复制为 config.yml 再按需修改（勿把真实密钥提交进仓库）
+# 竹渐本地配置示例：复制为 config.yml 再按需修改（勿把真实密钥提交进仓库）
 # 相对路径均以 backend/ 为基准；也可在设置页修改 MinerU 等项。
 storage_dir: ./storage
 image_base_dir: ./storage/images
@@ -22,22 +22,14 @@ ocr_via_gateway: true
 # 网关用的模型名（zhixu 注册表里的 model_id）。网关只认注册表里的 id，
 # 想换模型改这里（或环境变量 ZHIXU_GATEWAY_MODEL）。
 gateway_model: deepseek-flash
-# 网关流式兜底：zhixu 网关的 /v1/chat/completions 在 stream=true 时**不转发
-# delta.tool_calls**（非流式正常），而知拾全链路走流式，导致 Agent 拿不到工具
-# 调用、Tina 一句话都不说（引导页卡死就是这么来的）。开着时，一旦整轮流里
-# 「既没有正文也没有工具调用」，就用非流式补取一次。
-# 网关侧修好后可以关掉（false）或删掉这段；排查时也可用环境变量
-# ZHISHI_GATEWAY_STREAM_GUARD=0 做 A/B 对比。
-gateway_stream_guard: true
+# 当前云端网关支持流式 delta.tool_calls。默认关闭非流式补取，避免额外请求计费。
+# 排查丢失流式工具调用的旧网关时，可设为 true 或设置 ZHISHI_GATEWAY_STREAM_GUARD=1。
+gateway_stream_guard: false
 
 # ── zhixu（云端服务器）─────────────────────────────────────
 # 本地后端把登录/注册/同步请求代理到这台服务器（见 docs/zhixu-sync-contract.md）。
-# 未登录云端也能用本地全部功能（离线优先）。
-#
-# 登录 zhixu 后，服务端会下发 LLM 网关凭据（api_key + llm_base_url，存在本地库的
-# zhixu_accounts 表里）：对话/出题/编排走网关模型，扫描件走网关 OCR，
-# 用户不用再自己配 DeepSeek key / MinerU token。
-# 没登录（或网关不可用）时才回落到 tina.env 里的 LLM_API_KEY / BASE_URL / MODEL_NAME。
+# 对话、出题和编排固定走云端 LLM 网关。登录竹渐账号后获取短效 Key，客户端自动续期。
+# 网关凭据未就绪时，AI 功能暂不可用，不回退本地 tina.env 的凭据。
 zhixu:
   base_url: "http://127.0.0.1:8765"   # 用户可在设置页改
   timeout_seconds: 15

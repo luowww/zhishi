@@ -14,6 +14,7 @@ import { Switch } from "@/components/ui/switch"
 import { useAuth } from "@/context/AuthContext"
 import { useSyncStatus } from "@/context/SyncStatusContext"
 import { authApi, getStoredApiBase, profileApi, systemApi, tasksApi, uploadsApi, type LlmSettings, type MineruSettings, type UserProfile, type ZhixuStatus, type ZhixuSyncStatus } from "@/lib/api"
+import { formatPointsSettingsDescription } from "@/lib/pointsDisplay"
 import { cn } from "@/lib/utils"
 import { humanizeError } from "@/lib/errors"
 import { MSG_UNSUPPORTED, reportSyncFailure, resumeSyncEndpoint } from "@/lib/syncFailure"
@@ -39,21 +40,8 @@ export function SettingsPage() {
     return () => window.clearTimeout(timer)
   }, [location.hash])
 
-  /** LLM 配置：登录了 zhixu 走云端网关（gateway），否则读 tina.env */
-  const [llm, setLlm] = useState<LlmSettings>({
-    api_key: "",
-    api_key_set: false,
-    base_url: "",
-    model_name: "",
-    env_path: "",
-    provider: "tina_env",
-    gateway_ready: false,
-  })
-  const [llmKeyInput, setLlmKeyInput] = useState("")
-  const [llmBase, setLlmBase] = useState("")
-  const [llmModel, setLlmModel] = useState("")
-  const [llmSaving, setLlmSaving] = useState(false)
-  const [llmSaved, setLlmSaved] = useState(false)
+  const [llm, setLlm] = useState<LlmSettings | null>(null)
+  const [llmStatus, setLlmStatus] = useState<"loading" | "ready" | "error">("loading")
 
   /** 关键词强调色与空白二刷偏好（纯前端偏好，存 localStorage） */
   const [emphasisColor, setEmphasisColor] = useState(() => getEmphasisColor())
@@ -181,46 +169,25 @@ export function SettingsPage() {
     }
   }, [])
 
-  useEffect(() => {
-    void (async () => {
-      try {
-        const data = await systemApi.getLlm()
-        setLlm(data)
-        // 走网关时这几个输入框是「备用配置」，别把网关的地址/模型名填进去
-        // （否则用户一点保存就把网关地址写进 tina.env 了）
-        if (data.provider === "gateway") {
-          setLlmBase("")
-          setLlmModel("")
-        } else {
-          setLlmBase(data.base_url || "https://api.deepseek.com")
-          setLlmModel(data.model_name || "deepseek-chat")
-        }
-      } catch {
-        /* 老后端没有这个接口，静默跳过 */
-      }
-    })()
+  const loadLlm = useCallback(async () => {
+    setLlmStatus((prev) => (prev === "ready" ? "ready" : "loading"))
+    try {
+      setLlm(await systemApi.getLlm())
+      setLlmStatus("ready")
+    } catch {
+      setLlmStatus("error")
+    }
   }, [])
 
-  const saveLlm = async () => {
-    setLlmSaving(true)
-    setLlmSaved(false)
-    try {
-      const data = await systemApi.putLlm({
-        // 空串 = 不改；填了才覆盖（后端也会忽略打码值）
-        api_key: llmKeyInput.trim() || undefined,
-        base_url: llmBase.trim() || undefined,
-        model_name: llmModel.trim() || undefined,
-      })
-      setLlm(data)
-      setLlmKeyInput("")
-      setLlmSaved(true)
-      toast.success("已保存，下次对话生效")
-    } catch (err) {
-      toast.error(humanizeError(err).message)
-    } finally {
-      setLlmSaving(false)
+  useEffect(() => {
+    void loadLlm()
+  }, [loadLlm])
+
+  useEffect(() => {
+    if (advancedOpen) {
+      void loadLlm()
     }
-  }
+  }, [advancedOpen, loadLlm])
 
   useEffect(() => {
     void loadImgStats()
@@ -879,52 +846,31 @@ export function SettingsPage() {
           </button>
           {advancedOpen && (
             <div className="divide-y divide-line-light">
-              <SettingsGroup
-                id="llm"
-                title="LLM 网关与自定义 Key"
-                badge={llm.provider === "gateway" ? <Badge variant="success">使用云端网关</Badge> : null}
-              >
-                <div className="space-y-4">
-                  {llm.provider === "gateway" ? (
-                    <p className="border-l-2 border-sea/45 pl-3.5 py-0.5 text-small text-ink-soft leading-relaxed">
-                      已登录 {llm.gateway_email || "云端账号"}：对话、出题、编排走云端网关（
-                      <span className="font-mono text-ink">{llm.model_name || "deepseek-flash"}</span>
-                      ）的短效 Key，客户端会自动续期。本地备用 Key 已停用。
-                    </p>
-                  ) : (
-                    <p className="border-l-2 border-warning pl-3.5 py-0.5 text-small text-warning leading-relaxed">
-                      未登录云端，或短效网关 Key 未就绪：AI 功能暂不可用，请先登录竹渐账号。
-                    </p>
-                  )}
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-caption text-ink-disabled break-all">
-                      {llm.provider === "gateway"
-                        ? `当前模型路由：云端托管网关（${llm.model_name || "默认模型"}）`
-                        : `配置文件：${llm.env_path}`}
-                    </p>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {llmSaved ? (
-                        <span className="text-caption text-success">已保存，下次对话生效</span>
-                      ) : null}
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        disabled={llmSaving}
-                        onClick={() => void saveLlm()}
-                      >
-                        {llmSaving ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={2} />
-                        ) : null}
-                        {llmSaving ? "保存中…" : "保存"}
-                      </Button>
-                    </div>
-                  </div>
-                </div>
+              <SettingsGroup id="llm" title="云端 LLM 网关">
+                {llmStatus === "loading" && !llm ? (
+                  <p className="text-small text-ink-soft">正在读取云端网关状态…</p>
+                ) : llmStatus === "error" && !llm ? (
+                  <p className="border-l-2 border-warning pl-3.5 py-0.5 text-small text-warning leading-relaxed">
+                    暂时无法读取云端网关状态，请稍后重试。
+                  </p>
+                ) : llm?.provider === "gateway" ? (
+                  <p className="border-l-2 border-sea/45 pl-3.5 py-0.5 text-small text-ink-soft leading-relaxed">
+                    对话、出题和编排使用云端网关的
+                    <span className="mx-1 font-mono text-ink">{llm.model_name || "默认模型"}</span>
+                    模型。短效 Key 由客户端自动续期。
+                  </p>
+                ) : (
+                  <p className="border-l-2 border-warning pl-3.5 py-0.5 text-small text-warning leading-relaxed">
+                    {zhixu?.logged_in
+                      ? "短效网关 Key 未就绪，AI 功能暂不可用。"
+                      : "需登录竹渐账号以获取云端短效网关 Key。"}
+                  </p>
+                )}
               </SettingsGroup>
               <SettingsGroup
                 id="recognition"
                 title="MinerU 备用识别引擎"
-                description="扫描件解析优先走竹渐云端网关 OCR；下方 MinerU 配置仅作为网关不可用时的兜底。保存后写入 config.yml。"
+                description="识别设置保存后写入 config.yml。"
               >
                 {loading ? (
                   <p className="text-body text-ink-soft">加载中…</p>
@@ -934,7 +880,7 @@ export function SettingsPage() {
                       <div className="min-w-0">
                         <div className="text-[14px] font-medium text-ink">扫描件优先走竹渐云端网关 OCR</div>
                         <p className="mt-0.5 text-caption text-ink-soft">
-                          登录竹渐账号后无需自配 MinerU：OCR 先走云端网关（每天 500 页 / 单次 50MB）；只有网关关闭或不可用时，才回退到下方 mineru.net / 本地配置。
+                          云端网关 OCR 不扣积分，单文件上限 200MB，大文件自动按约 30MB / 50 页分段上传。每日页数上限以云端网关配额为准。网关关闭或不可用时使用下方 MinerU 配置。
                         </p>
                       </div>
                       <Switch
@@ -1167,7 +1113,7 @@ export function SettingsPage() {
 }
 
 function CloudAccountRows() {
-  const [points, setPoints] = useState<number | null>()
+  const [pointsDescription, setPointsDescription] = useState<string | null>()
   const [storage, setStorage] = useState<Awaited<ReturnType<typeof authApi.storage>> | null>()
   const [storageOpen, setStorageOpen] = useState(false)
 
@@ -1184,12 +1130,10 @@ function CloudAccountRows() {
     const loadPoints = async () => {
       try {
         const data = await authApi.points()
-        const raw = data.display_balance ?? data.available ?? data.balance
-        if (!cancelled) {
-          setPoints(typeof raw === "number" && Number.isFinite(raw) ? Math.round(raw) : null)
-        }
+        if (cancelled) return
+        setPointsDescription(formatPointsSettingsDescription(data))
       } catch {
-        if (!cancelled) setPoints(null)
+        if (!cancelled) setPointsDescription(null)
       }
     }
     const loadStorage = async () => {
@@ -1212,7 +1156,7 @@ function CloudAccountRows() {
       <SettingsRow
         icon={Coins}
         title="积分余额"
-        desc={points === undefined ? "加载中…" : points === null ? "积分信息不可用" : `${points.toLocaleString("zh-CN")} 积分`}
+        desc={pointsDescription === undefined ? "加载中…" : pointsDescription ?? "积分信息不可用"}
         control={null}
       />
       <SettingsRow

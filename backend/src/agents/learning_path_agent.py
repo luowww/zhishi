@@ -18,7 +18,7 @@ from typing import Optional
 
 from ..core.config import config
 from ..core.database import SessionLocal
-from ..core.llm import create_agent
+from ..core.llm import LONG_OUTPUT_MAX_TOKENS, create_agent
 from ..models import DocumentLearningPath
 from ..plugins.agent_tools import plugin_agent_kwargs
 from ..tools.learning_path_tools import (
@@ -116,6 +116,7 @@ async def generate_learning_path(document_id: str) -> dict:
         system_prompt=PROMPT.format(
             search_tool=SEARCH_TOOL_NAME, submit_tool=SUBMIT_TOOL_NAME
         ),
+        max_tokens=LONG_OUTPUT_MAX_TOKENS,
         # 目录编排 Agent 最怕被多余工具干扰，插件工具默认不注入
         **plugin_agent_kwargs(tools),
     )

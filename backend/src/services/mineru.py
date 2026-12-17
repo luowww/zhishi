@@ -67,8 +67,7 @@ _CLOUD_SEGMENT_RETRIES = 3
 _CLOUD_DOWNLOAD_RETRIES = 5
 _CLOUD_PUT_RETRIES = 3
 
-#: 网关 OCR 单次请求的页数上限。zhixu 侧按整份 PDF 的页数扣当日额度，
-#: 整本发送会让「>500 页的书」永远失败，所以按这个粒度分页请求再合并。
+#: 网关 OCR 的默认分片页数。云端按每段 PDF 的页数计入当日额度。
 _GATEWAY_CHUNK_PAGES = max(
     1, min(100, int(os.environ.get("ZHISHI_OCR_CHUNK_PAGES") or 50))
 )
@@ -648,9 +647,8 @@ class MineruService:
             assert last_exc is not None
             raise last_exc
 
-        # 整本发送的问题：zhixu 按整份 PDF 的页数扣当日额度（500 页/天），
-        # >500 页的书一次请求就必然 429（实测：「今日 OCR 页数已达上限（0/500 页）」）。
-        # 按 _GATEWAY_CHUNK_PAGES 分页请求再合并，单次请求才可能落在额度内。
+        # 按页数和体积分段再合并，降低单次请求的大小和页数。
+        # 云端仍会累计各段页数，并按当日剩余额度限制上传。
         # 注意：数不出页数（畸形/加密 PDF）时不要卡住，按原样发一次，让上游给准确错误。
         try:
             pages = _pdf_page_count(content)

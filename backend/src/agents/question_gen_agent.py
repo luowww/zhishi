@@ -17,7 +17,7 @@ from typing import Any, Callable
 
 from ..core.config import config
 from ..core.database import SessionLocal
-from ..core.llm import create_agent
+from ..core.llm import LONG_OUTPUT_MAX_TOKENS, create_agent
 from ..core.prompts import render_prompt
 from ..models import Document, DocumentLearningPath
 from ..plugins.agent_tools import plugin_agent_kwargs
@@ -132,6 +132,7 @@ async def _run_page_agent(
     agent = create_agent(
         system_prompt=prompt,
         max_tool_loop=12,
+        max_tokens=LONG_OUTPUT_MAX_TOKENS,
         # 插件工具默认不注入（config.plugins_agent_tools=False）；关闭时等价于 tools=tools.tools
         **plugin_agent_kwargs(tools.tools),
     )
@@ -605,7 +606,12 @@ def _cli_make_page_agent(document_id: str, page_number: int):
         total_cap=page_cap,
         agent_free=True,
     )
-    agent = create_agent(tools=tools.tools, system_prompt=prompt, max_tool_loop=12)
+    agent = create_agent(
+        tools=tools.tools,
+        system_prompt=prompt,
+        max_tool_loop=12,
+        max_tokens=LONG_OUTPUT_MAX_TOKENS,
+    )
     quota = (
         "本页出几道请根据内容自行决定（目录/空白页可少出或不出，"
         "知识点密集页一般 1～数道即可），不要为凑数而多出。"

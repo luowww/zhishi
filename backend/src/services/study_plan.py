@@ -1284,6 +1284,8 @@ class StudyPlanService:
                 per_level_min=per_min,
                 per_level_max=per_max,
             )
+            from ..core.llm import LONG_OUTPUT_MAX_TOKENS
+
             agent = create_agent(
                 tools=tools,
                 system_prompt=render_prompt(
@@ -1296,6 +1298,7 @@ class StudyPlanService:
                     # 进阶挑战：候选池只有中等/困难题，切关策略也不同
                     advanced=(getattr(plan, "kind", None) or "basic") == "advanced",
                 ),
+                max_tokens=LONG_OUTPUT_MAX_TOKENS,
             )
             instruction = (
                 f"章节：{title or plan.chapter_title or plan.chapter_id}\n"
@@ -1399,7 +1402,7 @@ class StudyPlanService:
         if not self.enable_llm or not levels:
             return levels, False
         try:
-            from ..core.llm import create_agent, predict_stream
+            from ..core.llm import LONG_OUTPUT_MAX_TOKENS, create_agent, predict_stream
             from ..core.prompts import render_prompt
 
             context = await self._chapter_context(db, plan)
@@ -1412,7 +1415,8 @@ class StudyPlanService:
                 f"原文片段：\n{context or '（没有原文片段，请只依据知识点标签与学科常识）'}"
             )
             agent = create_agent(
-                system_prompt=render_prompt("study_plan/knowledge_points.md.j2")
+                system_prompt=render_prompt("study_plan/knowledge_points.md.j2"),
+                max_tokens=LONG_OUTPUT_MAX_TOKENS,
             )
             text = ""
             async for chunk in predict_stream(agent, instruction):

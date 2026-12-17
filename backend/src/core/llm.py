@@ -2,10 +2,10 @@
 
 所有需要 LLM 推理的场景都走这里的 apredict 流式接口：
 - Agent 对话 / 伴学 / 辅导 / 报告 / 训练 / 学习路径
-- 统一读取 backend/tina.env 的模型配置
+- AI 调用固定走云端网关，短效 Key 自动续期，不回退本地 tina.env 的凭据
 
 约定：
-- 一律使用流式接口 apredict()，不使用非流式
+- 默认使用流式接口 apredict()；旧网关排查时可显式开启非流式补取
 - 后台任务同样托管流式（消费全部 chunk），不向前端转发
 """
 
@@ -98,20 +98,20 @@ def format_agent_error(exc: BaseException) -> str:
 
 
 def _gateway_stream_guard_enabled() -> bool:
-    """网关流式兜底开关（默认开）。
+    """旧网关的流式兜底开关（默认关）。
 
-    ``ZHISHI_GATEWAY_STREAM_GUARD=0`` 或 config.yml 的
-    ``gateway_stream_guard: false`` 可关掉，用于排查「到底是不是兜底在起作用」。
+    排查旧网关时可设置 ``ZHISHI_GATEWAY_STREAM_GUARD=1`` 或 config.yml 的
+    ``gateway_stream_guard: true``。环境变量优先。
     """
     raw = os.environ.get("ZHISHI_GATEWAY_STREAM_GUARD")
     if raw is not None and str(raw).strip():
-        return str(raw).strip().lower() not in {"0", "false", "no", "off"}
+        return raw.strip().lower() in {"1", "true", "yes", "on"}
     try:
         from .config import config
 
-        return bool(config._data.get("gateway_stream_guard", True))
-    except Exception:  # noqa: BLE001 - 读不到配置就按开处理
-        return True
+        return config._data.get("gateway_stream_guard", False) is True
+    except Exception:  # noqa: BLE001 - 无法确认配置时不补发请求
+        return False
 
 
 def _ensure_reasoning_field(messages) -> None:
@@ -153,43 +153,16 @@ def _ensure_reasoning_field(messages) -> None:
 
 
 class _GatewayStreamGuard:
-    """zhixu 网关的**流式 tool_calls 兜底**。
+    """兼容曾丢失流式 ``delta.tool_calls`` 的旧网关。
 
-    ## 为什么需要（2026-12 实测）
-
-    zhixu 网关的 ``POST /v1/chat/completions`` 在 ``stream=true`` 时只转发
-    ``delta.content`` / ``delta.reasoning_content``，**丢掉 ``delta.tool_calls``**，
-    并把 ``finish_reason`` 写成 ``stop``（非流式接口的 ``tool_calls`` 是完整的）。
-
-    知拾全链路走流式（见模块 docstring），于是走网关时：
-
-    - 模型决定调工具的那一轮，前端只收到 reasoning，正文和工具调用都没有；
-    - tina 的 Agent（``agent_runtime.arun_prediction_stream``）拿不到
-      ``tool_calls`` chunk 就不执行工具，``tool_called`` 一直是 False，
-      一轮结束直接 break → **Tina 一句话都不说**；
-    - 表现就是「引导页卡住、没法对话」，而且所有靠工具的 Agent（出题、辅导、
-      关卡、任务）都会静默失效。
-
-    直连 DeepSeek 没有这个问题（``delta.tool_calls`` 正常），所以 A/B 对比
-    看起来像是「接网关就不行」。
-
-    ## 做法
-
-    整轮流里「既没有正文、也没有任何工具调用」时，用**非流式**再取一次，
-    把 ``content`` / ``tool_calls`` 还原成 tina 期望的 chunk 序列交回给 Agent。
-    只在网关模式 + 传了 tools 时生效，且只在真的一无所有时才多花一次请求。
-
-    网关侧修好后这段可以整块删掉（``gateway_stream_guard: false`` 先关掉验证）。
+    显式开启后，带 tools 的流式请求在整轮既无正文也无工具调用时，会额外发起
+    一次非流式请求，把返回内容还原为 Tina 的流式 chunk。当前网关已支持流式工具
+    调用，且每次请求独立计费，因此默认关闭。
     """
 
     async def apredict_stream(self, **kwargs):
-        _ensure_reasoning_field(kwargs.get("messages"))
         inner = await super().apredict_stream(**kwargs)
         return self._zhishi_guard_stream(inner, kwargs)
-
-    async def apredict_no_stream(self, **kwargs):
-        _ensure_reasoning_field(kwargs.get("messages"))
-        return await super().apredict_no_stream(**kwargs)
 
     async def _zhishi_guard_stream(self, inner, kwargs):
         saw_content = False
@@ -324,39 +297,97 @@ class _GatewayStreamGuard:
         return lead + [chunk]
 
 
+def _apply_gateway_headers(headers) -> None:
+    """就地刷新网关短效 key 与设备标识，供 _prepare_headers 与 httpx 请求钩子共用。"""
+    try:
+        from ..services.gateway import gateway_credentials
+
+        creds = gateway_credentials()
+        if creds:
+            headers["Authorization"] = f"Bearer {creds[0]}"
+    except Exception:  # noqa: BLE001 - 读不到就沿用旧头；服务端会给出明确 401
+        logger.debug("刷新短效网关 key 失败，沿用现有 key", exc_info=True)
+    try:
+        from ..services.sync import device_id
+
+        headers["X-Device-Id"] = str(device_id())
+    except Exception:  # noqa: BLE001 - 缺设备 id 时让服务端 401，不静默改 key
+        pass
+
+
+async def _refresh_gateway_request_headers(request) -> None:
+    """在每次物理 HTTP 发送前（含 tina 流式网络重试）重新读取最新短效 key。"""
+    _apply_gateway_headers(request.headers)
+
+
 class _GatewayDeviceHeader:
-    """网关短效 key：每次请求带 X-Device-Id，并读取 DB 里最新的 key。
+    """网关短效 key：每次物理请求带 X-Device-Id，并读取 DB 里最新的 key。
 
     续期线程每 3~7 分钟换一次 key，服务端签发新 key 时会立即吊销同一设备的旧 key。
-    如果 BaseAPI 只在 create_llm() 时拿一次 key，长对话/工具循环跨过续期点后，
-    后续请求就会用旧 key 收到 401。这里在每次 HTTP 请求准备 header 时重新读当前 key。
+    除了在 ``_prepare_headers`` 刷新外，还在 ``aclient`` 上挂载 httpx request 钩子，
+    保证 tina 内部流式退避重试跨过续期点时也会携带最新短效 key。
     """
 
     def _prepare_headers(self) -> dict:
         headers = super()._prepare_headers()  # type: ignore[misc]
-        try:
-            from ..services.gateway import gateway_credentials
-
-            creds = gateway_credentials()
-            if creds:
-                headers["Authorization"] = f"Bearer {creds[0]}"
-        except Exception:  # noqa: BLE001 - 读不到就用创建时的 key；服务端会给出明确 401
-            logger.debug("刷新短效网关 key 失败，沿用创建时 key", exc_info=True)
-        try:
-            from ..services.sync import device_id
-
-            headers["X-Device-Id"] = str(device_id())
-        except Exception:  # noqa: BLE001 - 缺设备 id 时让服务端 401，不静默改 key
-            pass
+        _apply_gateway_headers(headers)
         return headers
 
+    @property
+    def aclient(self):
+        client = super().aclient  # type: ignore[misc]
+        if not getattr(client, "_zhishi_gateway_hooked", False):
+            hooks = list(client.event_hooks.get("request") or [])
+            hooks.append(_refresh_gateway_request_headers)
+            client.event_hooks["request"] = hooks
+            setattr(client, "_zhishi_gateway_hooked", True)
+        return client
 
-class _GatewayBaseAPI(_GatewayDeviceHeader, _GatewayStreamGuard, BaseAPI):
-    """走网关时的 BaseAPI（多一层流式 tool_calls 兜底）。"""
+
+# 默认输出预算（对齐 Web 端 LLM_CHAT_MAX_TOKENS=4096）：
+# 覆盖约 95% 实盘输出，同时把云端单次预冻结控制在 ~85-100 积分，避免新用户（150 分）被 402 拦死。
+DEFAULT_CHAT_MAX_TOKENS = 4096
+# 长输出场景（出题 / 学习路径 / 关卡编排 / 学习报告 / 资料深度解析）预算，对齐 Web 重试档 8192，
+# 覆盖约 98% 实盘输出（含 DeepSeek 思考 token），避免长 JSON / 长讲解被截断。
+LONG_OUTPUT_MAX_TOKENS = 8192
 
 
-class _GatewayMultimodalAPI(_GatewayDeviceHeader, _GatewayStreamGuard, BaseMultimodalAPI):
-    """走网关时的 BaseMultimodalAPI（同上）。"""
+class _GatewayRequest(_GatewayDeviceHeader):
+    """文本和多模态网关请求共用的凭据、默认 max_tokens 与消息处理。"""
+
+    def __init__(self, *args, default_max_tokens: int | None = None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._default_max_tokens = default_max_tokens
+
+    def _prepare_payload(self, *args, **kwargs) -> dict:
+        payload = super()._prepare_payload(*args, **kwargs)  # type: ignore[misc]
+        if self._default_max_tokens is not None and payload.get("max_tokens") is None:
+            payload["max_tokens"] = self._default_max_tokens
+        return payload
+
+    async def apredict_stream(self, **kwargs):
+        _ensure_reasoning_field(kwargs.get("messages"))
+        return await super().apredict_stream(**kwargs)
+
+    async def apredict_no_stream(self, **kwargs):
+        _ensure_reasoning_field(kwargs.get("messages"))
+        return await super().apredict_no_stream(**kwargs)
+
+
+class _GatewayBaseAPI(_GatewayRequest, BaseAPI):
+    """走云端网关的文本客户端。"""
+
+
+class _GatewayMultimodalAPI(_GatewayRequest, BaseMultimodalAPI):
+    """走云端网关的多模态客户端。"""
+
+
+class _GuardedGatewayBaseAPI(_GatewayStreamGuard, _GatewayBaseAPI):
+    """带旧网关流式兜底的文本客户端。"""
+
+
+class _GuardedGatewayMultimodalAPI(_GatewayStreamGuard, _GatewayMultimodalAPI):
+    """带旧网关流式兜底的多模态客户端。"""
 
 
 def create_llm(
@@ -364,12 +395,12 @@ def create_llm(
     env_path: str | None = None,
     *,
     multimodal: bool = False,
+    max_tokens: int | None = DEFAULT_CHAT_MAX_TOKENS,
 ) -> BaseAPI:
     """创建 tina LLM 客户端。
 
-    **优先 zhixu 网关**（登录了 zhixu 且拿到了 ``api_key`` / ``llm_base_url``），
-    否则 fallback 到 ``backend/tina.env``（用户自己填的 DeepSeek key）。
-    判断逻辑只有一处：:func:`services.gateway.resolve_llm_config`。
+    AI 调用固定走云端网关，短效 Key 自动续期，不回退本地 ``tina.env`` 的凭据。
+    网关凭据由 :func:`services.gateway.resolve_llm_config` 解析。
 
     ``env_path`` 仍然传：即使走网关，``MAX_INPUT`` / ``TEMPERATURE`` 这些
     跟「模型能力」有关的参数还是从 tina.env 读（tina 的 BaseAPI 只在参数缺失时
@@ -384,14 +415,12 @@ def create_llm(
     else:
         env = env_path
 
-    kwargs: dict = {}
-    use_gateway = False
     try:
         from ..services.gateway import resolve_llm_config
 
         api_key, base_url, gw_model = resolve_llm_config()
-    except Exception:  # noqa: BLE001 - 读凭据失败不该让对话起不来
-        logger.warning("解析 LLM 配置失败，回退 tina.env", exc_info=True)
+    except Exception:  # noqa: BLE001 - 凭据读取失败时统一报告 LLM_NOT_READY
+        logger.warning("解析云端 LLM 网关凭据失败", exc_info=True)
         api_key, base_url, gw_model = "", "", ""
 
     if not api_key or not base_url:
@@ -400,24 +429,25 @@ def create_llm(
             status_code=503,
             code="LLM_NOT_READY",
         )
-    if api_key and base_url:
-        kwargs["api_key"] = api_key
-        kwargs["base_url"] = base_url
-        use_gateway = True
-        if not model:
-            model = gw_model or None
-        logger.debug("LLM 走 zhixu 网关：%s（model=%s）", base_url, model)
+    model = model or gw_model or None
+    logger.debug("LLM 走云端网关：%s（model=%s）", base_url, model)
 
-    # 网关的流式响应不转发 tool_calls（见 _GatewayStreamGuard），套一层兜底
-    guard = use_gateway and _gateway_stream_guard_enabled()
+    if max_tokens is not None and (
+        isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens <= 0
+    ):
+        raise ValueError("max_tokens 必须为正整数")
+
+    guard = _gateway_stream_guard_enabled()
     if multimodal:
-        cls = _GatewayMultimodalAPI if guard else BaseMultimodalAPI
+        cls = _GuardedGatewayMultimodalAPI if guard else _GatewayMultimodalAPI
     else:
-        cls = _GatewayBaseAPI if guard else BaseAPI
+        cls = _GuardedGatewayBaseAPI if guard else _GatewayBaseAPI
     return cls(
         model=model,
         env_path=env if os.path.isfile(env) else None,
-        **kwargs,
+        api_key=api_key,
+        base_url=base_url,
+        default_max_tokens=max_tokens,
     )
 
 
@@ -524,6 +554,7 @@ def create_agent(
     keyword_actions: "KeywordActions | None" = None,
     multimodal: bool = False,
     mcp_client=None,
+    max_tokens: int | None = DEFAULT_CHAT_MAX_TOKENS,
 ) -> Agent:
     """创建 tina Agent（默认后端模型配置）。
 
@@ -548,7 +579,7 @@ def create_agent(
     执行时由 tina 的 MCPToolExecutor 按名字反查 server，所以这里必须传
     **和注册插件工具时同一个** client 实例（见 src/plugins/registry.py）。
     """
-    llm = create_llm(model=model, multimodal=multimodal)
+    llm = create_llm(model=model, multimodal=multimodal, max_tokens=max_tokens)
     kwargs: dict = {}
     if max_tool_loop is not None:
         kwargs["max_tool_loop"] = max_tool_loop

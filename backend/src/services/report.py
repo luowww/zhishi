@@ -48,9 +48,12 @@ class ReportService:
     async def generate_report(self, db: Session) -> dict:
         """生成学习报告，返回 (report, saved_to_notes)。"""
         stats_text = self._stats_text(db)
-        from ..core.llm import create_agent
+        from ..core.llm import LONG_OUTPUT_MAX_TOKENS, create_agent
         from ..core.prompts import render_prompt
-        agent = create_agent(system_prompt=render_prompt("report/report_system.md.j2"))
+        agent = create_agent(
+            system_prompt=render_prompt("report/report_system.md.j2"),
+            max_tokens=LONG_OUTPUT_MAX_TOKENS,
+        )
         content = ""
         try:
             async for chunk in agent.apredict(render_prompt("report/report_input.md.j2", stats_text=stats_text)):

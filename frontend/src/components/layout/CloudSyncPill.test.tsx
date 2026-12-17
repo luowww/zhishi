@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   zhixuStatus: vi.fn(),
   zhixuSyncStatus: vi.fn(),
   zhixuSync: vi.fn(),
+  points: vi.fn(),
   authPhase: "authed" as "authed" | "need_login",
   theme: "light",
   setTheme: vi.fn(),
@@ -35,13 +36,7 @@ vi.mock("@/lib/api", () => ({
     zhixuSyncStatus: (...args: unknown[]) => mocks.zhixuSyncStatus(...args),
     zhixuSync: (...args: unknown[]) => mocks.zhixuSync(...args),
     storage: vi.fn().mockResolvedValue({ used_bytes: 0, limit_bytes: 1024 }),
-    points: vi.fn().mockResolvedValue({
-      balance: 100,
-      available: 100,
-      frozen_amount: 0,
-      display_balance: 100,
-      currency: "POINT",
-    }),
+    points: () => mocks.points(),
   },
 }))
 
@@ -67,6 +62,7 @@ describe("T4 · CloudSyncPill 侧栏云同步状态微胶囊", () => {
     vi.clearAllMocks()
     __resetSyncFailureState()
     mocks.authPhase = "authed"
+    mocks.points.mockResolvedValue({ balance: 100, available: 100, frozen_amount: 0, display_balance: 100 })
     mocks.zhixuStatus.mockResolvedValue({
       configured: true,
       base_url: "https://cloud.example.com",
@@ -168,5 +164,66 @@ describe("T4 · CloudSyncPill 侧栏云同步状态微胶囊", () => {
 
     await user.click(within(popover).getByRole("button", { name: "深色模式" }))
     expect(mocks.setTheme).toHaveBeenCalledWith("dark")
+  })
+
+  it.each([
+    { available: 20, frozen: 80, breakdown: "可用 20 · 冻结 80" },
+    { available: 100, frozen: 0, breakdown: null },
+  ])("显示总余额，冻结 $frozen 积分时按需展开明细", async ({ available, frozen, breakdown }) => {
+    mocks.points.mockResolvedValue({
+      balance: 120,
+      available,
+      frozen_amount: frozen,
+      display_balance: 100,
+      currency: "POINT",
+    })
+    const user = userEvent.setup()
+    renderPill()
+
+    await user.click(await screen.findByRole("button", { name: /云同步状态/ }))
+    const popover = await screen.findByRole("dialog")
+    const row = await within(popover).findByRole("button", { name: /积分余额/ })
+    expect(await within(row).findByText("100")).toBeInTheDocument()
+    if (breakdown) {
+      expect(within(row).getByText(breakdown)).toBeInTheDocument()
+    } else {
+      expect(within(row).queryByText(/可用|冻结/)).toBeNull()
+    }
+  })
+
+  it("display_balance 缺失时主数值显示占位符且不误用 available，同时正常展示可用与冻结明细", async () => {
+    mocks.points.mockResolvedValue({
+      balance: 100,
+      available: 0,
+      frozen_amount: 100,
+      display_balance: null,
+      currency: "POINT",
+    })
+    const user = userEvent.setup()
+    renderPill()
+
+    await user.click(await screen.findByRole("button", { name: /云同步状态/ }))
+    const popover = await screen.findByRole("dialog")
+    const row = await within(popover).findByRole("button", { name: /积分余额/ })
+    expect(await within(row).findByText("—")).toBeInTheDocument()
+    expect(within(row).getByText("可用 0 · 冻结 100")).toBeInTheDocument()
+    expect(within(row).queryByText("NaN")).toBeNull()
+  })
+
+  it("积分字段全部缺失时不渲染 NaN", async () => {
+    mocks.points.mockResolvedValue({
+      balance: null,
+      available: null,
+      frozen_amount: null,
+      display_balance: null,
+    })
+    const user = userEvent.setup()
+    renderPill()
+
+    await user.click(await screen.findByRole("button", { name: /云同步状态/ }))
+    const popover = await screen.findByRole("dialog")
+    const row = await within(popover).findByRole("button", { name: /积分余额/ })
+    expect(await within(row).findByText("—")).toBeInTheDocument()
+    expect(within(row).queryByText("NaN")).toBeNull()
   })
 })

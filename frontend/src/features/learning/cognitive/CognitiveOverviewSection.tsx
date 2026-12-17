@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react"
 import { Link, useLocation } from "react-router-dom"
 import { toast } from "sonner"
-import { ChevronDown, ChevronRight } from "lucide-react"
+import { ChevronDown, ChevronRight, CloudCheck, CloudAlert } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -25,7 +25,7 @@ export function DomainPicker({ d }: { d: Diagnosis }) {
       value={d.map ? d.domain : (d.selected?.domain ?? "all")}
       onValueChange={(v) => d.change({ domain: v === "all" ? undefined : v, node: undefined })}
     >
-      <SelectTrigger aria-label="选择学科" className="max-md:min-h-11">
+      <SelectTrigger aria-label="选择学科" className="max-md:min-h-11 max-md:min-w-0 max-md:max-w-[38vw] [&>span]:truncate">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
@@ -66,14 +66,15 @@ export function SyncButton({ d }: { d: Diagnosis }) {
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button size="sm" variant="ghost" className="tabular-nums">
-          <span className={"size-2 rounded-full " + (text === "已同步" ? "bg-success" : "bg-ink-disabled")} />
-          {text}
-          {time && " · " + time}
-          <ChevronDown />
+        <Button size="sm" variant="ghost" aria-label={[text,time].filter(Boolean).join(" · ")} className="tabular-nums max-md:size-11 max-md:p-0">
+          <span className="md:hidden">{text==="已同步" ? <CloudCheck/> : <CloudAlert/>}</span>
+          <span className={"hidden md:inline-block size-2 rounded-full " + (text === "已同步" ? "bg-success" : "bg-ink-disabled")} />
+          <span className="hidden md:inline">{text}</span>
+          <ChevronDown className="hidden md:block" />
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" className="space-y-3 tabular-nums">
+        {time && <p className="text-small text-ink-soft">{text} · {time}</p>}
         <SyncInfo data={sync ?? { logged_in: true }} />
         <Button size="sm" variant="secondary" disabled={d.busy} onClick={d.refresh}>
           立即刷新

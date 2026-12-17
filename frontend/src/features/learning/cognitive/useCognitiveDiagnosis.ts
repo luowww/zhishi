@@ -54,6 +54,7 @@ export function useCognitiveDiagnosis() {
   const [params, setParams] = useSearchParams()
   const change = (patch: Record<string, string | undefined>) => {
     const next = new URLSearchParams(params)
+    next.delete("view")
     for (const [k, v] of Object.entries(patch))
       if (v) next.set(k, v)
       else next.delete(k)
@@ -171,12 +172,12 @@ export function useCognitiveDiagnosis() {
     () => diagnosisModel(snapshot.gaps ?? [], snapshot.vulnerabilities ?? [], snapshot.lvr ?? [], domain),
     [snapshot, domain],
   )
-  const key = JSON.stringify([username, snapshot.owner, domain, onlyVisited, summary?.total_steps === 0])
+  const key = JSON.stringify([username, snapshot.owner, domain, summary?.total_steps === 0])
   useEffect(() => {
     if (!domain || !summary || expired) return
     let live = true
     api
-      .graph(domain, onlyVisited)
+      .graph(domain)
       .then((graph) => {
         if (!Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) throw new Error("图谱暂不可用")
         if (live)
@@ -207,7 +208,7 @@ export function useCognitiveDiagnosis() {
     return () => {
       live = false
     }
-  }, [domain, summary, onlyVisited, key, expired, expire])
+  }, [domain, summary, key, expired, expire])
   const graphResult = lookup?.key === key ? lookup : undefined
   const items = model.items.filter(
     (i) => (!selected || i.domain === selected.domain) && related.some((d) => d.domain === i.domain),

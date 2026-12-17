@@ -113,9 +113,9 @@ export function LearningAnalyticsPage() {
 
   const map = !!(d.map && d.summary && d.domain)
   const controls = d.summary && d.domain && (
-    <div className="flex flex-wrap items-center justify-between gap-2 py-2">
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 py-2 max-md:flex-1 max-md:flex-nowrap">
       <SegmentedTabs
-        className="max-md:[&_button]:min-h-11"
+        className="shrink-0 max-md:[&_button]:min-h-11 max-md:[&_button]:px-2.5"
         tabs={[{ label: "概览", value: "overview" }, { label: "知识地图", value: "map" }]}
         value={map ? "map" : "overview"}
         onChange={tab => d.change({ tab, node: undefined })}
@@ -125,9 +125,9 @@ export function LearningAnalyticsPage() {
   )
   if (map) {
     return (
-      <AppShell noPadding maxWidth={null}>
+      <AppShell noPadding maxWidth={null} mobileSurface="paper">
         <div className="flex h-full flex-col max-md:pb-24 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-[90ms]">
-          <div className="flex flex-wrap items-center justify-between gap-x-4 border-b border-line-light px-4">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 border-b border-line-light px-4 max-md:gap-x-1 max-md:px-2">
             <h1 className="text-[20px] font-semibold max-md:sr-only">学情</h1>
             {controls}
             <SyncButton d={d} />

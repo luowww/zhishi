@@ -18,6 +18,7 @@ export function stageLayout(
   keyword = "",
   status: Status | "all" = "all",
   selected?: string,
+  limit = 6,
 ) {
   const incoming = new Map(graph.nodes.map((n) => [n.id, 0]))
   const children = new Map<string, string[]>()
@@ -49,6 +50,11 @@ export function stageLayout(
   if (placed.size < graph.nodes.length) stages.push(graph.nodes.filter((n) => !placed.has(n.id)))
   const query = keyword.trim().toLowerCase()
   const visible = new Set<string>()
+  const adjacent = new Set<string>()
+  for (const edge of graph.edges) {
+    if (edge.target === selected) adjacent.add(edge.source)
+    if (edge.source === selected) adjacent.add(edge.target)
+  }
   const columns = stages
     .map((nodes, i) => {
       const all = nodes.filter(
@@ -58,33 +64,18 @@ export function stageLayout(
           n.name.toLowerCase().includes(query),
       )
       for (const n of all) visible.add(n.id)
-      const shown = all.slice(0, 6)
-      const focus = all.find((n) => n.id === selected)
-      if (focus && !shown.includes(focus)) shown[5] = focus
+      let shown = all.slice(0, limit)
+      if (selected && all.length > limit) {
+        const priority = all.filter((n) => n.id === selected || adjacent.has(n.id))
+        const focus = priority.find((n) => n.id === selected)
+        const ranked = new Set([...(focus ? [focus] : []), ...priority, ...shown])
+        const keep = new Set([...ranked].slice(0, limit))
+        shown = all.filter((n) => keep.has(n))
+      }
       return { number: i + 1, all, shown }
     })
     .filter((c) => c.all.length)
   return { columns, edges: graph.edges.filter((e) => visible.has(e.source) && visible.has(e.target)) }
-}
-
-export function focusGraph(graph: Graph, id?: string) {
-  const neighbors = new Set([id])
-  const mastered = new Set(graph.nodes.filter((n) => classify(n) === "mastered").map((n) => n.id))
-  for (const edge of graph.edges) {
-    if (edge.source === id) neighbors.add(edge.target)
-    if (edge.target === id) neighbors.add(edge.source)
-  }
-  return {
-    dim: (key: string) => !!id && !neighbors.has(key),
-    tone: (edge: Edge) =>
-      edge.target === id
-        ? mastered.has(edge.source)
-          ? "success"
-          : "danger"
-        : edge.source === id
-          ? "sea"
-          : "line",
-  }
 }
 
 export function diagnosisModel(
@@ -123,7 +114,9 @@ export function diagnosisModel(
         ...n,
         domain: gap.domain,
         kind: "risk",
-        reason: gap.child_count ? `基础偏弱，影响 ${gap.child_count} 个后续点` : "掌握度偏低，建议再独立练习",
+        reason: gap.child_count
+          ? `基础偏弱，影响 ${gap.child_count} 个后续点`
+          : "掌握度偏低，建议再独立练习",
       })
   }
   for (const item of vulnerabilities) {

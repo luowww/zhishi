@@ -191,6 +191,7 @@ export function NodeDetailPanel({
   const evidence = evidenceText(detail.local_evidence ?? detail)
   const confidence = detail.confidence
   function links(title: string, nodes: Point[]) {
+    if (!nodes.length) return null
     return (
       <section className="py-4">
         <h4 className="mb-1 font-medium">
@@ -210,16 +211,16 @@ export function NodeDetailPanel({
     )
   }
   return (
-    <div className="divide-y divide-line-light px-4 pb-6 text-[13.5px] tabular-nums">
+    <div className="divide-y divide-line-light pb-6 text-[13.5px] tabular-nums md:px-4 max-md:text-[15px]">
       <section className="space-y-2 py-4">
-        <h3 className="break-all text-[18px] font-semibold">{detail.name}</h3>
+        <h3 className="break-all text-[20px] font-semibold">{detail.name}</h3>
         <p className="text-ink-soft">
           {domainName(detail.domain, detail.domain_label)}
           {stage && " · 阶段 " + stage}
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <StateBadge status={status} />
-          {status !== "unseen" && percent(detail.mastery)}
+          {status !== "unseen" && "掌握度 " + percent(detail.mastery)}
           {task && <Badge variant="primary">已在今日</Badge>}
         </div>
       </section>
@@ -237,7 +238,7 @@ export function NodeDetailPanel({
         </p>
         {confidence != null && status !== "unseen" && (
           <p title={"置信度 " + confidence}>
-            置信度 {confidence >= 0.8 ? "较高" : confidence >= 0.5 ? "中等" : "较低"} ⓘ
+            置信度{confidence >= 0.8 ? "较高" : confidence >= 0.5 ? "中等" : "较低"}
           </p>
         )}
         {approximate && (

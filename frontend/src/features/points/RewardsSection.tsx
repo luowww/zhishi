@@ -501,7 +501,7 @@ function TaskCard({
             去完成
           </Link>
         ) : (
-          <span className="text-[12.5px] text-ink-disabled">{shown === "pending" ? "未达标" : ""}</span>
+          <span aria-hidden="true" />
         )}
         <RewardButton
           status={shown}

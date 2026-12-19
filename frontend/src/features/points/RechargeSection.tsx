@@ -181,18 +181,20 @@ export function RechargeSection({ onBalanceChanged }: { onBalanceChanged?: () =>
     }
     const value = Number(amount)
     const single = capabilities.single_purchase
-    if (!Number.isFinite(value) || !Number.isInteger(value) || value < single.min_amount_cny || value > single.max_amount_cny) {
+    // 云端 single_purchase 的 min/max/step 与 quote 入参都以「分」为单位（如 100 = ¥1）。
+    const cents = Math.round(value * 100)
+    if (!Number.isFinite(value) || !Number.isInteger(value) || cents < single.min_amount_cny || cents > single.max_amount_cny) {
       setNotice(`请输入 ${yuan(single.min_amount_cny)} – ${yuan(single.max_amount_cny)} 的整数金额`)
       return
     }
-    if (value % single.step_cny !== 0) {
+    if (cents % single.step_cny !== 0) {
       setNotice(`金额需为 ${yuan(single.step_cny)} 的整数倍`)
       return
     }
     setBusy("custom")
     setNotice("")
     try {
-      const quote = await quoteMallOrder(singleProduct.sku, value * 100)
+      const quote = await quoteMallOrder(singleProduct.sku, cents)
       const order = await createMallOrder({
         sku: singleProduct.sku,
         idempotency_key: newIdempotencyKey(),
@@ -305,9 +307,9 @@ export function RechargeSection({ onBalanceChanged }: { onBalanceChanged?: () =>
                 <Input
                   type="number"
                   inputMode="numeric"
-                  min={capabilities.single_purchase.min_amount_cny}
-                  max={capabilities.single_purchase.max_amount_cny}
-                  step={capabilities.single_purchase.step_cny}
+                  min={capabilities.single_purchase.min_amount_cny / 100}
+                  max={capabilities.single_purchase.max_amount_cny / 100}
+                  step={capabilities.single_purchase.step_cny / 100}
                   value={amount}
                   onChange={(event) => setAmount(event.target.value)}
                   placeholder="输入金额（元）"

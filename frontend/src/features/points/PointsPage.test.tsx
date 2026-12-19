@@ -104,7 +104,7 @@ beforeEach(() => {
     channel: "alipay",
     sandbox: true,
     disabled_reason: "REALPAY_DISABLED",
-    single_purchase: { min_amount_cny: 1, max_amount_cny: 100, step_cny: 1, rate_points_per_yuan: 10 },
+    single_purchase: { min_amount_cny: 100, max_amount_cny: 50000, step_cny: 100, rate_points_per_yuan: 500 },
   })
   api.getMallProducts.mockResolvedValue([])
   api.getMallOrders.mockResolvedValue({ total: 0, items: [] })
@@ -172,5 +172,75 @@ describe("积分中心（客户端）", () => {
 
     expect(await screen.findByText("请先登录云端账号")).toBeInTheDocument()
     expect(screen.queryByText("做任务领积分")).not.toBeInTheDocument()
+  })
+
+  it("自定义金额按元输入、按分提交报价（云端 min/max/step 是分）", async () => {
+    const user = userEvent.setup()
+    const openSpy = vi.spyOn(window, "open").mockReturnValue({} as Window)
+    api.getMallCapabilities.mockResolvedValue({
+      purchase_enabled: true,
+      payment_enabled: true,
+      channel: "alipay",
+      sandbox: false,
+      disabled_reason: null,
+      single_purchase: { min_amount_cny: 100, max_amount_cny: 50000, step_cny: 100, rate_points_per_yuan: 500 },
+    })
+    api.getMallProducts.mockResolvedValue([
+      {
+        sku: "POINTS_SINGLE",
+        title: "自定义积分充值",
+        description: null,
+        kind: "single",
+        tier: null,
+        price_cny: 100,
+        points_amount: 500,
+        validity_days: 0,
+        discount_label: null,
+        is_test: false,
+        version: 1,
+      },
+    ])
+    api.quoteMallOrder.mockResolvedValue({
+      sku: "POINTS_SINGLE",
+      amount_cny: 100,
+      points_amount: 500,
+      product_version: 1,
+      quote_token: "q-1",
+      expires_at: "2026-12-19T10:10:00+08:00",
+      min_amount_cny: 100,
+      max_amount_cny: 50000,
+      step_cny: 100,
+    })
+    api.createMallOrder.mockResolvedValue({
+      order_no: "R1",
+      title: "自定义积分充值",
+      sku: "POINTS_SINGLE",
+      price_cny: 100,
+      points_amount: 500,
+      validity_days: 0,
+      status: "CREATED",
+      pay_state: "CREATED",
+      credit_state: "NOT_CREDITED",
+      created_at: "2026-12-19T10:00:00+08:00",
+      expires_at: "2026-12-19T10:20:00+08:00",
+      pay_channel: "alipay",
+    })
+    api.payMallOrder.mockResolvedValue({
+      order_no: "R1",
+      channel: "alipay",
+      sandbox: false,
+      pay_url: "https://openapi.alipay.com/gateway.do?charset=utf-8",
+      credited: false,
+    })
+    renderPage()
+
+    const input = await screen.findByLabelText("充值金额（元）")
+    await user.type(input, "1")
+    await user.click(screen.getByRole("button", { name: /按金额充值/ }))
+
+    await waitFor(() => expect(api.quoteMallOrder).toHaveBeenCalledWith("POINTS_SINGLE", 100))
+    expect(api.createMallOrder).toHaveBeenCalledWith(expect.objectContaining({ amount_cny: 100, quote_token: "q-1" }))
+    expect(openSpy).toHaveBeenCalledWith("https://openapi.alipay.com/gateway.do?charset=utf-8", "_blank", "noopener,noreferrer")
+    openSpy.mockRestore()
   })
 })

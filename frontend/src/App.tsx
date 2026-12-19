@@ -12,6 +12,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { DesktopTitlebar } from "@/components/layout/DesktopTitlebar"
 import { GlobalTipCapture } from "@/components/layout/GlobalTipCapture"
 import { useActiveTime } from "@/hooks/useActiveTime"
+import { useCloudActivityHeartbeat } from "@/hooks/useCloudActivityHeartbeat"
 import { achievementsApi, tasksApi } from "@/lib/api"
 import { BRAND_CONFIG } from "@/lib/brand"
 import { planningGeneration, subscribePlanningGeneration } from "@/lib/planningCapability"
@@ -94,6 +95,7 @@ export function AuthenticatedWatchers() {
   const { authPhase } = useAuth()
   const authed = authPhase === "authed"
   useActiveTime(authed)
+  useCloudActivityHeartbeat(authed)
   if (!authed) return null
   return (
     <>

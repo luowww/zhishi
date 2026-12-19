@@ -21,12 +21,14 @@ import { LoginPage } from "./LoginPage"
 const refreshAuthMock = vi.fn()
 const zhixuStatusMock = vi.fn()
 const zhixuLoginMock = vi.fn()
+const captchaMock = vi.fn()
 
 vi.mock("@/lib/api", () => ({
   isServerConfigured: () => true,
   authApi: {
     zhixuStatus: (...args: unknown[]) => zhixuStatusMock(...args),
     zhixuLogin: (...args: unknown[]) => zhixuLoginMock(...args),
+    captcha: (...args: unknown[]) => captchaMock(...args),
   },
 }))
 
@@ -54,6 +56,8 @@ describe("登录页（移动端 / 云端账号）", () => {
     refreshAuthMock.mockReset()
     zhixuStatusMock.mockReset()
     zhixuLoginMock.mockReset()
+    captchaMock.mockReset()
+    captchaMock.mockResolvedValue({ captcha_id: "cap-login", image_data_url: "data:image/png;base64,AA==", expires_in: 300 })
     zhixuStatusMock.mockResolvedValue({
       configured: true,
       base_url: "http://127.0.0.1:8765",
@@ -132,22 +136,41 @@ describe("登录页（移动端 / 云端账号）", () => {
     expect(await screen.findByText(/云端服务暂未配置/)).toBeInTheDocument()
   })
 
-  it("云端登录：调 zhixuLogin（邮箱当用户名）+ refreshAuth → 回首页", async () => {
+  it("云端登录：调 zhixuLogin（邮箱当用户名 + 人机验证凭据）+ refreshAuth → 回首页", async () => {
     renderLogin()
+    await waitFor(() => expect(screen.getByAltText("图形验证码")).toBeInTheDocument())
+    await userEvent.type(screen.getByPlaceholderText("邮箱"), "a@b.com")
+    await userEvent.type(screen.getByPlaceholderText("密码"), "test1234")
+    await userEvent.type(screen.getByPlaceholderText("请输入图中字符（不区分大小写）"), "ABCD")
+    await userEvent.click(screen.getByRole("button", { name: "登录" }))
+    await waitFor(() =>
+      expect(zhixuLoginMock).toHaveBeenCalledWith({
+        username: "a@b.com",
+        password: "test1234",
+        human_captcha_id: "cap-login",
+        human_captcha_answer: "ABCD",
+      }),
+    )
+    await waitFor(() => expect(screen.getByText("首页")).toBeTruthy())
+  })
+
+  it("没填人机验证时提示并且不发登录请求", async () => {
+    renderLogin()
+    await waitFor(() => expect(screen.getByAltText("图形验证码")).toBeInTheDocument())
     await userEvent.type(screen.getByPlaceholderText("邮箱"), "a@b.com")
     await userEvent.type(screen.getByPlaceholderText("密码"), "test1234")
     await userEvent.click(screen.getByRole("button", { name: "登录" }))
-    await waitFor(() =>
-      expect(zhixuLoginMock).toHaveBeenCalledWith({ username: "a@b.com", password: "test1234" }),
-    )
-    await waitFor(() => expect(screen.getByText("首页")).toBeTruthy())
+    await waitFor(() => expect(screen.getByText("请先完成人机验证（输入图中字符）")).toBeTruthy())
+    expect(zhixuLoginMock).not.toHaveBeenCalled()
   })
 
   it("云端登录失败：错误信息就地显示，不跳转", async () => {
     zhixuLoginMock.mockRejectedValue(new Error("邮箱或密码错误"))
     renderLogin()
+    await waitFor(() => expect(screen.getByAltText("图形验证码")).toBeInTheDocument())
     await userEvent.type(screen.getByPlaceholderText("邮箱"), "a@b.com")
     await userEvent.type(screen.getByPlaceholderText("密码"), "bad")
+    await userEvent.type(screen.getByPlaceholderText("请输入图中字符（不区分大小写）"), "ABCD")
     await userEvent.click(screen.getByRole("button", { name: "登录" }))
     await waitFor(() => expect(screen.getByText("邮箱或密码错误")).toBeTruthy())
     expect(screen.queryByText("首页")).toBeNull()

@@ -81,8 +81,11 @@ def _reset_login_failures():
 
 
 @pytest.fixture()
-def api(db, isolate_login_background):
+def api(db, isolate_login_background, monkeypatch):
     """auth 路由（登录保存凭据用）。"""
+    from src.services import captcha as _captcha
+
+    monkeypatch.setattr(_captcha, "verify_challenge", lambda *a, **k: (True, ""))
     with _minimal_app(auth_api.router, db) as client:
         yield client
 

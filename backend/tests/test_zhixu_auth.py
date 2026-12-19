@@ -47,8 +47,11 @@ def _reset_login_failures():
 
 
 @pytest.fixture()
-def api(db, isolate_login_background):
+def api(db, isolate_login_background, monkeypatch):
     """最小 FastAPI 应用：只挂 auth 路由，db 依赖指向测试会话。"""
+    from src.services import captcha as _captcha
+
+    monkeypatch.setattr(_captcha, "verify_challenge", lambda *a, **k: (True, ""))
     app = FastAPI()
     app.include_router(auth_api.router)
 

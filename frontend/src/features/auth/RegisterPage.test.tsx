@@ -16,6 +16,7 @@ const sendCodeMock = vi.fn()
 const registerMock = vi.fn()
 const zhixuLoginMock = vi.fn()
 const refreshAuthMock = vi.fn()
+const captchaMock = vi.fn()
 
 vi.mock("@/lib/api", () => ({
   isServerConfigured: () => true,
@@ -23,6 +24,7 @@ vi.mock("@/lib/api", () => ({
     zhixuSendCode: (...args: unknown[]) => sendCodeMock(...args),
     zhixuRegister: (...args: unknown[]) => registerMock(...args),
     zhixuLogin: (...args: unknown[]) => zhixuLoginMock(...args),
+    captcha: (...args: unknown[]) => captchaMock(...args),
     zhixuRegisterPolicy: vi.fn().mockResolvedValue({
       captcha_provider: "none",
       captcha: null,
@@ -70,6 +72,7 @@ async function fillForm(opts: {
   if (opts.adult !== false) {
     await user.click(screen.getByRole("checkbox", { name: /18 周岁/ }))
   }
+  await user.type(screen.getByPlaceholderText("请输入图中字符（不区分大小写）"), "ABCD")
   return user
 }
 
@@ -79,6 +82,8 @@ describe("注册页（云端账号）", () => {
     registerMock.mockReset()
     zhixuLoginMock.mockReset()
     refreshAuthMock.mockReset()
+    captchaMock.mockReset()
+    captchaMock.mockResolvedValue({ captcha_id: "cap-register", image_data_url: "data:image/png;base64,AA==", expires_in: 300 })
     sendCodeMock.mockResolvedValue({ ok: true })
     registerMock.mockResolvedValue({ ok: true, email: "a@b.com" })
     zhixuLoginMock.mockResolvedValue({ ok: true })
@@ -153,6 +158,8 @@ describe("注册页（云端账号）", () => {
         confirmed_adult: true,
         agreed_terms: true,
         agreed_privacy: true,
+        human_captcha_id: "cap-register",
+        human_captcha_answer: "ABCD",
       }),
     )
     expect(zhixuLoginMock).toHaveBeenCalledWith({ username: "a@b.com", password: "secret123" })

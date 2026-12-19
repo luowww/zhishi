@@ -159,6 +159,7 @@ _PUBLIC_API = {
     # 与 api/auth.py 的 ZHIXU_PUBLIC_PATHS 保持同步
     "/api/v1/auth/zhixu/register-policy",
     "/api/v1/auth/zhixu/register-captcha",
+    "/api/v1/auth/captcha",
     "/api/v1/pwa-reset",
 }
 

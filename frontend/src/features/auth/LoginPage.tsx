@@ -8,6 +8,7 @@ import { BRAND_CONFIG } from "@/lib/brand"
 import { useAuth } from "@/context/AuthContext"
 import { AppLogo } from "@/components/layout/AppLogo"
 import { hasFullWidthChars, PasswordField } from "./PasswordField"
+import { HumanCaptcha, type HumanCaptchaValue } from "./HumanCaptcha"
 import {
   AUTH_BUTTON_CLASS,
   AUTH_INPUT_CLASS,
@@ -31,6 +32,8 @@ export function LoginPage() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [zhixu, setZhixu] = useState<ZhixuStatus | null>(null)
+  const [captchaValue, setCaptchaValue] = useState<HumanCaptchaValue>({ id: "", answer: "" })
+  const [captchaReset, setCaptchaReset] = useState(0)
 
   useEffect(() => {
     let cancelled = false
@@ -60,15 +63,26 @@ export function LoginPage() {
     if (hasFullWidthChars(password)) {
       return setError("密码里混入了全角字符，换回半角再试试")
     }
+    if (!captchaValue.id || !captchaValue.answer.trim()) {
+      return setError("请先完成人机验证（输入图中字符）")
+    }
     setBusy(true)
     try {
       // 后端把云端 token 存本地并建立本地会话，登录后 refreshAuth 即可进入应用
-      await authApi.zhixuLogin({ username: mail, password })
+      await authApi.zhixuLogin({
+        username: mail,
+        password,
+        human_captcha_id: captchaValue.id,
+        human_captcha_answer: captchaValue.answer.trim(),
+      })
       const phase = await refreshAuth()
       if (phase === "authed") navigate(analytics ?? "/", { replace: true })
       else setError("登录差一步没连上，再试一次就好")
     } catch (err) {
       setError(humanizeError(err, { context: "auth" }).message)
+      // 验证码一次一验：任何失败后都换一张，避免用户拿旧码反复撞
+      setCaptchaValue({ id: "", answer: "" })
+      setCaptchaReset((n) => n + 1)
     } finally {
       setBusy(false)
     }
@@ -109,6 +123,8 @@ export function LoginPage() {
             className={AUTH_INPUT_CLASS}
           />
           <PasswordField value={password} onChange={setPassword} placeholder="密码" />
+
+          <HumanCaptcha scene="login" onChange={setCaptchaValue} resetKey={captchaReset} />
 
           <div className="flex justify-end">
             <a

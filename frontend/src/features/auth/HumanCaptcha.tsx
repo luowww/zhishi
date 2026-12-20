@@ -66,7 +66,7 @@ export function HumanCaptcha({ scene, onChange, resetKey = 0 }: Props) {
     <div className="space-y-2">
       <div className="flex items-center gap-1.5 text-caption text-ink-soft">
         <ShieldCheck className="w-3.5 h-3.5" strokeWidth={2} />
-        人机验证
+        人机验证（区分大小写）
       </div>
       <div className="flex items-center gap-2">
         <button
@@ -92,22 +92,22 @@ export function HumanCaptcha({ scene, onChange, resetKey = 0 }: Props) {
           name="human-captcha-answer"
           inputMode="text"
           autoComplete="off"
-          autoCapitalize="characters"
+          autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
           enterKeyHint="next"
           value={answer}
-          maxLength={12}
+          maxLength={16}
           onChange={(e) => {
             const next = e.target.value
             setAnswer(next)
             onChangeRef.current({ id: captchaId, answer: next })
           }}
-          placeholder="请输入图中字符（不区分大小写）"
+          placeholder="请输入图中字符（区分大小写）"
           className={cn(AUTH_INPUT_CLASS, "flex-1 min-w-0")}
         />
       </div>
-      <p className="text-[11px] text-ink-tertiary">看不清可以点左侧图片换一张</p>
+      <p className="text-[11px] text-ink-tertiary">看不清可以点左侧图片换一张 · 区分大小写</p>
       {error && (
         <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-danger">
           <TriangleAlert className="w-3.5 h-3.5 mt-px shrink-0" strokeWidth={2} />

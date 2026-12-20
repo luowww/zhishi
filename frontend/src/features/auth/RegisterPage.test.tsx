@@ -72,7 +72,7 @@ async function fillForm(opts: {
   if (opts.adult !== false) {
     await user.click(screen.getByRole("checkbox", { name: /18 周岁/ }))
   }
-  await user.type(screen.getByPlaceholderText("请输入图中字符（不区分大小写）"), "ABCD")
+  await user.type(screen.getByPlaceholderText("请输入图中字符（区分大小写）"), "AbCd")
   return user
 }
 
@@ -159,7 +159,7 @@ describe("注册页（云端账号）", () => {
         agreed_terms: true,
         agreed_privacy: true,
         human_captcha_id: "cap-register",
-        human_captcha_answer: "ABCD",
+        human_captcha_answer: "AbCd",
       }),
     )
     expect(zhixuLoginMock).toHaveBeenCalledWith({ username: "a@b.com", password: "secret123" })

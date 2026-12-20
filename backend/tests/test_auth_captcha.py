@@ -74,7 +74,7 @@ def _challenge(api, scene="login"):
 
 def test_captcha_endpoint_returns_png_and_unknown_scene_defaults_login(api):
     cid, answer = _challenge(api, "login")
-    assert len(answer) == 4
+    assert len(answer) == 5
     bad = api.get("/api/v1/auth/captcha?scene=whatever")
     assert bad.status_code == 200 and bad.json()["scene"] == "login"
 
@@ -98,10 +98,25 @@ def test_login_requires_valid_one_time_captcha(api):
     )
     assert reused.status_code == 400
 
+    # 大小写写错必须拒绝（区分大小写）
+    for _ in range(20):
+        cid_case, answer_case = _challenge(api, "login")
+        swapped = answer_case.swapcase()
+        if swapped != answer_case:
+            break
+    else:  # pragma: no cover - 全是数字的概率极低
+        swapped = answer_case + "x"
+    case_bad = api.post(
+        "/api/v1/auth/zhixu/login",
+        json={**body, "human_captcha_id": cid_case, "human_captcha_answer": swapped},
+    )
+    assert case_bad.status_code == 400
+    assert "区分大小写" in case_bad.json()["detail"]
+
     cid2, answer2 = _challenge(api, "login")
     ok = api.post(
         "/api/v1/auth/zhixu/login",
-        json={**body, "human_captcha_id": cid2, "human_captcha_answer": answer2.lower()},
+        json={**body, "human_captcha_id": cid2, "human_captcha_answer": answer2},
     )
     assert ok.status_code == 200, ok.text
     replay = api.post(

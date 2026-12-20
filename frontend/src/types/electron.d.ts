@@ -15,6 +15,7 @@ declare global {
       getBackendLogs?: () => Promise<unknown>
       clearBackendLogs?: () => Promise<unknown>
       openBackendLogFile?: () => Promise<unknown>
+      openExternal?: (url: string) => Promise<boolean>
       onBackendLog?: (handler: (line: string) => void) => () => void
     }
   }

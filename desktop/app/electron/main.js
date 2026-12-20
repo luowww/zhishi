@@ -391,6 +391,21 @@ function registerIpc() {
         const err = await electron_1.shell.openPath(logFilePath);
         return { ok: !err, message: err || "" };
     });
+    electron_1.ipcMain.handle("zhishi:open-external", async (_event, rawUrl) => {
+        if (typeof rawUrl !== "string" || rawUrl.length === 0 || rawUrl.length > 4096)
+            return false;
+        let parsed;
+        try {
+            parsed = new URL(rawUrl);
+        }
+        catch {
+            return false;
+        }
+        if (parsed.protocol !== "https:" && parsed.protocol !== "http:")
+            return false;
+        await electron_1.shell.openExternal(parsed.toString());
+        return true;
+    });
 }
 async function createWindow() {
     const splash = createSplash();

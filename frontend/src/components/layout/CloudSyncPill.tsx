@@ -247,7 +247,7 @@ export function CloudSyncPill({
               onClick={() => {
                 setOpen(false)
                 onNavigate?.()
-                navigate("/settings#sync")
+                navigate("/points")
               }}
               className="flex min-h-8 w-full flex-col justify-center rounded-[6px] px-2.5 py-1 text-left text-[12.5px] text-ink-soft transition-colors can-hover:hover:bg-hover-soft can-hover:hover:text-ink outline-none focus-visible:ring-2 focus-visible:ring-sea/35"
             >

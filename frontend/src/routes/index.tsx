@@ -40,6 +40,7 @@ import { ExamPaperDetailPage, ExamPaperOverviewPage } from "@/features/exam-pape
 import { DialogueFirstPage } from "@/features/dialogue/DialogueFirstPage"
 import { LibraryHubPage } from "@/features/library/LibraryHubPage"
 import { PracticeHubPage } from "@/features/practice/PracticeHubPage"
+import { PointsPage } from "@/features/points/PointsPage"
 
 const DevDesignSystemPage = import.meta.env.DEV
   ? lazy(() => import("@/features/dev-showcase/DesignSystemPage"))
@@ -159,6 +160,7 @@ export function AppRoutes() {
       <Route path="/achievements" element={<Navigate to="/analytics" replace />} />
       <Route path="/plans" element={<Navigate to="/" replace />} />
       <Route path="/profile" element={<RequireServer><ProfilePage /></RequireServer>} />
+      <Route path="/points" element={<RequireServer><PointsPage /></RequireServer>} />
       <Route path="/settings" element={<RequireServer><SettingsPage /></RequireServer>} />
       <Route path="/settings/prompts/:category?/:name?" element={<RequireServer><PromptsPage /></RequireServer>} />
       {/* 插件是独立一级页面；老路径 /settings/plugins 兜底重定向（别让书签 404） */}

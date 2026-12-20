@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   getToday: vi.fn(),
   listAchievements: vi.fn(),
   reportActivity: vi.fn(),
+  zhixuStatus: vi.fn(),
 }))
 
 vi.mock("@/context/AuthContext", () => ({
@@ -22,6 +23,7 @@ vi.mock("@/lib/api", () => ({
   tasksApi: { getToday: mocks.getToday },
   achievementsApi: { list: mocks.listAchievements },
   analyticsApi: { reportActivity: mocks.reportActivity },
+  authApi: { zhixuStatus: mocks.zhixuStatus },
 }))
 
 import { AuthenticatedWatchers } from "./App"
@@ -53,6 +55,7 @@ describe("T1 · AuthenticatedWatchers 未登录守卫", () => {
     mocks.getToday.mockResolvedValue({ tasks: [], refill_pending: false })
     mocks.listAchievements.mockResolvedValue({ achievements: [], newly_unlocked: [] })
     mocks.reportActivity.mockResolvedValue({})
+    mocks.zhixuStatus.mockResolvedValue({ logged_in: false })
   })
 
   it("未登录（need_login / unknown）时不请求成就、任务与活跃埋点接口", async () => {

@@ -280,7 +280,7 @@ export function RegisterPage() {
                 onClick={(event) => event.stopPropagation()}
                 className="mx-0.5 font-medium text-sea underline-offset-2 hover:underline"
               >
-                《用户协议》
+                《竹渐用户服务协议》
               </Link>
               与
               <Link
@@ -288,7 +288,7 @@ export function RegisterPage() {
                 onClick={(event) => event.stopPropagation()}
                 className="mx-0.5 font-medium text-sea underline-offset-2 hover:underline"
               >
-                《隐私政策》
+                《竹渐隐私政策》
               </Link>
               。
               {BRAND_CONFIG.name}只保存与学习相关的数据。

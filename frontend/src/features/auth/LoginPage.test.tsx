@@ -141,14 +141,14 @@ describe("登录页（移动端 / 云端账号）", () => {
     await waitFor(() => expect(screen.getByAltText("图形验证码")).toBeInTheDocument())
     await userEvent.type(screen.getByPlaceholderText("邮箱"), "a@b.com")
     await userEvent.type(screen.getByPlaceholderText("密码"), "test1234")
-    await userEvent.type(screen.getByPlaceholderText("请输入图中字符（不区分大小写）"), "ABCD")
+    await userEvent.type(screen.getByPlaceholderText("请输入图中字符（区分大小写）"), "AbCd")
     await userEvent.click(screen.getByRole("button", { name: "登录" }))
     await waitFor(() =>
       expect(zhixuLoginMock).toHaveBeenCalledWith({
         username: "a@b.com",
         password: "test1234",
         human_captcha_id: "cap-login",
-        human_captcha_answer: "ABCD",
+        human_captcha_answer: "AbCd",
       }),
     )
     await waitFor(() => expect(screen.getByText("首页")).toBeTruthy())
@@ -170,7 +170,7 @@ describe("登录页（移动端 / 云端账号）", () => {
     await waitFor(() => expect(screen.getByAltText("图形验证码")).toBeInTheDocument())
     await userEvent.type(screen.getByPlaceholderText("邮箱"), "a@b.com")
     await userEvent.type(screen.getByPlaceholderText("密码"), "bad")
-    await userEvent.type(screen.getByPlaceholderText("请输入图中字符（不区分大小写）"), "ABCD")
+    await userEvent.type(screen.getByPlaceholderText("请输入图中字符（区分大小写）"), "AbCd")
     await userEvent.click(screen.getByRole("button", { name: "登录" }))
     await waitFor(() => expect(screen.getByText("邮箱或密码错误")).toBeTruthy())
     expect(screen.queryByText("首页")).toBeNull()

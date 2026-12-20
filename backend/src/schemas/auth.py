@@ -23,6 +23,11 @@ class ZhixuLoginIn(BaseModel):
 
     username: str = Field(min_length=1, max_length=255)
     password: str = Field(min_length=1, max_length=128)
+    # 本地人机验证（图形码）：与注册页一致，客户端提交前必须完成；注册成功的
+    # 一次性 login_ticket 可替代本次图形码（注册后自动登录免二次输入）。
+    human_captcha_id: str | None = Field(default=None, max_length=128)
+    human_captcha_answer: str | None = Field(default=None, max_length=32)
+    login_ticket: str | None = Field(default=None, max_length=256)
 
 
 class ZhixuRegisterIn(BaseModel):
@@ -52,6 +57,9 @@ class ZhixuRegisterIn(BaseModel):
     captcha_token: str | None = Field(default=None, max_length=4096)
     captcha_id: str | None = Field(default=None, max_length=128)
     captcha_answer: str | None = Field(default=None, max_length=32)
+    # 本地人机验证（始终要求；字段名与云端 captcha_* 区分，避免互相覆盖）
+    human_captcha_id: str | None = Field(default=None, max_length=128)
+    human_captcha_answer: str | None = Field(default=None, max_length=32)
 
 
 class ZhixuSendCodeIn(BaseModel):

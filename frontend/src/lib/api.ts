@@ -180,10 +180,20 @@ export interface ZhixuLoginResult {
   email?: string
 }
 
+/** GET /api/v1/auth/captcha（本地图形人机验证，登录/注册共用） */
+export interface AuthCaptcha {
+  captcha_id: string
+  image_data_url: string
+  expires_in?: number
+  scene?: string
+}
+
 /** POST /api/v1/auth/zhixu/register */
 export interface ZhixuRegisterResult {
   ok?: boolean
   email?: string
+  /** 注册成功后签发的一次性自动登录票据（免二次人机验证） */
+  login_ticket?: string
   [key: string]: unknown
 }
 
@@ -292,8 +302,18 @@ export const authApi = {
   zhixuStatus() {
     return request<ZhixuStatus>("GET", "/api/v1/auth/zhixu/status")
   },
+  /** 本地图形人机验证（scene: login / register） */
+  captcha(scene: "login" | "register" = "login") {
+    return request<AuthCaptcha>("GET", `/api/v1/auth/captcha?scene=${encodeURIComponent(scene)}`)
+  },
   /** 用 zhixu 账号登录（zhixu 拿邮箱当 username） */
-  zhixuLogin(data: { username: string; password: string }) {
+  zhixuLogin(data: {
+    username: string
+    password: string
+    human_captcha_id?: string
+    human_captcha_answer?: string
+    login_ticket?: string
+  }) {
     return request<ZhixuLoginResult>("POST", "/api/v1/auth/zhixu/login", data)
   },
   /** 桌面端启动恢复：用本地持久化的 zhixu 凭据自动恢复登录态 */
@@ -321,6 +341,9 @@ export const authApi = {
     /** image provider 的图形码 id + 用户输入 */
     captcha_id?: string
     captcha_answer?: string
+    /** 本地图形人机验证（始终要求） */
+    human_captcha_id?: string
+    human_captcha_answer?: string
   }) {
     return request<ZhixuRegisterResult>("POST", "/api/v1/auth/zhixu/register", data)
   },

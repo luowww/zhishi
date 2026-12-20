@@ -25,6 +25,7 @@ from ..core.zhixu_client import ZhixuClient, ZhixuError
 from ..models import AuthUser
 from ..schemas import auth as auth_schemas
 from ..services import auth as auth_service
+from ..services import captcha as captcha_service
 from ..services import gateway as gateway_service
 from ..services import zhixu_auth as zhixu_accounts
 
@@ -41,6 +42,8 @@ ZHIXU_PUBLIC_PATHS = (
     # 注册页必须先问「要哪种人机校验」再去取挑战（BUG-20261210-01）
     "/api/v1/auth/zhixu/register-policy",
     "/api/v1/auth/zhixu/register-captcha",
+    # 本地图形人机验证（登录/注册页公开获取）
+    "/api/v1/auth/captcha",
 )
 
 
@@ -97,6 +100,26 @@ def status(request: Request, db: Session = Depends(get_db)):
         "username": getattr(user, "username", None),
         "nickname": nickname,
     }
+
+
+@router.get("/captcha")
+def auth_captcha(scene: str = "login"):
+    """获取本地图形人机验证码（公开接口，登录 / 注册页共用）。
+
+    返回 ``captcha_id`` + PNG data URL；答案不下发，5 分钟过期、一次一验。
+    """
+    return captcha_service.issue_challenge(scene)
+
+
+def _require_human_captcha(body, scene: str) -> None:
+    ok, reason = captcha_service.verify_challenge(
+        getattr(body, "human_captcha_id", None),
+        getattr(body, "human_captcha_answer", None),
+        scene=scene,
+    )
+    if not ok:
+        code = "CAPTCHA_REQUIRED" if reason == "请先完成人机验证" else "CAPTCHA_INVALID"
+        raise AppError(reason, status_code=400, code=code)
 
 
 @router.post("/setup")
@@ -272,6 +295,11 @@ async def zhixu_login(
     if locked > 0:
         raise HTTPException(status_code=429, detail=f"尝试过于频繁，请 {locked} 秒后再试")
 
+    # 登录人机验证：注册成功后的一次性 login_ticket 可直接放行；正常登录必须通过本地图形码
+    ticket = str(getattr(body, "login_ticket", "") or "").strip()
+    if not (ticket and captcha_service.consume_login_ticket(ticket, username)):
+        _require_human_captcha(body, "login")
+
     # 单进程当前账号是全局状态：已有其他账号会话时禁止直接登录切库。
     # 同一账号可重登；换账号必须先退出登录（logout 会清凭据并切回匿名库）。
     try:
@@ -436,8 +464,10 @@ async def zhixu_device_session(
 async def zhixu_register(body: auth_schemas.ZhixuRegisterIn):
     """注册 zhixu 账号（注册完前端再调 /zhixu/login）。
 
-    人机校验凭据按 ``register-policy`` 的 provider 透传，客户端不自行推断。
+    本地图形人机验证必须通过；云端 ``register-policy`` 的 provider 凭据继续透传。
+    注册成功返回一次性 ``login_ticket``，供前端自动登录时免二次人机验证。
     """
+    _require_human_captcha(body, "register")
     client = _zhixu_client()
     email = (body.email or "").strip()
     try:
@@ -454,7 +484,12 @@ async def zhixu_register(body: auth_schemas.ZhixuRegisterIn):
         )
     except ZhixuError as exc:
         raise _as_app_error(exc) from exc
-    return {"ok": True, "email": email, "user": data}
+    return {
+        "ok": True,
+        "email": email,
+        "user": data,
+        "login_ticket": captcha_service.issue_login_ticket(email),
+    }
 
 
 @router.get("/zhixu/register-policy")

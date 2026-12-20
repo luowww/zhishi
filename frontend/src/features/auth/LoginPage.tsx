@@ -161,11 +161,11 @@ export function LoginPage() {
         <p className="mt-3 text-center text-caption leading-relaxed text-ink-tertiary">
           登录即表示同意
           <Link to="/terms" className="mx-0.5 font-medium text-sea hover:underline">
-            《用户协议》
+            《竹渐用户服务协议》
           </Link>
           与
           <Link to="/privacy" className="mx-0.5 font-medium text-sea hover:underline">
-            《隐私政策》
+            《竹渐隐私政策》
           </Link>
         </p>
       </div>

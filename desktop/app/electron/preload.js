@@ -21,6 +21,7 @@ electron_1.contextBridge.exposeInMainWorld("zhishi", {
     getBackendLogs: () => electron_1.ipcRenderer.invoke("zhishi:get-backend-logs"),
     clearBackendLogs: () => electron_1.ipcRenderer.invoke("zhishi:clear-backend-logs"),
     openBackendLogFile: () => electron_1.ipcRenderer.invoke("zhishi:open-backend-log-file"),
+    openExternal: (url) => electron_1.ipcRenderer.invoke("zhishi:open-external", url),
     onBackendLog: (handler) => {
         const listener = (_event, line) => handler(line);
         electron_1.ipcRenderer.on("zhishi:backend-log", listener);

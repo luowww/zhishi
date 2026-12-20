@@ -1,7 +1,7 @@
-import { render, screen, waitFor, within } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { MemoryRouter } from "react-router-dom"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { PointsPage } from "./PointsPage"
 import * as pointsApi from "@/lib/pointsCenter"
@@ -37,6 +37,76 @@ vi.mock("@/lib/pointsCenter", async (importOriginal) => {
 })
 
 const api = pointsApi as unknown as Record<string, ReturnType<typeof vi.fn>>
+
+const PAY_URL = "https://openapi.alipay.com/gateway.do?charset=utf-8"
+
+function futureIso(minutes = 30): string {
+  return new Date(Date.now() + minutes * 60_000).toISOString()
+}
+
+function activeCapabilities(): pointsApi.MallCapabilities {
+  return {
+    purchase_enabled: true,
+    payment_enabled: true,
+    channel: "alipay",
+    sandbox: false,
+    disabled_reason: null,
+    single_purchase: { min_amount_cny: 100, max_amount_cny: 50000, step_cny: 100, rate_points_per_yuan: 500 },
+  }
+}
+
+const packageProduct: pointsApi.MallProduct = {
+  sku: "POINTS_PACK_5000",
+  title: "5000 积分包",
+  description: null,
+  kind: "package",
+  tier: 5000,
+  price_cny: 990,
+  points_amount: 5000,
+  validity_days: 0,
+  discount_label: null,
+  is_test: false,
+  version: 1,
+}
+
+function pendingOrder(overrides: Partial<pointsApi.MallOrder> = {}): pointsApi.MallOrder {
+  return {
+    order_no: "R1",
+    title: "5000 积分包",
+    sku: "POINTS_PACK_5000",
+    price_cny: 990,
+    points_amount: 5000,
+    validity_days: 0,
+    status: "CREATED",
+    pay_state: "CREATED",
+    credit_state: "NOT_CREDITED",
+    created_at: "2026-12-20T10:00:00+08:00",
+    expires_at: futureIso(),
+    pay_channel: "alipay",
+    ...overrides,
+  }
+}
+
+function mockPackageRecharge(order: pointsApi.MallOrder = pendingOrder()) {
+  api.getMallCapabilities.mockResolvedValue(activeCapabilities())
+  api.getMallProducts.mockResolvedValue([packageProduct])
+  api.getMallOrders.mockResolvedValue({ total: 1, items: [order] })
+  api.createMallOrder.mockResolvedValue(order)
+  api.payMallOrder.mockResolvedValue({
+    order_no: order.order_no,
+    channel: "alipay",
+    sandbox: false,
+    pay_url: PAY_URL,
+    credited: false,
+  })
+  return order
+}
+
+function expectPayLink() {
+  const link = screen.getByRole("link", { name: "点此打开支付宝收银台" })
+  expect(link).toHaveAttribute("href", PAY_URL)
+  return link
+}
 
 const wallet = {
   user_id: 1,
@@ -110,6 +180,13 @@ beforeEach(() => {
   api.getMallOrders.mockResolvedValue({ total: 0, items: [] })
   api.claimPointsReward.mockResolvedValue({ reward_id: "r-ai", granted_amount: 50, ledger_txn_id: "t-1", credited_at: "2026-12-19T10:01:00+08:00", expire_at: "2026-12-29T10:01:00+08:00", replayed: false })
   api.claimAllPointsRewards.mockResolvedValue({ claimed_count: 2, total_granted: 250, receipts: [] })
+})
+
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 describe("积分中心（客户端）", () => {
@@ -222,7 +299,7 @@ describe("积分中心（客户端）", () => {
       pay_state: "CREATED",
       credit_state: "NOT_CREDITED",
       created_at: "2026-12-19T10:00:00+08:00",
-      expires_at: "2026-12-19T10:20:00+08:00",
+      expires_at: futureIso(),
       pay_channel: "alipay",
     })
     api.payMallOrder.mockResolvedValue({
@@ -240,11 +317,198 @@ describe("积分中心（客户端）", () => {
 
     await waitFor(() => expect(api.quoteMallOrder).toHaveBeenCalledWith("POINTS_SINGLE", 100))
     expect(api.createMallOrder).toHaveBeenCalledWith(expect.objectContaining({ amount_cny: 100, quote_token: "q-1" }))
-    expect(openSpy).toHaveBeenCalledWith("https://openapi.alipay.com/gateway.do?charset=utf-8", "_blank")
-    expect(screen.getByRole("link", { name: "点此打开支付宝收银台" })).toHaveAttribute(
-      "href",
-      "https://openapi.alipay.com/gateway.do?charset=utf-8",
+    expect(openSpy).toHaveBeenCalledWith(PAY_URL, "_blank")
+    expect(await screen.findByRole("link", { name: "点此打开支付宝收银台" })).toHaveAttribute("href", PAY_URL)
+    expect(await screen.findByText(/已在新标签页打开支付宝收银台/)).toBeInTheDocument()
+  })
+  it("桌面端通过系统浏览器打开收银台，不依赖 window.open 返回值", async () => {
+    const user = userEvent.setup()
+    const openExternal = vi.fn().mockResolvedValue(true)
+    vi.stubGlobal("zhishi", { isElectron: true, openExternal })
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(null)
+    mockPackageRecharge()
+    renderPage()
+
+    await user.click(await screen.findByRole("button", { name: "立即充值" }))
+
+    await waitFor(() => expect(openExternal).toHaveBeenCalledWith(PAY_URL))
+    expect(openSpy).not.toHaveBeenCalled()
+    expect(await screen.findByText(/已在系统浏览器打开支付宝收银台/)).toBeInTheDocument()
+    expectPayLink()
+  })
+
+  it("旧版桌面端没有 openExternal 时仍交给系统浏览器，不误判为被拦截", async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal("zhishi", { isElectron: true })
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(null)
+    mockPackageRecharge()
+    renderPage()
+
+    await user.click(await screen.findByRole("button", { name: "立即充值" }))
+
+    await waitFor(() => expect(openSpy).toHaveBeenCalledWith(PAY_URL, "_blank"))
+    expect(await screen.findByText(/已在系统浏览器打开支付宝收银台/)).toBeInTheDocument()
+    expect(screen.queryByText(/未能自动打开支付宝收银台/)).toBeNull()
+    expectPayLink()
+  })
+
+  it("原生移动端用 _system 交给系统浏览器，不在应用内覆盖页面", async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal("Capacitor", { isNativePlatform: () => true })
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(null)
+    mockPackageRecharge()
+    renderPage()
+
+    await user.click(await screen.findByRole("button", { name: "立即充值" }))
+
+    await waitFor(() => expect(openSpy).toHaveBeenCalledWith(PAY_URL, "_system"))
+    expect(await screen.findByText(/已在系统浏览器打开支付宝收银台/)).toBeInTheDocument()
+    expectPayLink()
+  })
+
+  it("网页端新窗口被拦截时不跳转当前页，提示并保留手动链接", async () => {
+    const user = userEvent.setup()
+    const openSpy = vi.spyOn(window, "open").mockReturnValue(null)
+    mockPackageRecharge()
+    renderPage()
+    const hrefBefore = window.location.href
+
+    await user.click(await screen.findByRole("button", { name: "立即充值" }))
+
+    await waitFor(() => expect(openSpy).toHaveBeenCalledWith(PAY_URL, "_blank"))
+    expect(await screen.findByText(/未能自动打开支付宝收银台/)).toBeInTheDocument()
+    expect(expectPayLink()).toHaveAttribute("target", "_blank")
+    expect(window.location.href).toBe(hrefBefore)
+  })
+
+  it("支付后返回客户端立即查单，到账后自动清除链接并刷新余额", async () => {
+    const user = userEvent.setup()
+    vi.spyOn(window, "open").mockReturnValue({} as Window)
+    const order = mockPackageRecharge()
+    renderPage()
+
+    await user.click(await screen.findByRole("button", { name: "立即充值" }))
+    expect(await screen.findByText(/已在新标签页打开支付宝收银台/)).toBeInTheDocument()
+    expectPayLink()
+    const balanceCalls = api.getPointsAccount.mock.calls.length
+
+    // 已支付但积分尚未到账：先清掉收银台链接，继续等入账，不刷新余额
+    api.getMallOrder.mockResolvedValue(
+      pendingOrder({ status: "PAID", pay_state: "PAID", credit_state: "NOT_CREDITED" }),
     )
-    openSpy.mockRestore()
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"))
+    })
+    expect(await screen.findByText("订单已支付，积分到账确认中…")).toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "点此打开支付宝收银台" })).toBeNull()
+    expect(api.getMallOrder).toHaveBeenCalledWith(order.order_no)
+    expect(api.getPointsAccount.mock.calls.length).toBe(balanceCalls)
+
+    // 积分到账：切回页面（visibilitychange）立即查单，提示成功并自动刷新余额
+    api.getMallOrder.mockResolvedValue(
+      pendingOrder({ status: "PAID", pay_state: "PAID", credit_state: "CREDITED" }),
+    )
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"))
+    })
+    expect(await screen.findByText("订单已支付成功，积分已到账")).toBeInTheDocument()
+    await waitFor(() => expect(api.getPointsAccount.mock.calls.length).toBe(balanceCalls + 1))
+  })
+
+  it("取消订单后立即清除手动支付链接", async () => {
+    const user = userEvent.setup()
+    vi.spyOn(window, "open").mockReturnValue({} as Window)
+    const order = mockPackageRecharge()
+    renderPage()
+
+    await user.click(await screen.findByRole("button", { name: "立即充值" }))
+    expect(await screen.findByText(/已在新标签页打开支付宝收银台/)).toBeInTheDocument()
+    expectPayLink()
+    await waitFor(() => expect(api.getMallOrders.mock.calls.length).toBeGreaterThanOrEqual(2))
+
+    api.cancelMallOrder.mockResolvedValue({ ok: true })
+    api.getMallOrders.mockResolvedValue({
+      total: 1,
+      items: [pendingOrder({ status: "CLOSED", pay_state: "CLOSED" })],
+    })
+    await user.click(screen.getByRole("button", { name: "取消订单" }))
+
+    await waitFor(() => expect(api.cancelMallOrder).toHaveBeenCalledWith(order.order_no))
+    expect(await screen.findByText("订单已取消")).toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "点此打开支付宝收银台" })).toBeNull()
+    expect(screen.getByText(/^已关闭/)).toBeInTheDocument()
+  })
+
+  it("支付会话订单关闭后清除手动支付链接", async () => {
+    const user = userEvent.setup()
+    vi.spyOn(window, "open").mockReturnValue({} as Window)
+    mockPackageRecharge()
+    renderPage()
+
+    await user.click(await screen.findByRole("button", { name: "立即充值" }))
+    expect(await screen.findByRole("link", { name: "点此打开支付宝收银台" })).toBeInTheDocument()
+
+    api.getMallOrder.mockResolvedValue(pendingOrder({ status: "CLOSED", pay_state: "CLOSED" }))
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"))
+    })
+
+    expect(await screen.findByText("订单已关闭，支付链接已失效")).toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "点此打开支付宝收银台" })).toBeNull()
+  })
+
+  it("发起支付后自动轮询订单状态，到账后自动更新余额", async () => {
+    vi.useFakeTimers()
+    vi.spyOn(window, "open").mockReturnValue({} as Window)
+    mockPackageRecharge()
+    api.getMallOrder.mockResolvedValue(
+      pendingOrder({ status: "PAID", pay_state: "PAID", credit_state: "CREDITED" }),
+    )
+    renderPage()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "立即充值" }))
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(api.payMallOrder).toHaveBeenCalledWith("R1")
+    const balanceCalls = api.getPointsAccount.mock.calls.length
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000)
+    })
+
+    expect(api.getMallOrder).toHaveBeenCalledWith("R1")
+    expect(screen.getByText("订单已支付成功，积分已到账")).toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "点此打开支付宝收银台" })).toBeNull()
+    expect(api.getPointsAccount.mock.calls.length).toBe(balanceCalls + 1)
+  })
+
+  it("支付链接到期后自动清除，不必等下一次刷新", async () => {
+    vi.useFakeTimers()
+    vi.spyOn(window, "open").mockReturnValue({} as Window)
+    const order = pendingOrder({ expires_at: futureIso(1) })
+    mockPackageRecharge(order)
+    // 轮询查询挂起，单独验证客户端到期定时器会清除链接
+    api.getMallOrder.mockImplementation(() => new Promise(() => {}))
+    renderPage()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "立即充值" }))
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(screen.getByRole("link", { name: "点此打开支付宝收银台" })).toBeInTheDocument()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000)
+    })
+
+    expect(screen.getByText("支付链接已过期，请重新发起充值")).toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: "点此打开支付宝收银台" })).toBeNull()
   })
 })

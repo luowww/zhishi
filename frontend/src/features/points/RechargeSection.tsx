@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Coins, Loader2, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -17,6 +17,7 @@ import {
   type MallOrder,
   type MallProduct,
 } from "@/lib/pointsCenter"
+import { openPayUrl } from "./payOpen"
 
 const DISABLED_REASON: Record<string, string> = {
   MALL_DISABLED: "积分商城暂未开启",
@@ -35,6 +36,17 @@ const PAY_STATE_LABEL: Record<string, string> = {
   REFUNDED: "已退款",
 }
 
+const PAYMENT_POLL_INTERVAL_MS = 5000
+const PAYMENT_POLL_WINDOW_MS = 15 * 60 * 1000
+
+type SnapshotSource = "poll" | "resume" | "manual" | "quiet"
+
+interface PaymentSession {
+  orderNo: string
+  url: string
+  expiresAt: string | null
+}
+
 function textOf(error: unknown): string {
   return error instanceof Error && error.message ? error.message : "操作失败，请稍后再试"
 }
@@ -51,30 +63,25 @@ function newIdempotencyKey(): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")
 }
 
-/**
- * 打开支付宝收银台：优先新标签打开；被浏览器拦截时退回当前页跳转。
- * 注意不要在 window.open 的 features 里传 noopener——带 noopener 时规范规定返回 null，
- * 会导致误以为被拦截，进而同时把当前页也跳到支付宝（开两个支付页）。
- */
-function openPayUrl(url: string): boolean {
-  const opened = window.open(url, "_blank")
-  if (!opened) {
-    window.location.assign(url)
-    return false
-  }
-  try {
-    opened.opener = null
-  } catch {
-    // 跨域窗口可能禁止改写 opener；noopener 等效保护失败不影响收银台打开
-  }
-  return true
-}
-
 function orderSettled(order: MallOrder): boolean {
   return order.pay_state === "PAID" && order.credit_state === "CREDITED"
 }
 
-/** 积分充值：套餐 / 自定义金额（服务端报价）→ 幂等下单 → 支付宝收银台；含订单列表与继续支付/取消。 */
+function orderExpired(order: MallOrder, now = Date.now()): boolean {
+  if (order.pay_state !== "CREATED" && order.pay_state !== "PAYING") return false
+  if (!order.expires_at) return false
+  const expiresAt = Date.parse(order.expires_at)
+  return Number.isFinite(expiresAt) && expiresAt <= now
+}
+
+function isAwaitingPayment(order: MallOrder, now = Date.now()): boolean {
+  if (order.pay_state !== "CREATED" && order.pay_state !== "PAYING") return false
+  if (!order.expires_at) return true
+  const expiresAt = Date.parse(order.expires_at)
+  return !Number.isFinite(expiresAt) || expiresAt > now
+}
+
+/** 积分充值：套餐 / 自定义金额（服务端报价）→ 幂等下单 → 支付宝收银台；含订单列表、继续支付/取消与自动查单。 */
 export function RechargeSection({ onBalanceChanged }: { onBalanceChanged?: () => void }) {
   const [capabilities, setCapabilities] = useState<MallCapabilities | null>(null)
   const [products, setProducts] = useState<MallProduct[]>([])
@@ -83,10 +90,19 @@ export function RechargeSection({ onBalanceChanged }: { onBalanceChanged?: () =>
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
-  const [payUrl, setPayUrl] = useState("")
+  const [payment, setPayment] = useState<PaymentSession | null>(null)
   const [busy, setBusy] = useState<string>("")
   const [amount, setAmount] = useState("")
   const [ordersBusy, setOrdersBusy] = useState(false)
+
+  const paymentRef = useRef<PaymentSession | null>(null)
+  const ordersBusyRef = useRef(false)
+  const settledNotifiedRef = useRef<Set<string>>(new Set())
+
+  const applyPayment = useCallback((next: PaymentSession | null) => {
+    paymentRef.current = next
+    setPayment(next)
+  }, [])
 
   const load = useCallback(async (showSpinner = true) => {
     if (showSpinner) setLoading(true)
@@ -112,54 +128,127 @@ export function RechargeSection({ onBalanceChanged }: { onBalanceChanged?: () =>
     void load()
   }, [load])
 
-  const refreshOrders = async () => {
-    if (ordersBusy) return
+  /**
+   * 把一次订单快照同步到列表与支付会话：
+   * - 已支付且到账：清掉收银台链接，刷新积分余额，只提示/刷新一次；
+   * - 已支付待入账：先清掉链接（不能再付），继续保留轮询直到到账；
+   * - 已关闭/失败/退款/过期：清掉链接，避免用户再点失效链接；
+   * - 仍待支付：只更新状态与链接有效期，不覆盖“已在浏览器打开收银台”的提示。
+   */
+  const handleOrderSnapshot = useCallback(
+    (order: MallOrder, source: SnapshotSource = "manual") => {
+      setOrders((current) => {
+        const exists = current.some((item) => item.order_no === order.order_no)
+        return exists
+          ? current.map((item) => (item.order_no === order.order_no ? order : item))
+          : [order, ...current]
+      })
+
+      const active = paymentRef.current?.orderNo === order.order_no ? paymentRef.current : null
+      const settled = orderSettled(order)
+      const paidUncredited = order.pay_state === "PAID" && !settled
+      const awaiting = isAwaitingPayment(order)
+
+      if (settled) {
+        if (active) applyPayment(null)
+        if (!settledNotifiedRef.current.has(order.order_no)) {
+          settledNotifiedRef.current.add(order.order_no)
+          setNotice("订单已支付成功，积分已到账")
+          onBalanceChanged?.()
+        } else if (source !== "quiet") {
+          setNotice("订单已支付成功，积分已到账")
+        }
+        return
+      }
+
+      if (paidUncredited) {
+        if (active && active.url) applyPayment({ ...active, url: "" })
+        if (source !== "quiet") setNotice("订单已支付，积分到账确认中…")
+        return
+      }
+
+      if (!awaiting) {
+        if (active) applyPayment(null)
+        if (source !== "quiet") {
+          if (orderExpired(order)) {
+            setNotice(active ? "支付链接已过期，请重新发起充值" : "订单已过期")
+          } else if (active) {
+            setNotice(`订单${PAY_STATE_LABEL[order.pay_state] ?? order.pay_state}，支付链接已失效`)
+          } else {
+            setNotice(`订单状态：${PAY_STATE_LABEL[order.pay_state] ?? order.pay_state}`)
+          }
+        }
+        return
+      }
+
+      if (active && order.expires_at && active.expiresAt !== order.expires_at) {
+        applyPayment({ ...active, expiresAt: order.expires_at })
+      }
+      if (source === "manual") {
+        setNotice(`订单状态：${PAY_STATE_LABEL[order.pay_state] ?? order.pay_state}`)
+      }
+    },
+    [applyPayment, onBalanceChanged],
+  )
+
+  const refreshOrders = async (options?: { quiet?: boolean }) => {
+    if (ordersBusyRef.current) return
+    ordersBusyRef.current = true
     setOrdersBusy(true)
     try {
       const list = await getMallOrders(0, 10)
       setOrders(list.items)
       setTotal(list.total)
-      if (list.items.some(orderSettled)) onBalanceChanged?.()
+      const activeNo = paymentRef.current?.orderNo
+      if (activeNo) {
+        const active = list.items.find((item) => item.order_no === activeNo)
+        if (active) {
+          handleOrderSnapshot(active, options?.quiet ? "quiet" : "manual")
+        } else if (!options?.quiet) {
+          try {
+            handleOrderSnapshot(await getMallOrder(activeNo), "manual")
+          } catch {
+            // 单查失败时保留现有链接，等待自动轮询或用户再次刷新
+          }
+        }
+      }
     } catch (err) {
-      setNotice(`刷新订单失败：${textOf(err)}`)
+      if (!options?.quiet) setNotice(`刷新订单失败：${textOf(err)}`)
     } finally {
+      ordersBusyRef.current = false
       setOrdersBusy(false)
     }
   }
 
   const checkOrder = async (orderNo: string) => {
+    setNotice("")
     try {
       const order = await getMallOrder(orderNo)
-      setOrders((current) => current.map((item) => (item.order_no === orderNo ? order : item)))
-      if (orderSettled(order)) {
-        setNotice("订单已支付成功，积分已到账")
-        onBalanceChanged?.()
-      } else if (order.pay_state === "PAID" && order.credit_state !== "CREDITED") {
-        setNotice("订单已支付，积分到账确认中，请稍后再刷新")
-      } else {
-        setNotice(`订单状态：${PAY_STATE_LABEL[order.pay_state] ?? order.pay_state}`)
-      }
+      handleOrderSnapshot(order, "manual")
     } catch (err) {
       setNotice(`查询订单失败：${textOf(err)}`)
     }
   }
 
-  const startPayment = async (orderNo: string) => {
+  const startPayment = async (orderNo: string, expiresAt?: string | null) => {
     if (busy) return
     setBusy(orderNo)
     setNotice("")
-    setPayUrl("")
+    applyPayment(null)
     try {
       const intent = await payMallOrder(orderNo)
       const url = verifyPayUrl(orderNo, intent)
-      setPayUrl(url)
-      const opened = openPayUrl(url)
+      const orderExpiresAt = expiresAt ?? orders.find((item) => item.order_no === orderNo)?.expires_at ?? null
+      applyPayment({ orderNo, url, expiresAt: orderExpiresAt })
+      const channel = await openPayUrl(url)
       setNotice(
-        opened
-          ? "已打开支付宝收银台；完成支付后回到这里点「刷新订单」。"
-          : "正在跳转支付宝收银台；完成支付后回到这里点「刷新订单」。",
+        channel === "system-browser"
+          ? "已在系统浏览器打开支付宝收银台；支付完成后返回这里会自动查询到账。"
+          : channel === "new-tab"
+            ? "已在新标签页打开支付宝收银台；支付完成后返回这里会自动查询到账。"
+            : "未能自动打开支付宝收银台，请点下方链接手动打开；支付完成后会自动查询到账。",
       )
-      await refreshOrders()
+      await refreshOrders({ quiet: true })
     } catch (err) {
       if (err instanceof ApiError && err.message) setNotice(`发起支付失败：${err.message}`)
       else setNotice(`发起支付失败：${textOf(err)}`)
@@ -182,8 +271,7 @@ export function RechargeSection({ onBalanceChanged }: { onBalanceChanged?: () =>
         idempotency_key: newIdempotencyKey(),
         ...(product.kind === "single" ? { amount_cny: product.price_cny } : {}),
       })
-      await startPayment(order.order_no)
-      void refreshOrders()
+      await startPayment(order.order_no, order.expires_at)
     } catch (err) {
       setNotice(`下单失败：${textOf(err)}`)
     } finally {
@@ -222,8 +310,7 @@ export function RechargeSection({ onBalanceChanged }: { onBalanceChanged?: () =>
         amount_cny: quote.amount_cny,
         quote_token: quote.quote_token,
       })
-      await startPayment(order.order_no)
-      void refreshOrders()
+      await startPayment(order.order_no, order.expires_at)
     } catch (err) {
       setNotice(`下单失败：${textOf(err)}`)
     } finally {
@@ -237,14 +324,88 @@ export function RechargeSection({ onBalanceChanged }: { onBalanceChanged?: () =>
     setNotice("")
     try {
       await cancelMallOrder(orderNo)
+      if (paymentRef.current?.orderNo === orderNo) applyPayment(null)
       setNotice("订单已取消")
-      await refreshOrders()
+      await refreshOrders({ quiet: true })
     } catch (err) {
       setNotice(`取消失败：${textOf(err)}`)
     } finally {
       setBusy("")
     }
   }
+
+  const paymentOrderNo = payment?.orderNo ?? ""
+  const paymentUrl = payment?.url ?? ""
+  const paymentExpiresAt = payment?.expiresAt ?? ""
+
+  // 发起支付后自动查单：页面可见时定时查询；用户切回/聚焦客户端（从浏览器回来）立即查一次。
+  // 到账后由 handleOrderSnapshot 清掉支付会话并刷新余额；已支付待入账时继续保持轮询直到到账。
+  useEffect(() => {
+    if (!paymentOrderNo) return
+    let disposed = false
+    let inFlight = false
+    let timer: number | null = null
+    const startedAt = Date.now()
+
+    const check = async (trigger: "poll" | "resume") => {
+      if (disposed || inFlight) return
+      if (trigger === "poll" && typeof document !== "undefined" && document.visibilityState === "hidden") return
+      inFlight = true
+      try {
+        const order = await getMallOrder(paymentOrderNo)
+        if (!disposed) handleOrderSnapshot(order, trigger === "resume" ? "resume" : "poll")
+      } catch {
+        // 自动查询失败时保持静默，下一次轮询或用户回到页面时重试
+      } finally {
+        inFlight = false
+      }
+    }
+
+    const schedule = () => {
+      if (disposed) return
+      timer = window.setTimeout(() => {
+        void check("poll").finally(() => {
+          if (!disposed && Date.now() - startedAt < PAYMENT_POLL_WINDOW_MS) schedule()
+        })
+      }, PAYMENT_POLL_INTERVAL_MS)
+    }
+    schedule()
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") void check("resume")
+    }
+    const onFocus = () => {
+      void check("resume")
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange)
+    window.addEventListener("focus", onFocus)
+    return () => {
+      disposed = true
+      if (timer !== null) window.clearTimeout(timer)
+      document.removeEventListener("visibilitychange", onVisibilityChange)
+      window.removeEventListener("focus", onFocus)
+    }
+  }, [handleOrderSnapshot, paymentOrderNo])
+
+  // 客户端侧兜底：收银台链接到期即清除，不必等下一次轮询或用户手动刷新。
+  useEffect(() => {
+    if (!paymentOrderNo || !paymentUrl || !paymentExpiresAt) return
+    const expiresAt = Date.parse(paymentExpiresAt)
+    if (!Number.isFinite(expiresAt)) return
+    const expire = () => {
+      const current = paymentRef.current
+      if (current?.orderNo !== paymentOrderNo || !current.url) return
+      applyPayment(null)
+      setNotice("支付链接已过期，请重新发起充值")
+    }
+    const remaining = expiresAt - Date.now()
+    if (remaining <= 0) {
+      expire()
+      return
+    }
+    const timer = window.setTimeout(expire, Math.min(remaining, 2_147_000_000))
+    return () => window.clearTimeout(timer)
+  }, [applyPayment, paymentExpiresAt, paymentOrderNo, paymentUrl])
 
   const disabledReason = capabilities && !capabilities.purchase_enabled
     ? DISABLED_REASON[capabilities.disabled_reason ?? ""] ?? "当前暂不可充值"
@@ -279,11 +440,11 @@ export function RechargeSection({ onBalanceChanged }: { onBalanceChanged?: () =>
           {notice}
         </p>
       )}
-      {payUrl && (
+      {payment?.url && (
         <p className="flex flex-wrap items-center gap-2 rounded-lg border border-sea/20 bg-sea-subtle px-3 py-2 text-[13px] text-ink-soft">
-          没弹出支付宝收银台？
+          没打开支付宝收银台？
           <a
-            href={payUrl}
+            href={payment.url}
             target="_blank"
             rel="noopener noreferrer"
             className="font-medium text-sea underline underline-offset-2 hover:text-sea/80"
@@ -371,7 +532,7 @@ export function RechargeSection({ onBalanceChanged }: { onBalanceChanged?: () =>
             ) : (
               <ul className="mt-2 divide-y divide-line-light border-t border-line-light">
                 {orders.map((order) => {
-                  const pending = order.pay_state === "CREATED" || order.pay_state === "PAYING"
+                  const pending = isAwaitingPayment(order)
                   return (
                     <li key={order.order_no} className="flex flex-wrap items-center justify-between gap-2 py-3">
                       <div className="min-w-0">
@@ -403,7 +564,7 @@ export function RechargeSection({ onBalanceChanged }: { onBalanceChanged?: () =>
                               type="button"
                               size="sm"
                               disabled={Boolean(busy) || !capabilities.payment_enabled}
-                              onClick={() => void startPayment(order.order_no)}
+                              onClick={() => void startPayment(order.order_no, order.expires_at)}
                             >
                               {busy === order.order_no ? "处理中…" : "继续支付"}
                             </Button>

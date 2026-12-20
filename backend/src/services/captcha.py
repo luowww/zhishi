@@ -133,20 +133,20 @@ def _render_png(code: str) -> str:
 
         # 2) 先铺背景干扰片段（曲线、短划线、斑点、空心弧）
         bg_draw = ImageDraw.Draw(canvas)
-        for _ in range(8):
+        for _ in range(5):
             x0, y0 = _RNG.randint(-10, width), _RNG.randint(-6, height)
             x1, y1 = x0 + _RNG.randint(-40, 40), y0 + _RNG.randint(-24, 24)
             bg_draw.line(
                 [(x0, y0), (x1, y1)],
-                fill=(*_dark_color(130, 205), _RNG.randint(120, 200)),
-                width=_RNG.choice((1, 1, 2)),
+                fill=(*_dark_color(155, 220), _RNG.randint(80, 145)),
+                width=1,
             )
-        for _ in range(3):
+        for _ in range(2):
             x0, y0 = _RNG.randint(-20, width - 10), _RNG.randint(-16, height - 10)
             bg_draw.ellipse(
                 (x0, y0, x0 + _RNG.randint(28, 90), y0 + _RNG.randint(18, 50)),
-                outline=(*_dark_color(90, 180), _RNG.randint(90, 165)),
-                width=_RNG.choice((1, 2)),
+                outline=(*_dark_color(130, 200), _RNG.randint(70, 125)),
+                width=1,
             )
         for _ in range(190):
             x, y = _RNG.randint(0, width - 1), _RNG.randint(0, height - 1)
@@ -196,30 +196,30 @@ def _render_png(code: str) -> str:
 
         # 4) 穿字干扰：正弦波曲线 + 短划线 + 稀疏噪点
         fg_draw = ImageDraw.Draw(canvas)
-        for wave_index in range(4):
-            amplitude = _RNG.uniform(3.5, 11.0)
-            frequency = _RNG.uniform(0.10, 0.26)
+        for wave_index in range(3):
+            amplitude = _RNG.uniform(3.0, 9.0)
+            frequency = _RNG.uniform(0.10, 0.24)
             phase = _RNG.uniform(0, math.pi * 2)
             y_mid = _RNG.uniform(10, height - 10)
-            color = (*_dark_color(35, 140), _RNG.randint(170, 235))
-            line_width = _RNG.choice((1, 2, 2, 3))
+            color = (*_dark_color(95, 175), _RNG.randint(120, 170))
+            line_width = _RNG.choice((1, 1, 2))
             points = []
             for x in range(-4, width + 5, 3):
                 y = y_mid + amplitude * math.sin(frequency * x + phase) + _RNG.uniform(-1.8, 1.8)
                 points.append((x, y))
             fg_draw.line(points, fill=color, width=line_width, joint="curve")
-        for _ in range(7):
+        for _ in range(5):
             x0, y0 = _RNG.randint(6, width - 20), _RNG.randint(6, height - 10)
             fg_draw.line(
-                [(x0, y0), (x0 + _RNG.randint(10, 34), y0 + _RNG.randint(-10, 10))],
-                fill=(*_dark_color(25, 130), _RNG.randint(170, 235)),
-                width=_RNG.choice((1, 2)),
+                [(x0, y0), (x0 + _RNG.randint(10, 30), y0 + _RNG.randint(-8, 8))],
+                fill=(*_dark_color(100, 170), _RNG.randint(120, 175)),
+                width=1,
             )
-        for _ in range(70):
+        for _ in range(55):
             x, y = _RNG.randint(0, width - 1), _RNG.randint(0, height - 1)
-            fg_draw.point((x, y), fill=(*_dark_color(20, 150), _RNG.randint(150, 230)))
+            fg_draw.point((x, y), fill=(*_dark_color(70, 170), _RNG.randint(110, 190)))
 
-        image = canvas.convert("RGB").filter(ImageFilter.GaussianBlur(radius=0.35))
+        image = canvas.convert("RGB").filter(ImageFilter.GaussianBlur(radius=0.25))
         buffer = io.BytesIO()
         image.save(buffer, format="PNG", optimize=True)
         return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")

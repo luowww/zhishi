@@ -240,7 +240,11 @@ describe("积分中心（客户端）", () => {
 
     await waitFor(() => expect(api.quoteMallOrder).toHaveBeenCalledWith("POINTS_SINGLE", 100))
     expect(api.createMallOrder).toHaveBeenCalledWith(expect.objectContaining({ amount_cny: 100, quote_token: "q-1" }))
-    expect(openSpy).toHaveBeenCalledWith("https://openapi.alipay.com/gateway.do?charset=utf-8", "_blank", "noopener,noreferrer")
+    expect(openSpy).toHaveBeenCalledWith("https://openapi.alipay.com/gateway.do?charset=utf-8", "_blank")
+    expect(screen.getByRole("link", { name: "点此打开支付宝收银台" })).toHaveAttribute(
+      "href",
+      "https://openapi.alipay.com/gateway.do?charset=utf-8",
+    )
     openSpy.mockRestore()
   })
 })

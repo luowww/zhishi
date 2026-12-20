@@ -51,9 +51,23 @@ function newIdempotencyKey(): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")
 }
 
-function openPayUrl(url: string) {
-  const opened = window.open(url, "_blank", "noopener,noreferrer")
-  if (!opened) window.location.assign(url)
+/**
+ * 打开支付宝收银台：优先新标签打开；被浏览器拦截时退回当前页跳转。
+ * 注意不要在 window.open 的 features 里传 noopener——带 noopener 时规范规定返回 null，
+ * 会导致误以为被拦截，进而同时把当前页也跳到支付宝（开两个支付页）。
+ */
+function openPayUrl(url: string): boolean {
+  const opened = window.open(url, "_blank")
+  if (!opened) {
+    window.location.assign(url)
+    return false
+  }
+  try {
+    opened.opener = null
+  } catch {
+    // 跨域窗口可能禁止改写 opener；noopener 等效保护失败不影响收银台打开
+  }
+  return true
 }
 
 function orderSettled(order: MallOrder): boolean {
@@ -69,6 +83,7 @@ export function RechargeSection({ onBalanceChanged }: { onBalanceChanged?: () =>
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
+  const [payUrl, setPayUrl] = useState("")
   const [busy, setBusy] = useState<string>("")
   const [amount, setAmount] = useState("")
   const [ordersBusy, setOrdersBusy] = useState(false)
@@ -133,11 +148,17 @@ export function RechargeSection({ onBalanceChanged }: { onBalanceChanged?: () =>
     if (busy) return
     setBusy(orderNo)
     setNotice("")
+    setPayUrl("")
     try {
       const intent = await payMallOrder(orderNo)
-      const payUrl = verifyPayUrl(orderNo, intent)
-      setNotice("已打开支付宝收银台；完成支付后回到这里点「刷新订单」。")
-      openPayUrl(payUrl)
+      const url = verifyPayUrl(orderNo, intent)
+      setPayUrl(url)
+      const opened = openPayUrl(url)
+      setNotice(
+        opened
+          ? "已打开支付宝收银台；完成支付后回到这里点「刷新订单」。"
+          : "正在跳转支付宝收银台；完成支付后回到这里点「刷新订单」。",
+      )
       await refreshOrders()
     } catch (err) {
       if (err instanceof ApiError && err.message) setNotice(`发起支付失败：${err.message}`)
@@ -256,6 +277,19 @@ export function RechargeSection({ onBalanceChanged }: { onBalanceChanged?: () =>
       {notice && (
         <p role="status" className="rounded-lg bg-surface-subtle px-3 py-2 text-[13px] text-ink-soft">
           {notice}
+        </p>
+      )}
+      {payUrl && (
+        <p className="flex flex-wrap items-center gap-2 rounded-lg border border-sea/20 bg-sea-subtle px-3 py-2 text-[13px] text-ink-soft">
+          没弹出支付宝收银台？
+          <a
+            href={payUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-medium text-sea underline underline-offset-2 hover:text-sea/80"
+          >
+            点此打开支付宝收银台
+          </a>
         </p>
       )}
 

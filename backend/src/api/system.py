@@ -476,9 +476,17 @@ def list_market_plugins(q: str | None = None) -> dict:
     from ..plugins import market_client
 
     try:
-        return market_client.list_plugins(q)
+        result = market_client.list_plugins(q)
     except market_client.MarketError as exc:
         return {"configured": False, "market_url": market_client.market_url(), "plugins": [], "error": str(exc)}
+    plugins = result.get("plugins") if isinstance(result, dict) else None
+    if isinstance(plugins, list):
+        def _hidden(item: dict) -> bool:
+            pid = str(item.get("plugin_id") or item.get("id") or "").strip()
+            tier = str(item.get("tier") or "").strip().lower()
+            return pid == "tcn" or bool(item.get("hide_from_market")) or tier == "core"
+        result = {**result, "plugins": [item for item in plugins if not (isinstance(item, dict) and _hidden(item))]}
+    return result
 
 
 @router.post("/plugins/market/install")
@@ -1185,6 +1193,13 @@ def delete_plugin(plugin_id: str) -> dict:
     plugin_id = _safe_plugin_id(plugin_id)
     if plugin_id in BUILTIN_PLUGINS:
         raise AppError(f"{plugin_id} 是内置插件，不能卸载；要停用请用 PATCH /plugins/{plugin_id}")
+    # 核心能力插件（官方预装 + manifest tier=core）只能暂停不能卸载
+    if external.is_core_plugin(plugin_id):
+        raise AppError(
+            f"{plugin_id} 是核心能力插件，只能暂停不能卸载",
+            status_code=400,
+            code="OFFICIAL_PLUGIN_PREINSTALLED",
+        )
     # 预装官方插件（backend/official_plugins → 首次启动预装）只能停用不能卸载：
     # 卸载会删代码 + 清本地/云端数据，而官方插件是随主程序发布的常驻能力。
     # 台账被删/损坏时仍按「包源里有这个官方包」保护（P3-6：不能让坏台账绕过卸载保护）。

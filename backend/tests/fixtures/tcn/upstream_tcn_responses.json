@@ -1,0 +1,71 @@
+{
+  "summary_ready": {
+    "user_hash": "uhash_fixture",
+    "total_steps": 86,
+    "overall_mastery": 0.647,
+    "global_lvr": 0.075,
+    "lvr_level": "normal",
+    "computed_at": "2026-12-17T10:30:00Z",
+    "last_active_node": "higher_math:洛必达法则",
+    "domain_summary": [
+      {
+        "domain": "higher_math",
+        "mastery_avg": 0.642,
+        "node_count": 233,
+        "visited_count": 28
+      }
+    ]
+  },
+  "summary_empty": {
+    "user_hash": "uhash_fixture",
+    "total_steps": 0,
+    "overall_mastery": null,
+    "global_lvr": 0,
+    "lvr_level": "normal",
+    "computed_at": "2026-12-17T10:30:00Z",
+    "domain_summary": []
+  },
+  "gaps_ready": {
+    "gaps": [
+      {
+        "node_id": "higher_math:洛必达法则",
+        "domain": "higher_math",
+        "mastery": 0.38,
+        "children_count": 3,
+        "is_visited": true
+      }
+    ]
+  },
+  "vulnerabilities_ready": {
+    "vulnerabilities": [
+      {
+        "node_id": "higher_math:微分中值定理",
+        "mastery": 0.81,
+        "fragility_score": 0.62,
+        "weak_prerequisites": [
+          {
+            "node_id": "higher_math:洛必达法则",
+            "mastery": 0.38,
+            "gap": 0.43
+          }
+        ]
+      }
+    ]
+  },
+  "lvr_ready": {
+    "global_lvr": 0.075,
+    "lvr_level": "warning",
+    "violations": [
+      {
+        "parent_node": "higher_math:洛必达法则",
+        "child_node": "higher_math:微分中值定理",
+        "parent_mastery": 0.38,
+        "child_mastery": 0.81,
+        "gap": 0.43
+      }
+    ]
+  },
+  "error_503": {
+    "detail": "TCN 引擎不可达，该功能暂时不可用"
+  }
+}

@@ -1619,6 +1619,21 @@ class PluginRegistry:
 
     # ---- 状态（设置页 / 排查用）----
 
+    def _external_policy_fields(self, plugin_id: str, manifest: dict) -> dict:
+        trust = self._external_trust.get(plugin_id, "")
+        is_official = trust == "official"
+        preinstalled = external.is_preinstalled_official(plugin_id)
+        declared_tier = str(manifest.get("tier") or "").strip().lower()
+        if is_official and preinstalled and declared_tier == "core":
+            tier = "core"
+        elif is_official:
+            tier = "official"
+        else:
+            tier = "community"
+        hide = bool(manifest.get("hide_from_market")) and is_official
+        nav_hidden = (bool(manifest.get("nav_hidden")) and is_official) or tier == "core"
+        return {"tier": tier, "hide_from_market": hide, "nav_hidden": nav_hidden}
+
     def status(self) -> dict:
         """插件状态（设置页用）。
 
@@ -1661,10 +1676,13 @@ class PluginRegistry:
                     # 新增字段：来源 / 官方 / 版本（老前端忽略即可）
                     "source": "builtin",
                     "official": True,  # 随主程序编译发布，等同于官方
+                    "tier": "core" if plugin_id == "tcn" else "official",
+                    "hide_from_market": False,
+                    "nav_hidden": plugin_id == "tcn",
                     "version": str(meta.get("version") or ""),
                     "path": None,
                     # 内置插件也补齐这几个展示字段，前端一个渲染逻辑就够
-                    "author": str(meta.get("author") or "知拾官方"),
+                    "author": str(meta.get("author") or "竹渐官方"),
                     "homepage": meta.get("homepage"),
                     "features": list(meta.get("features") or []),
                     "permissions": list(meta.get("permissions") or []),
@@ -1722,6 +1740,9 @@ class PluginRegistry:
                     "official": self._external_trust.get(plugin_id) == "official",
                     # 预装官方插件「可停用不可卸载」：前端可据此隐藏删除按钮
                     "preinstalled": external.is_preinstalled_official(plugin_id),
+                    # 元数据信任门：tier=core / hide_from_market / nav_hidden 只对官方生效，
+                    # 第三方包即使在 plugin.json 里自写这些字段也一律无效（P4 防提权）。
+                    **self._external_policy_fields(plugin_id, pkg.manifest),
                     "data_dir": str(pkg.path / external.DATA_DIR_NAME),
                     "state": self._loader.get(plugin_id)["state"],
                     "state_reason": self._loader.get(plugin_id)["reason"],

@@ -1,0 +1,59 @@
+{
+  "domains": [
+    "higher_math",
+    "physics"
+  ],
+  "nodes": [
+    {
+      "id": "higher_math:定积分物理应用",
+      "name": "定积分物理应用",
+      "domain": "higher_math",
+      "mastery": 0.84,
+      "visited": true,
+      "status": "mastered"
+    },
+    {
+      "id": "higher_math:定积分概念",
+      "name": "定积分概念",
+      "domain": "higher_math",
+      "mastery": 0.62,
+      "visited": true,
+      "status": "verify"
+    },
+    {
+      "id": "physics:功与能定理",
+      "name": "功与能定理",
+      "domain": "physics",
+      "mastery": 0.63,
+      "visited": true,
+      "status": "verify"
+    },
+    {
+      "id": "physics:质点运动学",
+      "name": "质点运动学",
+      "domain": "physics",
+      "mastery": 0.58,
+      "visited": true,
+      "status": "risk"
+    }
+  ],
+  "inner_edges": [
+    {
+      "source": "higher_math:定积分概念",
+      "target": "higher_math:定积分物理应用",
+      "weight": 0.8
+    },
+    {
+      "source": "physics:质点运动学",
+      "target": "physics:功与能定理",
+      "weight": 0.85
+    }
+  ],
+  "cross_edges": [
+    {
+      "source": "higher_math:定积分物理应用",
+      "target": "physics:功与能定理",
+      "weight": 0.95
+    }
+  ]
+}

@@ -42,7 +42,8 @@ const dynamic = new Set([
 for (const method of ["GET", "POST"]) dynamic.add(`${method} /api/v1/plugins/{param}{param}`)
 
 for (const route of ["GET summary", "GET gaps", "GET vulnerabilities", "GET lvr",
-  "POST check", "GET graph", "GET node", "GET sync-status", "POST verify"]) {
+  "POST check", "GET graph", "GET node", "GET sync-status", "POST verify",
+  "GET footprint-graph"]) {
   dynamic.add(route.replace(" ", " /api/v1/plugins/tcn/"))
 }
 

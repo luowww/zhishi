@@ -1,0 +1,22 @@
+{
+  "id": "tcn",
+  "name": "可信认知网络",
+  "version": "0.4.0",
+  "api_version": "1",
+  "entry": "__init__.py",
+  "description": "实时知识追踪与前置断点诊断：学情概览、知识地图、节点详情与作答自动同步。",
+  "author": "竹渐官方",
+  "tier": "core",
+  "hide_from_market": true,
+  "nav_hidden": true,
+  "permissions": [
+    "events",
+    "plugin_data"
+  ],
+  "features": [
+    "学情概览：综合掌握度、LVR 与薄弱/脆弱/先修断点",
+    "知识地图：21 学科先修图谱与节点详情",
+    "本地刷题判分后自动同步 TCN，交卷可查同步回执",
+    "支持 Tina 核验写回与账号级数据隔离"
+  ]
+}

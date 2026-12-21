@@ -265,7 +265,10 @@ class ZhixuClient:
         return await self.request("POST", "/auth/register", json=payload)
 
     async def send_verification(self, email: str) -> dict:
-        """POST {base}/api/v1/auth/send-verification（JSON）。"""
+        """POST {base}/api/v1/auth/send-verification（JSON）。
+
+        ``email`` 字段名沿用云端契约，实际可传邮箱或 11 位手机号（手机号走短信）。
+        """
         return await self.request(
             "POST", "/auth/send-verification", json={"email": (email or "").strip()}
         )

@@ -12,6 +12,8 @@ import { hasFullWidthChars, PasswordField } from "./PasswordField"
 import { accountIdentifierError, isPhoneIdentifier } from "./accountIdentifier"
 import { RegisterCaptcha, type CaptchaValue } from "./RegisterCaptcha"
 import { HumanCaptcha, type HumanCaptchaValue } from "./HumanCaptcha"
+import { LegalDocDialog } from "@/features/legal/LegalDocDialog"
+import type { LegalDoc } from "@/features/legal/LegalDocument"
 import {
   AUTH_BUTTON_CLASS,
   AUTH_INPUT_CLASS,
@@ -50,6 +52,8 @@ export function RegisterPage() {
   /** 本地图形人机验证（始终要求，与云端 register-policy 的 captcha 相互独立） */
   const [humanCaptcha, setHumanCaptcha] = useState<HumanCaptchaValue>({ id: "", answer: "" })
   const [humanCaptchaReset, setHumanCaptchaReset] = useState(0)
+  /** 协议弹层层：当前查看哪份协议；null = 关闭。不切路由，避免表单被卸载 */
+  const [legalDoc, setLegalDoc] = useState<LegalDoc | null>(null)
 
   // 倒计时：每秒减一，归零后按钮恢复可点
   useEffect(() => {
@@ -300,21 +304,29 @@ export function RegisterPage() {
             />
             <span>
               我已年满 <strong className="text-ink">18 周岁</strong>，并同意
-              <Link
-                to="/terms"
-                onClick={(event) => event.stopPropagation()}
-                className="mx-0.5 font-medium text-sea underline-offset-2 hover:underline"
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  setLegalDoc("terms")
+                }}
+                className="mx-0.5 inline cursor-pointer border-0 bg-transparent p-0 align-baseline font-medium text-sea underline-offset-2 hover:underline"
               >
                 《竹渐用户服务协议》
-              </Link>
+              </button>
               与
-              <Link
-                to="/privacy"
-                onClick={(event) => event.stopPropagation()}
-                className="mx-0.5 font-medium text-sea underline-offset-2 hover:underline"
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  setLegalDoc("privacy")
+                }}
+                className="mx-0.5 inline cursor-pointer border-0 bg-transparent p-0 align-baseline font-medium text-sea underline-offset-2 hover:underline"
               >
                 《竹渐隐私政策》
-              </Link>
+              </button>
               。
               {BRAND_CONFIG.name}只保存与学习相关的数据。
             </span>
@@ -364,6 +376,7 @@ export function RegisterPage() {
           </Link>
         </p>
       </div>
+      <LegalDocDialog doc={legalDoc} onClose={() => setLegalDoc(null)} />
     </AuthScaffold>
   )
 }

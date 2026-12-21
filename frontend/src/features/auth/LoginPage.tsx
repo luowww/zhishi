@@ -10,6 +10,8 @@ import { AppLogo } from "@/components/layout/AppLogo"
 import { hasFullWidthChars, PasswordField } from "./PasswordField"
 import { accountIdentifierError } from "./accountIdentifier"
 import { HumanCaptcha, type HumanCaptchaValue } from "./HumanCaptcha"
+import { LegalDocDialog } from "@/features/legal/LegalDocDialog"
+import type { LegalDoc } from "@/features/legal/LegalDocument"
 import {
   AUTH_BUTTON_CLASS,
   AUTH_INPUT_CLASS,
@@ -33,6 +35,7 @@ export function LoginPage() {
   const [zhixu, setZhixu] = useState<ZhixuStatus | null>(null)
   const [captchaValue, setCaptchaValue] = useState<HumanCaptchaValue>({ id: "", answer: "" })
   const [captchaReset, setCaptchaReset] = useState(0)
+  const [legalDoc, setLegalDoc] = useState<LegalDoc | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -177,15 +180,24 @@ export function LoginPage() {
 
         <p className="mt-3 text-center text-caption leading-relaxed text-ink-tertiary">
           登录即表示同意
-          <Link to="/terms" className="mx-0.5 font-medium text-sea hover:underline">
+          <button
+            type="button"
+            onClick={() => setLegalDoc("terms")}
+            className="mx-0.5 inline cursor-pointer border-0 bg-transparent p-0 align-baseline font-medium text-sea hover:underline"
+          >
             《竹渐用户服务协议》
-          </Link>
+          </button>
           与
-          <Link to="/privacy" className="mx-0.5 font-medium text-sea hover:underline">
+          <button
+            type="button"
+            onClick={() => setLegalDoc("privacy")}
+            className="mx-0.5 inline cursor-pointer border-0 bg-transparent p-0 align-baseline font-medium text-sea hover:underline"
+          >
             《竹渐隐私政策》
-          </Link>
+          </button>
         </p>
       </div>
+      <LegalDocDialog doc={legalDoc} onClose={() => setLegalDoc(null)} />
     </AuthScaffold>
   )
 }

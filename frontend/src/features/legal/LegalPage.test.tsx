@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
 import { describe, expect, it } from "vitest"
 
@@ -13,6 +13,29 @@ function renderDoc(doc: "terms" | "privacy") {
       </Routes>
     </MemoryRouter>,
   )
+}
+
+function renderFromHistory(doc: "terms" | "privacy", from = "/register") {
+  return render(
+    <MemoryRouter
+      initialEntries={[from, doc === "terms" ? "/terms" : "/privacy"]}
+      initialIndex={1}
+    >
+      <Routes>
+        <Route path="/login" element={<div>登录页</div>} />
+        <Route path="/register" element={<div>注册页</div>} />
+        <Route path="/terms" element={<LegalPage doc="terms" />} />
+        <Route path="/privacy" element={<LegalPage doc="privacy" />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+function swipe(element: Element, fromX: number, toX: number, fromY = 200, toY = 204) {
+  const start = [{ identifier: 1, clientX: fromX, clientY: fromY }]
+  const end = [{ identifier: 1, clientX: toX, clientY: toY }]
+  fireEvent.touchStart(element, { touches: start, changedTouches: start })
+  fireEvent.touchEnd(element, { touches: [], changedTouches: end })
 }
 
 describe("LegalPage 协议正文", () => {
@@ -46,5 +69,54 @@ describe("LegalPage 协议正文", () => {
     ).toBeInTheDocument()
     expect(screen.getByText(/经去标识化与脱敏处理的结构化答题结果/)).toBeInTheDocument()
     expect(screen.getByText("第十一条 如何联系我们")).toBeInTheDocument()
+  })
+
+  it("返回栏吸顶，滚动到正文中段仍固定在顶部", () => {
+    const { container } = renderDoc("terms")
+    const header = container.querySelector("header")
+    expect(header).not.toBeNull()
+    expect(header).toHaveClass("sticky", "top-0")
+    expect(screen.getByRole("button", { name: "返回" })).toBeInTheDocument()
+  })
+
+  it("点返回按钮回到上一页", () => {
+    renderFromHistory("terms", "/register")
+
+    fireEvent.click(screen.getByRole("button", { name: "返回" }))
+
+    expect(screen.getByText("注册页")).toBeInTheDocument()
+  })
+
+  it("右滑返回上一页", () => {
+    const { container } = renderFromHistory("terms", "/register")
+    const root = container.firstElementChild!
+    swipe(root, 40, 200)
+
+    expect(screen.getByText("注册页")).toBeInTheDocument()
+  })
+
+  it("左滑同样返回上一页", () => {
+    const { container } = renderFromHistory("privacy", "/register")
+    const root = container.firstElementChild!
+    swipe(root, 240, 60)
+
+    expect(screen.getByText("注册页")).toBeInTheDocument()
+  })
+
+  it("上下滚动不会误触发返回，协议正文保持显示", () => {
+    const { container } = renderFromHistory("terms", "/register")
+    const root = container.firstElementChild!
+    swipe(root, 120, 150, 100, 420)
+
+    expect(screen.getByRole("heading", { level: 1, name: "竹渐用户服务协议" })).toBeInTheDocument()
+    expect(screen.queryByText("注册页")).toBeNull()
+  })
+
+  it("按 Esc 返回上一页", () => {
+    renderFromHistory("terms", "/register")
+
+    fireEvent.keyDown(window, { key: "Escape" })
+
+    expect(screen.getByText("注册页")).toBeInTheDocument()
   })
 })

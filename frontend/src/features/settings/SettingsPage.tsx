@@ -22,6 +22,7 @@ import { MSG_UNSUPPORTED, reportSyncFailure, resumeSyncEndpoint } from "@/lib/sy
 import { EMPHASIS_PRESETS, applyEmphasisColor, getEmphasisColor } from "@/lib/emphasis"
 import { getLookupDelayMs, setLookupDelayMs } from "@/lib/readingPrefs"
 import { getBlankRedoPref, setBlankRedoPref } from "@/lib/blankRedo"
+import { UpdateCard } from "./UpdateCard"
 
 export function SettingsPage() {
   const navigate = useNavigate()
@@ -841,6 +842,9 @@ export function SettingsPage() {
               </div>
             </div>
           </div>
+        </SettingsSection>
+        <SettingsSection title="关于与更新">
+          <UpdateCard />
         </SettingsSection>
         <div className="py-3.5">
           <button type="button" aria-expanded={advancedOpen} onClick={() => setAdvancedOpen((value) => !value)}

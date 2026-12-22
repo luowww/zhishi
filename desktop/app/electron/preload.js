@@ -22,6 +22,16 @@ electron_1.contextBridge.exposeInMainWorld("zhishi", {
     clearBackendLogs: () => electron_1.ipcRenderer.invoke("zhishi:clear-backend-logs"),
     openBackendLogFile: () => electron_1.ipcRenderer.invoke("zhishi:open-backend-log-file"),
     openExternal: (url) => electron_1.ipcRenderer.invoke("zhishi:open-external", url),
+    getUpdateState: () => electron_1.ipcRenderer.invoke("zhishi:update-get-state"),
+    checkForUpdates: () => electron_1.ipcRenderer.invoke("zhishi:update-check"),
+    restartToUpdate: () => electron_1.ipcRenderer.invoke("zhishi:update-restart"),
+    onUpdateStatus: (handler) => {
+        const listener = (_event, state) => handler(state);
+        electron_1.ipcRenderer.on("zhishi:update-status", listener);
+        return () => {
+            electron_1.ipcRenderer.removeListener("zhishi:update-status", listener);
+        };
+    },
     onBackendLog: (handler) => {
         const listener = (_event, line) => handler(line);
         electron_1.ipcRenderer.on("zhishi:backend-log", listener);

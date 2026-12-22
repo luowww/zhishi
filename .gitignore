@@ -112,6 +112,8 @@ desktop/Zhishi/
 desktop/zhishi-backend/
 desktop/build/
 desktop/_newbackend/
+desktop/_publish/
+desktop/release-out/
 desktop/*.zip
 desktop/app/node_modules/
 desktop/app/release/

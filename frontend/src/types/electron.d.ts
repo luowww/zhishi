@@ -1,5 +1,18 @@
 export {}
 
+export interface UpdateState {
+  supported?: boolean
+  status: "idle" | "checking" | "up-to-date" | "downloading" | "ready" | "installing" | "error" | string
+  shellVersion?: string
+  currentVersion?: string
+  latestVersion?: string
+  updateType?: string
+  notes?: string
+  progress?: { received: number; total: number; percent: number } | null
+  error?: string
+  checkedAt?: string
+}
+
 declare global {
   interface Window {
     zhishi?: {
@@ -17,6 +30,10 @@ declare global {
       openBackendLogFile?: () => Promise<unknown>
       openExternal?: (url: string) => Promise<boolean>
       onBackendLog?: (handler: (line: string) => void) => () => void
+      getUpdateState?: () => Promise<UpdateState>
+      checkForUpdates?: () => Promise<UpdateState>
+      restartToUpdate?: () => Promise<{ ok: boolean; message?: string }>
+      onUpdateStatus?: (handler: (state: UpdateState) => void) => () => void
     }
   }
 }

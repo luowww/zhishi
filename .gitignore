@@ -114,6 +114,7 @@ desktop/build/
 desktop/_newbackend/
 desktop/_publish/
 desktop/release-out/
+android-probe/release-out/
 desktop/*.zip
 desktop/app/node_modules/
 desktop/app/release/

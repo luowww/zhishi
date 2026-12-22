@@ -2,10 +2,13 @@ export {}
 
 export interface UpdateState {
   supported?: boolean
+  platform?: string
   status: "idle" | "checking" | "up-to-date" | "downloading" | "ready" | "installing" | "error" | string
   shellVersion?: string
   currentVersion?: string
+  currentVersionCode?: number
   latestVersion?: string
+  latestVersionCode?: number
   updateType?: string
   notes?: string
   progress?: { received: number; total: number; percent: number } | null
@@ -17,6 +20,7 @@ declare global {
   interface Window {
     zhishi?: {
       isElectron?: boolean
+      isAndroid?: boolean
       platform?: string
       backendUrl?: string
       versions?: { electron?: string; chrome?: string }

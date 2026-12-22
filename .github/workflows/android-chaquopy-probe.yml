@@ -16,6 +16,14 @@ on:
         description: "预置的云端地址（如 http://1.2.3.4:8769；留空则用本机默认 127.0.0.1:8765）"
         required: false
         default: ""
+      version_name:
+        description: "APK 版本名（如 0.5.0；发布自动更新时必须递增）"
+        required: false
+        default: "0.5.0"
+      version_code:
+        description: "APK versionCode 整数（必须严格大于旧包，才会提示可更新）"
+        required: false
+        default: "2"
 
 permissions:
   contents: read
@@ -169,10 +177,15 @@ jobs:
       - name: 编译 debug APK（Chaquopy 会在这里 pip 装依赖）
         id: build
         working-directory: android-probe
+        env:
+          ZHISHI_ANDROID_VERSION_NAME: ${{ inputs.version_name }}
+          ZHISHI_ANDROID_VERSION_CODE: ${{ inputs.version_code }}
         run: |
           chmod +x ./gradlew
           set +e
-          ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee /tmp/build.log
+          ./gradlew assembleDebug --no-daemon --stacktrace \
+            -PzhishiVersionName="$ZHISHI_ANDROID_VERSION_NAME" \
+            -PzhishiVersionCode="$ZHISHI_ANDROID_VERSION_CODE" 2>&1 | tee /tmp/build.log
           code=${PIPESTATUS[0]}
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
           exit $code
@@ -185,6 +198,9 @@ jobs:
             echo ""
             echo "### APK"
             ls -lh android-probe/app/build/outputs/apk/debug/ 2>/dev/null || echo "（没有产物）"
+            echo ""
+            echo "版本 : ${{ inputs.version_name }} (versionCode=${{ inputs.version_code }})"
+            (cd android-probe/app/build/outputs/apk/debug 2>/dev/null && sha256sum *.apk) || true
           } >> "$GITHUB_STEP_SUMMARY"
 
       # 关键：把错误直接写进 Summary，页面上就能看到（不用下日志）

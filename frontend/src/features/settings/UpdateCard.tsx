@@ -9,7 +9,7 @@ function formatMegabytes(bytes?: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
-function statusText(state: UpdateState | null): string {
+function statusText(state: UpdateState | null, isAndroid: boolean): string {
   if (!state) return "正在读取更新状态…"
   const progress = state.progress
   switch (state.status) {
@@ -29,12 +29,13 @@ function statusText(state: UpdateState | null): string {
     }
     case "ready": {
       const version = state.latestVersion ? ` v${state.latestVersion}` : ""
+      if (isAndroid) return `新版本${version} 安装包已下载，点击「立即安装」`
       return state.updateType === "installer"
         ? `新版本${version} 安装包已下载，安装并重启后生效`
         : `新版本${version} 已下载，重启后生效`
     }
     case "installing":
-      return "正在安装更新，即将重启…"
+      return isAndroid ? "正在打开系统安装器…" : "正在安装更新，即将重启…"
     case "error":
       return state.error ? `更新失败：${state.error}` : "更新检查失败"
     default:
@@ -43,11 +44,28 @@ function statusText(state: UpdateState | null): string {
 }
 
 /**
- * 设置页「关于与更新」：只在 Electron 桌面端且有更新桥接时显示。
+ * 设置页「关于与更新」：
+ * - Electron 桌面端走 preload 暴露的 window.zhishi；
+ * - Android WebView 由 assets/update-bridge.js 在页面加载完成后注入同形状的 window.zhishi，
+ *   并派发 zhishi-bridge-ready 事件通知本组件重新读取。
+ * 两者都不可用时返回 null。
  */
 export function UpdateCard() {
+  const [, setBridgeRevision] = useState(0)
+  useEffect(() => {
+    const onBridgeReady = () => setBridgeRevision((value) => value + 1)
+    window.addEventListener("zhishi-bridge-ready", onBridgeReady)
+    return () => window.removeEventListener("zhishi-bridge-ready", onBridgeReady)
+  }, [])
+
   const bridge = typeof window !== "undefined" ? window.zhishi : undefined
-  const bridgeReady = Boolean(bridge?.isElectron && bridge?.getUpdateState && bridge?.checkForUpdates)
+  const bridgeReady = Boolean(
+    bridge &&
+      (bridge.isElectron || bridge.isAndroid) &&
+      bridge.getUpdateState &&
+      bridge.checkForUpdates,
+  )
+  const isAndroid = Boolean(bridge?.isAndroid)
   const [state, setState] = useState<UpdateState | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -93,7 +111,14 @@ export function UpdateCard() {
     if (!bridge?.restartToUpdate) return
     setBusy(true)
     try {
-      await bridge.restartToUpdate()
+      const result = await bridge.restartToUpdate()
+      if (result && result.ok === false) {
+        setState((prev) => ({
+          ...prev,
+          status: "error",
+          error: result.message || "无法开始安装",
+        }))
+      }
     } finally {
       setBusy(false)
     }
@@ -112,7 +137,7 @@ export function UpdateCard() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2 text-[14px] font-medium text-ink">
-            <span>桌面端版本</span>
+            <span>{isAndroid ? "安卓端版本" : "桌面端版本"}</span>
             <span className="font-mono text-small text-ink-soft">v{current}</span>
             {shell && shell !== current && (
               <span className="text-caption text-ink-disabled">客户端 {shell}</span>
@@ -126,7 +151,7 @@ export function UpdateCard() {
             }
             role="status"
           >
-            {statusText(state)}
+            {statusText(state, isAndroid)}
           </p>
           {ready && state?.notes ? (
             <p className="mt-1 whitespace-pre-line text-caption text-ink-soft">{state.notes}</p>
@@ -135,7 +160,11 @@ export function UpdateCard() {
         <div className="flex shrink-0 items-center gap-2">
           {ready && (
             <Button size="sm" onClick={() => void restart()} disabled={busy}>
-              {state?.updateType === "installer" ? "安装并重启" : "重启并更新"}
+              {isAndroid
+                ? "立即安装"
+                : state?.updateType === "installer"
+                  ? "安装并重启"
+                  : "重启并更新"}
             </Button>
           )}
           <Button

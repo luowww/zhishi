@@ -25,6 +25,7 @@ import com.chaquo.python.android.AndroidPlatform
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import org.json.JSONObject
 
 /**
  * 知拾 Android 壳：Chaquopy 起 Python 后端 → WebView 加载本地前端。
@@ -45,6 +46,8 @@ class MainActivity : AppCompatActivity() {
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     /** 拍照上传（capture="environment"）对应的临时照片 URI */
     private var pendingCameraUri: Uri? = null
+    /** Android 自动更新：检查清单、下载 APK、调起安装器（UpdateBridge 同模块访问） */
+    internal lateinit var updater: AppUpdater
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -56,7 +59,13 @@ class MainActivity : AppCompatActivity() {
             settings.allowFileAccess = false
             // 本地回环是 http，需要放行明文（manifest 里也开了 usesCleartextTraffic）
             settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    // 页面就绪后注入 window.zhishi 更新桥（UpdateCard 读取）
+                    injectUpdateShim()
+                }
+            }
             // WebView 默认不支持 <input type="file">：不实现 onShowFileChooser 的话，
             // 前端「上传资料」点下去毫无反应（fileInputRef.click() 被静默忽略）。
             webChromeClient = object : WebChromeClient() {
@@ -119,6 +128,11 @@ class MainActivity : AppCompatActivity() {
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(webView, true)
         }
+
+        // Android 自动更新桥：native 方法同步返回 JSON，assets/update-bridge.js 负责包成 Promise
+        updater = AppUpdater(applicationContext)
+        updater.onStateChanged = { state -> pushUpdateState(state) }
+        webView.addJavascriptInterface(UpdateBridge(this), "ZhishiAndroidNative")
 
         // Android 15+ 强制 edge-to-edge：应用全屏绘制，内容会顶到状态栏/导航栏下面。
         // setDecorFitsSystemWindows(true) 在 API 35+ 已失效，只能自己吃 insets。
@@ -268,7 +282,10 @@ class MainActivity : AppCompatActivity() {
 
                 if (ok) {
                     Log.i(TAG, "后端就绪（第 $attempt 次探测），加载前端")
-                    main.post { webView.loadUrl("http://127.0.0.1:17777") }
+                    main.post {
+                        webView.loadUrl("http://127.0.0.1:17777")
+                        scheduleUpdateChecks()
+                    }
                     return@Thread
                 }
 
@@ -287,6 +304,54 @@ class MainActivity : AppCompatActivity() {
         val html = "<html><body style='font-family:sans-serif;padding:24px'>" +
             "<h3>知拾正在启动…</h3><p>$text</p></body></html>"
         webView.loadData(html, "text/html", "utf-8")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!::updater.isInitialized) return
+        // 从「允许安装未知应用」设置页返回：已授权则继续调起系统安装器
+        val result = updater.resumeInstallIfPending(this) ?: return
+        Log.i(TAG, "resume install: $result")
+        if (!result.optBoolean("ok", false)) {
+            Toast.makeText(this, result.optString("message", "无法安装更新"), Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** 启动就绪后延迟 5 秒自动检查一次，之后每 6 小时检查一次。 */
+    private fun scheduleUpdateChecks() {
+        main.removeCallbacks(autoUpdateCheck)
+        main.postDelayed(autoUpdateCheck, AppUpdater.UPDATE_INITIAL_DELAY_MS)
+    }
+
+    private val autoUpdateCheck = object : Runnable {
+        override fun run() {
+            if (!::updater.isInitialized) return
+            updater.check()
+            main.postDelayed(this, AppUpdater.UPDATE_CHECK_INTERVAL_MS)
+        }
+    }
+
+    /** 注入 assets/update-bridge.js：把 window.ZhishiAndroidNative 包装成 window.zhishi。 */
+    private fun injectUpdateShim() {
+        val js = try {
+            assets.open("update-bridge.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } catch (e: Exception) {
+            Log.w(TAG, "读取 update-bridge.js 失败", e)
+            return
+        }
+        webView.evaluateJavascript(js, null)
+    }
+
+    /** 把更新状态变化推给前端（UpdateCard 通过 onUpdateStatus 订阅）。 */
+    private fun pushUpdateState(state: JSONObject) {
+        if (isFinishing || isDestroyed) return
+        main.post {
+            if (isFinishing || isDestroyed) return@post
+            webView.evaluateJavascript(
+                "window.__zhishiAndroidPush && window.__zhishiAndroidPush($state);",
+                null,
+            )
+        }
     }
 
     override fun onDestroy() {

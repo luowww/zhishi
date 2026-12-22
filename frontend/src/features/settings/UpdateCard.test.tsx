@@ -107,4 +107,86 @@ describe("UpdateCard", () => {
     expect(await screen.findByText(/正在下载新版本 v0\.5\.2… 50%/)).toBeInTheDocument()
     expect(screen.getByRole("button", { name: /检查更新|检查中/ })).toBeDisabled()
   })
+
+  it("Android 桥接：下载完成后显示立即安装并调用安装桥接", async () => {
+    let onStatus: ((state: UpdateState) => void) | undefined
+    const bridge = installBridge({
+      isElectron: false,
+      isAndroid: true,
+      platform: "android",
+      getUpdateState: vi.fn().mockResolvedValue({
+        supported: true,
+        platform: "android",
+        status: "downloading",
+        currentVersion: "0.5.0",
+        latestVersion: "0.5.1",
+        updateType: "apk",
+        progress: { received: 50, total: 100, percent: 50 },
+      }),
+      onUpdateStatus: vi.fn((handler: (state: UpdateState) => void) => {
+        onStatus = handler
+        return () => undefined
+      }),
+    })
+    render(<UpdateCard />)
+    expect(await screen.findByText("安卓端版本")).toBeInTheDocument()
+    expect(await screen.findByText(/正在下载新版本 v0\.5\.1… 50%/)).toBeInTheDocument()
+
+    await waitFor(() => expect(onStatus).toBeTypeOf("function"))
+    act(() => onStatus?.({
+      supported: true,
+      platform: "android",
+      status: "ready",
+      currentVersion: "0.5.0",
+      latestVersion: "0.5.1",
+      updateType: "apk",
+      notes: "修复若干问题",
+    }))
+    expect(await screen.findByText(/新版本 v0\.5\.1 安装包已下载/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "立即安装" }))
+    await waitFor(() => expect(bridge.restartToUpdate).toHaveBeenCalled())
+  })
+
+  it("Android 桥接在组件挂载后才注入时可通过 ready 事件显示", async () => {
+    const { container } = render(<UpdateCard />)
+    expect(container).toBeEmptyDOMElement()
+
+    installBridge({
+      isElectron: false,
+      isAndroid: true,
+      platform: "android",
+      getUpdateState: vi.fn().mockResolvedValue({
+        supported: true,
+        platform: "android",
+        status: "up-to-date",
+        currentVersion: "0.5.0",
+      }),
+    })
+    act(() => {
+      window.dispatchEvent(new Event("zhishi-bridge-ready"))
+    })
+    expect(await screen.findByText("安卓端版本")).toBeInTheDocument()
+    expect(await screen.findByText("当前已是最新版本")).toBeInTheDocument()
+  })
+
+  it("安装桥接返回失败时显示错误信息", async () => {
+    const bridge = installBridge({
+      isElectron: false,
+      isAndroid: true,
+      platform: "android",
+      getUpdateState: vi.fn().mockResolvedValue({
+        supported: true,
+        platform: "android",
+        status: "ready",
+        currentVersion: "0.5.0",
+        latestVersion: "0.5.1",
+        updateType: "apk",
+      }),
+      restartToUpdate: vi.fn().mockResolvedValue({ ok: false, message: "无法调起系统安装器" }),
+    })
+    render(<UpdateCard />)
+    fireEvent.click(await screen.findByRole("button", { name: "立即安装" }))
+    await waitFor(() => expect(bridge.restartToUpdate).toHaveBeenCalled())
+    expect(await screen.findByText("更新失败：无法调起系统安装器")).toBeInTheDocument()
+  })
 })

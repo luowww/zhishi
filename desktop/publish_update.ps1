@@ -70,6 +70,7 @@ function New-ZipFromFolder([string]$ParentDir, [string]$FolderName, [string]$Zip
 
 function Build-BackendStage([string]$StageDir) {
   $py = Resolve-BackendPython
+  New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
   & $py -c "import PyInstaller" 2>$null
   if ($LASTEXITCODE -ne 0) {
     throw "PyInstaller is not installed in $py. Run: & '$py' -m pip install pyinstaller"
@@ -79,8 +80,26 @@ function Build-BackendStage([string]$StageDir) {
   $work = Join-Path $StageDir "pyi-work"
   Remove-Item $dist, $work -Recurse -Force -ErrorAction SilentlyContinue
   Write-Host "==> PyInstaller build (may take several minutes)"
-  & $py -m PyInstaller $spec --noconfirm --distpath $dist --workpath $work
-  if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
+  $pyLog = Join-Path $StageDir "pyinstaller.log"
+  # Redirect all streams to a log file: native command output returned from a PowerShell
+  # function would otherwise pollute the return value ($built became a string array).
+  # PyInstaller logs to stderr; PS 5.1 turns redirected native stderr into ErrorRecords,
+  # so temporarily relax ErrorActionPreference to keep $ErrorActionPreference = "Stop" from
+  # aborting on the first INFO line.
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    & $py -m PyInstaller $spec --noconfirm --distpath $dist --workpath $work *> $pyLog
+    $pyExit = $LASTEXITCODE
+  }
+  finally {
+    $ErrorActionPreference = $prevEap
+  }
+  if ($pyExit -ne 0) {
+    if (Test-Path $pyLog) { Get-Content $pyLog -Tail 40 | ForEach-Object { Write-Host $_ } }
+    throw "PyInstaller failed (see $pyLog)"
+  }
+  if (Test-Path $pyLog) { Get-Content $pyLog -Tail 5 | ForEach-Object { Write-Host $_ } }
   $built = Join-Path $dist "zhishi-backend"
   if (-not (Test-Path (Join-Path $built "zhishi-backend.exe"))) {
     throw "PyInstaller output missing: $built\zhishi-backend.exe"
@@ -218,6 +237,16 @@ switch ($Mode) {
     $appDir = Join-Path $Root "desktop\app"
     if (-not (Test-Path (Join-Path $appDir "node_modules"))) {
       throw "desktop\app\node_modules missing. Run: cd desktop\app; npm install"
+    }
+    $iconPath = Join-Path $appDir "build\icon.ico"
+    if (-not (Test-Path $iconPath)) {
+      # gitignored generated asset; without it electron-builder silently ships the default Electron icon
+      Write-Host "==> Generate app icon (build/icon.ico)"
+      $iconPy = Resolve-BackendPython
+      & $iconPy (Join-Path $appDir "build\make_icon.py")
+      if ($LASTEXITCODE -ne 0 -or -not (Test-Path $iconPath)) {
+        throw "Icon generation failed: build\icon.ico missing"
+      }
     }
     Push-Location $appDir
     try {

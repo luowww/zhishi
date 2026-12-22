@@ -10,6 +10,7 @@ import { CheckinSection } from "./CheckinSection"
 import { RewardsSection } from "./RewardsSection"
 import { RechargeSection } from "./RechargeSection"
 import { LedgerSection } from "./LedgerSection"
+import { ValiditySection } from "./ValiditySection"
 
 function errorText(error: unknown): string {
   return error instanceof Error && error.message ? error.message : "积分信息读取失败"
@@ -37,6 +38,16 @@ function WalletCard({
           {account && account.frozen_amount > 0 && (
             <p className="mt-2 text-[12.5px] text-ink-soft">
               另有 {account.frozen_amount.toLocaleString("zh-CN")} 积分暂时冻结{account.display_balance != null ? `，总展示 ${account.display_balance.toLocaleString("zh-CN")}` : ""}
+            </p>
+          )}
+          {account && (account.expired_to_sweep ?? 0) > 0 && (
+            <p className="mt-2 text-[12.5px] text-warning">
+              {account.expired_to_sweep!.toLocaleString("zh-CN")} 积分已到期，将于下次清扫时失效（不计入可用积分）
+            </p>
+          )}
+          {account && (account.frozen_protected ?? 0) > 0 && (
+            <p className="mt-2 text-[12.5px] text-ink-soft">
+              另有 {account.frozen_protected!.toLocaleString("zh-CN")} 积分已到期，但因任务冻结仍受保护
             </p>
           )}
         </div>
@@ -116,6 +127,7 @@ export function PointsPage() {
         <>
           <WalletCard account={account} loading={loading} error={error} onRetry={() => void loadBalance()} />
           <div className="mt-5 space-y-6 pb-16">
+            <ValiditySection refreshKey={revision} />
             <CheckinSection onBalanceChanged={onBalanceChanged} />
             <RewardsSection onBalanceChanged={onBalanceChanged} />
             <RechargeSection onBalanceChanged={onBalanceChanged} />

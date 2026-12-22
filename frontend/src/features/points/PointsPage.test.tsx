@@ -16,6 +16,7 @@ vi.mock("@/lib/pointsCenter", async (importOriginal) => {
     ...actual,
     getPointsAccount: vi.fn(),
     getPointsLedger: vi.fn(),
+    getPointsSources: vi.fn(),
     getCheckinStatus: vi.fn(),
     claimCheckin: vi.fn(),
     getPointsRewards: vi.fn(),
@@ -168,6 +169,15 @@ beforeEach(() => {
   api.getPointsLedger.mockResolvedValue({ items: [], next_cursor: null, has_more: false })
   api.getCheckinStatus.mockResolvedValue(checkin)
   api.getPointsRewards.mockResolvedValue(rewards())
+  api.getPointsSources.mockResolvedValue({
+    exists: true,
+    wallet_enabled: true,
+    currency: "POINTS",
+    totals: { balance: 300, frozen_amount: 0, available: 300 },
+    sources: [],
+    unknown_source_types: [],
+    expiring: { within_days: 30, earliest_expire_at: null, same_day_total: 0, has_no_expiry_batches: false, items: [] },
+  })
   api.getMallCapabilities.mockResolvedValue({
     purchase_enabled: false,
     payment_enabled: false,
@@ -510,5 +520,51 @@ describe("积分中心（客户端）", () => {
 
     expect(screen.getByText("支付链接已过期，请重新发起充值")).toBeInTheDocument()
     expect(screen.queryByRole("link", { name: "点此打开支付宝收银台" })).toBeNull()
+  })
+
+  it("展示积分有效期与临期批次", async () => {
+    api.getPointsSources.mockResolvedValue({
+      exists: true,
+      wallet_enabled: true,
+      currency: "POINTS",
+      sources: [],
+      expiring: {
+        within_days: 30,
+        earliest_expire_at: "2026-12-29",
+        same_day_total: 2000,
+        has_no_expiry_batches: true,
+        items: [
+          { batch_id: 11, source_type: "GIFT", remaining_amount: 1800, frozen_amount: 200, expire_at: "2026-12-29T10:00:00+08:00" },
+        ],
+      },
+    })
+    renderPage()
+
+    expect(await screen.findByText("积分有效期")).toBeInTheDocument()
+    expect(await screen.findByText(/最早 2026\/12\/29 到期，当日共 2,000 积分/)).toBeInTheDocument()
+    expect(screen.getByText("赠送 · 2026/12/29 到期")).toBeInTheDocument()
+    expect(screen.getByText("其中 200 积分受冻结保护，暂不清扫")).toBeInTheDocument()
+    expect(screen.getByText("2,000 积分")).toBeInTheDocument()
+  })
+
+  it("充值积分长期有效时给出空态说明", async () => {
+    api.getPointsSources.mockResolvedValue({
+      exists: true,
+      wallet_enabled: true,
+      currency: "POINTS",
+      sources: [],
+      expiring: { within_days: 30, earliest_expire_at: null, same_day_total: 0, has_no_expiry_batches: true, items: [] },
+    })
+    renderPage()
+
+    expect(await screen.findByText("当前没有即将到期的积分（充值积分长期有效）")).toBeInTheDocument()
+  })
+
+  it("展示已到期待清扫与冻结保护金额", async () => {
+    api.getPointsAccount.mockResolvedValue({ ...wallet, expired_to_sweep: 300, frozen_protected: 50 })
+    renderPage()
+
+    expect(await screen.findByText(/300 积分已到期，将于下次清扫时失效（不计入可用积分）/)).toBeInTheDocument()
+    expect(screen.getByText(/另有 50 积分已到期，但因任务冻结仍受保护/)).toBeInTheDocument()
   })
 })

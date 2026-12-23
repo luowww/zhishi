@@ -32,7 +32,14 @@ const INITIAL_CHECK_DELAY_MS = 5000;
 const MANIFEST_TIMEOUT_MS = 15000;
 const STAGING_DIR_NAME = ".zhishi-updates";
 const PENDING_FILE = "pending.json";
+const JOURNAL_FILE = ".zhishi-update-journal.json";
 const PENDING_TYPES = ["frontend", "runtime", "installer"];
+/**
+ * 卸载/升级时必须保护的用户数据（位于 zhishi-backend/ 下）：
+ * storage = 资料、插件、向量缓存；data = 题库、笔记、登录态、多用户数据；
+ * config.yml = 本机设置；tina.env = 模型凭据。
+ */
+const PROTECTED_DATA_ENTRIES = ["storage", "data", "config.yml", "tina.env"];
 
 function normalizeVersion(raw) {
   return String(raw == null ? "" : raw)
@@ -397,85 +404,193 @@ async function prepareInstallerDownload(options) {
   return { ...pending, installerPath };
 }
 
-async function swapIntoTarget(stagedSrc, target, oldSuffix) {
-  let backup = "";
-  if (fs.existsSync(target)) {
-    backup = `${target}${oldSuffix}`;
-    await fsp.rm(backup, { recursive: true, force: true }).catch(() => {});
-    await fsp.rename(target, backup);
-  }
+async function readJournal(backendDir) {
   try {
-    await fsp.rename(stagedSrc, target);
+    const raw = await fsp.readFile(path.join(backendDir, JOURNAL_FILE), "utf8");
+    const data = JSON.parse(raw);
+    if (!data || typeof data !== "object" || !["applying", "applied"].includes(data.state)) return null;
+    if (!Array.isArray(data.ops)) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+async function writeJournal(backendDir, journal) {
+  await writeJsonAtomic(path.join(backendDir, JOURNAL_FILE), journal);
+}
+
+async function removeJournal(backendDir) {
+  await fsp.rm(path.join(backendDir, JOURNAL_FILE), { force: true }).catch(() => {});
+}
+
+async function rollbackJournal(backendDir, journal) {
+  const ops = Array.isArray(journal.ops) ? journal.ops : [];
+  for (const op of [...ops].reverse()) {
+    const target = path.resolve(backendDir, op.target);
+    const backup = op.backup ? path.resolve(backendDir, op.backup) : "";
+    if (backup && fs.existsSync(backup)) {
+      await fsp.rm(target, { recursive: true, force: true }).catch(() => {});
+      await fsp.rename(backup, target).catch(() => {});
+    } else if (op.hadTarget === false) {
+      // 该文件原本不存在：回滚时删除本次新增的目标
+      await fsp.rm(target, { recursive: true, force: true }).catch(() => {});
+    }
+    // hadTarget=true 且没有备份：替换尚未开始或已完成回滚，保留现有文件
+  }
+  if (journal.oldVersion) {
+    await fsp.writeFile(path.join(backendDir, "VERSION"), `${journal.oldVersion}\n`, "utf8").catch(() => {});
+  }
+  await removeJournal(backendDir);
+}
+
+/**
+ * 先写 journal 再逐个 rename 的分步替换；备份保留到主进程确认新版本启动成功为止。
+ * journal.state="applying" 期间崩溃：下次启动按 journal 回滚到旧版本。
+ */
+async function applyStagedTransaction(backendDir, options) {
+  const { version, type, stagingDir } = options || {};
+  const suffix = `.zhishi-old-${Date.now()}`;
+  const staged = [];
+  if (type === "frontend") {
+    const src = path.join(stagingDir, "frontend_dist");
+    const target = path.join(backendDir, "_internal", "frontend_dist");
+    if (!fs.existsSync(path.join(src, "index.html"))) {
+      throw new Error("前端更新包不完整：缺少 index.html");
+    }
+    if (!fs.existsSync(path.join(backendDir, "_internal"))) {
+      throw new Error("当前安装缺少 _internal 目录，无法应用资源更新");
+    }
+    staged.push({ src, target });
+  } else {
+    for (const name of ["zhishi-backend.exe", "_internal"]) {
+      const src = path.join(stagingDir, "zhishi-backend", name);
+      const target = path.join(backendDir, name);
+      if (!fs.existsSync(src)) {
+        throw new Error(`运行时更新包不完整：缺少 ${name}`);
+      }
+      staged.push({ src, target });
+    }
+  }
+
+  const absOps = staged.map(({ src, target }) => {
+    const hadTarget = fs.existsSync(target);
+    const backup = hadTarget ? `${target}${suffix}` : "";
+    return { src, target, backup, hadTarget };
+  });
+  const journal = {
+    state: "applying",
+    version: normalizeVersion(version),
+    type,
+    oldVersion: readRuntimeVersion(backendDir),
+    startedAt: new Date().toISOString(),
+    ops: absOps.map((op) => ({
+      target: path.relative(backendDir, op.target),
+      backup: op.backup ? path.relative(backendDir, op.backup) : "",
+      hadTarget: op.hadTarget,
+    })),
+  };
+  await writeJournal(backendDir, journal);
+
+  try {
+    for (const op of absOps) {
+      if (op.hadTarget) {
+        await fsp.rm(op.backup, { recursive: true, force: true }).catch(() => {});
+        await fsp.rename(op.target, op.backup);
+      }
+      await fsp.rename(op.src, op.target);
+    }
+    await fsp.writeFile(path.join(backendDir, "VERSION"), `${journal.version}\n`, "utf8");
   } catch (err) {
-    if (backup) await fsp.rename(backup, target).catch(() => {});
+    await rollbackJournal(backendDir, journal).catch(() => {});
     throw err;
   }
+
+  journal.state = "applied";
+  journal.appliedAt = new Date().toISOString();
+  await writeJournal(backendDir, journal);
+  return journal;
+}
+
+function journalHasActiveState(journal) {
+  return Boolean(journal && ["applying", "applied"].includes(journal.state));
+}
+
+/**
+ * 启动时恢复：上次替换中途崩溃（applying）→ 回滚旧版本；已替换待确认（applied）→ 等主进程启动成功后确认。
+ */
+async function recoverInterruptedUpdate(backendDir) {
+  const journal = await readJournal(backendDir);
+  if (!journal) return { recovered: false, rolledBack: false };
+  if (journal.state === "applying") {
+    await rollbackJournal(backendDir, journal);
+    await fsp.rm(path.join(stagingRootFor(backendDir), PENDING_FILE), { force: true }).catch(() => {});
+    await fsp.rm(stagingRootFor(backendDir), { recursive: true, force: true }).catch(() => {});
+    return {
+      recovered: true,
+      rolledBack: true,
+      version: journal.version,
+      oldVersion: journal.oldVersion || "",
+      type: journal.type,
+    };
+  }
   return {
-    target,
-    backup,
-    rollback: async () => {
-      await fsp.rm(target, { recursive: true, force: true }).catch(() => {});
-      if (backup) await fsp.rename(backup, target).catch(() => {});
-    },
-    cleanup: async () => {
-      if (backup) await fsp.rm(backup, { recursive: true, force: true }).catch(() => {});
-    },
+    recovered: false,
+    rolledBack: false,
+    pendingConfirm: true,
+    version: journal.version,
+    type: journal.type,
   };
 }
 
-async function applyFrontendStaged(stagingDir, backendDir, version) {
-  const stagedSrc = path.join(stagingDir, "frontend_dist");
-  const internalDir = path.join(backendDir, "_internal");
-  if (!fs.existsSync(path.join(stagedSrc, "index.html"))) {
-    throw new Error("前端更新包不完整：缺少 index.html");
+/** 新版本启动成功后调用：删除旧版本备份与残留暂存；之前不删，保证失败可回滚。 */
+async function confirmAppliedUpdate(backendDir) {
+  const journal = await readJournal(backendDir);
+  let confirmed = false;
+  let version = "";
+  if (journal && journal.state === "applied") {
+    for (const op of journal.ops || []) {
+      if (!op.backup) continue;
+      await fsp.rm(path.resolve(backendDir, op.backup), { recursive: true, force: true }).catch(() => {});
+    }
+    await removeJournal(backendDir);
+    confirmed = true;
+    version = journal.version;
   }
-  if (!fs.existsSync(internalDir)) {
-    throw new Error("当前安装缺少 _internal 目录，无法应用资源更新");
+  if (confirmed || !(await readPending(backendDir))) {
+    // 有待安装的整包（pending.type=installer）时不能清暂存目录，否则会把安装包一起删掉
+    await fsp.rm(stagingRootFor(backendDir), { recursive: true, force: true }).catch(() => {});
   }
-  const suffix = `.zhishi-old-${Date.now()}`;
-  const op = await swapIntoTarget(stagedSrc, path.join(internalDir, "frontend_dist"), suffix);
-  try {
-    await fsp.writeFile(path.join(backendDir, "VERSION"), `${normalizeVersion(version)}\n`, "utf8");
-  } catch (err) {
-    await op.rollback();
-    throw err;
-  }
-  void op.cleanup();
+  return { confirmed, version };
 }
 
-async function applyRuntimeStaged(stagingDir, backendDir, version) {
-  const stagedBackend = path.join(stagingDir, "zhishi-backend");
-  if (
-    !fs.existsSync(path.join(stagedBackend, "zhishi-backend.exe")) ||
-    !fs.existsSync(path.join(stagedBackend, "_internal"))
-  ) {
-    throw new Error("运行时更新包不完整：缺少 zhishi-backend.exe 或 _internal");
-  }
-  const suffix = `.zhishi-old-${Date.now()}`;
-  const ops = [];
-  try {
-    for (const name of ["zhishi-backend.exe", "_internal"]) {
-      const src = path.join(stagedBackend, name);
-      const dst = path.join(backendDir, name);
-      const op = await swapIntoTarget(src, dst, suffix);
-      ops.push(op);
-    }
-    await fsp.writeFile(path.join(backendDir, "VERSION"), `${normalizeVersion(version)}\n`, "utf8");
-  } catch (err) {
-    for (const op of ops.reverse()) {
-      await op.rollback();
-    }
-    throw err;
-  }
-  for (const op of ops) {
-    void op.cleanup();
-  }
+/** 新版本启动失败时调用：按 journal 恢复旧文件与旧 VERSION。 */
+async function rollbackAppliedUpdate(backendDir) {
+  const journal = await readJournal(backendDir);
+  if (!journal) return { rolledBack: false, reason: "no-journal" };
+  await rollbackJournal(backendDir, journal);
+  await fsp.rm(stagingRootFor(backendDir), { recursive: true, force: true }).catch(() => {});
+  return {
+    rolledBack: true,
+    version: journal.oldVersion || "",
+    failedVersion: journal.version,
+    type: journal.type,
+  };
 }
 
 /**
  * 应用待生效更新（仅 frontend/runtime；安装包返回 installer-pending 由主进程提示）。
+ * 替换成功后保留旧版本备份与 journal，等主进程确认启动成功后再清理。
  */
 async function applyPendingUpdate(backendDir) {
+  const recovery = await recoverInterruptedUpdate(backendDir);
+  if (recovery.rolledBack) {
+    return { applied: false, reason: "rolled-back-interrupted", version: recovery.version, type: recovery.type };
+  }
+  if (recovery.pendingConfirm) {
+    return { applied: false, reason: "awaiting-confirm", version: recovery.version, type: recovery.type };
+  }
+
   const pending = await readPending(backendDir);
   if (!pending) return { applied: false, reason: "no-pending" };
   if (pending.type === "installer") {
@@ -494,18 +609,30 @@ async function applyPendingUpdate(backendDir) {
     return { applied: false, reason: "staged-missing" };
   }
 
-  if (pending.type === "frontend") {
-    await applyFrontendStaged(stagingDir, backendDir, pending.version);
-  } else {
-    await applyRuntimeStaged(stagingDir, backendDir, pending.version);
-  }
+  const journal = await applyStagedTransaction(backendDir, {
+    version: pending.version,
+    type: pending.type,
+    stagingDir,
+  });
   await fsp.rm(path.join(root, PENDING_FILE), { force: true }).catch(() => {});
   await fsp.rm(root, { recursive: true, force: true }).catch(() => {});
-  return { applied: true, version: pending.version, type: pending.type };
+  return {
+    applied: true,
+    version: journal.version,
+    type: journal.type,
+    needsConfirm: true,
+  };
 }
 
-/** 清理历史残留备份 / 未完成下载（启动时调用，失败忽略）。 */
+/**
+ * 清理历史残留备份 / 未完成下载（失败忽略）。
+ * 存在未确认的 journal（applying/applied）时不清理，避免删掉可恢复的旧版本。
+ */
 async function cleanupOldBackups(backendDir) {
+  const journal = await readJournal(backendDir);
+  if (journalHasActiveState(journal)) {
+    return { skipped: true, reason: "journal-active" };
+  }
   try {
     const entries = await fsp.readdir(backendDir);
     for (const name of entries) {
@@ -532,16 +659,113 @@ async function cleanupOldBackups(backendDir) {
   } catch {
     /* ignore */
   }
+  return { skipped: false };
+}
+
+async function treeStats(target) {
+  const stat = await fsp.lstat(target);
+  if (!stat.isDirectory()) return { files: 1, bytes: stat.size };
+  let files = 0;
+  let bytes = 0;
+  const entries = await fsp.readdir(target, { withFileTypes: true });
+  for (const entry of entries) {
+    const child = await treeStats(path.join(target, entry.name));
+    files += child.files;
+    bytes += child.bytes;
+  }
+  return { files, bytes };
+}
+
+/**
+ * 整包升级前把用户数据复制到安装目录之外，并逐项核对文件数与字节数。
+ * 备份目录独立于安装目录，旧版卸载器清空 $INSTDIR 也不会影响它。
+ */
+async function backupUserData(backendDir, backupDir, meta) {
+  if (!backendDir || !backupDir) throw new Error("缺少备份路径参数");
+  const info = meta && typeof meta === "object" ? meta : {};
+  await fsp.rm(backupDir, { recursive: true, force: true }).catch(() => {});
+  const dataRoot = path.join(backupDir, "data");
+  await fsp.mkdir(dataRoot, { recursive: true });
+  const entries = [];
+  const stats = {};
+  for (const name of PROTECTED_DATA_ENTRIES) {
+    const src = path.join(backendDir, name);
+    if (!fs.existsSync(src)) continue;
+    const dst = path.join(dataRoot, name);
+    const before = await treeStats(src);
+    await fsp.cp(src, dst, { recursive: true, force: true });
+    const after = await treeStats(dst);
+    if (before.files !== after.files || before.bytes !== after.bytes) {
+      throw new Error(`用户数据备份校验失败：${name}`);
+    }
+    entries.push(name);
+    stats[name] = after;
+  }
+  const manifest = {
+    schema: 1,
+    version: normalizeVersion(info.version || ""),
+    backendDir,
+    entries,
+    stats,
+    createdAt: new Date().toISOString(),
+  };
+  await writeJsonAtomic(path.join(backupDir, "manifest.json"), manifest);
+  return { backedUp: entries.length > 0, dir: backupDir, entries };
+}
+
+/** 读取安装前的用户数据备份并恢复到安装目录（覆盖前先移除同名项，避免新旧混杂）。 */
+async function restoreUserDataBackup(backendDir, backupDir) {
+  if (!backendDir || !backupDir) return { restored: false, reason: "no-backup" };
+  let manifest;
+  try {
+    manifest = JSON.parse(await fsp.readFile(path.join(backupDir, "manifest.json"), "utf8"));
+  } catch {
+    return { restored: false, reason: "no-backup" };
+  }
+  const entries = (Array.isArray(manifest.entries) ? manifest.entries : []).filter((name) =>
+    PROTECTED_DATA_ENTRIES.includes(name),
+  );
+  if (entries.length === 0) return { restored: false, reason: "empty-backup", dir: backupDir };
+  const restored = [];
+  for (const name of entries) {
+    const src = path.join(backupDir, "data", name);
+    if (!fs.existsSync(src)) continue;
+    const dst = path.join(backendDir, name);
+    await fsp.rm(dst, { recursive: true, force: true }).catch(() => {});
+    await fsp.cp(src, dst, { recursive: true, force: true });
+    const expected = manifest.stats && manifest.stats[name];
+    if (expected) {
+      const actual = await treeStats(dst);
+      if (actual.files !== expected.files || actual.bytes !== expected.bytes) {
+        throw new Error(`用户数据恢复校验失败：${name}`);
+      }
+    }
+    restored.push(name);
+  }
+  return {
+    restored: restored.length > 0,
+    dir: backupDir,
+    entries: restored,
+    version: manifest.version || "",
+  };
+}
+
+async function removeUserDataBackup(backupDir) {
+  if (!backupDir) return false;
+  await fsp.rm(backupDir, { recursive: true, force: true }).catch(() => {});
+  return !fs.existsSync(backupDir);
 }
 
 function writeInstallerScript(options) {
-  const { installerPath, appExePath, scriptPath } = options || {};
+  const { installerPath, appExePath, scriptPath, installDir } = options || {};
   if (!installerPath || !appExePath || !scriptPath) throw new Error("缺少安装脚本参数");
   const quote = (value) => `"${String(value).replace(/"/g, '""')}"`;
+  // NSIS 的 /D= 必须放在最后且不能加引号（路径含空格时由 NSIS 读取整行剩余部分）
+  const installerArgs = installDir ? `/S /D=${installDir}` : "/S";
   const lines = [
     "@echo off",
     "timeout /t 2 /nobreak >nul",
-    `start "" /wait ${quote(installerPath)} /S`,
+    `start "" /wait ${quote(installerPath)} ${installerArgs}`,
     `if exist ${quote(appExePath)} start "" ${quote(appExePath)}`,
   ];
   fs.mkdirSync(path.dirname(scriptPath), { recursive: true });
@@ -556,6 +780,8 @@ module.exports = {
   MANIFEST_TIMEOUT_MS,
   STAGING_DIR_NAME,
   PENDING_FILE,
+  JOURNAL_FILE,
+  PROTECTED_DATA_ENTRIES,
   normalizeVersion,
   compareVersions,
   safeVersionTag,
@@ -566,9 +792,16 @@ module.exports = {
   downloadFile,
   extractZip,
   readPending,
+  readJournal,
   prepareResourceUpdate,
   prepareInstallerDownload,
   applyPendingUpdate,
+  recoverInterruptedUpdate,
+  confirmAppliedUpdate,
+  rollbackAppliedUpdate,
   cleanupOldBackups,
+  backupUserData,
+  restoreUserDataBackup,
+  removeUserDataBackup,
   writeInstallerScript,
 };

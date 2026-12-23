@@ -124,8 +124,17 @@ class AppUpdater(private val appContext: Context) {
                     ?: throw IllegalStateException("更新清单缺少 apk 字段")
                 val url = apk.optString("url", "")
                 if (url.isEmpty()) throw IllegalStateException("更新清单缺少安装包地址")
-                val expectedSha = apk.optString("sha256", "").lowercase(Locale.ROOT)
+                val expectedSha = apk.optString("sha256", "").trim().lowercase(Locale.ROOT)
                 val expectedSize = apk.optLong("size", 0L)
+                if (!EXPECTED_SHA256.matches(expectedSha)) {
+                    throw IllegalStateException("更新清单缺少有效的 SHA-256 校验值")
+                }
+                if (expectedSize <= 0L) {
+                    throw IllegalStateException("更新清单缺少有效的安装包大小")
+                }
+                if (expectedSize > MAX_APK_BYTES) {
+                    throw IllegalStateException("安装包体积超出上限（$expectedSize 字节）")
+                }
                 val target = apkFile(latestName, latestCode)
 
                 val existing = readyApk
@@ -222,7 +231,10 @@ class AppUpdater(private val appContext: Context) {
             val code = conn.responseCode
             if (code !in 200..299) throw IllegalStateException("下载安装包失败：HTTP $code")
             val contentLength = conn.contentLengthLong
-            val total = if (expectedSize > 0L) expectedSize else contentLength
+            if (contentLength > MAX_APK_BYTES) {
+                throw IllegalStateException("安装包体积超出上限（$contentLength 字节）")
+            }
+            val total = expectedSize
 
             conn.inputStream.use { input ->
                 FileOutputStream(part).use { output ->
@@ -232,8 +244,11 @@ class AppUpdater(private val appContext: Context) {
                     while (true) {
                         val n = input.read(buf)
                         if (n <= 0) break
-                        output.write(buf, 0, n)
                         received += n
+                        if (received > expectedSize) {
+                            throw IllegalStateException("安装包大小超出预期（期望 $expectedSize 字节）")
+                        }
+                        output.write(buf, 0, n)
                         val now = System.currentTimeMillis()
                         if (now - lastEmit >= 300L) {
                             lastEmit = now
@@ -254,11 +269,11 @@ class AppUpdater(private val appContext: Context) {
                 }
             }
 
-            if (expectedSize > 0L && part.length() != expectedSize) {
+            if (part.length() != expectedSize) {
                 throw IllegalStateException("安装包大小不匹配（期望 $expectedSize，实际 ${part.length()}）")
             }
             val actualSha = sha256(part)
-            if (expectedSha.isNotEmpty() && actualSha != expectedSha) {
+            if (actualSha != expectedSha) {
                 throw IllegalStateException("安装包校验失败（sha256 不匹配）")
             }
             if (target.exists()) target.delete()
@@ -288,14 +303,41 @@ class AppUpdater(private val appContext: Context) {
         }
     }
 
+    /**
+     * 只允许 HTTPS；不自动跟随重定向，逐跳校验协议，最多 3 跳，
+     * 避免被重定向到明文 HTTP 或无限跳转。
+     */
     private fun openConnection(url: String): HttpURLConnection {
-        return (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            instanceFollowRedirects = true
-            setRequestProperty("Cache-Control", "no-cache")
-            setRequestProperty("Accept", "application/json, application/octet-stream")
-            setRequestProperty("User-Agent", "zhishi-android/${BuildConfig.VERSION_NAME}")
+        var current = url
+        var hops = 0
+        while (true) {
+            val parsed = try {
+                URL(current)
+            } catch (e: Exception) {
+                throw IllegalStateException("更新地址无效")
+            }
+            if (!parsed.protocol.equals("https", ignoreCase = true)) {
+                throw IllegalStateException("更新地址必须使用 HTTPS")
+            }
+            val conn = (parsed.openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                instanceFollowRedirects = false
+                setRequestProperty("Cache-Control", "no-cache")
+                setRequestProperty("Accept", "application/json, application/octet-stream")
+                setRequestProperty("User-Agent", "zhishi-android/${BuildConfig.VERSION_NAME}")
+            }
+            val code = conn.responseCode
+            if (code in 300..399 && code != 304) {
+                val location = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (location.isNullOrBlank()) throw IllegalStateException("更新请求重定向缺少地址")
+                if (hops >= MAX_REDIRECTS) throw IllegalStateException("更新请求重定向次数过多")
+                current = URL(parsed, location).toString()
+                hops += 1
+                continue
+            }
+            return conn
         }
     }
 
@@ -369,8 +411,9 @@ class AppUpdater(private val appContext: Context) {
 
     private fun verifyFile(file: File, expectedSize: Long, expectedSha: String): Boolean {
         if (!file.isFile) return false
-        if (expectedSize > 0L && file.length() != expectedSize) return false
-        if (expectedSha.isNotEmpty() && sha256(file) != expectedSha) return false
+        if (expectedSize <= 0L || file.length() != expectedSize) return false
+        if (!EXPECTED_SHA256.matches(expectedSha)) return false
+        if (sha256(file) != expectedSha) return false
         return true
     }
 
@@ -408,5 +451,9 @@ class AppUpdater(private val appContext: Context) {
         const val DEFAULT_MANIFEST_URL = "https://bamborder.com/zhishi-updates/android/latest.json"
         const val UPDATE_INITIAL_DELAY_MS = 5_000L
         const val UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
+        const val MAX_REDIRECTS = 3
+        /** 安装包体积上限（当前 APK 约 100–200MB，400MB 足够且能挡住异常清单） */
+        const val MAX_APK_BYTES = 400L * 1024 * 1024
+        val EXPECTED_SHA256 = Regex("^[0-9a-f]{64}$")
     }
 }

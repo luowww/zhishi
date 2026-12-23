@@ -68,6 +68,10 @@ const updateState = {
 let updateServiceStarted = false;
 let updateChecking = false;
 let updatePromptedVersion = "";
+/** 本次启动前已替换文件、等待后端健康检查确认的更新版本（启动失败会回滚） */
+let pendingAppliedUpdateVersion = "";
+/** 已从整包升级备份恢复用户数据，等新版本启动成功后删除备份 */
+let pendingDataRestoreCleanup = false;
 function repoRoot() {
     return path.resolve(__dirname, "..", "..", "..");
 }
@@ -346,14 +350,15 @@ function createSplash() {
     win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
     return win;
 }
-async function ensureBackendReady(splash) {
+async function ensureBackendReady(splash, options) {
+    const silent = Boolean(options && options.silent);
     if (await checkHealth()) {
         pushLog("检测到本机后端已在运行，跳过拉起", "sys");
         return true;
     }
     const started = tryStartBackend();
     if (!started.ok) {
-        if (!splash.isDestroyed()) {
+        if (!silent && !splash.isDestroyed()) {
             await electron_1.dialog.showMessageBox(splash, {
                 type: "error",
                 title: "竹渐",
@@ -364,7 +369,7 @@ async function ensureBackendReady(splash) {
         return false;
     }
     const ok = await waitForBackend(180_000);
-    if (!ok && !splash.isDestroyed()) {
+    if (!ok && !silent && !splash.isDestroyed()) {
         await electron_1.dialog.showMessageBox(splash, {
             type: "error",
             title: "竹渐",
@@ -486,25 +491,122 @@ async function waitForBackendStopped(maxMs) {
     }
     return false;
 }
+/** 整包升级前的数据备份放在安装目录之外（userData），卸载/覆盖安装都碰不到 */
+function dataBackupDir() {
+    return path.join(electron_1.app.getPath("userData"), "update-data-backup");
+}
+/**
+ * 整包升级后首次启动、拉起后端之前：把升级前的用户数据（storage/data/config.yml/tina.env）
+ * 从安装目录之外的备份恢复回 zhishi-backend/。恢复成功也要等新版本启动成功后才会删除备份。
+ */
+async function restoreDataBackupBeforeStart() {
+    const backupDir = dataBackupDir();
+    if (!fs.existsSync(backupDir))
+        return;
+    const backendDir = currentBackendDir();
+    try {
+        const result = await updater.restoreUserDataBackup(backendDir, backupDir);
+        if (result.restored) {
+            pendingDataRestoreCleanup = true;
+            pushLog(`已恢复升级前的用户数据：${result.entries.join("、")}`, "sys");
+        }
+        else {
+            pushLog(`存在数据备份但未能恢复（${result.reason || "unknown"}），备份保留在 ${backupDir}`, "err");
+        }
+    }
+    catch (err) {
+        pushLog(`恢复升级前的用户数据失败：${err && err.message ? err.message : err}；备份保留在 ${backupDir}`, "err");
+        emitUpdateState({ status: "error", error: "升级后恢复用户数据失败，备份目录已保留" });
+    }
+}
 async function applyPendingResourceUpdateOnStartup() {
     if (!UPDATES_ENABLED)
         return;
     const backendDir = currentBackendDir();
     try {
+        // 1. 上次替换中途崩溃（journal=applying）→ 回滚旧版本；已替换待确认（applied）→ 等启动成功后确认
+        const recovery = await updater.recoverInterruptedUpdate(backendDir);
+        if (recovery.rolledBack) {
+            pushLog(`上次更新 v${recovery.version} 未完成，已回滚到 v${recovery.oldVersion || "旧版本"}`, "sys");
+            emitUpdateState({
+                status: "error",
+                error: `上次更新 v${recovery.version} 中断，已回滚到旧版本`,
+            });
+        }
+        else if (recovery.pendingConfirm) {
+            pendingAppliedUpdateVersion = recovery.version;
+            pushLog(`检测到已替换待确认的更新 v${recovery.version}（${recovery.type}）`, "sys");
+        }
+        // 2. 清理历史残留备份；有未确认 journal 时 cleanupOldBackups 会自动跳过
         await updater.cleanupOldBackups(backendDir);
-        const result = await updater.applyPendingUpdate(backendDir);
-        if (result.applied) {
-            pushLog(`已应用更新 v${result.version}（${result.type}）`, "sys");
-            updateState.currentVersion = updater.readRuntimeVersion(backendDir);
-            updateState.latestVersion = result.version;
-            updateState.updateType = result.type;
-            updateState.status = "up-to-date";
-            updateState.checkedAt = new Date().toISOString();
+        // 3. 有待应用更新：在启动后端之前分步替换，旧版本备份保留到启动成功后
+        if (!pendingAppliedUpdateVersion) {
+            const result = await updater.applyPendingUpdate(backendDir);
+            if (result.applied) {
+                pendingAppliedUpdateVersion = result.version;
+                pushLog(`已应用更新 v${result.version}（${result.type}），等待后端启动确认`, "sys");
+                updateState.currentVersion = updater.readRuntimeVersion(backendDir);
+                updateState.latestVersion = result.version;
+                updateState.updateType = result.type;
+            }
         }
     }
     catch (err) {
         pushLog(`应用待更新失败：${err && err.message ? err.message : err}`, "err");
     }
+}
+/** 新版本后端启动成功：删除旧版本备份与 journal，确认更新生效 */
+async function confirmStartupUpdate() {
+    if (!pendingAppliedUpdateVersion)
+        return;
+    const backendDir = currentBackendDir();
+    const version = pendingAppliedUpdateVersion;
+    pendingAppliedUpdateVersion = "";
+    try {
+        const confirmed = await updater.confirmAppliedUpdate(backendDir);
+        pushLog(`更新 v${version} 启动成功${confirmed.confirmed ? "，已清理旧版本备份" : ""}`, "sys");
+        emitUpdateState({
+            status: "up-to-date",
+            currentVersion: updater.readRuntimeVersion(backendDir),
+            latestVersion: version,
+            error: "",
+            checkedAt: new Date().toISOString(),
+        });
+    }
+    catch (err) {
+        pushLog(`清理旧版本备份失败：${err && err.message ? err.message : err}`, "err");
+    }
+}
+/** 新版本后端启动失败：按 journal 回滚到旧版本文件，返回是否已回滚 */
+async function rollbackStartupUpdate() {
+    if (!pendingAppliedUpdateVersion)
+        return false;
+    const backendDir = currentBackendDir();
+    const failedVersion = pendingAppliedUpdateVersion;
+    pendingAppliedUpdateVersion = "";
+    stopBackendIfStarted();
+    try {
+        const result = await updater.rollbackAppliedUpdate(backendDir);
+        pushLog(`新版本 v${failedVersion} 启动失败，已回滚到 v${result.version || "旧版本"}`, "err");
+        emitUpdateState({
+            status: "error",
+            currentVersion: updater.readRuntimeVersion(backendDir),
+            error: `更新 v${failedVersion} 启动失败，已回滚到旧版本`,
+        });
+        return Boolean(result.rolledBack);
+    }
+    catch (err) {
+        pushLog(`回滚更新失败：${err && err.message ? err.message : err}`, "err");
+        return false;
+    }
+}
+async function cleanupDataBackupAfterReady() {
+    if (!pendingDataRestoreCleanup)
+        return;
+    pendingDataRestoreCleanup = false;
+    const backupDir = dataBackupDir();
+    const removed = await updater.removeUserDataBackup(backupDir);
+    pushLog(`新版本已正常启动，${removed ? "已清理升级前的数据备份" : `数据备份清理失败，请手动删除：${backupDir}`}`, "sys");
 }
 async function checkForUpdates(options) {
     const opts = options || {};
@@ -737,12 +839,31 @@ async function launchDownloadedInstaller(installerPath) {
     emitUpdateState({ status: "installing", progress: null });
     stopBackendIfStarted();
     await waitForBackendStopped(8000);
+    const backendDir = currentBackendDir();
+    // 整包静默安装会清空安装目录（含 storage/data/config.yml/tina.env）：
+    // 安装前先把用户数据备份到安装目录之外，备份失败就中止安装
+    try {
+        const backup = await updater.backupUserData(backendDir, dataBackupDir(), {
+            version: updater.readRuntimeVersion(backendDir),
+        });
+        pushLog(`整包升级前已备份用户数据（${backup.entries.join("、") || "无"}）：${backup.dir}`, "sys");
+    }
+    catch (err) {
+        const message = `备份用户数据失败，已取消安装以免丢失学习数据：${err && err.message ? err.message : err}`;
+        emitUpdateState({ status: "error", error: message });
+        await showUpdateDialog({ type: "error", message: "未安装更新", detail: message });
+        // 尽量把后端拉起来，避免界面停摆
+        if (tryStartBackend().ok)
+            await waitForBackend(60_000);
+        return { ok: false, message };
+    }
     const scriptPath = path.join(os.tmpdir(), `zhishi-update-${Date.now()}.cmd`);
     try {
         updater.writeInstallerScript({
             installerPath,
             appExePath: process.execPath,
             scriptPath,
+            installDir: appDir(),
         });
     }
     catch (err) {
@@ -818,14 +939,26 @@ async function handleStartupUpdateFlow() {
 }
 async function createWindow() {
     await applyPendingResourceUpdateOnStartup();
+    if (UPDATES_ENABLED)
+        await restoreDataBackupBeforeStart();
     const splash = createSplash();
-    const ready = await ensureBackendReady(splash);
+    let ready = await ensureBackendReady(splash, { silent: Boolean(pendingAppliedUpdateVersion) });
+    if (!ready && pendingAppliedUpdateVersion) {
+        // 刚替换的新版本起不来：回滚到旧版本后再启动一次，旧版本可恢复
+        const rolledBack = await rollbackStartupUpdate();
+        if (rolledBack) {
+            pushLog("正在用回滚后的旧版本重新启动后端…", "sys");
+            ready = await ensureBackendReady(splash);
+        }
+    }
     if (!ready) {
         if (!splash.isDestroyed())
             splash.close();
         electron_1.app.quit();
         return;
     }
+    await confirmStartupUpdate();
+    await cleanupDataBackupAfterReady();
     mainWindow = new electron_1.BrowserWindow({
         width: 1440,
         height: 960,

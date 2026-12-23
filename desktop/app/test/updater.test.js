@@ -360,3 +360,236 @@ test("cleanupOldBackups 清理 .zhishi-old-* 残留", async () => {
     assert.equal(fs.existsSync(path.join(dir, "_internal", "keep.txt")), true);
   });
 });
+
+/** 构造一个旧版本运行时目录 */
+async function makeOldRuntime(dir) {
+  const backendDir = path.join(dir, "zhishi-backend");
+  await fsp.mkdir(path.join(backendDir, "_internal"), { recursive: true });
+  await fsp.mkdir(path.join(backendDir, "data"), { recursive: true });
+  await fsp.mkdir(path.join(backendDir, "storage"), { recursive: true });
+  await fsp.writeFile(path.join(backendDir, "zhishi-backend.exe"), "old-exe");
+  await fsp.writeFile(path.join(backendDir, "_internal", "old.bin"), "old-internal");
+  await fsp.writeFile(path.join(backendDir, "VERSION"), "0.5.0\n");
+  await fsp.writeFile(path.join(backendDir, "data", "questions.db"), "q");
+  await fsp.writeFile(path.join(backendDir, "storage", "note.md"), "note");
+  return backendDir;
+}
+
+async function stageRuntimeUpdate(backendDir, version) {
+  const zipBuf = makeZip([
+    { name: "zhishi-backend/zhishi-backend.exe", data: `new-exe-${version}` },
+    { name: "zhishi-backend/_internal/new.bin", data: `new-internal-${version}` },
+    { name: "zhishi-backend/VERSION", data: `${version}\n` },
+  ]);
+  await updater.prepareResourceUpdate({
+    backendDir,
+    version,
+    updateType: "runtime",
+    artifact: { url: `https://example.com/r-${version}.zip`, sha256: sha256(zipBuf), size: zipBuf.length },
+    fetchImpl: fakeFetch(zipBuf),
+  });
+}
+
+test("启动时先保留旧版本备份与 journal，确认成功后才清理", async () => {
+  await withTempDir(async (dir) => {
+    const backendDir = await makeOldRuntime(dir);
+    await stageRuntimeUpdate(backendDir, "0.5.2");
+
+    const applied = await updater.applyPendingUpdate(backendDir);
+    assert.equal(applied.applied, true);
+    assert.equal(applied.needsConfirm, true);
+    assert.equal(applied.version, "0.5.2");
+    assert.equal(await fsp.readFile(path.join(backendDir, "zhishi-backend.exe"), "utf8"), "new-exe-0.5.2");
+    assert.equal((await fsp.readFile(path.join(backendDir, "VERSION"), "utf8")).trim(), "0.5.2");
+
+    // 替换成功后、确认前：旧版本备份与 journal 仍在（可回滚）
+    const journal = await updater.readJournal(backendDir);
+    assert.equal(journal.state, "applied");
+    assert.ok(journal.ops.every((op) => !op.backup || fs.existsSync(path.join(backendDir, op.backup))));
+    const backupExes = journal.ops.find((op) => op.target === "zhishi-backend.exe").backup;
+    assert.equal(await fsp.readFile(path.join(backendDir, backupExes), "utf8"), "old-exe");
+
+    // 未确认前 cleanupOldBackups 不得删备份
+    const skipped = await updater.cleanupOldBackups(backendDir);
+    assert.equal(skipped.skipped, true);
+    assert.equal(await fsp.readFile(path.join(backendDir, backupExes), "utf8"), "old-exe");
+
+    // 下次启动检测到 applied：不重复替换，等待确认
+    const recovery = await updater.recoverInterruptedUpdate(backendDir);
+    assert.equal(recovery.pendingConfirm, true);
+    const again = await updater.applyPendingUpdate(backendDir);
+    assert.equal(again.applied, false);
+    assert.equal(again.reason, "awaiting-confirm");
+
+    // 启动成功 → 确认：删除备份与 journal，释放暂存目录
+    const confirmed = await updater.confirmAppliedUpdate(backendDir);
+    assert.equal(confirmed.confirmed, true);
+    assert.equal(confirmed.version, "0.5.2");
+    assert.equal(fs.existsSync(path.join(backendDir, backupExes)), false);
+    assert.equal(await updater.readJournal(backendDir), null);
+    assert.equal(fs.existsSync(updater.stagingRootFor(backendDir)), false);
+    // 用户数据原样保留
+    assert.equal(await fsp.readFile(path.join(backendDir, "data", "questions.db"), "utf8"), "q");
+    assert.equal(await fsp.readFile(path.join(backendDir, "storage", "note.md"), "utf8"), "note");
+  });
+});
+
+test("替换中途崩溃（journal=applying）：下次启动自动回滚旧版本并清掉暂存", async () => {
+  await withTempDir(async (dir) => {
+    const backendDir = await makeOldRuntime(dir);
+    await stageRuntimeUpdate(backendDir, "0.5.2");
+
+    // 模拟 applyStagedTransaction 写到一半崩溃：
+    // exe 已换成新版；_internal 刚被挪到备份、新 _internal 尚未就位；VERSION 仍为旧值
+    await fsp.rename(path.join(backendDir, "zhishi-backend.exe"), path.join(backendDir, "zhishi-backend.exe.zhishi-old-1"));
+    await fsp.writeFile(path.join(backendDir, "zhishi-backend.exe"), "new-exe-0.5.2");
+    await fsp.rename(path.join(backendDir, "_internal"), path.join(backendDir, "_internal.zhishi-old-1"));
+    await fsp.writeFile(
+      path.join(backendDir, updater.JOURNAL_FILE),
+      JSON.stringify({
+        state: "applying",
+        version: "0.5.2",
+        type: "runtime",
+        oldVersion: "0.5.0",
+        ops: [
+          {
+            target: "zhishi-backend.exe",
+            backup: "zhishi-backend.exe.zhishi-old-1",
+            hadTarget: true,
+          },
+          { target: "_internal", backup: "_internal.zhishi-old-1", hadTarget: true },
+        ],
+      }),
+      "utf8",
+    );
+
+    const result = await updater.applyPendingUpdate(backendDir);
+    assert.equal(result.applied, false);
+    assert.equal(result.reason, "rolled-back-interrupted");
+    assert.equal(result.version, "0.5.2");
+
+    // 旧版 exe 与 _internal 已恢复，VERSION 回滚，journal 与暂存已清理
+    assert.equal(await fsp.readFile(path.join(backendDir, "zhishi-backend.exe"), "utf8"), "old-exe");
+    assert.equal(await fsp.readFile(path.join(backendDir, "_internal", "old.bin"), "utf8"), "old-internal");
+    assert.equal((await fsp.readFile(path.join(backendDir, "VERSION"), "utf8")).trim(), "0.5.0");
+    assert.equal(await updater.readJournal(backendDir), null);
+    assert.equal(await updater.readPending(backendDir), null);
+    assert.equal(fs.existsSync(path.join(backendDir, "zhishi-backend.exe.zhishi-old-1")), false);
+    assert.equal(fs.existsSync(updater.stagingRootFor(backendDir)), false);
+  });
+});
+
+test("替换事务中途抛错：已替换的 exe 也回滚到旧版本，不留下半新半旧", async () => {
+  await withTempDir(async (dir) => {
+    const backendDir = await makeOldRuntime(dir);
+    await stageRuntimeUpdate(backendDir, "0.5.2");
+
+    // 让第二个替换动作（_internal）失败：此时 exe 已被换成新版
+    const fsPromises = require("fs/promises");
+    const originalRename = fsPromises.rename;
+    let injected = false;
+    fsPromises.rename = async (src, dest) => {
+      if (!injected && String(dest).replace(/\\/g, "/").endsWith("/zhishi-backend/_internal")) {
+        injected = true;
+        throw new Error("injected rename failure");
+      }
+      return originalRename(src, dest);
+    };
+    try {
+      await assert.rejects(() => updater.applyPendingUpdate(backendDir), /injected rename failure/);
+    } finally {
+      fsPromises.rename = originalRename;
+    }
+    assert.equal(injected, true);
+    assert.equal(await fsp.readFile(path.join(backendDir, "zhishi-backend.exe"), "utf8"), "old-exe");
+    assert.equal(await fsp.readFile(path.join(backendDir, "_internal", "old.bin"), "utf8"), "old-internal");
+    assert.equal((await fsp.readFile(path.join(backendDir, "VERSION"), "utf8")).trim(), "0.5.0");
+    assert.equal(await updater.readJournal(backendDir), null);
+  });
+});
+
+test("新版本启动失败：rollbackAppliedUpdate 恢复旧版本文件", async () => {
+  await withTempDir(async (dir) => {
+    const backendDir = await makeOldRuntime(dir);
+    await stageRuntimeUpdate(backendDir, "0.5.2");
+    const applied = await updater.applyPendingUpdate(backendDir);
+    assert.equal(applied.applied, true);
+
+    const rolled = await updater.rollbackAppliedUpdate(backendDir);
+    assert.equal(rolled.rolledBack, true);
+    assert.equal(rolled.version, "0.5.0");
+    assert.equal(await fsp.readFile(path.join(backendDir, "zhishi-backend.exe"), "utf8"), "old-exe");
+    assert.equal(await fsp.readFile(path.join(backendDir, "_internal", "old.bin"), "utf8"), "old-internal");
+    assert.equal((await fsp.readFile(path.join(backendDir, "VERSION"), "utf8")).trim(), "0.5.0");
+    assert.equal(await updater.readJournal(backendDir), null);
+    assert.equal(fs.existsSync(updater.stagingRootFor(backendDir)), false);
+    assert.equal(await fsp.readFile(path.join(backendDir, "data", "questions.db"), "utf8"), "q");
+  });
+});
+
+test("升级前备份用户数据到安装目录之外，安装后恢复并核对", async () => {
+  await withTempDir(async (dir) => {
+    const backendDir = await makeOldRuntime(dir);
+    await fsp.writeFile(path.join(backendDir, "config.yml"), "zhixu:\n  base_url: https://example.test\n");
+    await fsp.writeFile(path.join(backendDir, "tina.env"), "TINA_API_KEY=abc\n");
+    await fsp.mkdir(path.join(backendDir, "storage", "plugins", "demo"), { recursive: true });
+    await fsp.writeFile(path.join(backendDir, "storage", "plugins", "demo", "plugin.json"), "{}");
+    const backupDir = path.join(dir, "outside-install", "backup");
+
+    const backed = await updater.backupUserData(backendDir, backupDir, { version: "0.5.0" });
+    assert.equal(backed.backedUp, true);
+    assert.deepEqual(backed.entries.sort(), ["config.yml", "data", "storage", "tina.env"]);
+    assert.equal(fs.existsSync(path.join(backupDir, "manifest.json")), true);
+
+    // 模拟 NSIS 整包升级：安装目录被清空并写入干净的 backend-clean
+    await fsp.rm(backendDir, { recursive: true, force: true });
+    await fsp.mkdir(path.join(backendDir, "_internal"), { recursive: true });
+    await fsp.writeFile(path.join(backendDir, "zhishi-backend.exe"), "clean-0.6.0");
+    await fsp.writeFile(path.join(backendDir, "VERSION"), "0.6.0\n");
+    await fsp.writeFile(path.join(backendDir, "config.yml"), "default\n");
+
+    const restored = await updater.restoreUserDataBackup(backendDir, backupDir);
+    assert.equal(restored.restored, true);
+    assert.deepEqual(restored.entries.sort(), ["config.yml", "data", "storage", "tina.env"]);
+    assert.equal(await fsp.readFile(path.join(backendDir, "data", "questions.db"), "utf8"), "q");
+    assert.equal(await fsp.readFile(path.join(backendDir, "storage", "note.md"), "utf8"), "note");
+    assert.equal(
+      await fsp.readFile(path.join(backendDir, "storage", "plugins", "demo", "plugin.json"), "utf8"),
+      "{}",
+    );
+    assert.match(await fsp.readFile(path.join(backendDir, "config.yml"), "utf8"), /example\.test/);
+    assert.equal(await fsp.readFile(path.join(backendDir, "tina.env"), "utf8"), "TINA_API_KEY=abc\n");
+    // 程序文件保持新版本
+    assert.equal(await fsp.readFile(path.join(backendDir, "zhishi-backend.exe"), "utf8"), "clean-0.6.0");
+    assert.equal((await fsp.readFile(path.join(backendDir, "VERSION"), "utf8")).trim(), "0.6.0");
+
+    // 新版本确认可用后才允许删除备份
+    assert.equal(await updater.removeUserDataBackup(backupDir), true);
+    assert.equal(fs.existsSync(backupDir), false);
+    // 备份已删时恢复是安全的空操作
+    const missing = await updater.restoreUserDataBackup(backendDir, backupDir);
+    assert.equal(missing.restored, false);
+    assert.equal(missing.reason, "no-backup");
+  });
+});
+
+test("安装脚本指定安装目录时 /D= 放在最后且不加引号", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zhishi-installer-script-"));
+  try {
+    const scriptPath = path.join(dir, "run.cmd");
+    updater.writeInstallerScript({
+      installerPath: "C:\\Users\\a b\\downloads\\Zhishi-Setup-0.6.0.exe",
+      appExePath: "C:\\Program Files\\Zhishi\\Zhishi.exe",
+      scriptPath,
+      installDir: "C:\\Program Files\\Zhishi",
+    });
+    const script = fs.readFileSync(scriptPath, "utf8");
+    assert.match(
+      script,
+      /\/wait "C:\\Users\\a b\\downloads\\Zhishi-Setup-0\.6\.0\.exe" \/S \/D=C:\\Program Files\\Zhishi\r?\n/,
+    );
+    assert.doesNotMatch(script, /\/D="|"\/D=/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

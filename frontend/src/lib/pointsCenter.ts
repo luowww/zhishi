@@ -14,6 +14,10 @@ export interface PointsWalletSnapshot {
   balance: number
   frozen_amount: number
   available: number
+  /** 已到期但尚未清扫、下轮将作废的金额（不计入 available） */
+  expired_to_sweep?: number
+  /** 已到期但因任务冻结受保护、暂不清扫的金额 */
+  frozen_protected?: number
   version: number
   as_of: string
   currency: string
@@ -44,23 +48,41 @@ export interface PointsLedger {
 
 export interface PointsSource {
   source_type: string
+  book_balance?: number
   available: number
   frozen: number
   total: number
+  consumed?: number
+  expired?: number
+}
+
+export interface PointsExpiringBatch {
+  batch_id: number
+  source_type: string
+  remaining_amount: number
+  frozen_amount?: number
+  expire_at: string | null
+}
+
+export interface PointsExpiringSummary {
+  within_days?: number
+  earliest_expire_at: string | null
+  same_day_total?: number
+  has_no_expiry_batches?: boolean
+  items?: PointsExpiringBatch[]
 }
 
 export interface PointsSourceSummary {
   exists: boolean
   wallet_enabled: boolean
   currency: string
+  version?: number
+  as_of?: string
+  server_time?: string
   totals?: { balance: number; frozen_amount: number; available: number }
   sources: PointsSource[]
   unknown_source_types?: string[]
-  expiring?: {
-    within_days?: number
-    earliest_expire_at: string | null
-    same_day_total?: number
-  }
+  expiring?: PointsExpiringSummary
 }
 
 // ── 签到 ──────────────────────────────────────────────────────────

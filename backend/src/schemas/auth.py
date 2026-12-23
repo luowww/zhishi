@@ -19,7 +19,7 @@ class AuthSetup(AuthCredentials):
 
 
 class ZhixuLoginIn(BaseModel):
-    """云端登录：zhixu 用 email 当 username。"""
+    """云端登录：``username`` 可传邮箱或 11 位手机号（云端按是否带 @ 分流）。"""
 
     username: str = Field(min_length=1, max_length=255)
     password: str = Field(min_length=1, max_length=128)
@@ -31,7 +31,11 @@ class ZhixuLoginIn(BaseModel):
 
 
 class ZhixuRegisterIn(BaseModel):
-    """云端注册：邮箱 + 验证码 + 密码（+ 同意项 + 验证码挑战）。
+    """云端注册：邮箱或手机号 + 验证码 + 密码（+ 同意项 + 验证码挑战）。
+
+    ``email`` 字段名沿用历史契约，实际接受邮箱地址或 **11 位中国大陆手机号**：
+    手机号由 BFF 映射为 ``<号码>@phone.local`` 提交云端（云端账号表用占位邮箱
+    复用同一套账号字段），随后登录用纯手机号即可。
 
     ``confirmed_adult`` 必须由前端显式传 True：zhixu 在注册第一步就校验它，
     缺了/False 直接 422 ``ADULT_CONFIRM_REQUIRED``（协议 V1.6 §1.3）。
@@ -63,6 +67,6 @@ class ZhixuRegisterIn(BaseModel):
 
 
 class ZhixuSendCodeIn(BaseModel):
-    """发邮箱验证码。"""
+    """发验证码：邮箱地址，或 11 位中国大陆手机号（云端按号码走短信通道）。"""
 
     email: str = Field(min_length=3, max_length=255)

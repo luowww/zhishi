@@ -69,24 +69,24 @@ describe("登录页（移动端 / 云端账号）", () => {
 
   it("输入框字号 ≥ 16px：否则 iOS 聚焦时会自动放大整页", () => {
     renderLogin()
-    for (const el of [screen.getByPlaceholderText("邮箱"), screen.getByPlaceholderText("密码")]) {
+    for (const el of [screen.getByPlaceholderText("邮箱或手机号"), screen.getByPlaceholderText("密码")]) {
       expect(el.className).toMatch(/text-\[16px\]|text-base/)
     }
   })
 
   it("输入框在手机上是 48px 高（手指点得动）", () => {
     renderLogin()
-    expect(screen.getByPlaceholderText("邮箱").className).toMatch(/h-12/)
+    expect(screen.getByPlaceholderText("邮箱或手机号").className).toMatch(/h-12/)
     expect(screen.getByPlaceholderText("密码").className).toMatch(/h-12/)
   })
 
   it("邮箱不自动大写 / 不自动纠错；用对自动填充与回车键", () => {
     renderLogin()
-    const email = screen.getByPlaceholderText("邮箱")
+    const email = screen.getByPlaceholderText("邮箱或手机号")
     expect(email).toHaveAttribute("autocapitalize", "none")
     expect(email).toHaveAttribute("autocorrect", "off")
     expect(email).toHaveAttribute("spellcheck", "false")
-    expect(email).toHaveAttribute("autocomplete", "email")
+    expect(email).toHaveAttribute("autocomplete", "username")
     expect(email).toHaveAttribute("enterkeyhint", "next")
 
     const password = screen.getByPlaceholderText("密码")
@@ -130,7 +130,7 @@ describe("登录页（移动端 / 云端账号）", () => {
       email: null,
     })
     renderLogin()
-    expect(screen.getByPlaceholderText("邮箱")).toBeTruthy()
+    expect(screen.getByPlaceholderText("邮箱或手机号")).toBeTruthy()
     expect(screen.getByPlaceholderText("密码")).toBeTruthy()
     expect(screen.getByRole("link", { name: "注册" })).toHaveAttribute("href", "/register")
     expect(await screen.findByText(/云端服务暂未配置/)).toBeInTheDocument()
@@ -139,7 +139,7 @@ describe("登录页（移动端 / 云端账号）", () => {
   it("云端登录：调 zhixuLogin（邮箱当用户名 + 人机验证凭据）+ refreshAuth → 回首页", async () => {
     renderLogin()
     await waitFor(() => expect(screen.getByAltText("图形验证码")).toBeInTheDocument())
-    await userEvent.type(screen.getByPlaceholderText("邮箱"), "a@b.com")
+    await userEvent.type(screen.getByPlaceholderText("邮箱或手机号"), "a@b.com")
     await userEvent.type(screen.getByPlaceholderText("密码"), "test1234")
     await userEvent.type(screen.getByPlaceholderText("请输入图中字符（区分大小写）"), "AbCd")
     await userEvent.click(screen.getByRole("button", { name: "登录" }))
@@ -157,7 +157,7 @@ describe("登录页（移动端 / 云端账号）", () => {
   it("没填人机验证时提示并且不发登录请求", async () => {
     renderLogin()
     await waitFor(() => expect(screen.getByAltText("图形验证码")).toBeInTheDocument())
-    await userEvent.type(screen.getByPlaceholderText("邮箱"), "a@b.com")
+    await userEvent.type(screen.getByPlaceholderText("邮箱或手机号"), "a@b.com")
     await userEvent.type(screen.getByPlaceholderText("密码"), "test1234")
     await userEvent.click(screen.getByRole("button", { name: "登录" }))
     await waitFor(() => expect(screen.getByText("请先完成人机验证（输入图中字符）")).toBeTruthy())
@@ -168,7 +168,7 @@ describe("登录页（移动端 / 云端账号）", () => {
     zhixuLoginMock.mockRejectedValue(new Error("邮箱或密码错误"))
     renderLogin()
     await waitFor(() => expect(screen.getByAltText("图形验证码")).toBeInTheDocument())
-    await userEvent.type(screen.getByPlaceholderText("邮箱"), "a@b.com")
+    await userEvent.type(screen.getByPlaceholderText("邮箱或手机号"), "a@b.com")
     await userEvent.type(screen.getByPlaceholderText("密码"), "bad")
     await userEvent.type(screen.getByPlaceholderText("请输入图中字符（区分大小写）"), "AbCd")
     await userEvent.click(screen.getByRole("button", { name: "登录" }))
@@ -176,12 +176,84 @@ describe("登录页（移动端 / 云端账号）", () => {
     expect(screen.queryByText("首页")).toBeNull()
   })
 
-  it("邮箱格式不对时不发请求", async () => {
+  it("手机号 + 密码可登录：以 11 位手机号作为 username 发给云端", async () => {
+    zhixuLoginMock.mockResolvedValue({ ok: true })
     renderLogin()
-    await userEvent.type(screen.getByPlaceholderText("邮箱"), "not-an-email")
+    await waitFor(() => expect(screen.getByAltText("图形验证码")).toBeInTheDocument())
+    await userEvent.type(screen.getByPlaceholderText("邮箱或手机号"), "13800138000")
+    await userEvent.type(screen.getByPlaceholderText("密码"), "test1234")
+    await userEvent.type(screen.getByPlaceholderText("请输入图中字符（区分大小写）"), "AbCd")
+    await userEvent.click(screen.getByRole("button", { name: "登录" }))
+    await waitFor(() =>
+      expect(zhixuLoginMock).toHaveBeenCalledWith(
+        expect.objectContaining({ username: "13800138000", password: "test1234" }),
+      ),
+    )
+  })
+
+  it("位数不对的纯数字手机号：提示 11 位，不发请求", async () => {
+    renderLogin()
+    await userEvent.type(screen.getByPlaceholderText("邮箱或手机号"), "1380013")
     await userEvent.type(screen.getByPlaceholderText("密码"), "test1234")
     await userEvent.click(screen.getByRole("button", { name: "登录" }))
-    await waitFor(() => expect(screen.getByText("请输入完整的邮箱地址")).toBeTruthy())
+    await waitFor(() => expect(screen.getByText("请输入 11 位手机号")).toBeTruthy())
+    expect(zhixuLoginMock).not.toHaveBeenCalled()
+  })
+
+  it("手机号 + 密码可登录：以 11 位手机号作为 username 发给云端", async () => {
+    zhixuLoginMock.mockResolvedValue({ ok: true })
+    renderLogin()
+    await waitFor(() => expect(screen.getByAltText("图形验证码")).toBeInTheDocument())
+    await userEvent.type(screen.getByPlaceholderText("邮箱或手机号"), "13800138000")
+    await userEvent.type(screen.getByPlaceholderText("密码"), "test1234")
+    await userEvent.type(screen.getByPlaceholderText("请输入图中字符（区分大小写）"), "AbCd")
+    await userEvent.click(screen.getByRole("button", { name: "登录" }))
+    await waitFor(() =>
+      expect(zhixuLoginMock).toHaveBeenCalledWith(
+        expect.objectContaining({ username: "13800138000", password: "test1234" }),
+      ),
+    )
+  })
+
+  it("位数不对的纯数字手机号：提示 11 位，不发请求", async () => {
+    renderLogin()
+    await userEvent.type(screen.getByPlaceholderText("邮箱或手机号"), "1380013")
+    await userEvent.type(screen.getByPlaceholderText("密码"), "test1234")
+    await userEvent.click(screen.getByRole("button", { name: "登录" }))
+    await waitFor(() => expect(screen.getByText("请输入 11 位手机号")).toBeTruthy())
+    expect(zhixuLoginMock).not.toHaveBeenCalled()
+  })
+
+  it("手机号 + 密码可登录：以 11 位手机号作为 username 发给云端", async () => {
+    zhixuLoginMock.mockResolvedValue({ ok: true })
+    renderLogin()
+    await waitFor(() => expect(screen.getByAltText("图形验证码")).toBeInTheDocument())
+    await userEvent.type(screen.getByPlaceholderText("邮箱或手机号"), "13800138000")
+    await userEvent.type(screen.getByPlaceholderText("密码"), "test1234")
+    await userEvent.type(screen.getByPlaceholderText("请输入图中字符（区分大小写）"), "AbCd")
+    await userEvent.click(screen.getByRole("button", { name: "登录" }))
+    await waitFor(() =>
+      expect(zhixuLoginMock).toHaveBeenCalledWith(
+        expect.objectContaining({ username: "13800138000", password: "test1234" }),
+      ),
+    )
+  })
+
+  it("位数不对的纯数字手机号：提示 11 位，不发请求", async () => {
+    renderLogin()
+    await userEvent.type(screen.getByPlaceholderText("邮箱或手机号"), "1380013")
+    await userEvent.type(screen.getByPlaceholderText("密码"), "test1234")
+    await userEvent.click(screen.getByRole("button", { name: "登录" }))
+    await waitFor(() => expect(screen.getByText("请输入 11 位手机号")).toBeTruthy())
+    expect(zhixuLoginMock).not.toHaveBeenCalled()
+  })
+
+  it("邮箱格式不对时不发请求", async () => {
+    renderLogin()
+    await userEvent.type(screen.getByPlaceholderText("邮箱或手机号"), "not-an-email")
+    await userEvent.type(screen.getByPlaceholderText("密码"), "test1234")
+    await userEvent.click(screen.getByRole("button", { name: "登录" }))
+    await waitFor(() => expect(screen.getByText("请输入完整的邮箱地址或 11 位手机号")).toBeTruthy())
     expect(zhixuLoginMock).not.toHaveBeenCalled()
   })
 })

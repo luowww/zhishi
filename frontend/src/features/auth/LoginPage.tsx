@@ -8,6 +8,7 @@ import { BRAND_CONFIG } from "@/lib/brand"
 import { useAuth } from "@/context/AuthContext"
 import { AppLogo } from "@/components/layout/AppLogo"
 import { hasFullWidthChars, PasswordField } from "./PasswordField"
+import { accountIdentifierError } from "./accountIdentifier"
 import { HumanCaptcha, type HumanCaptchaValue } from "./HumanCaptcha"
 import {
   AUTH_BUTTON_CLASS,
@@ -16,10 +17,8 @@ import {
   AuthScaffold,
 } from "@/components/layout/AuthScaffold"
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-
 /**
- * 登录页：使用云端账号登录。
+ * 登录页：使用云端账号登录（邮箱或手机号 + 密码）。
  * 登录成功后由本地后端自动建立本地会话并开启多端云同步。
  */
 export function LoginPage() {
@@ -57,9 +56,10 @@ export function LoginPage() {
     e.preventDefault()
     if (busy) return
     setError("")
-    const mail = email.trim()
-    if (!mail || !password) return setError("请输入邮箱和密码")
-    if (!EMAIL_RE.test(mail)) return setError("请输入完整的邮箱地址")
+    const account = email.trim()
+    if (!account || !password) return setError("请输入账号和密码")
+    const formatError = accountIdentifierError(account)
+    if (formatError) return setError(formatError)
     if (hasFullWidthChars(password)) {
       return setError("密码里混入了全角字符，换回半角再试试")
     }
@@ -70,7 +70,7 @@ export function LoginPage() {
     try {
       // 后端把云端 token 存本地并建立本地会话，登录后 refreshAuth 即可进入应用
       await authApi.zhixuLogin({
-        username: mail,
+        username: account,
         password,
         human_captcha_id: captchaValue.id,
         human_captcha_answer: captchaValue.answer.trim(),
@@ -110,16 +110,17 @@ export function LoginPage() {
 
         <form className="space-y-4" onSubmit={submitCloud} noValidate>
           <input
-            type="email"
-            name="email"
-            autoComplete="email"
+            type="text"
+            inputMode="email"
+            name="username"
+            autoComplete="username"
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
             enterKeyHint="next"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="邮箱"
+            placeholder="邮箱或手机号"
             className={AUTH_INPUT_CLASS}
           />
           <PasswordField value={password} onChange={setPassword} placeholder="密码" />

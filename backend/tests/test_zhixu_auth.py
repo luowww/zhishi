@@ -401,6 +401,40 @@ def test_zhixu_register_and_send_code(api, monkeypatch):
     ]
 
 
+def test_zhixu_phone_register_maps_to_placeholder_email(api, monkeypatch):
+    """手机号注册：云端约定 <号码>@phone.local，发码仍直传手机号。"""
+    bodies: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(
+            {"url": str(request.url), "json": json.loads(request.content.decode())}
+        )
+        return httpx.Response(
+            200, json={"id": 9, "email": "13800138000@phone.local"}
+        )
+
+    _use_transport(monkeypatch, handler)
+
+    code = api.post("/api/v1/auth/zhixu/send-code", json={"email": "13800138000"})
+    assert code.status_code == 200, code.text
+    assert code.json()["email"] == "13800138000"
+
+    reg = api.post(
+        "/api/v1/auth/zhixu/register",
+        json={
+            "email": "13800138000",
+            "password": "pw123456",
+            "verification_code": "123456",
+        },
+    )
+    assert reg.status_code == 200, reg.text
+    assert reg.json()["email"] == "13800138000"
+    assert reg.json()["login_ticket"]
+
+    assert bodies[0]["json"] == {"email": "13800138000"}
+    assert bodies[1]["json"]["email"] == "13800138000@phone.local"
+
+
 def test_zhixu_register_surfaces_zhixu_detail(api, monkeypatch):
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(400, json={"detail": "验证码错误或已过期"})

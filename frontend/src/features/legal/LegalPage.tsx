@@ -33,6 +33,7 @@ export function LegalPage({ doc }: { doc: LegalDoc }) {
 
   return (
     <div
+      data-swipe-scroll
       className="h-full overflow-y-auto scroll-thin bg-paper"
       {...swipe}
     >

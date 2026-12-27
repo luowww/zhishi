@@ -3505,42 +3505,69 @@ Content-Type: application/json
 
 ### 19.6 `GET /system/llm`
 
-登录了 zhixu 就显示网关（key 脱敏），否则显示 `tina.env`。
+默认走 zhixu 云端网关；用户可在设置页切到「直连模型 API」（`mode=direct`）。响应始终带内置模型目录 `models`。
 
 ```json
 {
   "api_key": "sk-****a1b2",
   "api_key_set": true,
   "base_url": "https://api.zhixu.example.com/v1",
-  "model_name": "claude-sonnet-4",
+  "model_name": "deepseek-flash",
   "env_path": "D:\\...\\backend\\tina.env",
   "provider": "gateway",
   "gateway_ready": true,
   "gateway_email": "alice@example.com",
   "local_key_set": false,
-  "ocr_via_gateway": true
+  "ocr_via_gateway": true,
+  "mode": "gateway",
+  "provider_id": "gateway",
+  "provider_name": "竹渐云端网关",
+  "direct_ready": false,
+  "models": [
+    {
+      "id": "deepseek:deepseek-flash",
+      "provider_id": "deepseek",
+      "provider_name": "DeepSeek 官方",
+      "model_id": "deepseek-flash",
+      "label": "DeepSeek-Flash（首选）",
+      "base_url": "https://api.deepseek.com/v1",
+      "context_window": 1000000,
+      "max_output": 384000,
+      "modalities": ["text", "image"],
+      "pricing": { "currency": "CNY", "input": 1.0, "output": 4.0, "cache_hit": 0.02 },
+      "tags": ["首要", "默认", "1M 上下文"],
+      "recommended": true
+    }
+  ]
 }
 ```
 
-`provider`：`gateway`（云端网关）/ `tina_env`（本地配置）。
+`provider`：`gateway`（云端网关）/ `tina_env`（未登录时的旧兼容视图）/ `direct`（直连模型 API）；`mode`：`gateway` / `direct`。内置直连目录共 4 个模型：DeepSeek-Flash（首要/默认）、GLM-5.3-Flash、Qwen3.8-Flash、MiniMax-M3.1-Flash。
 
 ### 19.7 `PUT /system/llm`
 
-```http
-PUT /api/v1/system/llm HTTP/1.1
-Cookie: zhishi_session=...
-Content-Type: application/json
+切回网关：
 
+```json
+{ "mode": "gateway" }
+```
+
+切换/保存直连模型（`model_id` 必须在 `GET /system/llm` 的 `models` 目录中）：
+
+```json
 {
-  "api_key": "sk-local-xxxxxxxx",
-  "base_url": "https://api.openai.com/v1",
-  "model_name": "gpt-4o-mini",
-  "ocr_via_gateway": false
+  "mode": "direct",
+  "provider_id": "qwen",
+  "model_id": "qwen3.8-flash",
+  "api_key": "sk-供应商Key"
 }
 ```
 
-规则：`api_key` 传空串或含 `****` 表示**不修改**（前端回显的是打码值）；`base_url` / `model_name` 写进 `tina.env`；
-`ocr_via_gateway` 写进 `config.yml`。响应为 `LlmSettingsOut`。
+规则：
+- `mode=direct` 时写入 `tina.env`：`LLM_MODE=direct`、`LLM_PROVIDER`、`LLM_API_KEY`、`BASE_URL`（目录内置地址）、`MODEL_NAME`；响应只回显脱敏 Key；
+- 同一供应商已有 Key 时 `api_key` 可留空复用；切换供应商必须填新 Key（否则 400 `LLM_API_KEY_REQUIRED`）；不支持的模型 400 `LLM_MODEL_UNSUPPORTED`；
+- 不带 `mode` 的旧请求保留原兼容行为：`api_key/base_url/model_name` 写 `tina.env`，但**不会**改变默认网关路由；
+- `ocr_via_gateway` 写进 `config.yml`。响应为 `LlmSettingsOut`。
 
 ### 19.8 `GET /system/ocr`
 

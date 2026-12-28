@@ -261,49 +261,47 @@ describe("设置页 · 云端同步卡片", () => {
 
 const LLM_MODELS = [
   {
-    id: "deepseek:deepseek-flash",
-    provider_id: "deepseek",
-    provider_name: "DeepSeek 官方",
     model_id: "deepseek-flash",
-    label: "DeepSeek-Flash（首选）",
-    base_url: "https://api.deepseek.com/v1",
-    context_window: 1000000,
-    pricing: { currency: "CNY", input: 1, output: 4, note: "空闲价" },
+    display_name: "DeepSeek-Flash",
+    provider_id: "deepseek",
+    provider_name: "DeepSeek",
     tags: ["首要", "默认"],
     recommended: true,
+    default: true,
   },
   {
-    id: "zhipu:glm-5.3-flash",
+    model_id: "glm-5.3-flash",
+    display_name: "GLM-5.3-Flash",
     provider_id: "zhipu",
     provider_name: "智谱 BigModel",
-    model_id: "glm-5.3-flash",
-    label: "GLM-5.3-Flash",
-    base_url: "https://open.bigmodel.cn/api/paas/v4",
-    context_window: 1000000,
-    pricing: { currency: "CNY", input: 0.8, output: 2.8, note: "限时 5 折约 0.4 / 1.4 元" },
     tags: ["多模态"],
     recommended: false,
+    default: false,
   },
   {
-    id: "qwen:qwen3.8-flash",
+    model_id: "qwen3.8-flash",
+    display_name: "Qwen3.8-Flash",
     provider_id: "qwen",
     provider_name: "阿里云百炼",
-    model_id: "qwen3.8-flash",
-    label: "Qwen3.8-Flash",
-    base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-    context_window: 1000000,
-    pricing: { currency: "CNY", input: 0.96, output: 3.24, note: "活动价约 0.8 / 2.7 元" },
     tags: [],
     recommended: false,
+    default: false,
+  },
+  {
+    model_id: "minimax-m3.1-flash",
+    display_name: "MiniMax-M3.1-Flash",
+    provider_id: "minimax",
+    provider_name: "MiniMax 开放平台",
+    tags: ["超长输出"],
+    recommended: false,
+    default: false,
   },
 ]
 
 const GATEWAY_LLM = {
   provider: "gateway",
-  mode: "gateway",
-  provider_id: "gateway",
-  provider_name: "竹渐云端网关",
   model_name: "deepseek-flash",
+  model_source: "default",
   base_url: "https://gw.zhixu.test/v1",
   api_key: "sk-zhixu****1234",
   api_key_set: true,
@@ -312,20 +310,7 @@ const GATEWAY_LLM = {
   models: LLM_MODELS,
 }
 
-const DIRECT_LLM = {
-  ...GATEWAY_LLM,
-  provider: "direct",
-  mode: "direct",
-  provider_id: "zhipu",
-  provider_name: "智谱 BigModel",
-  model_name: "glm-5.3-flash",
-  base_url: "https://open.bigmodel.cn/api/paas/v4",
-  api_key: "sk-z****1234",
-  api_key_set: true,
-  direct_ready: true,
-}
-
-describe("设置页 · 内置模型切换", () => {
+describe("设置页 · 网关内模型切换", () => {
   beforeEach(() => {
     getProfileMock.mockReset().mockResolvedValue({ nickname: "Tina", role: "", goal: null })
     pointsMock.mockReset().mockResolvedValue({ balance: 0, available: 0, frozen_amount: 0, display_balance: 0 })
@@ -344,109 +329,114 @@ describe("设置页 · 内置模型切换", () => {
     putLlmMock.mockReset()
   })
 
-  it("默认网关模式下可切换为直连模型并保存", async () => {
+  it("网关内选模型：只提交 model_id，不出现直连模式/供应商密钥/费用文案", async () => {
     getLlmMock.mockResolvedValue(GATEWAY_LLM)
-    putLlmMock.mockResolvedValue({
-      ...GATEWAY_LLM,
-      provider: "direct",
-      mode: "direct",
-      provider_id: "qwen",
-      provider_name: "阿里云百炼",
-      model_name: "qwen3.8-flash",
-      base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-      api_key: "sk-q****1234",
-      api_key_set: true,
-      direct_ready: true,
-    })
     const user = userEvent.setup()
     renderSettings()
     await user.click(await screen.findByRole("button", { name: "高级与开发者选项" }))
-    expect(await screen.findByText("deepseek-flash")).toBeInTheDocument()
-
-    await user.click(screen.getByRole("button", { name: "直连模型 API" }))
-    const select = await screen.findByLabelText("选择模型")
-    expect(select).toHaveValue("deepseek:deepseek-flash")
-    await user.selectOptions(select, "qwen:qwen3.8-flash")
-    expect(await screen.findByText(/参考价：输入 ¥0.96 \/ 输出 ¥3.24/)).toBeInTheDocument()
-    expect(screen.getByText(/dashscope\.aliyuncs\.com\/compatible-mode\/v1/)).toBeInTheDocument()
-
-    await user.type(screen.getByLabelText("模型 API Key"), "sk-qwen-test-1234")
-    await user.click(screen.getByRole("button", { name: "保存并切换" }))
-
-    await waitFor(() =>
-      expect(putLlmMock).toHaveBeenCalledWith({
-        mode: "direct",
-        provider_id: "qwen",
-        model_id: "qwen3.8-flash",
-        api_key: "sk-qwen-test-1234",
-      }),
-    )
-    expect(toastSuccessMock).toHaveBeenCalledWith("已切换到 阿里云百炼 · Qwen3.8-Flash")
-    expect(await screen.findByText(/当前使用直连模型/)).toBeInTheDocument()
-  })
-
-  it("直连切换供应商必须重新填写 API Key", async () => {
-    getLlmMock.mockResolvedValue(DIRECT_LLM)
-    const user = userEvent.setup()
-    renderSettings()
-    await user.click(await screen.findByRole("button", { name: "高级与开发者选项" }))
-    expect(await screen.findByText(/当前使用直连模型/)).toBeInTheDocument()
 
     const select = await screen.findByLabelText("选择模型")
-    expect(select).toHaveValue("zhipu:glm-5.3-flash")
-    await user.selectOptions(select, "qwen:qwen3.8-flash")
-    await user.click(screen.getByRole("button", { name: "保存并切换" }))
+    expect(select).toHaveValue("deepseek-flash")
+    expect(within(select).getAllByRole("option")).toHaveLength(4)
+    expect(screen.queryByText(/直连模型 API/)).toBeNull()
+    expect(screen.queryByLabelText("模型 API Key")).toBeNull()
+    expect(screen.queryByText(/供应商账户结算|不扣竹渐积分/)).toBeNull()
+    expect(screen.getByText(/仍走同一竹渐网关并按竹渐积分结算/)).toBeInTheDocument()
 
-    await waitFor(() => expect(toastErrorMock).toHaveBeenCalledWith("请填写该模型的 API Key"))
-    expect(putLlmMock).not.toHaveBeenCalled()
-
-    putLlmMock.mockResolvedValue({
-      ...DIRECT_LLM,
-      provider_id: "qwen",
-      provider_name: "阿里云百炼",
-      model_name: "qwen3.8-flash",
-      base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-    })
-    await user.type(screen.getByLabelText("模型 API Key"), "sk-qwen-new-1234")
-    await user.click(screen.getByRole("button", { name: "保存并切换" }))
-    await waitFor(() =>
-      expect(putLlmMock).toHaveBeenCalledWith({
-        mode: "direct",
-        provider_id: "qwen",
-        model_id: "qwen3.8-flash",
-        api_key: "sk-qwen-new-1234",
-      }),
-    )
-  })
-
-  it("直连模式可切回云端网关", async () => {
-    getLlmMock.mockResolvedValue(DIRECT_LLM)
     putLlmMock.mockResolvedValue({
       ...GATEWAY_LLM,
-      provider: "gateway",
-      mode: "gateway",
+      model_name: "qwen3.8-flash",
+      model_source: "config",
+    })
+    await user.selectOptions(select, "qwen3.8-flash")
+    await user.click(screen.getByRole("button", { name: "保存模型" }))
+
+    await waitFor(() => expect(putLlmMock).toHaveBeenCalledWith({ model_id: "qwen3.8-flash" }))
+    expect(toastSuccessMock).toHaveBeenCalledWith("已切换模型：阿里云百炼 · Qwen3.8-Flash")
+    await waitFor(() => expect(select).toHaveValue("qwen3.8-flash"))
+    // 网关状态文案同步回显新模型
+    expect(screen.getAllByText(/qwen3\.8-flash/).length).toBeGreaterThan(0)
+  })
+
+  it("重启后回显已保存模型，并可切回默认模型", async () => {
+    getLlmMock.mockResolvedValue({
+      ...GATEWAY_LLM,
+      model_name: "glm-5.3-flash",
+      model_source: "config",
+    })
+    putLlmMock.mockResolvedValue(GATEWAY_LLM)
+    const user = userEvent.setup()
+    renderSettings()
+    await user.click(await screen.findByRole("button", { name: "高级与开发者选项" }))
+
+    const select = await screen.findByLabelText("选择模型")
+    expect(select).toHaveValue("glm-5.3-flash")
+
+    await user.selectOptions(select, "deepseek-flash")
+    await user.click(screen.getByRole("button", { name: "保存模型" }))
+
+    await waitFor(() => expect(putLlmMock).toHaveBeenCalledWith({ model_id: "deepseek-flash" }))
+    expect(toastSuccessMock).toHaveBeenCalledWith("已切换模型：DeepSeek · DeepSeek-Flash")
+    await waitFor(() => expect(select).toHaveValue("deepseek-flash"))
+  })
+
+  it("保存失败时 toast 报错并保留当前生效模型", async () => {
+    getLlmMock.mockResolvedValue({
+      ...GATEWAY_LLM,
+      model_name: "glm-5.3-flash",
+      model_source: "config",
+    })
+    putLlmMock.mockRejectedValue(new Error("不支持的模型，请从云端网关支持的模型列表中选择"))
+    const user = userEvent.setup()
+    renderSettings()
+    await user.click(await screen.findByRole("button", { name: "高级与开发者选项" }))
+
+    const select = await screen.findByLabelText("选择模型")
+    await user.selectOptions(select, "qwen3.8-flash")
+    await user.click(screen.getByRole("button", { name: "保存模型" }))
+
+    await waitFor(() =>
+      expect(toastErrorMock).toHaveBeenCalledWith("不支持的模型，请从云端网关支持的模型列表中选择"),
+    )
+    // 后端未成功：状态文案仍显示原模型
+    expect(screen.getByText(/对话、出题和编排使用云端网关的/)).toHaveTextContent("glm-5.3-flash")
+  })
+
+  it("环境变量指定模型时只读回显，不可在设置页覆盖", async () => {
+    getLlmMock.mockResolvedValue({
+      ...GATEWAY_LLM,
+      model_name: "glm-5.3-flash",
+      model_source: "env",
     })
     const user = userEvent.setup()
     renderSettings()
     await user.click(await screen.findByRole("button", { name: "高级与开发者选项" }))
-    expect(await screen.findByText(/当前使用直连模型/)).toBeInTheDocument()
 
-    await user.click(screen.getByRole("button", { name: "竹渐云端网关" }))
-    await user.click(screen.getByRole("button", { name: "保存并切回云端网关" }))
-    await waitFor(() => expect(putLlmMock).toHaveBeenCalledWith({ mode: "gateway" }))
-    expect(toastSuccessMock).toHaveBeenCalledWith("已切换为竹渐云端网关")
-    expect(await screen.findByText("deepseek-flash")).toBeInTheDocument()
+    const select = await screen.findByLabelText("选择模型")
+    expect(select).toHaveValue("glm-5.3-flash")
+    expect(select).toBeDisabled()
+    expect(screen.getByRole("button", { name: "保存模型" })).toBeDisabled()
+    expect(screen.getByText(/环境变量 ZHIXU_GATEWAY_MODEL 指定/)).toBeInTheDocument()
   })
 
-  it("保存直连模型失败时 toast 报错并保留原配置", async () => {
-    getLlmMock.mockResolvedValue(DIRECT_LLM)
-    putLlmMock.mockRejectedValue(new Error("写入 tina.env 失败"))
+  it("当前模型不在目录内时仍回显实际值，并可切换到目录内模型", async () => {
+    getLlmMock.mockResolvedValue({
+      ...GATEWAY_LLM,
+      model_name: "deepseek-pro",
+      model_source: "config",
+    })
+    putLlmMock.mockResolvedValue(GATEWAY_LLM)
     const user = userEvent.setup()
     renderSettings()
     await user.click(await screen.findByRole("button", { name: "高级与开发者选项" }))
-    await screen.findByLabelText("选择模型")
-    await user.click(screen.getByRole("button", { name: "保存并切换" }))
-    await waitFor(() => expect(toastErrorMock).toHaveBeenCalledWith("写入 tina.env 失败"))
-    expect(screen.getByText(/当前使用直连模型/)).toBeInTheDocument()
+
+    const select = await screen.findByLabelText("选择模型")
+    expect(select).toHaveValue("deepseek-pro")
+    expect(within(select).getByRole("option", { name: "deepseek-pro（当前云端配置）" })).toBeInTheDocument()
+
+    await user.selectOptions(select, "minimax-m3.1-flash")
+    await user.click(screen.getByRole("button", { name: "保存模型" }))
+    await waitFor(() => expect(putLlmMock).toHaveBeenCalledWith({ model_id: "minimax-m3.1-flash" }))
+    expect(toastSuccessMock).toHaveBeenCalledWith("已切换模型：MiniMax 开放平台 · MiniMax-M3.1-Flash")
   })
 })

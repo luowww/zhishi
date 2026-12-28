@@ -39,30 +39,86 @@ MODEL_CONTEXT_TOKENS = max(
 _BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 
 
+_MODEL_ERROR_CODES = frozenset(
+    {
+        "MODEL_NOT_AVAILABLE",
+        "MODEL_FORBIDDEN",
+        "model_price_unavailable",
+        "model_output_budget_unavailable",
+    }
+)
+_MODEL_ERROR_HINTS = (
+    "MODEL_NOT_AVAILABLE",
+    "MODEL_FORBIDDEN",
+    "model_price_unavailable",
+    "model_output_budget_unavailable",
+    "该模型当前不可用",
+    "当前账号无权使用该模型",
+    "模型尚未配置完整计费价格",
+    "默认输出预算",
+)
+
+
+def _api_error_payload(exc: BaseException) -> tuple[str, str]:
+    """从 ``error_details`` 解析 ``(code, message)``，兼容 OpenAI 与 FastAPI 形状。"""
+    raw = getattr(exc, "error_details", "") or ""
+    if not isinstance(raw, str) or not raw.strip():
+        return "", ""
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return "", ""
+    if not isinstance(data, dict):
+        return "", ""
+    code = str(data.get("code") or "").strip()
+    message = ""
+    err = data.get("error")
+    if isinstance(err, dict):
+        code = code or str(err.get("code") or "").strip()
+        if isinstance(err.get("message"), str):
+            message = err["message"].strip()
+    detail = data.get("detail")
+    if isinstance(detail, dict):
+        code = code or str(detail.get("code") or "").strip()
+        if isinstance(detail.get("message"), str):
+            message = message or detail["message"].strip()
+    elif isinstance(detail, str) and detail.strip():
+        message = message or detail.strip()
+    if not message:
+        top_message = data.get("message")
+        if isinstance(top_message, str) and top_message.strip():
+            message = top_message.strip()
+    return code, message
+
+
 def _api_error_detail(exc: BaseException) -> str:
     """从 ``APIRequestFailed.error_details`` 里挖出服务端给的**人话**。
 
     两种形状都认：OpenAI 的 ``{"error": {"message": ...}}`` 和 FastAPI 的
-    ``{"detail": ...}``。挖不出来返回空串（调用方走兜底）。
+    ``{"detail": ...}``（含 ``detail`` 为 ``{code, message}`` 字典的形状）。
     """
-    raw = getattr(exc, "error_details", "") or ""
-    if not isinstance(raw, str) or not raw.strip():
+    _code, message = _api_error_payload(exc)
+    return message
+
+
+def _gateway_model_error_message(exc: BaseException) -> str:
+    """网关拒绝模型（不可用 / 无权 / 未配置计费）时给出明确且可执行的提示。
+
+    只影响用户可见文案：不重试、不自动切回默认模型、不绕过网关。
+    """
+    code, message = _api_error_payload(exc)
+    probe = f"{code} {message} {getattr(exc, 'error_details', '') or ''} {exc}"
+    if code not in _MODEL_ERROR_CODES and not any(hint in probe for hint in _MODEL_ERROR_HINTS):
         return ""
     try:
-        data = json.loads(raw)
-    except (TypeError, ValueError):
-        return ""
-    if not isinstance(data, dict):
-        return ""
-    err = data.get("error")
-    if isinstance(err, dict):
-        message = err.get("message")
-        if isinstance(message, str) and message.strip():
-            return message.strip()
-    detail = data.get("detail")
-    if isinstance(detail, str) and detail.strip():
-        return detail.strip()
-    return ""
+        from .config import config
+
+        current = config.gateway_model
+    except Exception:  # noqa: BLE001 - 读不到模型名也能给出提示
+        current = ""
+    reason = message or "云端网关未启用该模型"
+    label = f"（{current}）" if current else ""
+    return f"当前模型不可用{label}：{reason}。请到「设置 → 云端 LLM 网关」切换可用模型。"
 
 
 def format_agent_error(exc: BaseException) -> str:
@@ -77,6 +133,9 @@ def format_agent_error(exc: BaseException) -> str:
     非 HTTP 异常（``TimeoutError`` 等 ``str(e)`` 为空的）**必须带上类型名**，
     否则界面上只剩一对空括号。
     """
+    model_error = _gateway_model_error_message(exc)
+    if model_error:
+        return model_error
     detail = _api_error_detail(exc)
     try:
         from tina.core.error import classify_api_error
@@ -390,41 +449,6 @@ class _GuardedGatewayMultimodalAPI(_GatewayStreamGuard, _GatewayMultimodalAPI):
     """带旧网关流式兜底的多模态客户端。"""
 
 
-class _DirectRequest:
-    """直连第三方 OpenAI 兼容 API 的请求基类。
-
-    与网关客户端共用默认 ``max_tokens`` 与 ``reasoning_content`` 回传补全，
-    但**不注入**竹渐网关的短效 Key / ``X-Device-Id`` 请求头/钩子，避免
-    已登录账号时把直连请求的 Authorization 覆盖成网关 Key。
-    """
-
-    def __init__(self, *args, default_max_tokens: int | None = None, **kwargs):
-        super().__init__(*args, **kwargs)
-        self._default_max_tokens = default_max_tokens
-
-    def _prepare_payload(self, *args, **kwargs) -> dict:
-        payload = super()._prepare_payload(*args, **kwargs)  # type: ignore[misc]
-        if self._default_max_tokens is not None and payload.get("max_tokens") is None:
-            payload["max_tokens"] = self._default_max_tokens
-        return payload
-
-    async def apredict_stream(self, **kwargs):
-        _ensure_reasoning_field(kwargs.get("messages"))
-        return await super().apredict_stream(**kwargs)
-
-    async def apredict_no_stream(self, **kwargs):
-        _ensure_reasoning_field(kwargs.get("messages"))
-        return await super().apredict_no_stream(**kwargs)
-
-
-class _DirectBaseAPI(_DirectRequest, BaseAPI):
-    """直连供应商的文本客户端（不带竹渐网关头/钩子）。"""
-
-
-class _DirectMultimodalAPI(_DirectRequest, BaseMultimodalAPI):
-    """直连供应商的多模态客户端（不带竹渐网关头/钩子）。"""
-
-
 def create_llm(
     model: str | None = None,
     env_path: str | None = None,
@@ -451,39 +475,32 @@ def create_llm(
         env = env_path
 
     try:
-        from ..services import gateway, llm_models
+        from ..services.gateway import resolve_llm_config
 
-        direct_mode = llm_models.is_direct_mode()
-        api_key, base_url, gw_model = gateway.resolve_llm_config()
+        api_key, base_url, gw_model = resolve_llm_config()
     except Exception:  # noqa: BLE001 - 凭据读取失败时统一报告 LLM_NOT_READY
-        logger.warning("解析 LLM 凭据失败", exc_info=True)
-        direct_mode = False
+        logger.warning("解析云端 LLM 网关凭据失败", exc_info=True)
         api_key, base_url, gw_model = "", "", ""
 
     if not api_key or not base_url:
-        message = (
-            "直连模型配置不完整：请前往 设置 → 模型配置 选择模型并填写 API Key"
-            if direct_mode
-            else "未登录或短效网关 Key 未就绪：AI 功能暂不可用，请重新登录云端账号"
+        raise AppError(
+            "未登录或短效网关 Key 未就绪：AI 功能暂不可用，请重新登录云端账号",
+            status_code=503,
+            code="LLM_NOT_READY",
         )
-        raise AppError(message, status_code=503, code="LLM_NOT_READY")
     model = model or gw_model or None
+    logger.debug("LLM 走云端网关：%s（model=%s）", base_url, model)
 
     if max_tokens is not None and (
         isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens <= 0
     ):
         raise ValueError("max_tokens 必须为正整数")
 
-    if direct_mode:
-        logger.debug("LLM 走直连模型 API：%s（model=%s）", base_url, model)
-        cls = _DirectMultimodalAPI if multimodal else _DirectBaseAPI
+    guard = _gateway_stream_guard_enabled()
+    if multimodal:
+        cls = _GuardedGatewayMultimodalAPI if guard else _GatewayMultimodalAPI
     else:
-        logger.debug("LLM 走云端网关：%s（model=%s）", base_url, model)
-        guard = _gateway_stream_guard_enabled()
-        if multimodal:
-            cls = _GuardedGatewayMultimodalAPI if guard else _GatewayMultimodalAPI
-        else:
-            cls = _GuardedGatewayBaseAPI if guard else _GatewayBaseAPI
+        cls = _GuardedGatewayBaseAPI if guard else _GatewayBaseAPI
     return cls(
         model=model,
         env_path=env if os.path.isfile(env) else None,

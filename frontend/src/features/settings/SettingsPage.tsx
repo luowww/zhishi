@@ -43,10 +43,8 @@ export function SettingsPage() {
 
   const [llm, setLlm] = useState<LlmSettings | null>(null)
   const [llmStatus, setLlmStatus] = useState<"loading" | "ready" | "error">("loading")
-  /** 模型来源草稿：gateway=竹渐云端网关；direct=直连供应商 API */
-  const [llmDraftMode, setLlmDraftMode] = useState<"gateway" | "direct">("gateway")
+  /** 网关内选中的模型草稿（只切换请求携带的 model 名称） */
   const [llmSelectedModelId, setLlmSelectedModelId] = useState("")
-  const [llmDirectKey, setLlmDirectKey] = useState("")
   const [llmSaving, setLlmSaving] = useState(false)
 
   /** 关键词强调色与空白二刷偏好（纯前端偏好，存 localStorage） */
@@ -177,20 +175,19 @@ export function SettingsPage() {
 
   const applyLlm = useCallback((data: LlmSettings) => {
     setLlm(data)
-    const mode = data.mode ?? (data.provider === "direct" ? "direct" : "gateway")
-    setLlmDraftMode(mode)
     const models = data.models ?? []
-    const matched =
-      models.find(
-        (item) =>
-          item.model_id === data.model_name &&
-          (!data.provider_id || item.provider_id === data.provider_id),
-      ) ||
-      models.find((item) => item.model_id === data.model_name) ||
+    const current = data.model_name ?? ""
+    if (current) {
+      const matched = models.find((item) => item.model_id === current)
+      // 当前模型不在目录内（例如云端通过环境变量指定）时，仍回显实际模型名
+      setLlmSelectedModelId(matched ? matched.model_id : current)
+      return
+    }
+    const fallback =
+      models.find((item) => item.default) ||
       models.find((item) => item.recommended) ||
       models[0]
-    setLlmSelectedModelId(matched?.id || "")
-    setLlmDirectKey("")
+    setLlmSelectedModelId(fallback?.model_id || "")
   }, [])
 
   const loadLlm = useCallback(async () => {
@@ -359,43 +356,21 @@ export function SettingsPage() {
     }
   }
 
-  const saveGatewayModel = async () => {
-    if (llmSaving) return
-    setLlmSaving(true)
-    try {
-      applyLlm(await systemApi.putLlm({ mode: "gateway" }))
-      toast.success("已切换为竹渐云端网关")
-    } catch (err) {
-      toast.error(humanizeError(err, { context: "general" }).message)
-    } finally {
-      setLlmSaving(false)
-    }
-  }
-
-  const saveDirectModel = async () => {
+  const saveLlmModel = async () => {
     if (llmSaving) return
     const models = llm?.models ?? []
-    const selected = models.find((item) => item.id === llmSelectedModelId)
-    if (!selected) {
+    const selected = models.find((item) => item.model_id === llmSelectedModelId)
+    const targetModelId = selected?.model_id || llmSelectedModelId
+    if (!targetModelId) {
       toast.error("请先选择要使用的模型")
       return
     }
-    const key = llmDirectKey.trim()
-    const providerChanged = llm?.mode !== "direct" || llm?.provider_id !== selected.provider_id
-    if ((providerChanged || !llm?.api_key_set) && !key) {
-      toast.error("请填写该模型的 API Key")
-      return
-    }
     setLlmSaving(true)
     try {
-      const updated = await systemApi.putLlm({
-        mode: "direct",
-        provider_id: selected.provider_id,
-        model_id: selected.model_id,
-        ...(key ? { api_key: key } : {}),
-      })
-      applyLlm(updated)
-      toast.success(`已切换到 ${selected.provider_name} · ${selected.label}`)
+      // 只提交模型名称：网关地址、短效 Key 与积分结算方式保持不变
+      applyLlm(await systemApi.putLlm({ model_id: targetModelId }))
+      const label = selected ? `${selected.provider_name} · ${selected.display_name}` : targetModelId
+      toast.success(`已切换模型：${label}`)
     } catch (err) {
       toast.error(humanizeError(err, { context: "general" }).message)
     } finally {
@@ -488,16 +463,10 @@ export function SettingsPage() {
   }
 
   const llmModels = llm?.models ?? []
-  const selectedLlmModel = llmModels.find((item) => item.id === llmSelectedModelId) ?? null
-  const describeLlmPrice = (model: typeof selectedLlmModel) => {
-    if (!model?.pricing) return ""
-    const parts: string[] = []
-    if (typeof model.pricing.input === "number" && typeof model.pricing.output === "number") {
-      parts.push(`参考价：输入 ¥${model.pricing.input} / 输出 ¥${model.pricing.output}（元/百万 tokens）`)
-    }
-    if (model.context_window) parts.push(`上下文 ${Math.round(model.context_window / 1000)}K`)
-    return parts.join(" · ")
-  }
+  const selectedLlmModel = llmModels.find((item) => item.model_id === llmSelectedModelId) ?? null
+  const llmModelLockedByEnv = llm?.model_source === "env"
+  const customCurrentModel =
+    llm?.model_name && !llmModels.some((item) => item.model_id === llm.model_name) ? llm.model_name : ""
 
   return (
     <AppShell maxWidth={720}>
@@ -932,21 +901,13 @@ export function SettingsPage() {
               <SettingsGroup
                 id="llm"
                 title="云端 LLM 网关"
-                description="默认走竹渐云端网关；也可切换为直连模型供应商 API。"
+                description="沿用竹渐云端网关与短效 Key，只切换请求携带的模型名称；供应商路由与积分结算由云端统一处理。"
               >
                 {llmStatus === "loading" && !llm ? (
                   <p className="text-small text-ink-soft">正在读取云端网关状态…</p>
                 ) : llmStatus === "error" && !llm ? (
                   <p className="border-l-2 border-warning pl-3.5 py-0.5 text-small text-warning leading-relaxed">
                     暂时无法读取云端网关状态，请稍后重试。
-                  </p>
-                ) : llm?.mode === "direct" ? (
-                  <p className="border-l-2 border-sea/45 pl-3.5 py-0.5 text-small text-ink-soft leading-relaxed">
-                    当前使用直连模型
-                    <span className="mx-1 font-mono text-ink">
-                      {llm.provider_name || "自定义"} · {llm.model_name || "未选择模型"}
-                    </span>
-                    ，费用由供应商账户结算，不扣竹渐积分。
                   </p>
                 ) : llm?.provider === "gateway" ? (
                   <p className="border-l-2 border-sea/45 pl-3.5 py-0.5 text-small text-ink-soft leading-relaxed">
@@ -962,133 +923,74 @@ export function SettingsPage() {
                   </p>
                 )}
 
-                {llm && (
-                  <div className="mt-3 space-y-3">
-                    <div
-                      className="inline-flex w-fit max-w-full overflow-x-auto items-center gap-0.5 p-1 rounded-full bg-paper-2 border border-line-light"
-                      role="group"
-                      aria-label="模型来源"
-                    >
-                      {(
-                        [
-                          { value: "gateway" as const, label: "竹渐云端网关" },
-                          { value: "direct" as const, label: "直连模型 API" },
-                        ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.value}
-                          type="button"
-                          aria-pressed={llmDraftMode === opt.value}
-                          disabled={llmSaving}
-                          onClick={() => setLlmDraftMode(opt.value)}
-                          className={cn(
-                            "min-h-[36px] px-3 whitespace-nowrap rounded-full text-caption font-medium transition-fine focus-ring",
-                            llmDraftMode === opt.value
-                              ? "bg-surface text-primary ring-1 ring-line-light"
-                              : "text-ink-soft can-hover:hover:text-ink",
-                          )}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
+                {llm && llm.provider === "gateway" && (
+                  <div className="mt-3 space-y-3 rounded-md border border-line-light bg-paper-2/50 p-3">
+                    <div>
+                      <label
+                        htmlFor="llm-model-select"
+                        className="text-small font-medium text-ink-soft"
+                      >
+                        选择模型（网关内切换）
+                      </label>
+                      <select
+                        id="llm-model-select"
+                        aria-label="选择模型"
+                        value={llmSelectedModelId}
+                        disabled={llmSaving || llmModelLockedByEnv}
+                        onChange={(e) => setLlmSelectedModelId(e.target.value)}
+                        className="mt-1.5 min-h-10 h-10 w-full rounded-md bg-surface border border-line-strong px-3 text-[16px] lg:text-[14px] text-ink-primary focus:outline-none focus-visible:border-sea focus-visible:ring-2 focus-visible:ring-sea/20 disabled:opacity-50"
+                      >
+                        {customCurrentModel && (
+                          <option value={customCurrentModel}>
+                            {customCurrentModel}（当前云端配置）
+                          </option>
+                        )}
+                        {llmModels.map((model) => (
+                          <option key={model.model_id} value={model.model_id}>
+                            {model.provider_name} · {model.display_name}
+                            {model.recommended ? "（推荐）" : ""}
+                          </option>
+                        ))}
+                      </select>
+                      {llmModels.length === 0 && (
+                        <p className="mt-1.5 text-[11px] text-ink-tertiary">
+                          模型目录暂未加载，请刷新重试。
+                        </p>
+                      )}
                     </div>
 
-                    {llmDraftMode === "direct" ? (
-                      <div className="space-y-3 rounded-md border border-line-light bg-paper-2/50 p-3">
-                        <div>
-                          <label
-                            htmlFor="llm-model-select"
-                            className="text-small font-medium text-ink-soft"
-                          >
-                            选择模型（同价位推荐）
-                          </label>
-                          <select
-                            id="llm-model-select"
-                            aria-label="选择模型"
-                            value={llmSelectedModelId}
-                            disabled={llmSaving || llmModels.length === 0}
-                            onChange={(e) => setLlmSelectedModelId(e.target.value)}
-                            className="mt-1.5 min-h-10 h-10 w-full rounded-md bg-surface border border-line-strong px-3 text-[16px] lg:text-[14px] text-ink-primary focus:outline-none focus-visible:border-sea focus-visible:ring-2 focus-visible:ring-sea/20 disabled:opacity-50"
-                          >
-                            {llmModels.map((model) => (
-                              <option key={model.id} value={model.id}>
-                                {model.provider_name} · {model.label}
-                                {model.recommended ? "（推荐）" : ""}
-                              </option>
-                            ))}
-                          </select>
-                          {llmModels.length === 0 && (
-                            <p className="mt-1.5 text-[11px] text-ink-tertiary">
-                              模型目录暂未加载，请刷新重试。
-                            </p>
-                          )}
-                        </div>
+                    {selectedLlmModel && (
+                      <p className="text-caption text-ink-soft leading-relaxed">
+                        网关模型值：
+                        <span className="mx-1 font-mono text-ink">{selectedLlmModel.model_id}</span>
+                        {selectedLlmModel.tags && selectedLlmModel.tags.length > 0
+                          ? `（${selectedLlmModel.tags.join(" · ")}）`
+                          : ""}
+                        。切换只改变请求中的 model 字段，仍走同一竹渐网关并按竹渐积分结算。
+                      </p>
+                    )}
 
-                        {selectedLlmModel && (
-                          <>
-                            <p className="text-caption text-ink-soft leading-relaxed">
-                              {describeLlmPrice(selectedLlmModel)}
-                              {selectedLlmModel.pricing?.note
-                                ? `（${String(selectedLlmModel.pricing.note)}）`
-                                : ""}
-                            </p>
-                            <p className="break-all text-caption text-ink-tertiary">
-                              Base URL：{selectedLlmModel.base_url}
-                            </p>
-                          </>
-                        )}
+                    {llmModelLockedByEnv && (
+                      <p className="text-caption text-warning leading-relaxed">
+                        当前模型由环境变量 ZHIXU_GATEWAY_MODEL 指定，设置页仅回显不可修改。
+                      </p>
+                    )}
 
-                        <div>
-                          <label
-                            htmlFor="llm-api-key"
-                            className="text-small font-medium text-ink-soft"
-                          >
-                            API Key
-                          </label>
-                          <Input
-                            id="llm-api-key"
-                            aria-label="模型 API Key"
-                            type="password"
-                            autoComplete="off"
-                            value={llmDirectKey}
-                            disabled={llmSaving}
-                            onChange={(e) => setLlmDirectKey(e.target.value)}
-                            placeholder={
-                              llm.mode === "direct" && llm.api_key_set
-                                ? `已保存 ${llm.api_key}（留空不修改）`
-                                : "粘贴供应商 API Key"
-                            }
-                            className="mt-1.5"
-                          />
-                        </div>
-                        <p className="text-[11px] leading-relaxed text-ink-tertiary">
-                          直连费用由供应商账户结算，不扣竹渐积分；API Key 仅保存在本机 tina.env，不回传云端。
-                        </p>
-                        <div className="flex items-center gap-2">
-                          <Button
-                            type="button"
-                            onClick={() => void saveDirectModel()}
-                            disabled={llmSaving || !selectedLlmModel}
-                          >
-                            {llmSaving ? "保存中…" : "保存并切换"}
-                          </Button>
-                          {llm.mode === "direct" && (
-                            <span className="text-caption text-ink-tertiary">当前使用中</span>
-                          )}
-                        </div>
-                      </div>
-                    ) : llm.mode === "direct" ? (
-                      <div>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          onClick={() => void saveGatewayModel()}
-                          disabled={llmSaving}
-                        >
-                          {llmSaving ? "保存中…" : "保存并切回云端网关"}
-                        </Button>
-                      </div>
-                    ) : null}
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        onClick={() => void saveLlmModel()}
+                        disabled={llmSaving || llmModelLockedByEnv || !llmSelectedModelId}
+                      >
+                        {llmSaving ? "保存中…" : "保存模型"}
+                      </Button>
+                      {selectedLlmModel && selectedLlmModel.model_id === llm.model_name && (
+                        <span className="text-caption text-ink-tertiary">当前使用中</span>
+                      )}
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-ink-tertiary">
+                      模型可用性以云端网关配置为准；若网关未启用所选模型，请求会提示「当前模型不可用」，不会自动绕过网关。
+                    </p>
                   </div>
                 )}
               </SettingsGroup>

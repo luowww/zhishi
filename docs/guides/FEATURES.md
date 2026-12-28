@@ -805,7 +805,7 @@ Electron 桌面壳 / 浏览器 / Android APK（Chaquopy 内嵌后端 + WebView�
 
 - 前端 `SettingsPage`：外观（主题等 localStorage）、个人信息、Tina 风格、学习强度、任务偏好、模型（LLM）、云端同步、MinerU、数据与系统；
 - 配置接口：`GET/PUT /system/llm`、`GET/PUT /system/mineru`、`GET /system/ocr`、`GET /system/plugins`、`GET /system/mineru/install/status`、`POST /system/mineru/install`、`/system/mineru/release`；
-- 默认 LLM 走 zhixu 云端网关（登录领短效 Key）；`GET/PUT /system/llm` 额外支持 `mode=direct` 切换为内置供应商直连（**首要/默认 DeepSeek 官方 `deepseek-flash`**，另可选智谱 GLM-5.3-Flash / 阿里云百炼 Qwen3.8-Flash / MiniMax-M3.1-Flash）。直连时 `LLM_MODE=direct / LLM_PROVIDER / LLM_API_KEY / BASE_URL / MODEL_NAME` 写本机 `tina.env`（Key 只回显脱敏值，不上传云端；直连费用不扣积分）；未显式 `mode=direct` 时旧 `tina.env` 字段不会改变网关路由。`ocr_via_gateway`、MinerU 设置仍写 `config.yml`，由 `core/config.py` 管理并立即生效；
+- 模型切换走 zhixu 云端网关：`GET/PUT /system/llm` 只切换请求携带的 `model` 名称（写入 `config.yml` 的 `gateway_model`，未选择时默认 `deepseek-flash`），可选 `deepseek-flash` / `glm-5.3-flash` / `qwen3.8-flash` / `minimax-m3.1-flash`；网关地址、短效 Key 自动续期与竹渐积分结算保持不变，客户端不保存供应商密钥；`ocr_via_gateway`、MinerU 设置写 `config.yml`，由 `core/config.py` 管理并立即生效；
 - 云端同步区块读 `/auth/zhixu/status`、`/sync/status`；可看当前账号/上次同步/待同步；
 - `数据与系统` 提供提示词查看（`/system/prompts`；技能列表走 `/plugins-ui/skills`）、本地后端地址、云端地址、连接状态；
 - MinerU 区块选择 `ocr_via_gateway`（默认开），本地 MinerU 可一键安装/释放（后台 `system.py` 调 `mineru_service`）；

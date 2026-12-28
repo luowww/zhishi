@@ -3505,7 +3505,7 @@ Content-Type: application/json
 
 ### 19.6 `GET /system/llm`
 
-默认走 zhixu 云端网关；用户可在设置页切到「直连模型 API」（`mode=direct`）。响应始终带内置模型目录 `models`。
+沿用 zhixu 云端网关；设置页只切换请求携带的模型名称（网关注册表 `model_id`）。响应始终带网关内可选模型目录 `models`。
 
 ```json
 {
@@ -3519,55 +3519,42 @@ Content-Type: application/json
   "gateway_email": "alice@example.com",
   "local_key_set": false,
   "ocr_via_gateway": true,
-  "mode": "gateway",
-  "provider_id": "gateway",
-  "provider_name": "竹渐云端网关",
-  "direct_ready": false,
+  "model_source": "default",
   "models": [
     {
-      "id": "deepseek:deepseek-flash",
-      "provider_id": "deepseek",
-      "provider_name": "DeepSeek 官方",
       "model_id": "deepseek-flash",
-      "label": "DeepSeek-Flash（首选）",
-      "base_url": "https://api.deepseek.com/v1",
-      "context_window": 1000000,
-      "max_output": 384000,
-      "modalities": ["text", "image"],
-      "pricing": { "currency": "CNY", "input": 1.0, "output": 4.0, "cache_hit": 0.02 },
-      "tags": ["首要", "默认", "1M 上下文"],
-      "recommended": true
+      "display_name": "DeepSeek-Flash",
+      "provider_id": "deepseek",
+      "provider_name": "DeepSeek",
+      "tags": ["首要", "默认"],
+      "recommended": true,
+      "default": true
     }
   ]
 }
 ```
 
-`provider`：`gateway`（云端网关）/ `tina_env`（未登录时的旧兼容视图）/ `direct`（直连模型 API）；`mode`：`gateway` / `direct`。内置直连目录共 4 个模型：DeepSeek-Flash（首要/默认）、GLM-5.3-Flash、Qwen3.8-Flash、MiniMax-M3.1-Flash。
+`provider`：`gateway`（云端网关）/ `tina_env`（未登录时的旧兼容视图，运行时不生效）；`model_source`：`env`（`ZHIXU_GATEWAY_MODEL` 环境变量）/ `config`（`config.yml` 的 `gateway_model`）/ `default`（未选择时沿用 `deepseek-flash`）。
+网关内可选模型共 4 个（`model_id` 与网关 `LLM_MODEL_REGISTRY` 对齐）：`deepseek-flash`（首要/默认）、`glm-5.3-flash`、`qwen3.8-flash`、`minimax-m3.1-flash`。供应商地址与密钥由服务端管理，不出现在接口中。
 
 ### 19.7 `PUT /system/llm`
 
-切回网关：
+在竹渐网关内切换模型（只改下一次请求携带的 `model` 字段）：
 
 ```json
-{ "mode": "gateway" }
-```
-
-切换/保存直连模型（`model_id` 必须在 `GET /system/llm` 的 `models` 目录中）：
-
-```json
-{
-  "mode": "direct",
-  "provider_id": "qwen",
-  "model_id": "qwen3.8-flash",
-  "api_key": "sk-供应商Key"
-}
+{ "model_id": "qwen3.8-flash" }
 ```
 
 规则：
-- `mode=direct` 时写入 `tina.env`：`LLM_MODE=direct`、`LLM_PROVIDER`、`LLM_API_KEY`、`BASE_URL`（目录内置地址）、`MODEL_NAME`；响应只回显脱敏 Key；
-- 同一供应商已有 Key 时 `api_key` 可留空复用；切换供应商必须填新 Key（否则 400 `LLM_API_KEY_REQUIRED`）；不支持的模型 400 `LLM_MODEL_UNSUPPORTED`；
-- 不带 `mode` 的旧请求保留原兼容行为：`api_key/base_url/model_name` 写 `tina.env`，但**不会**改变默认网关路由；
+- `model_id` 必须在 `GET /system/llm` 的 `models` 目录中，写入 `config.yml` 的 `gateway_model`；下一次聊天 / 出题 / 编排请求即携带该模型名，仍使用原有网关地址与短效 Key（自动续期），费用仍按竹渐积分统一结算；
+- 空模型 400 `LLM_MODEL_REQUIRED`；不在目录中 400 `LLM_MODEL_UNSUPPORTED`；
+- 若部署侧设置了 `ZHIXU_GATEWAY_MODEL` 环境变量（`model_source=env`），设置页只读；尝试改成其它模型返回 409 `LLM_MODEL_ENV_LOCKED`（与当前值一致时幂等成功）；
+- 直连供应商模式已移除：`mode` 非 `gateway`（含旧版 `mode=direct` 与第三方 `api_key/base_url/model_name`）返回 400 `LLM_DIRECT_MODE_REMOVED`，不写 `tina.env`；
+- 网关拒绝模型（不可用 / 无权 / 未配置计费单价）时，请求错误转为明确文案「当前模型不可用（模型名）：…请到设置切换」，不会自动回退或绕过网关；
 - `ocr_via_gateway` 写进 `config.yml`。响应为 `LlmSettingsOut`。
+
+供应商 Key 与 `LLM_MODEL_REGISTRY` 的云端配置步骤、控制台网址和排错见
+[`docs/guides/GATEWAY_MODEL_KEYS.md`](../guides/GATEWAY_MODEL_KEYS.md)（客户端不保存任何供应商 Key）。
 
 ### 19.8 `GET /system/ocr`
 

@@ -124,51 +124,42 @@ class MineruSettingsUpdate(BaseModel):
 
 
 class LlmModelOption(BaseModel):
-    """内置可选模型（仅展示价格/规格，不用于计费）。"""
+    """网关内可选模型（只含模型名与展示信息；供应商地址与密钥由服务端管理）。"""
 
-    id: str
+    model_id: str  # 网关实际接受的 model 值（LLM_MODEL_REGISTRY 的 model_id）
+    display_name: str
     provider_id: str
     provider_name: str
-    model_id: str
-    label: str
-    base_url: str
-    context_window: int = 0
-    max_output: int = 0
-    modalities: list[str] = Field(default_factory=list)
-    pricing: dict[str, object] = Field(default_factory=dict)
     tags: list[str] = Field(default_factory=list)
     recommended: bool = False
+    default: bool = False
 
 
 class LlmSettingsOut(BaseModel):
     api_key: str = ""  # 打码后的（sk-****abcd）
     api_key_set: bool = False
-    base_url: str = ""
-    model_name: str = ""
+    base_url: str = ""  # 网关地址（由云端下发，客户端不修改）
+    model_name: str = ""  # 当前请求携带的网关 model 值
     env_path: str = ""
-    # 路由状态：gateway=云端网关就绪；tina_env=旧接口兼容视图；direct=直连供应商 API
-    provider: Literal["gateway", "tina_env", "direct"] = "tina_env"
+    # 路由状态：gateway=云端网关就绪；tina_env=旧接口兼容视图（运行时不会自动回退）
+    provider: Literal["gateway", "tina_env"] = "tina_env"
     gateway_ready: bool = False
     gateway_email: Optional[str] = None
     # 旧配置视图：tina.env 里是否残留本地 key（仅兼容展示，运行时不生效）
     local_key_set: bool = False
     # 扫描件是否用云端 OCR（网关）—— 和 MinerU 设置里的是同一个开关
     ocr_via_gateway: bool = True
-    # 模型来源：默认云端网关；用户可切换直连模型 API
-    mode: Literal["gateway", "direct"] = "gateway"
-    provider_id: str = ""
-    provider_name: str = ""
-    direct_ready: bool = False
+    # 当前 gateway_model 的来源：env（ZHIXU_GATEWAY_MODEL）/ config / default
+    model_source: Literal["env", "config", "default"] = "default"
+    # 网关内可选模型目录（顺序即推荐顺序，首位为默认模型）
     models: list[LlmModelOption] = Field(default_factory=list)
 
 
 class LlmSettingsUpdate(BaseModel):
-    mode: Optional[Literal["gateway", "direct"]] = None
-    provider_id: Optional[str] = None
+    # 选择网关内模型：只改请求携带的 model 名称，不涉及供应商地址/密钥
     model_id: Optional[str] = None
-    api_key: Optional[str] = None
-    base_url: Optional[str] = None
-    model_name: Optional[str] = None
+    # 兼容探测旧客户端：直连模式已移除，非 gateway 一律拒绝
+    mode: Optional[str] = None
     ocr_via_gateway: Optional[bool] = None
 
 
@@ -182,55 +173,17 @@ def _mask_key(key: str) -> str:
     return f"{value[:3]}****{value[-4:]}"
 
 
-def _write_tina_env(updates: dict) -> None:
-    """更新 tina.env 里指定的键，保留注释和顺序；新键追加到末尾。"""
-    tina_env.write_env(updates)
-
-
 def _llm_out(db: Optional[Session] = None) -> LlmSettingsOut:
-    """LLM 配置视图。
+    """LLM 配置视图：沿用云端网关凭据与地址，并返回可切换的网关模型目录。
 
-    - 网关模式：显示云端网关（短效 Key 脱敏）；未登录时保留旧 tina.env 兼容视图；
-    - 直连模式：显示本地保存的供应商模型/Base URL/脱敏 Key，并附带可选模型目录。
+    未登录时保留旧 ``tina.env`` 兼容视图（运行时不生效）；模型名始终对应
+    下一次请求将携带的网关 ``model`` 值。
     """
     from ..services import gateway, llm_models
 
     env = tina_env.read_env()
     status = gateway.gateway_status(db)
     catalog = [LlmModelOption(**item) for item in llm_models.model_catalog()]
-    mode = llm_models.current_mode(env)
-    if mode == "direct":
-        key = str(env.get("LLM_API_KEY") or tina_env.llm_key(env) or "").strip()
-        base_url = str(env.get("BASE_URL") or "").strip()
-        model_name = str(env.get("MODEL_NAME") or "").strip()
-        provider_id = str(env.get("LLM_PROVIDER") or "").strip().lower()
-        matched = llm_models.find_model_for_config(base_url, model_name, provider_id)
-        if matched is not None:
-            provider_id = str(matched["provider_id"])
-            provider_name = str(matched["provider_name"])
-        else:
-            provider_name = next(
-                (str(item["provider_name"]) for item in catalog if item.provider_id == provider_id),
-                "自定义模型" if model_name else "",
-            )
-        return LlmSettingsOut(
-            api_key=_mask_key(key),
-            api_key_set=bool(key),
-            base_url=base_url,
-            model_name=model_name,
-            env_path=str(tina_env.env_path()),
-            provider="direct",
-            gateway_ready=bool(status["active"]),
-            gateway_email=status["email"],
-            local_key_set=bool(status["has_local_key"]),
-            ocr_via_gateway=bool(status["ocr_via_gateway"]),
-            mode="direct",
-            provider_id=provider_id,
-            provider_name=provider_name,
-            direct_ready=bool(key and base_url and model_name),
-            models=catalog,
-        )
-
     return LlmSettingsOut(
         api_key=status["api_key"] or _mask_key(tina_env.llm_key(env)),
         api_key_set=bool(status["api_key"] or tina_env.llm_key(env)),
@@ -242,10 +195,7 @@ def _llm_out(db: Optional[Session] = None) -> LlmSettingsOut:
         gateway_email=status["email"],
         local_key_set=bool(status["has_local_key"]),
         ocr_via_gateway=bool(status["ocr_via_gateway"]),
-        mode="gateway",
-        provider_id="gateway",
-        provider_name="竹渐云端网关",
-        direct_ready=bool(llm_models.direct_credentials(env)),
+        model_source=config.gateway_model_source,
         models=catalog,
     )
 
@@ -293,89 +243,59 @@ def get_llm_settings(db: Session = Depends(get_db)) -> LlmSettingsOut:
 def put_llm_settings(
     body: LlmSettingsUpdate, db: Session = Depends(get_db)
 ) -> LlmSettingsOut:
-    """保存模型来源与配置。
+    """在竹渐云端网关内切换模型（只改请求携带的 ``model`` 名称）。
 
-    - ``mode=gateway``：切回竹渐云端网关（默认）；
-    - ``mode=direct``：选择内置模型目录中的模型并保存供应商 API Key / Base URL /
-      模型名到本机 ``tina.env``；切换供应商时必须填写新的 API Key；
-    - 不带 ``mode`` 的旧请求：保留原来的 ``api_key/base_url/model_name`` 兼容写入；
+    - ``model_id``：必须是网关内可选模型目录中的 ``model_id``，写入 ``config.yml``
+      的 ``gateway_model``；下一次聊天 / 出题等请求即携带该值，网关地址、短效 Key
+      与积分结算方式保持不变；
+    - 环境变量 ``ZHIXU_GATEWAY_MODEL`` 显式指定模型时，设置页不可覆盖（409）；
+    - 直连供应商模式已移除：``mode != gateway`` 返回 400 ``LLM_DIRECT_MODE_REMOVED``；
     - ``ocr_via_gateway`` 仍写进 ``config.yml``（扫描件是否优先走网关 OCR）。
     """
     from ..services import llm_models
 
-    updates: dict = {}
     data = (
         body.model_dump(exclude_unset=True)
         if hasattr(body, "model_dump")
         else body.dict(exclude_unset=True)
     )
-    env_before = tina_env.read_env()
-    mode = data.get("mode")
 
-    if mode == "direct":
-        provider_id = (
-            str(data.get("provider_id") or "").strip().lower()
-            or str(env_before.get("LLM_PROVIDER") or "").strip().lower()
+    mode = str(data.get("mode") or "").strip().lower()
+    if mode and mode != "gateway":
+        raise AppError(
+            "已移除直连模型供应商模式：请在竹渐网关内选择模型，供应商地址与密钥由服务端管理",
+            status_code=400,
+            code="LLM_DIRECT_MODE_REMOVED",
         )
-        model_id = (
-            str(data.get("model_id") or "").strip()
-            or str(env_before.get("MODEL_NAME") or "").strip()
-        )
+
+    updates: dict = {}
+    if "model_id" in data and data["model_id"] is not None:
+        model_id = str(data["model_id"]).strip()
         if not model_id:
-            raise AppError("请先选择要使用的直连模型", status_code=400, code="LLM_MODEL_REQUIRED")
-        model = llm_models.find_model(model_id, provider_id or None)
+            raise AppError("请先选择要使用的模型", status_code=400, code="LLM_MODEL_REQUIRED")
+        model = llm_models.find_model(model_id)
         if model is None:
             raise AppError(
-                "不支持的模型或供应商，请重新选择", status_code=400, code="LLM_MODEL_UNSUPPORTED"
+                "不支持的模型，请从云端网关支持的模型列表中选择",
+                status_code=400,
+                code="LLM_MODEL_UNSUPPORTED",
             )
-        raw_key = str(data.get("api_key") or "").strip()
-        if raw_key and "****" in raw_key:
-            raw_key = ""
-        existing_key = str(env_before.get("LLM_API_KEY") or "").strip()
-        existing_provider = str(env_before.get("LLM_PROVIDER") or "").strip().lower()
-        if not raw_key:
-            if existing_key and existing_provider == str(model["provider_id"]):
-                raw_key = existing_key
-            elif existing_key:
+        if config.gateway_model_source == "env":
+            if config.gateway_model != str(model["model_id"]):
                 raise AppError(
-                    "切换模型供应商需要重新填写 API Key",
-                    status_code=400,
-                    code="LLM_API_KEY_REQUIRED",
+                    "当前模型由环境变量 ZHIXU_GATEWAY_MODEL 指定，设置页无法覆盖",
+                    status_code=409,
+                    code="LLM_MODEL_ENV_LOCKED",
                 )
-            else:
-                raise AppError("直连模型需要填写 API Key", status_code=400, code="LLM_API_KEY_REQUIRED")
-        updates.update(
-            {
-                "LLM_MODE": "direct",
-                "LLM_PROVIDER": str(model["provider_id"]),
-                "LLM_API_KEY": raw_key,
-                "BASE_URL": str(model["base_url"]),
-                "MODEL_NAME": str(model["model_id"]),
-            }
-        )
-    else:
-        if mode == "gateway":
-            updates["LLM_MODE"] = "gateway"
-        # 旧字段兼容写入（直连模式下由目录决定 base_url 与模型名，忽略旧字段）
-        if "api_key" in data and data["api_key"] is not None:
-            key = str(data["api_key"]).strip()
-            # 传空串表示"不改"（前端回显的是打码值，用户没动它就别覆盖真 key）
-            if key and "****" not in key:
-                updates["LLM_API_KEY"] = key
-        if "base_url" in data and data["base_url"] is not None:
-            updates["BASE_URL"] = str(data["base_url"]).strip().rstrip("/")
-        if "model_name" in data and data["model_name"] is not None:
-            updates["MODEL_NAME"] = str(data["model_name"]).strip()
+        else:
+            updates["gateway_model"] = str(model["model_id"])
+
+    if "ocr_via_gateway" in data and data["ocr_via_gateway"] is not None:
+        updates["ocr_via_gateway"] = bool(data["ocr_via_gateway"])
 
     if updates:
         try:
-            _write_tina_env(updates)
-        except OSError as e:
-            raise AppError(f"写入 tina.env 失败: {e}") from e
-
-    if "ocr_via_gateway" in data and data["ocr_via_gateway"] is not None:
-        try:
-            config.update_values({"ocr_via_gateway": bool(data["ocr_via_gateway"])})
+            config.update_values(updates)
         except OSError as e:
             raise AppError(f"写入配置文件失败: {e}") from e
 

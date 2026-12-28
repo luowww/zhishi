@@ -1,179 +1,93 @@
-"""内置大模型供应商目录与用户直连配置。
+"""竹渐云端网关内可选模型目录。
 
-设计目标：
-- 默认仍走竹渐云端网关（短效 Key、积分/风控不变）。
-- 用户可在「设置 → 云端 LLM 网关 / 模型配置」切换为直连供应商 API：
-  选择内置模型 → 填写自己的 API Key → 写入本机 ``tina.env``（不上传云端）。
-- 直连配置只在显式 ``LLM_MODE=direct`` 时生效，历史遗留的
-  ``LLM_API_KEY / BASE_URL / MODEL_NAME`` 不会自动改变网关路由。
+设计原则（Issue #24）：
+- 客户端沿用现有网关地址、短效 API Key 与自动续期机制，不直连模型供应商；
+- 用户选择模型只切换请求体里的 ``model`` 字段（网关注册表 ``model_id``）；
+- 供应商路由、凭据管理与竹渐积分计费全部由云端网关统一处理，客户端不保存
+  任何第三方 API Key / Base URL。
 
-当前供应商名单（按推荐顺序）：**DeepSeek 官方为首要/默认**，其次智谱 GLM、
-阿里云百炼 Qwen、MiniMax。
-价格/规格为 2026-12-25 核对版本，仅用于前端展示提示，不参与计费；
-实际价格以各供应商账单为准。
+网关注册表（zhixu-backend ``LLM_MODEL_REGISTRY``）只接受 ``model_id``，且须匹配
+``^[a-z0-9][a-z0-9._-]{0,63}$``（全小写）。未选择模型时沿用现有默认
+``deepseek-flash``。
+
+当前名单按推荐顺序：**DeepSeek-Flash 为首要/默认**，其次智谱 GLM-5.3-Flash、
+阿里云百炼 Qwen3.8-Flash、MiniMax-M3.1-Flash。新增模型需要云端在
+``LLM_MODEL_REGISTRY`` 中登记同名的 ``model_id`` 并配置凭据与单价（见 PR 说明）。
 """
 
 from __future__ import annotations
 
 from typing import Any, Optional
 
-from ..core import tina_env
+#: 网关注册表里的默认模型（未选择时沿用）。
+DEFAULT_MODEL_ID = "deepseek-flash"
 
-MODE_GATEWAY = "gateway"
-MODE_DIRECT = "direct"
-
-#: 直连模型目录（顺序即推荐顺序：DeepSeek 官方为首要/首选）
-_MODEL_CATALOG: tuple[dict[str, Any], ...] = (
+#: 网关内可选模型目录（顺序即推荐顺序：DeepSeek 为首要/默认）。
+_GATEWAY_CATALOG: tuple[dict[str, Any], ...] = (
     {
-        "id": "deepseek:deepseek-flash",
-        "provider_id": "deepseek",
-        "provider_name": "DeepSeek 官方",
         "model_id": "deepseek-flash",
-        "label": "DeepSeek-Flash（首选）",
-        "base_url": "https://api.deepseek.com/v1",
-        "context_window": 1_000_000,
-        "max_output": 384_000,
-        "modalities": ["text", "image"],
-        "pricing": {
-            "currency": "CNY",
-            "input": 1.0,
-            "output": 4.0,
-            "cache_hit": 0.02,
-            "note": "空闲价；工作日高峰 2 / 8 元",
-        },
-        "tags": ["首要", "默认", "1M 上下文"],
+        "display_name": "DeepSeek-Flash",
+        "provider_id": "deepseek",
+        "provider_name": "DeepSeek",
+        "tags": ["首要", "默认"],
         "recommended": True,
+        "default": True,
     },
     {
-        "id": "zhipu:glm-5.3-flash",
+        "model_id": "glm-5.3-flash",
+        "display_name": "GLM-5.3-Flash",
         "provider_id": "zhipu",
         "provider_name": "智谱 BigModel",
-        "model_id": "glm-5.3-flash",
-        "label": "GLM-5.3-Flash",
-        "base_url": "https://open.bigmodel.cn/api/paas/v4",
-        "context_window": 1_000_000,
-        "max_output": 131_072,
-        "modalities": ["text", "image", "video", "file"],
-        "pricing": {
-            "currency": "CNY",
-            "input": 0.8,
-            "output": 2.8,
-            "cache_hit": 0.23,
-            "note": "限时 5 折约 0.4 / 1.4 元",
-        },
-        "tags": ["多模态", "1M 上下文"],
+        "tags": ["多模态", "上下文 1M"],
         "recommended": False,
+        "default": False,
     },
     {
-        "id": "qwen:qwen3.8-flash",
+        "model_id": "qwen3.8-flash",
+        "display_name": "Qwen3.8-Flash",
         "provider_id": "qwen",
         "provider_name": "阿里云百炼",
-        "model_id": "qwen3.8-flash",
-        "label": "Qwen3.8-Flash",
-        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        "context_window": 1_000_000,
-        "max_output": 131_072,
-        "modalities": ["text", "image", "video"],
-        "pricing": {
-            "currency": "CNY",
-            "input": 0.96,
-            "output": 3.24,
-            "cache_hit": 0.11,
-            "note": "控制台活动价约 0.8 / 2.7 元",
-        },
-        "tags": ["企业稳定", "多模态", "1M 上下文"],
+        "tags": ["企业稳定", "多模态"],
         "recommended": False,
+        "default": False,
     },
     {
-        "id": "minimax:MiniMax-M3.1-Flash",
+        "model_id": "minimax-m3.1-flash",
+        "display_name": "MiniMax-M3.1-Flash",
         "provider_id": "minimax",
         "provider_name": "MiniMax 开放平台",
-        "model_id": "MiniMax-M3.1-Flash",
-        "label": "MiniMax-M3.1-Flash",
-        "base_url": "https://api.minimax.cn/v1",
-        "context_window": 1_000_000,
-        "max_output": 524_288,
-        "modalities": ["text", "image", "video"],
-        "pricing": {
-            "currency": "CNY",
-            "input": 1.0,
-            "output": 4.0,
-            "cache_hit": 0.1,
-            "note": "与 DeepSeek 空闲同价，强在超长输出/Agent",
-        },
-        "tags": ["超长输出", "多模态", "Agent"],
+        "tags": ["超长输出", "Agent"],
         "recommended": False,
+        "default": False,
     },
 )
 
 
 def model_catalog() -> list[dict[str, Any]]:
-    """返回模型目录副本（避免调用方修改模块常量）。"""
-    return [dict(item) for item in _MODEL_CATALOG]
+    """返回网关内可选模型目录副本（避免调用方修改模块常量）。"""
+    return [dict(item) for item in _GATEWAY_CATALOG]
 
 
-def find_model(model_id: Optional[str] = None, provider_id: Optional[str] = None) -> Optional[dict[str, Any]]:
-    """按 model_id（允许带 provider 前缀或纯 model_id）查找目录项。"""
+def default_model_id() -> str:
+    """未选择模型时沿用的默认模型。"""
+    return DEFAULT_MODEL_ID
+
+
+def selectable_model_ids() -> list[str]:
+    """可按顺序展示/保存的 ``model_id`` 列表。"""
+    return [str(item["model_id"]) for item in _GATEWAY_CATALOG]
+
+
+def find_model(model_id: Optional[str]) -> Optional[dict[str, Any]]:
+    """按网关 ``model_id`` 精确查找目录项（只认网关实际接受的 model 值）。"""
     wanted = str(model_id or "").strip()
-    provider = str(provider_id or "").strip().lower()
     if not wanted:
         return None
-    for item in _MODEL_CATALOG:
-        same_provider = not provider or item["provider_id"] == provider
-        if same_provider and wanted in (item["model_id"], item["id"]):
-            return dict(item)
-    # 纯 model_id 且带 provider 前缀时也兼容
-    for item in _MODEL_CATALOG:
-        if wanted == f"{item['provider_id']}:{item['model_id']}" and (
-            not provider or item["provider_id"] == provider
-        ):
+    for item in _GATEWAY_CATALOG:
+        if item["model_id"] == wanted:
             return dict(item)
     return None
 
 
-def find_model_for_config(base_url: str, model_name: str, provider_id: str = "") -> Optional[dict[str, Any]]:
-    """按已保存的 base_url/model 反查目录项（UI 回显用）。"""
-    model = str(model_name or "").strip()
-    base = str(base_url or "").strip().rstrip("/")
-    provider = str(provider_id or "").strip().lower()
-    if model:
-        for item in _MODEL_CATALOG:
-            if item["model_id"] == model and (
-                not provider or item["provider_id"] == provider
-            ):
-                if not base or item["base_url"].rstrip("/") == base:
-                    return dict(item)
-    if base:
-        for item in _MODEL_CATALOG:
-            if item["base_url"].rstrip("/") == base:
-                return dict(item)
-    return None
-
-
-def current_mode(env: Optional[dict] = None) -> str:
-    """当前生效的模型来源：gateway（默认）或 direct。"""
-    data = tina_env.read_env() if env is None else env
-    raw = str(data.get("LLM_MODE") or "").strip().lower()
-    return MODE_DIRECT if raw == MODE_DIRECT else MODE_GATEWAY
-
-
-def is_direct_mode(env: Optional[dict] = None) -> bool:
-    return current_mode(env) == MODE_DIRECT
-
-
-def direct_credentials(env: Optional[dict] = None) -> Optional[tuple[str, str, str]]:
-    """直连模式凭据 ``(api_key, base_url, model_name)``；不完整或非直连返回 None。"""
-    data = tina_env.read_env() if env is None else env
-    if not is_direct_mode(data):
-        return None
-    api_key = str(data.get("LLM_API_KEY") or "").strip()
-    base_url = str(data.get("BASE_URL") or "").strip().rstrip("/")
-    model_name = str(data.get("MODEL_NAME") or "").strip()
-    if not api_key or not base_url or not model_name:
-        return None
-    return api_key, base_url, model_name
-
-
-def direct_provider_id(env: Optional[dict] = None) -> str:
-    data = tina_env.read_env() if env is None else env
-    return str(data.get("LLM_PROVIDER") or "").strip().lower()
+def is_supported_model(model_id: Optional[str]) -> bool:
+    return find_model(model_id) is not None

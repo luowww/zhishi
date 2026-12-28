@@ -1615,46 +1615,32 @@ export type MineruSettings = {
   install_dir?: string
 }
 
-/** 内置可直连模型目录项（价格仅展示，以供应商账单为准） */
+/** 网关内可选模型（只含模型名与展示信息；供应商地址与密钥由服务端管理） */
 export type LlmModelOption = {
-  id: string
+  /** 网关实际接受的 model 值（LLM_MODEL_REGISTRY 的 model_id） */
+  model_id: string
+  display_name: string
   provider_id: string
   provider_name: string
-  model_id: string
-  label: string
-  base_url: string
-  context_window?: number
-  max_output?: number
-  modalities?: string[]
-  pricing?: {
-    currency?: string
-    input?: number
-    output?: number
-    cache_hit?: number
-    note?: string
-    [key: string]: unknown
-  }
   tags?: string[]
   recommended?: boolean
+  default?: boolean
 }
 
-/** LLM 配置视图：默认走云端网关；可切换为直连模型 API（mode=direct） */
+/** LLM 配置视图：沿用竹渐云端网关，只切换请求携带的模型名称 */
 export type LlmSettings = {
   api_key: string
   api_key_set: boolean
   base_url: string
   model_name: string
   env_path: string
-  provider?: "gateway" | "tina_env" | "direct"
+  provider?: "gateway" | "tina_env"
   gateway_ready?: boolean
   gateway_email?: string | null
   local_key_set?: boolean
   ocr_via_gateway?: boolean
-  /** 模型来源：默认 gateway；direct=直连供应商 API */
-  mode?: "gateway" | "direct"
-  provider_id?: string
-  provider_name?: string
-  direct_ready?: boolean
+  /** 当前模型名的来源：env（ZHIXU_GATEWAY_MODEL）/ config / default */
+  model_source?: "env" | "config" | "default"
   models?: LlmModelOption[]
 }
 
@@ -1673,17 +1659,13 @@ export type MineruInstallStatus = {
 }
 
 export const systemApi = {
-  /** LLM 配置：默认云端网关，可切直连模型 API */
+  /** LLM 配置：沿用云端网关，只切换请求携带的模型名称 */
   getLlm() {
     return request<LlmSettings>("GET", "/api/v1/system/llm")
   },
   putLlm(data: {
-    mode?: "gateway" | "direct"
-    provider_id?: string
+    /** 网关内模型 model_id（只切换模型名，不涉及供应商密钥/地址） */
     model_id?: string
-    api_key?: string
-    base_url?: string
-    model_name?: string
     ocr_via_gateway?: boolean
   }) {
     return request<LlmSettings>("PUT", "/api/v1/system/llm", data)

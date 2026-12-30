@@ -8,6 +8,7 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.FileProvider
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -64,6 +65,8 @@ class AppUpdater(private val appContext: Context) {
         put("currentVersionCode", BuildConfig.VERSION_CODE)
         put("updateType", "apk")
         put("notes", "")
+        put("highlights", JSONArray())
+        put("releases", JSONArray())
         put("error", "")
         put("progress", JSONObject.NULL)
     }
@@ -104,6 +107,8 @@ class AppUpdater(private val appContext: Context) {
                 val latestCode = manifest.optInt("version_code", 0)
                 val latestName = manifest.optString("version_name", "")
                 val notes = manifest.optString("notes", "")
+                val highlights = parseHighlights(manifest.optJSONArray("highlights"))
+                val releases = parseReleases(manifest.optJSONArray("releases"))
                 if (latestName.isEmpty() || latestCode <= 0) {
                     throw IllegalStateException("更新清单缺少版本信息")
                 }
@@ -113,6 +118,8 @@ class AppUpdater(private val appContext: Context) {
                         it.put("checkedAt", nowIso())
                         it.put("latestVersion", latestName)
                         it.put("notes", "")
+                        it.put("highlights", JSONArray())
+                        it.put("releases", JSONArray())
                         it.put("error", "")
                         it.put("progress", JSONObject.NULL)
                     }
@@ -146,6 +153,8 @@ class AppUpdater(private val appContext: Context) {
                         it.put("latestVersion", latestName)
                         it.put("latestVersionCode", latestCode)
                         it.put("notes", notes)
+                        it.put("highlights", highlights)
+                        it.put("releases", releases)
                         it.put("error", "")
                         it.put("checkedAt", nowIso())
                         it.put("progress", JSONObject().put("received", existing.length())
@@ -162,6 +171,8 @@ class AppUpdater(private val appContext: Context) {
                     latestName = latestName,
                     latestCode = latestCode,
                     notes = notes,
+                    highlights = highlights,
+                    releases = releases,
                 )
             } catch (e: Exception) {
                 Log.w(TAG, "check update failed", e)
@@ -202,6 +213,8 @@ class AppUpdater(private val appContext: Context) {
         latestName: String,
         latestCode: Int,
         notes: String,
+        highlights: JSONArray,
+        releases: JSONArray,
     ) {
         val dir = target.parentFile ?: File(context.cacheDir, "updates")
         dir.mkdirs()
@@ -219,6 +232,8 @@ class AppUpdater(private val appContext: Context) {
             it.put("latestVersion", latestName)
             it.put("latestVersionCode", latestCode)
             it.put("notes", notes)
+            it.put("highlights", highlights)
+            it.put("releases", releases)
             it.put("error", "")
             it.put("checkedAt", nowIso())
             it.put("progress", JSONObject().put("received", 0L)
@@ -284,6 +299,8 @@ class AppUpdater(private val appContext: Context) {
                 it.put("latestVersion", latestName)
                 it.put("latestVersionCode", latestCode)
                 it.put("notes", notes)
+                it.put("highlights", highlights)
+                it.put("releases", releases)
                 it.put("error", "")
                 it.put("progress", JSONObject().put("received", target.length())
                     .put("total", target.length()).put("percent", 100))
@@ -296,6 +313,8 @@ class AppUpdater(private val appContext: Context) {
                 it.put("status", "error")
                 it.put("error", describeError(e))
                 it.put("notes", notes)
+                it.put("highlights", highlights)
+                it.put("releases", releases)
                 it.put("progress", JSONObject.NULL)
             }
         } finally {
@@ -437,6 +456,41 @@ class AppUpdater(private val appContext: Context) {
         else -> e.message ?: e.javaClass.simpleName
     }
 
+    /**
+     * 清单 highlights 只接受 {type, text}：type 不在白名单内归为 note，text 为空则跳过。
+     * 与桌面端 decideUpdate 透传的结构一致；老清单没有该字段时返回空数组，前端按 notes 兜底。
+     */
+    private fun parseHighlights(raw: JSONArray?): JSONArray {
+        val out = JSONArray()
+        if (raw == null) return out
+        for (i in 0 until raw.length()) {
+            val item = raw.optJSONObject(i) ?: continue
+            val text = item.optString("text", "").trim()
+            if (text.isEmpty()) continue
+            val type = item.optString("type", "note").trim().lowercase(Locale.ROOT)
+            val normalized = if (type in VALID_HIGHLIGHT_TYPES) type else "note"
+            out.put(JSONObject().put("type", normalized).put("text", text))
+        }
+        return out
+    }
+
+    /** 清单 releases：[{version, date?, highlights[]}]，version 缺失的条目整条丢弃。 */
+    private fun parseReleases(raw: JSONArray?): JSONArray {
+        val out = JSONArray()
+        if (raw == null) return out
+        for (i in 0 until raw.length()) {
+            val item = raw.optJSONObject(i) ?: continue
+            val version = item.optString("version", "").trim()
+            if (version.isEmpty()) continue
+            val entry = JSONObject().put("version", version)
+            val date = item.optString("date", "").trim()
+            if (date.isNotEmpty()) entry.put("date", date)
+            entry.put("highlights", parseHighlights(item.optJSONArray("highlights")))
+            out.put(entry)
+        }
+        return out
+    }
+
     private fun currentVersionLabel(): String = "${BuildConfig.VERSION_NAME}(${BuildConfig.VERSION_CODE})"
 
     private fun nowIso(): String {
@@ -455,5 +509,6 @@ class AppUpdater(private val appContext: Context) {
         /** 安装包体积上限（当前 APK 约 100–200MB，400MB 足够且能挡住异常清单） */
         const val MAX_APK_BYTES = 400L * 1024 * 1024
         val EXPECTED_SHA256 = Regex("^[0-9a-f]{64}$")
+        val VALID_HIGHLIGHT_TYPES = setOf("new", "improve", "fix", "note")
     }
 }

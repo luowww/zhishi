@@ -10,6 +10,7 @@ const zhixuSyncStatusMock = vi.fn()
 const zhixuSyncMock = vi.fn()
 const pointsMock = vi.fn()
 const getLlmMock = vi.fn()
+const putLlmMock = vi.fn()
 const toastSuccessMock = vi.fn()
 const toastErrorMock = vi.fn()
 const getProfileMock = vi.fn()
@@ -47,6 +48,7 @@ vi.mock("@/lib/api", () => ({
   systemApi: {
     getPlugins: async () => ({ builtin: [], external: [] }),
     getLlm: () => getLlmMock(),
+    putLlm: (...args: unknown[]) => putLlmMock(...args),
     getMineru: () => Promise.reject(new Error("未就绪")),
     putMineru: () => Promise.resolve({}),
     installMineru: () => Promise.resolve({ state: "idle", log: [] }),
@@ -74,6 +76,7 @@ describe("设置页 · 云端同步卡片", () => {
   beforeEach(() => {
     getProfileMock.mockReset().mockResolvedValue({ nickname: "Tina", role: "", goal: null })
     getLlmMock.mockReset().mockResolvedValue({ provider: "tina_env", env_path: "/tmp/tina.env" })
+    putLlmMock.mockReset()
     pointsMock.mockReset().mockResolvedValue({ balance: 0, available: 0, frozen_amount: 0, display_balance: 0 })
     putGoalMock.mockReset().mockResolvedValue({})
     zhixuStatusMock.mockReset()
@@ -253,5 +256,187 @@ describe("设置页 · 云端同步卡片", () => {
     const lightBtn = screen.getByRole("button", { name: "浅色" })
     expect(lightBtn.parentElement?.className).toContain("self-start")
     expect(lightBtn.parentElement?.className).toContain("w-fit")
+  })
+})
+
+const LLM_MODELS = [
+  {
+    model_id: "deepseek-flash",
+    display_name: "DeepSeek-Flash",
+    provider_id: "deepseek",
+    provider_name: "DeepSeek",
+    tags: ["首要", "默认"],
+    recommended: true,
+    default: true,
+  },
+  {
+    model_id: "glm-5.3-flash",
+    display_name: "GLM-5.3-Flash",
+    provider_id: "zhipu",
+    provider_name: "智谱 BigModel",
+    tags: ["多模态"],
+    recommended: false,
+    default: false,
+  },
+  {
+    model_id: "qwen3.8-flash",
+    display_name: "Qwen3.8-Flash",
+    provider_id: "qwen",
+    provider_name: "阿里云百炼",
+    tags: [],
+    recommended: false,
+    default: false,
+  },
+  {
+    model_id: "minimax-m3.1-flash",
+    display_name: "MiniMax-M3.1-Flash",
+    provider_id: "minimax",
+    provider_name: "MiniMax 开放平台",
+    tags: ["超长输出"],
+    recommended: false,
+    default: false,
+  },
+]
+
+const GATEWAY_LLM = {
+  provider: "gateway",
+  model_name: "deepseek-flash",
+  model_source: "default",
+  base_url: "https://gw.zhixu.test/v1",
+  api_key: "sk-zhixu****1234",
+  api_key_set: true,
+  gateway_ready: true,
+  env_path: "/tmp/tina.env",
+  models: LLM_MODELS,
+}
+
+describe("设置页 · 网关内模型切换", () => {
+  beforeEach(() => {
+    getProfileMock.mockReset().mockResolvedValue({ nickname: "Tina", role: "", goal: null })
+    pointsMock.mockReset().mockResolvedValue({ balance: 0, available: 0, frozen_amount: 0, display_balance: 0 })
+    putGoalMock.mockReset().mockResolvedValue({})
+    zhixuStatusMock.mockReset().mockResolvedValue({
+      configured: true,
+      base_url: "http://127.0.0.1:8765",
+      logged_in: true,
+      email: "me@example.com",
+    })
+    zhixuSyncStatusMock.mockReset().mockResolvedValue({ pending: 0, last_pull_at: null, last_push_at: null })
+    zhixuSyncMock.mockReset()
+    toastSuccessMock.mockReset()
+    toastErrorMock.mockReset()
+    getLlmMock.mockReset()
+    putLlmMock.mockReset()
+  })
+
+  it("网关内选模型：只提交 model_id，不出现直连模式/供应商密钥/费用文案", async () => {
+    getLlmMock.mockResolvedValue(GATEWAY_LLM)
+    const user = userEvent.setup()
+    renderSettings()
+    await user.click(await screen.findByRole("button", { name: "高级与开发者选项" }))
+
+    const select = await screen.findByLabelText("选择模型")
+    expect(select).toHaveValue("deepseek-flash")
+    expect(within(select).getAllByRole("option")).toHaveLength(4)
+    expect(screen.queryByText(/直连模型 API/)).toBeNull()
+    expect(screen.queryByLabelText("模型 API Key")).toBeNull()
+    expect(screen.queryByText(/供应商账户结算|不扣竹渐积分/)).toBeNull()
+    expect(screen.getByText(/仍走同一竹渐网关并按竹渐积分结算/)).toBeInTheDocument()
+
+    putLlmMock.mockResolvedValue({
+      ...GATEWAY_LLM,
+      model_name: "qwen3.8-flash",
+      model_source: "config",
+    })
+    await user.selectOptions(select, "qwen3.8-flash")
+    await user.click(screen.getByRole("button", { name: "保存模型" }))
+
+    await waitFor(() => expect(putLlmMock).toHaveBeenCalledWith({ model_id: "qwen3.8-flash" }))
+    expect(toastSuccessMock).toHaveBeenCalledWith("已切换模型：阿里云百炼 · Qwen3.8-Flash")
+    await waitFor(() => expect(select).toHaveValue("qwen3.8-flash"))
+    // 网关状态文案同步回显新模型
+    expect(screen.getAllByText(/qwen3\.8-flash/).length).toBeGreaterThan(0)
+  })
+
+  it("重启后回显已保存模型，并可切回默认模型", async () => {
+    getLlmMock.mockResolvedValue({
+      ...GATEWAY_LLM,
+      model_name: "glm-5.3-flash",
+      model_source: "config",
+    })
+    putLlmMock.mockResolvedValue(GATEWAY_LLM)
+    const user = userEvent.setup()
+    renderSettings()
+    await user.click(await screen.findByRole("button", { name: "高级与开发者选项" }))
+
+    const select = await screen.findByLabelText("选择模型")
+    expect(select).toHaveValue("glm-5.3-flash")
+
+    await user.selectOptions(select, "deepseek-flash")
+    await user.click(screen.getByRole("button", { name: "保存模型" }))
+
+    await waitFor(() => expect(putLlmMock).toHaveBeenCalledWith({ model_id: "deepseek-flash" }))
+    expect(toastSuccessMock).toHaveBeenCalledWith("已切换模型：DeepSeek · DeepSeek-Flash")
+    await waitFor(() => expect(select).toHaveValue("deepseek-flash"))
+  })
+
+  it("保存失败时 toast 报错并保留当前生效模型", async () => {
+    getLlmMock.mockResolvedValue({
+      ...GATEWAY_LLM,
+      model_name: "glm-5.3-flash",
+      model_source: "config",
+    })
+    putLlmMock.mockRejectedValue(new Error("不支持的模型，请从云端网关支持的模型列表中选择"))
+    const user = userEvent.setup()
+    renderSettings()
+    await user.click(await screen.findByRole("button", { name: "高级与开发者选项" }))
+
+    const select = await screen.findByLabelText("选择模型")
+    await user.selectOptions(select, "qwen3.8-flash")
+    await user.click(screen.getByRole("button", { name: "保存模型" }))
+
+    await waitFor(() =>
+      expect(toastErrorMock).toHaveBeenCalledWith("不支持的模型，请从云端网关支持的模型列表中选择"),
+    )
+    // 后端未成功：状态文案仍显示原模型
+    expect(screen.getByText(/对话、出题和编排使用云端网关的/)).toHaveTextContent("glm-5.3-flash")
+  })
+
+  it("环境变量指定模型时只读回显，不可在设置页覆盖", async () => {
+    getLlmMock.mockResolvedValue({
+      ...GATEWAY_LLM,
+      model_name: "glm-5.3-flash",
+      model_source: "env",
+    })
+    const user = userEvent.setup()
+    renderSettings()
+    await user.click(await screen.findByRole("button", { name: "高级与开发者选项" }))
+
+    const select = await screen.findByLabelText("选择模型")
+    expect(select).toHaveValue("glm-5.3-flash")
+    expect(select).toBeDisabled()
+    expect(screen.getByRole("button", { name: "保存模型" })).toBeDisabled()
+    expect(screen.getByText(/环境变量 ZHIXU_GATEWAY_MODEL 指定/)).toBeInTheDocument()
+  })
+
+  it("当前模型不在目录内时仍回显实际值，并可切换到目录内模型", async () => {
+    getLlmMock.mockResolvedValue({
+      ...GATEWAY_LLM,
+      model_name: "deepseek-pro",
+      model_source: "config",
+    })
+    putLlmMock.mockResolvedValue(GATEWAY_LLM)
+    const user = userEvent.setup()
+    renderSettings()
+    await user.click(await screen.findByRole("button", { name: "高级与开发者选项" }))
+
+    const select = await screen.findByLabelText("选择模型")
+    expect(select).toHaveValue("deepseek-pro")
+    expect(within(select).getByRole("option", { name: "deepseek-pro（当前云端配置）" })).toBeInTheDocument()
+
+    await user.selectOptions(select, "minimax-m3.1-flash")
+    await user.click(screen.getByRole("button", { name: "保存模型" }))
+    await waitFor(() => expect(putLlmMock).toHaveBeenCalledWith({ model_id: "minimax-m3.1-flash" }))
+    expect(toastSuccessMock).toHaveBeenCalledWith("已切换模型：MiniMax 开放平台 · MiniMax-M3.1-Flash")
   })
 })

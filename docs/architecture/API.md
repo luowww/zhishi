@@ -3505,42 +3505,56 @@ Content-Type: application/json
 
 ### 19.6 `GET /system/llm`
 
-登录了 zhixu 就显示网关（key 脱敏），否则显示 `tina.env`。
+沿用 zhixu 云端网关；设置页只切换请求携带的模型名称（网关注册表 `model_id`）。响应始终带网关内可选模型目录 `models`。
 
 ```json
 {
   "api_key": "sk-****a1b2",
   "api_key_set": true,
   "base_url": "https://api.zhixu.example.com/v1",
-  "model_name": "claude-sonnet-4",
+  "model_name": "deepseek-flash",
   "env_path": "D:\\...\\backend\\tina.env",
   "provider": "gateway",
   "gateway_ready": true,
   "gateway_email": "alice@example.com",
   "local_key_set": false,
-  "ocr_via_gateway": true
+  "ocr_via_gateway": true,
+  "model_source": "default",
+  "models": [
+    {
+      "model_id": "deepseek-flash",
+      "display_name": "DeepSeek-Flash",
+      "provider_id": "deepseek",
+      "provider_name": "DeepSeek",
+      "tags": ["首要", "默认"],
+      "recommended": true,
+      "default": true
+    }
+  ]
 }
 ```
 
-`provider`：`gateway`（云端网关）/ `tina_env`（本地配置）。
+`provider`：`gateway`（云端网关）/ `tina_env`（未登录时的旧兼容视图，运行时不生效）；`model_source`：`env`（`ZHIXU_GATEWAY_MODEL` 环境变量）/ `config`（`config.yml` 的 `gateway_model`）/ `default`（未选择时沿用 `deepseek-flash`）。
+网关内可选模型共 4 个（`model_id` 与网关 `LLM_MODEL_REGISTRY` 对齐）：`deepseek-flash`（首要/默认）、`glm-5.3-flash`、`qwen3.8-flash`、`minimax-m3.1-flash`。供应商地址与密钥由服务端管理，不出现在接口中。
 
 ### 19.7 `PUT /system/llm`
 
-```http
-PUT /api/v1/system/llm HTTP/1.1
-Cookie: zhishi_session=...
-Content-Type: application/json
+在竹渐网关内切换模型（只改下一次请求携带的 `model` 字段）：
 
-{
-  "api_key": "sk-local-xxxxxxxx",
-  "base_url": "https://api.openai.com/v1",
-  "model_name": "gpt-4o-mini",
-  "ocr_via_gateway": false
-}
+```json
+{ "model_id": "qwen3.8-flash" }
 ```
 
-规则：`api_key` 传空串或含 `****` 表示**不修改**（前端回显的是打码值）；`base_url` / `model_name` 写进 `tina.env`；
-`ocr_via_gateway` 写进 `config.yml`。响应为 `LlmSettingsOut`。
+规则：
+- `model_id` 必须在 `GET /system/llm` 的 `models` 目录中，写入 `config.yml` 的 `gateway_model`；下一次聊天 / 出题 / 编排请求即携带该模型名，仍使用原有网关地址与短效 Key（自动续期），费用仍按竹渐积分统一结算；
+- 空模型 400 `LLM_MODEL_REQUIRED`；不在目录中 400 `LLM_MODEL_UNSUPPORTED`；
+- 若部署侧设置了 `ZHIXU_GATEWAY_MODEL` 环境变量（`model_source=env`），设置页只读；尝试改成其它模型返回 409 `LLM_MODEL_ENV_LOCKED`（与当前值一致时幂等成功）；
+- 直连供应商模式已移除：`mode` 非 `gateway`（含旧版 `mode=direct` 与第三方 `api_key/base_url/model_name`）返回 400 `LLM_DIRECT_MODE_REMOVED`，不写 `tina.env`；
+- 网关拒绝模型（不可用 / 无权 / 未配置计费单价）时，请求错误转为明确文案「当前模型不可用（模型名）：…请到设置切换」，不会自动回退或绕过网关；
+- `ocr_via_gateway` 写进 `config.yml`。响应为 `LlmSettingsOut`。
+
+供应商 Key 与 `LLM_MODEL_REGISTRY` 的云端配置步骤、控制台网址和排错见
+[`docs/guides/GATEWAY_MODEL_KEYS.md`](../guides/GATEWAY_MODEL_KEYS.md)（客户端不保存任何供应商 Key）。
 
 ### 19.8 `GET /system/ocr`
 

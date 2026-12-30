@@ -180,10 +180,21 @@ export interface ZhixuLoginResult {
   email?: string
 }
 
-/** GET /api/v1/auth/captcha（本地图形人机验证，登录/注册共用） */
+/** GET /api/v1/auth/captcha（本地选图人机验证，登录/注册共用） */
+export interface AuthCaptchaTile {
+  index: number
+  image_data_url: string
+}
+
 export interface AuthCaptcha {
   captcha_id: string
-  image_data_url: string
+  /** 选图验证（Steam 风格九宫格）：按 prompt 选出所有包含目标物体的图片 */
+  challenge_type?: "image_select"
+  prompt?: string
+  target?: string
+  tiles?: AuthCaptchaTile[]
+  rows?: number
+  columns?: number
   expires_in?: number
   scene?: string
 }
@@ -206,6 +217,8 @@ export interface ZhixuRegisterPolicy {
     site_key?: string | null
     [key: string]: unknown
   } | null
+  /** 后端合并后的统一策略：本次注册是否必须通过本地选图人机验证 */
+  local_captcha_required?: boolean
   invite_code_required?: boolean
   blocked_email_domains?: string[]
   [key: string]: unknown
@@ -1729,7 +1742,19 @@ export type MineruSettings = {
   install_dir?: string
 }
 
-/** LLM 配置视图：登录了 zhixu 就是 gateway（云端网关），否则是 tina_env（本地配置） */
+/** 网关内可选模型（只含模型名与展示信息；供应商地址与密钥由服务端管理） */
+export type LlmModelOption = {
+  /** 网关实际接受的 model 值（LLM_MODEL_REGISTRY 的 model_id） */
+  model_id: string
+  display_name: string
+  provider_id: string
+  provider_name: string
+  tags?: string[]
+  recommended?: boolean
+  default?: boolean
+}
+
+/** LLM 配置视图：沿用竹渐云端网关，只切换请求携带的模型名称 */
 export type LlmSettings = {
   api_key: string
   api_key_set: boolean
@@ -1741,6 +1766,9 @@ export type LlmSettings = {
   gateway_email?: string | null
   local_key_set?: boolean
   ocr_via_gateway?: boolean
+  /** 当前模型名的来源：env（ZHIXU_GATEWAY_MODEL）/ config / default */
+  model_source?: "env" | "config" | "default"
+  models?: LlmModelOption[]
 }
 
 /** 扫描件解析现在走哪条路 */
@@ -1758,11 +1786,15 @@ export type MineruInstallStatus = {
 }
 
 export const systemApi = {
-  /** LLM 配置：登录了 zhixu 走云端网关（provider=gateway），否则读 tina.env */
+  /** LLM 配置：沿用云端网关，只切换请求携带的模型名称 */
   getLlm() {
     return request<LlmSettings>("GET", "/api/v1/system/llm")
   },
-  putLlm(data: { api_key?: string; base_url?: string; model_name?: string; ocr_via_gateway?: boolean }) {
+  putLlm(data: {
+    /** 网关内模型 model_id（只切换模型名，不涉及供应商密钥/地址） */
+    model_id?: string
+    ocr_via_gateway?: boolean
+  }) {
     return request<LlmSettings>("PUT", "/api/v1/system/llm", data)
   },
 

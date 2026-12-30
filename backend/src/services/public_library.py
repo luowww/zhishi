@@ -444,12 +444,30 @@ def _ensure_public_collection(db: Session) -> KBCollection:
 
 
 def _latest_installed(db: Session, item_id: str) -> Document | None:
+    """该条目在「公开资料」分区里的官方文档；个人资料即使被旧版本误标也不当作官方资料。"""
+    public_col = _public_collection_id(db)
+    if public_col is None:
+        return None
     return (
         db.query(Document)
-        .filter(Document.public_item_id == item_id)
+        .filter(
+            Document.public_item_id == item_id,
+            Document.collection_id == public_col,
+        )
         .order_by(Document.created_at.desc())
         .first()
     )
+
+
+def _public_collection_id(db: Session) -> str | None:
+    if db.get(KBCollection, PUBLIC_COLLECTION_ID) is not None:
+        return PUBLIC_COLLECTION_ID
+    col = (
+        db.query(KBCollection)
+        .filter(KBCollection.name == PUBLIC_COLLECTION_NAME, KBCollection.zone == "study")
+        .first()
+    )
+    return col.id if col is not None else None
 
 
 def _find_item(catalog: dict, item_id: str) -> dict | None:
@@ -462,10 +480,14 @@ def catalog(db: Session, *, force: bool = False) -> dict:
     items = [item for item in data["items"] if item.get("published")]
     item_ids = [item["id"] for item in items]
     installed: dict[str, Document] = {}
-    if item_ids:
+    public_col = _public_collection_id(db)
+    if item_ids and public_col is not None:
         rows = (
             db.query(Document)
-            .filter(Document.public_item_id.in_(item_ids))
+            .filter(
+                Document.public_item_id.in_(item_ids),
+                Document.collection_id == public_col,
+            )
             .order_by(Document.created_at.asc())
             .all()
         )
@@ -500,47 +522,95 @@ def catalog(db: Session, *, force: bool = False) -> dict:
     }
 
 
+def _cleanup_failed_install(db: Session, item_id: str, content_hash: str) -> None:
+    """首次安装失败时清掉本次留下的半成品文档与文件，不碰其它资料。"""
+    rows = (
+        db.query(Document)
+        .filter(
+            Document.public_item_id == item_id,
+            Document.content_hash == content_hash,
+        )
+        .all()
+    )
+    for row in rows:
+        try:
+            kb_service.delete_document(db, row.id)
+        except Exception:  # noqa: BLE001 - 清理失败只记日志，不掩盖原始错误
+            logger.warning("清理安装失败的公开资料失败 doc=%s", row.id, exc_info=True)
+            db.rollback()
+    # 失败过程中可能新建了唯一的全局内容记录，清理它避免留下指向已删文件的空壳
+    try:
+        from ..models import GlobalDocument
+
+        gdoc = (
+            db.query(GlobalDocument)
+            .filter(GlobalDocument.content_hash == content_hash)
+            .first()
+        )
+        if gdoc is not None:
+            still_used = (
+                db.query(Document).filter(Document.global_document_id == gdoc.id).count()
+            )
+            if not still_used:
+                db.delete(gdoc)
+                db.commit()
+    except Exception:  # noqa: BLE001
+        db.rollback()
+        logger.warning("清理公开资料全局内容记录失败", exc_info=True)
+
+
 def _install_worker(job, item: dict, catalog_url: str) -> dict:
     job.report(message="正在下载…", progress=0.02)
     content = _download_item(job, item, catalog_url)
+    content_hash = hashlib.sha256(content).hexdigest()
     job.report(message="校验通过，正在加入资料库…", progress=0.7)
 
     db = SessionLocal()
-    replaced: list[str] = []
     try:
         collection = _ensure_public_collection(db)
-        for old in (
-            db.query(Document).filter(Document.public_item_id == item["id"]).all()
-        ):
-            old_id = old.id
-            kb_service.delete_document(db, old_id)
-            replaced.append(old_id)
+        installed = _latest_installed(db, item["id"])
+        if installed is not None:
+            # Issue #26：已有官方资料时**原地更新**，保留文档 ID —— 笔记、刷题记录、
+            # 辅导会话、学习计划都按 document_id 关联，ID 不变这些记录就不会丢。
+            # 新版本先在暂存文档里解析/分段成功后才切换；失败则保留当前可用版本。
+            job.report(message="正在解析新版本…", progress=0.75)
+            doc = kb_service.replace_document_content(
+                db,
+                installed.id,
+                filename=item["file_name"],
+                content=content,
+                public_item_id=item["id"],
+                public_item_version=item["version"],
+            )
+            job.report(message="已更新，当前版本已可用", progress=0.95)
+            return {
+                "document_id": doc.id,
+                "item_id": item["id"],
+                "version": item["version"],
+                "indexing_status": doc.indexing_status,
+                "replaced_document_ids": [],
+                "updated_in_place": True,
+            }
+
+        # 首次安装：始终创建归属独立的官方文档。资料库里即使已有相同内容的个人文档，
+        # 也只复用内容（内容寻址）而不会把个人文档标记成官方资料，更不会去删改它。
         try:
             doc = kb_service.ingest_upload(
                 db,
                 filename=item["file_name"],
                 content=content,
                 collection_id=collection.id,
-                async_parse=(item["file_type"] == "pdf"),
+                async_parse=False,
                 public_item_id=item["id"],
                 public_item_version=item["version"],
+                allow_duplicate_content=True,
             )
-        except AppError as exc:
-            if exc.status_code != 409:
-                raise
-            # 用户此前手动传过同一份文件：不再重复入库，直接把现有资料标记为官方公开资料
-            content_hash = hashlib.sha256(content).hexdigest()
-            doc = (
-                db.query(Document)
-                .filter(Document.content_hash == content_hash)
-                .order_by(Document.created_at.desc())
-                .first()
-            )
-            if doc is None:
-                raise
-            doc.public_item_id = item["id"]
-            doc.public_item_version = item["version"]
-            db.commit()
+        except AppError:
+            _cleanup_failed_install(db, item["id"], content_hash)
+            raise
+        except Exception:
+            _cleanup_failed_install(db, item["id"], content_hash)
+            raise
         parsing = doc.indexing_status == "processing"
         job.report(
             message="已加入资料库，后台解析中…" if parsing else "已加入资料库",
@@ -551,7 +621,8 @@ def _install_worker(job, item: dict, catalog_url: str) -> dict:
             "item_id": item["id"],
             "version": item["version"],
             "indexing_status": doc.indexing_status,
-            "replaced_document_ids": replaced,
+            "replaced_document_ids": [],
+            "updated_in_place": False,
         }
     finally:
         db.close()

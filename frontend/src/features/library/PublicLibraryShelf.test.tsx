@@ -189,7 +189,7 @@ describe("PublicLibraryShelf", () => {
     await user.click(screen.getByRole("button", { name: "更新" }))
 
     const dialog = await screen.findByRole("dialog", { name: "更新公开资料？" })
-    expect(within(dialog).getByText(/旧版本资料/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/你的笔记、刷题记录与学习计划会保留/)).toBeInTheDocument()
     await user.click(within(dialog).getByRole("button", { name: "同意并更新" }))
     expect(api.install).toHaveBeenCalledExactlyOnceWith("textbook-ula", true)
     await waitFor(() => expect(api.toastSuccess).toHaveBeenCalledWith("该资料已在资料库中"))

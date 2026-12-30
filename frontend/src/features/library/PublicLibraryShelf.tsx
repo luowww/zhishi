@@ -430,8 +430,8 @@ export function PublicLibraryShelf({
                 下载会校验文件大小与 SHA-256；加入资料库「公开资料」分区后，可随时删除或重新下载。
               </p>
               {dialogItem.installed && (
-                <p className="text-caption text-warning">
-                  更新会移除旧版本资料（含解析内容与基于它的记录）。
+                <p className="text-caption text-ink-soft">
+                  更新会替换资料正文与解析内容，你的笔记、刷题记录与学习计划会保留在这份资料上；新版本解析失败时继续使用当前版本。
                 </p>
               )}
               <DialogFooter>

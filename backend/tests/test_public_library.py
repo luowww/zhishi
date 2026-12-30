@@ -20,9 +20,20 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.core.database import SessionLocal
+from src.core.storage import storage
 from src.main import app
-from src.models import Document, DocumentSegment, KBCollection
+from src.models import (
+    Document,
+    DocumentSegment,
+    GlobalQuestion,
+    KBCollection,
+    QuizAnswer,
+    QuizSession,
+    QuizSessionQuestion,
+    UserNote,
+)
 from src.services import public_library as svc
+from src.services.kb import kb_service
 
 client = TestClient(app)
 
@@ -238,18 +249,99 @@ def test_install_rejects_size_mismatch(db, site):
         assert session.query(Document).filter(Document.public_item_id == "public-small").count() == 0
 
 
-def test_install_upgrade_replaces_old_document(db, site):
-    first = client.post("/api/v1/public-library/install", json={"item_id": "public-demo"})
-    old_job = _wait_job(first.json()["job_id"])
-    old_doc_id = old_job["result"]["document_id"]
+MD_V2_TEXT = MD_TEXT + "\n\n## 第三章\n\n新增章节。\n"
+MD_V2 = MD_V2_TEXT.encode("utf-8")
 
-    new_md = (MD_TEXT + "\n\n## 第三章\n\n新增章节。\n").encode("utf-8")
-    (site["root"] / "files" / "demo-v2.md").write_bytes(new_md)
-    upgraded = _item("public-demo", version="2027.01", path="files/demo-v2.md")
-    upgraded["sha256"] = hashlib.sha256(new_md).hexdigest()
-    upgraded["size"] = len(new_md)
+
+def _publish_v2(site: dict, item_id: str = "public-demo") -> None:
+    (site["root"] / "files" / "demo-v2.md").write_bytes(MD_V2)
+    upgraded = _item(item_id, version="2027.01", path="files/demo-v2.md")
+    upgraded["sha256"] = hashlib.sha256(MD_V2).hexdigest()
+    upgraded["size"] = len(MD_V2)
     _write_catalog(site, [upgraded])
 
+
+def _seed_learning_data(doc_id: str) -> None:
+    """在文档上挂一条笔记 + 一场刷题会话/答题记录，模拟用户学习数据。"""
+    with SessionLocal() as session:
+        session.add(
+            UserNote(
+                id="note_keep",
+                document_id=doc_id,
+                title="我的笔记",
+                content_md="重点：极限的定义",
+                folder="我的笔记",
+            )
+        )
+        session.add(
+            GlobalQuestion(
+                id="q_pub_1",
+                content_hash="hash-q-pub-1",
+                stem="极限的定义是什么？",
+                question_type="single_choice",
+                answer="A",
+                explanation="按定义判断。",
+            )
+        )
+        session.add(
+            QuizSession(id="quiz_keep", document_id=doc_id, title="极限练习", status="completed")
+        )
+        session.add(
+            QuizSessionQuestion(session_id="quiz_keep", question_id="q_pub_1", order_index=0)
+        )
+        session.add(
+            QuizAnswer(
+                id="ans_keep",
+                session_id="quiz_keep",
+                question_id="q_pub_1",
+                user_answer="A",
+                status="correct",
+            )
+        )
+        session.commit()
+
+
+def _assert_learning_data_intact(doc_id: str) -> None:
+    with SessionLocal() as session:
+        note = session.get(UserNote, "note_keep")
+        assert note is not None, "更新后笔记不应丢失"
+        assert note.document_id == doc_id
+        assert note.content_md == "重点：极限的定义"
+        quiz = session.get(QuizSession, "quiz_keep")
+        assert quiz is not None and quiz.document_id == doc_id, "更新后刷题会话不应丢失"
+        answer = session.get(QuizAnswer, "ans_keep")
+        assert answer is not None, "更新后答题记录不应丢失"
+        assert answer.question_id == "q_pub_1" and answer.status == "correct"
+        assert (
+            session.query(QuizSessionQuestion)
+            .filter(QuizSessionQuestion.session_id == "quiz_keep")
+            .count()
+            == 1
+        )
+
+
+def _doc_dirs() -> set[str]:
+    root = storage.base / "documents"
+    return {p.name for p in root.iterdir()} if root.is_dir() else set()
+
+
+def test_update_keeps_document_id_and_learning_records(db, site):
+    """复现 A（成功更新）：升级后文档 ID 保留，笔记与答题记录仍可访问。"""
+    first = client.post("/api/v1/public-library/install", json={"item_id": "public-demo"})
+    old_job = _wait_job(first.json()["job_id"])
+    doc_id = old_job["result"]["document_id"]
+    assert storage.read_original(doc_id) == MD
+    _seed_learning_data(doc_id)
+    with SessionLocal() as session:
+        old_segment_ids = {
+            sid
+            for (sid,) in session.query(DocumentSegment.id)
+            .filter(DocumentSegment.document_id == doc_id)
+            .all()
+        }
+    dirs_before = _doc_dirs()
+
+    _publish_v2(site)
     catalog = client.get("/api/v1/public-library/catalog").json()
     state = catalog["items"][0]
     assert state["update_available"] is True
@@ -258,14 +350,287 @@ def test_install_upgrade_replaces_old_document(db, site):
     resp = client.post("/api/v1/public-library/install", json={"item_id": "public-demo"})
     job = _wait_job(resp.json()["job_id"])
     assert job["status"] == "done", job
-    new_doc_id = job["result"]["document_id"]
-    assert new_doc_id != old_doc_id
-    assert old_doc_id in job["result"]["replaced_document_ids"]
+    assert job["result"]["document_id"] == doc_id, "更新必须保留文档 ID"
+    assert job["result"]["updated_in_place"] is True
+    assert job["result"]["version"] == "2027.01"
+
     with SessionLocal() as session:
-        assert session.get(Document, old_doc_id) is None, "升级后应替换旧版本文档"
         rows = session.query(Document).filter(Document.public_item_id == "public-demo").all()
-        assert [row.id for row in rows] == [new_doc_id]
+        assert [row.id for row in rows] == [doc_id], "不应新建第二份官方文档"
         assert rows[0].public_item_version == "2027.01"
+        assert rows[0].content_hash == hashlib.sha256(MD_V2).hexdigest()
+        assert rows[0].indexing_status == "completed"
+        segments = (
+            session.query(DocumentSegment)
+            .filter(DocumentSegment.document_id == doc_id)
+            .all()
+        )
+        assert segments and any("新增章节" in seg.content for seg in segments), "分段应更新为新版本内容"
+        assert not (old_segment_ids & {seg.id for seg in segments}), "旧版本分段应被新分段替换"
+    assert storage.read_original(doc_id) == MD_V2
+    _assert_learning_data_intact(doc_id)
+
+    catalog = client.get("/api/v1/public-library/catalog?refresh=true").json()
+    installed = catalog["items"][0]["installed"]
+    assert installed["document_id"] == doc_id and installed["version"] == "2027.01"
+    # 升级不留下临时文档目录或备份目录
+    assert _doc_dirs() == dirs_before and doc_id in dirs_before
+
+
+def test_update_parse_failure_keeps_old_version(db, site):
+    """复现 A（导入失败）：新版本解析失败时旧版本、文档 ID、记录原样保留。"""
+    first = client.post("/api/v1/public-library/install", json={"item_id": "public-demo"})
+    doc_id = _wait_job(first.json()["job_id"])["result"]["document_id"]
+    _seed_learning_data(doc_id)
+    dirs_before = _doc_dirs()
+
+    _publish_v2(site)
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("模拟解析失败")
+
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setattr(kb_service, "_parse_and_ingest", _boom)
+    try:
+        resp = client.post("/api/v1/public-library/install", json={"item_id": "public-demo"})
+        job = _wait_job(resp.json()["job_id"])
+    finally:
+        monkeypatch.undo()
+    assert job["status"] == "failed", job
+    assert "保留当前可用版本" in (job["error"] or "")
+
+    with SessionLocal() as session:
+        rows = session.query(Document).filter(Document.public_item_id == "public-demo").all()
+        assert [row.id for row in rows] == [doc_id]
+        assert rows[0].public_item_version == "2026.12", "失败后版本号不能变"
+        assert rows[0].content_hash == hashlib.sha256(MD).hexdigest()
+        assert rows[0].indexing_status == "completed"
+        segments = (
+            session.query(DocumentSegment)
+            .filter(DocumentSegment.document_id == doc_id)
+            .all()
+        )
+        assert segments and all("新增章节" not in seg.content for seg in segments)
+        # 没有任何暂存文档残留
+        assert (
+            session.query(Document)
+            .filter(Document.public_item_id.is_(None), Document.id != "doc_test")
+            .count()
+            == 0
+        )
+    assert storage.read_original(doc_id) == MD, "失败后原文件必须保持 v1"
+    _assert_learning_data_intact(doc_id)
+    assert _doc_dirs() == dirs_before, "失败后不应留下暂存目录或备份目录"
+
+    catalog = client.get("/api/v1/public-library/catalog?refresh=true").json()
+    installed = catalog["items"][0]["installed"]
+    assert installed["document_id"] == doc_id and installed["version"] == "2026.12"
+    assert catalog["items"][0]["update_available"] is True
+
+
+def test_update_pdf_parse_failure_keeps_old_version(db, site):
+    """复现 A（PDF 解析失败）：坏 PDF 不能让已装好的版本失效。"""
+    first = client.post("/api/v1/public-library/install", json={"item_id": "public-demo"})
+    doc_id = _wait_job(first.json()["job_id"])["result"]["document_id"]
+    _seed_learning_data(doc_id)
+    dirs_before = _doc_dirs()
+
+    broken = b"%PDF-1.4\nthis is not a real pdf body\n"
+    (site["root"] / "files" / "broken.pdf").write_bytes(broken)
+    pdf_item = _item(
+        "public-demo",
+        version="2027.02",
+        path="files/broken.pdf",
+        file_type="pdf",
+        sha=hashlib.sha256(broken).hexdigest(),
+        size=len(broken),
+    )
+    pdf_item["file_name"] = "损坏的教材.pdf"
+    _write_catalog(site, [pdf_item])
+
+    resp = client.post("/api/v1/public-library/install", json={"item_id": "public-demo"})
+    job = _wait_job(resp.json()["job_id"])
+    assert job["status"] == "failed", job
+
+    with SessionLocal() as session:
+        rows = session.query(Document).filter(Document.public_item_id == "public-demo").all()
+        assert [row.id for row in rows] == [doc_id]
+        assert rows[0].public_item_version == "2026.12"
+        assert rows[0].content_hash == hashlib.sha256(MD).hexdigest()
+    assert storage.read_original(doc_id) == MD
+    _assert_learning_data_intact(doc_id)
+    assert _doc_dirs() == dirs_before
+
+
+def test_install_with_identical_personal_file_keeps_ownership(db, site):
+    """复现 B：同内容的个人文档不被官方资料占用，更新后个人文档/笔记保持不变。"""
+    with SessionLocal() as session:
+        session.add(KBCollection(id="personal-col", name="我的资料", zone="study"))
+        session.add(
+            Document(
+                id="personal_doc",
+                collection_id="personal-col",
+                display_name="我的公开资料副本.md",
+                zone="study",
+                content_hash=hashlib.sha256(MD).hexdigest(),
+                file_type="md",
+                indexing_status="completed",
+                segment_status="completed",
+            )
+        )
+        session.add(
+            UserNote(
+                id="personal_note",
+                document_id="personal_doc",
+                collection_id="personal-col",
+                title="个人笔记",
+                content_md="我在个人资料里记的笔记",
+                folder="我的笔记",
+            )
+        )
+        session.commit()
+    storage.save_original("personal_doc", "我的公开资料副本.md", MD)
+    storage.save_parsed("personal_doc", "# 我的副本\n\n个人解读。\n")
+
+    first = client.post("/api/v1/public-library/install", json={"item_id": "public-demo"})
+    job = _wait_job(first.json()["job_id"])
+    assert job["status"] == "done", job
+    official_id = job["result"]["document_id"]
+    assert official_id != "personal_doc", "官方资料必须拥有独立文档，不能占用个人文档"
+
+    with SessionLocal() as session:
+        personal = session.get(Document, "personal_doc")
+        assert personal is not None
+        assert personal.public_item_id is None, "个人文档不应被标记成官方资料"
+        assert personal.public_item_version is None
+        assert personal.collection_id == "personal-col"
+        assert personal.content_hash == hashlib.sha256(MD).hexdigest()
+        official = session.get(Document, official_id)
+        assert official is not None
+        assert official.public_item_id == "public-demo"
+        assert official.public_item_version == "2026.12"
+        assert official.collection_id == "public-library"
+        note = session.get(UserNote, "personal_note")
+        assert note is not None and note.document_id == "personal_doc"
+        assert note.content_md == "我在个人资料里记的笔记"
+    assert storage.read_original("personal_doc") == MD
+    assert storage.read_parsed("personal_doc") == "# 我的副本\n\n个人解读。\n"
+
+    _publish_v2(site)
+    resp = client.post("/api/v1/public-library/install", json={"item_id": "public-demo"})
+    job2 = _wait_job(resp.json()["job_id"])
+    assert job2["status"] == "done", job2
+    assert job2["result"]["document_id"] == official_id
+
+    with SessionLocal() as session:
+        personal = session.get(Document, "personal_doc")
+        assert personal is not None, "更新官方资料不得删除个人文档"
+        assert personal.public_item_id is None and personal.public_item_version is None
+        assert personal.collection_id == "personal-col"
+        assert personal.content_hash == hashlib.sha256(MD).hexdigest()
+        note = session.get(UserNote, "personal_note")
+        assert note is not None and note.document_id == "personal_doc"
+        official = session.get(Document, official_id)
+        assert official is not None and official.public_item_version == "2027.01"
+        assert official.content_hash == hashlib.sha256(MD_V2).hexdigest()
+    assert storage.read_original("personal_doc") == MD
+    assert storage.read_original(official_id) == MD_V2
+
+    catalog = client.get("/api/v1/public-library/catalog?refresh=true").json()
+    assert catalog["items"][0]["installed"]["document_id"] == official_id
+
+
+def test_legacy_flag_on_personal_document_is_not_treated_as_official(db, site):
+    """旧版本把同内容个人文档误标成官方资料：新逻辑不把它当官方文档更新/覆盖。"""
+    with SessionLocal() as session:
+        session.add(KBCollection(id="personal-col", name="我的资料", zone="study"))
+        session.add(
+            Document(
+                id="legacy_personal",
+                collection_id="personal-col",
+                display_name="我的副本.md",
+                zone="study",
+                content_hash=hashlib.sha256(MD).hexdigest(),
+                file_type="md",
+                indexing_status="completed",
+                segment_status="completed",
+                public_item_id="public-demo",
+                public_item_version="2026.12",
+            )
+        )
+        session.add(
+            UserNote(
+                id="legacy_note",
+                document_id="legacy_personal",
+                collection_id="personal-col",
+                title="笔记",
+                content_md="重要笔记",
+                folder="我的笔记",
+            )
+        )
+        session.commit()
+    storage.save_original("legacy_personal", "我的副本.md", MD)
+    storage.save_parsed("legacy_personal", "# 旧内容\n\n不能被覆盖\n")
+
+    catalog = client.get("/api/v1/public-library/catalog").json()
+    assert catalog["items"][0]["installed"] is None, "个人资料不应显示为已安装公开资料"
+
+    first = client.post("/api/v1/public-library/install", json={"item_id": "public-demo"})
+    job = _wait_job(first.json()["job_id"])
+    assert job["status"] == "done", job
+    official_id = job["result"]["document_id"]
+    assert official_id != "legacy_personal"
+
+    _publish_v2(site)
+    resp = client.post("/api/v1/public-library/install", json={"item_id": "public-demo"})
+    job2 = _wait_job(resp.json()["job_id"])
+    assert job2["status"] == "done", job2
+    assert job2["result"]["document_id"] == official_id
+
+    with SessionLocal() as session:
+        personal = session.get(Document, "legacy_personal")
+        assert personal is not None and personal.collection_id == "personal-col"
+        assert personal.content_hash == hashlib.sha256(MD).hexdigest()
+        note = session.get(UserNote, "legacy_note")
+        assert note is not None and note.document_id == "legacy_personal"
+    assert storage.read_original("legacy_personal") == MD
+    assert storage.read_parsed("legacy_personal") == "# 旧内容\n\n不能被覆盖\n"
+
+
+def test_repeated_install_and_update_preserve_learning_records(db, site):
+    """重复安装 / 强制重装 / 再次更新都不应丢失学习记录。"""
+    first = client.post("/api/v1/public-library/install", json={"item_id": "public-demo"})
+    doc_id = _wait_job(first.json()["job_id"])["result"]["document_id"]
+    _seed_learning_data(doc_id)
+
+    # 同版本再点一次：直接返回 already_installed，不改动任何数据
+    again = client.post("/api/v1/public-library/install", json={"item_id": "public-demo"})
+    assert again.json()["status"] == "already_installed"
+    assert again.json()["document_id"] == doc_id
+
+    # 强制重装同版本：原地替换，文档 ID 与记录保留
+    forced = client.post(
+        "/api/v1/public-library/install", json={"item_id": "public-demo", "force": True}
+    )
+    job = _wait_job(forced.json()["job_id"])
+    assert job["status"] == "done", job
+    assert job["result"]["document_id"] == doc_id
+    _assert_learning_data_intact(doc_id)
+
+    # 再升级一版，再强制重装一次
+    _publish_v2(site)
+    for payload in ({"item_id": "public-demo"}, {"item_id": "public-demo", "force": True}):
+        resp = client.post("/api/v1/public-library/install", json=payload)
+        job = _wait_job(resp.json()["job_id"])
+        assert job["status"] == "done", job
+        assert job["result"]["document_id"] == doc_id
+        _assert_learning_data_intact(doc_id)
+
+    with SessionLocal() as session:
+        rows = session.query(Document).filter(Document.public_item_id == "public-demo").all()
+        assert [row.id for row in rows] == [doc_id]
+        assert rows[0].public_item_version == "2027.01"
+    assert storage.read_original(doc_id) == MD_V2
 
 
 def test_install_rejects_unknown_or_unpublished_item(db, site):

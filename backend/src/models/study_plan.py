@@ -79,6 +79,31 @@ class ChapterStudyPlanProgress(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now)
 
 
+class ChapterStudyPlanAttempt(Base):
+    """学习关卡的一次作答提交记录（幂等键 / 最近提交记录）。
+
+    弱网重试、连点、响应丢失后重发同一个请求时，按 ``attempt_id``（客户端幂等键）
+    或短时间内的同题同答案记录直接返回第一次的结果，不重复判题、不重复写
+    QuizAnswer、不重复 attempts+1、不重复插回队列。
+    """
+
+    __tablename__ = "chapter_study_plan_attempts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    plan_id: Mapped[str] = mapped_column(String(36), index=True, nullable=False)
+    # 客户端幂等键：同一次提交重试复用同一个 key
+    attempt_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    question_id: Mapped[str] = mapped_column(String(36), index=True, nullable=False)
+    # 本次提交内容的归一化 hash（题 id + 答案 + 状态提示），用于识别「最近提交」重试
+    answer_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    # 判题状态（correct / wrong / partial / unknown）或 processing（并发占位）
+    answer_status: Mapped[str] = mapped_column(String(20), default="processing")
+    level_cleared: Mapped[bool] = mapped_column(Boolean, default=False)
+    plan_completed: Mapped[bool] = mapped_column(Boolean, default=False)
+    result_json: Mapped[str] = mapped_column(Text, default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_now, index=True)
+
+
 class StudyPlanStuck(Base):
     """「我卡住了」记录（也是「我不会」的落库形态，两者在数据层是同一件事）。
 

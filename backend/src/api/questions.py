@@ -52,13 +52,22 @@ def _merge_cloud_and_local_questions(cloud: dict, local: dict) -> dict:
     from ..services.question import _canonical
 
     def _key(item: dict) -> str:
+        material = item.get("material") if isinstance(item.get("material"), dict) else {}
+        # 优先 material_id（云端/本地都有），没有再退回材料内容 hash
+        material_ref = (
+            item.get("material_id")
+            or material.get("id")
+            or material.get("content_hash")
+            or None
+        )
         return _canonical(
             {
                 "stem": item.get("stem", ""),
                 "question_type": item.get("question_type") or "single_choice",
                 "options": item.get("options") or [],
                 "answer": item.get("answer", ""),
-            }
+            },
+            material_ref,
         )
 
     cloud_items = [q for q in (cloud.get("questions") or []) if isinstance(q, dict)]

@@ -33,7 +33,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { cn } from "@/lib/utils"
-import { getThumbnailUrl, kbApi, questionsApi, quizApi, studyPlanApi } from "@/lib/api"
+import { ApiError, getThumbnailUrl, kbApi, questionsApi, quizApi, studyPlanApi } from "@/lib/api"
 import { planStage } from "./studyPlanDisplay"
 import type {
   DocumentContentMeta,
@@ -442,10 +442,24 @@ export function StudyWorkspacePage() {
             )
           }
         })
-        .catch(() => {
+        .catch((err: unknown) => {
+          if (cancelled) return
+          // 401/403/404 不是「偶发超时」：登录失效或计划已不存在，继续轮询只会
+          // 无限转圈，直接显示失败让用户处理；其它网络/5xx 才保持「编排中」重试。
+          if (err instanceof ApiError && [401, 403, 404].includes(err.status)) {
+            setOrch({
+              phase: "failed",
+              planId,
+              chapterTitle: orch.chapterTitle,
+              error:
+                err.status === 404
+                  ? "这份编排已不存在，请返回重新编排"
+                  : "登录状态已失效，请重新登录后再试",
+            })
+            return
+          }
           // 偶发超时 / 断网不代表后台编排失败：保持「编排中」继续轮询原任务，
           // 只提示查询暂时失败；后台明确返回 status=failed 才显示编排失败。
-          if (cancelled) return
           const hint = "查询编排状态暂时失败，正在重试…"
           setOrch((prev) =>
             prev && prev.phase === "generating" && prev.hint !== hint ? { ...prev, hint } : prev,

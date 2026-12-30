@@ -914,11 +914,13 @@ function _xhrUpload(
   url: string,
   body: FormData,
   onProgress?: (loaded: number, total: number) => void,
+  timeoutMs = 180000,
 ): Promise<{ status: number; text: string }> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open("POST", url)
     xhr.withCredentials = true
+    xhr.timeout = timeoutMs
     if (onProgress) {
       xhr.upload.onprogress = (e) => {
         if (e.lengthComputable) onProgress(e.loaded, e.total)
@@ -936,26 +938,47 @@ function _isRetryableUploadStatus(status: number): boolean {
   return status === 0 || status === 408 || status === 429 || status >= 500
 }
 
+const _sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
 /** 带指数退避重试的 XHR 上传：只对网络错误 / 超时 / 5xx / 429 重试 */
 async function _xhrUploadWithRetry(
   url: string,
   makeBody: () => FormData,
   onProgress?: (loaded: number, total: number) => void,
+  timeoutMs = 180000,
 ): Promise<{ status: number; text: string }> {
   let lastError: unknown = null
   for (let attempt = 0; attempt < UPLOAD_MAX_ATTEMPTS; attempt++) {
     try {
-      const res = await _xhrUpload(url, makeBody(), onProgress)
+      const res = await _xhrUpload(url, makeBody(), onProgress, timeoutMs)
       if (!_isRetryableUploadStatus(res.status)) return res
       lastError = new Error(`服务器暂时不可用（HTTP ${res.status}）`)
     } catch (err) {
       lastError = err
     }
     if (attempt < UPLOAD_MAX_ATTEMPTS - 1) {
-      await new Promise((resolve) => setTimeout(resolve, 400 * Math.pow(2, attempt)))
+      await _sleep(400 * Math.pow(2, attempt))
     }
   }
   throw lastError instanceof Error ? lastError : new Error("上传失败，请检查网络后重试")
+}
+
+/** JSON 请求重试（init / complete 这类可幂等重放的接口）：网络错误与 5xx/429 重试 */
+async function _jsonUploadWithRetry<T>(method: string, path: string, body?: any): Promise<T> {
+  let lastError: unknown = null
+  for (let attempt = 0; attempt < UPLOAD_MAX_ATTEMPTS; attempt++) {
+    try {
+      return await request<T>(method, path, body)
+    } catch (err) {
+      const retryable = !(err instanceof ApiError) || _isRetryableUploadStatus(err.status)
+      if (!retryable) throw err
+      lastError = err
+      if (attempt < UPLOAD_MAX_ATTEMPTS - 1) {
+        await _sleep(400 * Math.pow(2, attempt))
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("上传请求失败，请检查网络后重试")
 }
 
 async function _uploadInChunks(
@@ -968,7 +991,7 @@ async function _uploadInChunks(
   },
 ): Promise<any> {
   const base = getApiBase()
-  const init = await request<{ upload_id: string; chunk_size?: number }>(
+  const init = await _jsonUploadWithRetry<{ upload_id: string; chunk_size?: number }>(
     "POST",
     "/api/v1/kb/upload/init",
     {
@@ -1008,7 +1031,10 @@ async function _uploadInChunks(
     opts.onProgress?.(Math.min(100, Math.round(((start + blob.size) / Math.max(1, file.size)) * 100)))
   }
   try {
-    return await request<any>("POST", "/api/v1/kb/upload/complete", { upload_id: uploadId })
+    // complete 后端按 upload_id 持久化结果：响应丢失后重试会返回同一个 document_id
+    return await _jsonUploadWithRetry<any>("POST", "/api/v1/kb/upload/complete", {
+      upload_id: uploadId,
+    })
   } catch (err) {
     // 上一次 complete 其实已经入库成功、只是响应丢了：重试时按「已上传过」返回，
     // 别让用户看到一条吓人的红字错误。
@@ -3251,6 +3277,8 @@ export const studyPlanApi = {
       stuck_reason?: string
       time_spent_seconds?: number
       attachments?: string[]
+      /** 作答幂等键：同一次提交（弱网重试/连点）复用同一个 id */
+      attempt_id?: string
     },
   ) {
     return request<import("@/types").StudyPlanAnswerResult>(

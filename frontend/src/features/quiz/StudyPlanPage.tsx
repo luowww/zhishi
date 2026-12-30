@@ -86,6 +86,14 @@ function useIsWide(query = "(min-width: 1024px)"): boolean {
   return useSyncExternalStore(subscribe, getSnapshot, () => false)
 }
 
+/** 生成作答幂等键：同一次提交（弱网重试/连点）复用同一个 id，后端按它去重 */
+function makeAttemptId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID()
+  }
+  return `att-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+}
+
 /**
  * 关卡式学习刷题页：知识点（一关）→ 做题 → 下一个知识点 → 做题 …
  *
@@ -149,6 +157,14 @@ export function StudyPlanPage() {
   /** Tina 首屏历史恢复完的次数：每次挂载 +1，用它触发「换题收起历史」 */
   const [tinaEpoch, setTinaEpoch] = useState(0)
   const questionStartRef = useRef<number>(Date.now())
+  /** 上一次未成功的作答提交：相同题+相同内容的重试复用同一个 attempt_id */
+  const attemptRef = useRef<{ sig: string; id: string } | null>(null)
+  const nextAttemptId = (sig: string) => {
+    if (attemptRef.current?.sig === sig) return attemptRef.current.id
+    const id = makeAttemptId()
+    attemptRef.current = { sig, id }
+    return id
+  }
   /** 换题时一起清掉附件（拍的照片不该跟着跑到下一题） */
   const clearAttachments = attachments.clear
 
@@ -325,16 +341,21 @@ export function StudyPlanPage() {
     )
     setSubmitting(true)
     setError(null)
+    const attemptId = nextAttemptId(
+      `answer|${question.question_id}|${qtype}|${payload ?? ""}|${attachIds.join(",")}`,
+    )
     try {
       const res = await studyPlanApi.answer(plan.id, {
         question_id: question.question_id,
         user_answer: payload,
         attachments: attachIds,
+        attempt_id: attemptId,
         time_spent_seconds: Math.max(
           0,
           Math.round((Date.now() - questionStartRef.current) / 1000),
         ),
       })
+      attemptRef.current = null
       setPlan(res)
       setLastResult(res.answer)
       setLevelCleared(!!res.level_cleared)
@@ -356,16 +377,21 @@ export function StudyPlanPage() {
     setSubmitting(true)
     setError(null)
     setStuckOpen(false)
+    const attemptId = nextAttemptId(
+      `unknown|${question.question_id}|${stuckReason || ""}`,
+    )
     try {
       const res = await studyPlanApi.answer(plan.id, {
         question_id: question.question_id,
         status: "unknown",
         stuck_reason: stuckReason,
+        attempt_id: attemptId,
         time_spent_seconds: Math.max(
           0,
           Math.round((Date.now() - questionStartRef.current) / 1000),
         ),
       })
+      attemptRef.current = null
       setPlan(res)
       setLastResult(res.answer)
       setLevelCleared(!!res.level_cleared)

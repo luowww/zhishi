@@ -46,6 +46,21 @@ const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL || "http://localhost:5173
 const BACKEND_URL = (process.env.ZHISHI_BACKEND_URL || "http://127.0.0.1:7777").replace(/\/+$/, "");
 const HEALTH_URL = `${BACKEND_URL}/health`;
 const MAX_LOG_LINES = 4000;
+const gpuGuard = require("./gpu-guard");
+// 图形加速保护：必须在 app ready 之前决定（disableHardwareAcceleration 仅 ready 前生效）。
+// 上次启动在窗口就绪前退出/GPU 子进程崩溃 → 本次及以后使用软件渲染，避免机器起不来。
+const userDataDir = electron_1.app.getPath("userData");
+const prevGpuState = gpuGuard.readGpuState(userDataDir);
+const gpuMode = gpuGuard.decideGpuMode(prevGpuState, process.env);
+if (gpuMode.software) {
+    electron_1.app.disableHardwareAcceleration();
+}
+gpuGuard.beginStartup(userDataDir, prevGpuState, gpuMode);
+electron_1.app.on("child-process-gone", (_event, details) => {
+    if (details && details.type === "GPU" && details.reason !== "clean-exit") {
+        gpuGuard.markGpuCrashed(userDataDir, `${details.reason}:${details.exitCode}`);
+    }
+});
 let mainWindow = null;
 let backendProcess = null;
 let weStartedBackend = false;
@@ -865,12 +880,19 @@ async function launchDownloadedInstaller(installerPath) {
         return { ok: false, message };
     }
     const scriptPath = path.join(os.tmpdir(), `zhishi-update-${Date.now()}.cmd`);
+    // 已处于软件渲染时，重启新版本也带上 --disable-gpu，避免新版本首次启动再崩一次；
+    // 测试环境用 ZHISHI_UPDATE_RELAUNCH_ARGS 追加（见 docs/guides/桌面端自动更新.md §5）
+    const relaunchArgs = [gpuMode.software ? "--disable-gpu" : "", process.env.ZHISHI_UPDATE_RELAUNCH_ARGS || ""]
+        .map((s) => String(s).trim())
+        .filter(Boolean)
+        .join(" ");
     try {
         updater.writeInstallerScript({
             installerPath,
             appExePath: process.execPath,
             scriptPath,
             installDir: appDir(),
+            relaunchArgs,
         });
     }
     catch (err) {
@@ -1007,6 +1029,10 @@ async function createWindow() {
     mainWindow.on("maximize", sendMaximized);
     mainWindow.on("unmaximize", sendMaximized);
     await mainWindow.loadURL(target);
+    if (gpuMode.software) {
+        pushLog(`图形加速不可用，已启用软件渲染模式（原因：${gpuMode.reason}）`, "sys");
+    }
+    gpuGuard.markWindowReady(userDataDir);
     mainWindow.show();
     if (!updateServiceStarted) {
         updateServiceStarted = true;

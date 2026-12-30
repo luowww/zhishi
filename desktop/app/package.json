@@ -10,7 +10,7 @@
     "icon": "\"../../.venv/Scripts/python.exe\" build/make_icon.py",
     "pack": "electron-builder --win dir --x64",
     "dist": "electron-builder --win nsis --x64",
-    "test": "node --test test/updater.test.js"
+    "test": "node --test test/updater.test.js test/gpu-guard.test.js"
   },
   "//": "dependencies 必须保持为空：前端产物由后端托管（main.js 里 loadURL 后端地址），Electron 侧只有 main/preload 两个文件。一旦往里加依赖，electron-builder 会把整个 node_modules 打进 app.asar（实测多出 102 MB）。",
   "dependencies": {},

@@ -383,6 +383,8 @@ _DOCUMENT_FIELDS = (
     "indexing_status",
     "segment_status",
     "question_gen_status",
+    "public_item_id",
+    "public_item_version",
     "created_at",
     "updated_at",
 )

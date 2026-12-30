@@ -20,6 +20,9 @@ const api = vi.hoisted(() => ({
   storageItems: vi.fn(),
   getStats: vi.fn(),
   usePageSync: vi.fn(),
+  publicCatalog: vi.fn(),
+  publicInstall: vi.fn(),
+  getJob: vi.fn(),
 }))
 
 vi.mock("@/components/layout/AppShell", () => ({
@@ -41,6 +44,11 @@ vi.mock("@/lib/api", () => ({
     createGroup: api.createGroup,
     deleteDocument: api.deleteDocument,
     reparseDocument: api.reparseDocument,
+    getJob: api.getJob,
+  },
+  publicLibraryApi: {
+    catalog: api.publicCatalog,
+    install: api.publicInstall,
   },
   studyPlanApi: { list: api.listPlans },
   questionsApi: { listJobs: api.listJobs },
@@ -260,6 +268,32 @@ describe("LibraryHubPage", () => {
     await user.click(screen.getByRole("button", { name: /已学完章节/ }))
     await user.click(screen.getByRole("button", { name: /已完成的章/ }))
     expect(await screen.findByLabelText("目标地址")).toHaveTextContent("/study/chapter/done")
+  })
+
+  it("opens the public library shelf from the top tab and hides personal library sections", async () => {
+    api.publicCatalog.mockResolvedValue({
+      schema_version: 1,
+      catalog_version: "2026.12.30",
+      groups: [{ id: "official-guide", name: "官方公开资料", description: "不含真题" }],
+      items: [{
+        id: "math1-exam-structure", group: "official-guide", title: "考研数学（一）考试结构与知识范围",
+        summary: "试卷结构与知识范围", category: "考试说明", version: "2026.12",
+        file_name: "考研数学一_考试结构与知识范围.md", path: "files/math1-exam-structure.md", file_type: "md",
+        size: 3679, sha256: "a".repeat(64),
+        license: { id: "ZHIJIAN-FACTS", name: "事实性信息整理", attribution: "竹渐整理，不含真题。" },
+        installed: null, update_available: false,
+      }],
+    })
+    const user = renderLibrary()
+    expect((await screen.findAllByRole("link", { name: /概率讲义/ })).length).toBeGreaterThan(0)
+
+    await user.click(screen.getByRole("button", { name: "公开资料" }))
+    expect(await screen.findByText("考研数学（一）考试结构与知识范围")).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: "公开资料" })).toHaveAttribute("aria-pressed", "true")
+    expect(screen.queryByRole("button", { name: "新建资料组" })).not.toBeInTheDocument()
+    expect(screen.queryByRole("link", { name: /概率讲义/ })).not.toBeInTheDocument()
+    expect(screen.getByRole("searchbox", { name: "搜索资料" })).toHaveAttribute("placeholder", "搜索公开资料…")
+    expect(api.publicCatalog).toHaveBeenCalledWith(false)
   })
 
   it("replaces pending uploads after polling and refreshes library data after cloud sync", async () => {

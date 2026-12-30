@@ -57,6 +57,9 @@ class KnowledgeDoc(BaseModel):
     questionCount: Optional[int] = None
     zone: Optional[str] = None
     group_id: Optional[str] = None
+    # 公开资料（官方书架）来源标识；普通上传为 None
+    public_item_id: Optional[str] = None
+    public_item_version: Optional[str] = None
     wordCount: int = 0
     updatedAt: Optional[datetime] = None
 

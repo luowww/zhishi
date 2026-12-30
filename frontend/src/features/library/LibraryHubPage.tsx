@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type MouseEvent } from "react"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
 import {
   BookOpen, ChevronRight, FileText, FolderOpen, FolderPlus, History, Library,
@@ -33,8 +33,9 @@ import { formatLearnerDate } from "@/lib/formatLearnerDate"
 import { mapKbDocument } from "@/lib/mapKbDocument"
 import { cn } from "@/lib/utils"
 import type { DocumentGroupItem, DocumentProgress, KbCollection, KnowledgeDoc, QuestionGenJob } from "@/types"
+import { PublicLibraryShelf } from "./PublicLibraryShelf"
 
-const FILTERS = ["全部", "教材讲义", "真题试卷", "正在学习"] as const
+const FILTERS = ["全部", "教材讲义", "真题试卷", "正在学习", "公开资料"] as const
 type LibraryFilter = (typeof FILTERS)[number]
 type LibraryDocument = KnowledgeDoc & { isExam: boolean; paperTitle?: string }
 type RowAction = "actions" | "delete" | "reparse"
@@ -123,6 +124,9 @@ function DocumentRow({
         <span className="min-w-0">
           <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
             <span className="min-w-0 truncate text-[15.5px] font-medium text-ink md:text-[14px]">{name}</span>
+            {doc.public_item_id && (
+              <span className="rounded-full bg-sea-subtle px-2 py-0.5 text-caption text-sea">官方</span>
+            )}
             {storageLabel && (
               <span className="rounded-full bg-surface-subtle px-2 py-0.5 text-caption text-ink-soft">{storageLabel}</span>
             )}
@@ -203,9 +207,10 @@ export function LibraryHubPage() {
   const [reloadVersion, setReloadVersion] = useState(0)
   const [statsVersion, setStatsVersion] = useState(0)
   const [deletedIds, setDeletedIds] = useState<Set<string>>(() => new Set())
-  const [materialFilter, setMaterialFilter] = useState<Exclude<LibraryFilter, "真题试卷">>("全部")
+  const [materialFilter, setMaterialFilter] = useState<Exclude<LibraryFilter, "真题试卷" | "公开资料">>("全部")
   const tab = searchParams.get("tab")
-  const filter = tab === "papers" ? "真题试卷" : tab === "studying" ? "正在学习" : materialFilter
+  const isPublicView = tab === "public"
+  const filter: LibraryFilter = isPublicView ? "公开资料" : tab === "papers" ? "真题试卷" : tab === "studying" ? "正在学习" : materialFilter
   const [query, setQuery] = useState("")
   const [showAllPlans, setShowAllPlans] = useState(false)
   const [panel, setPanel] = useState<Panel | null>(null)
@@ -219,6 +224,21 @@ export function LibraryHubPage() {
     [syncedCollections, collections],
   )
   const hasSelectedCollection = visibleCollections.some((collection) => collection.id === selectedCollectionId)
+
+  const refreshCollections = useCallback(async () => {
+    try {
+      const { collections: next } = await kbApi.listCollections()
+      setSyncedCollections(next ?? [])
+    } catch {
+      /* 瞬时失败保留当前分区列表 */
+    }
+  }, [])
+
+  const refreshAfterPublicChange = useCallback(() => {
+    void refreshDocuments(true)
+    setReloadVersion((version) => version + 1)
+    void refreshCollections()
+  }, [refreshDocuments, refreshCollections])
 
   useEffect(() => {
     if (!loadingCollections && !hasSelectedCollection) {
@@ -236,22 +256,16 @@ export function LibraryHubPage() {
 
   usePageSync(SYNC_TABLES)
   useEffect(() => {
-    let active = true
     const unsubscribe = onPageSynced(({ tables }) => {
       if (!tables.some((table) => SYNC_TABLES.includes(table))) return
       void refreshDocuments(true)
       setReloadVersion((version) => version + 1)
-      if (tables.includes("kb_collections")) {
-        void kbApi.listCollections().then(({ collections }) => {
-          if (active) setSyncedCollections(collections ?? [])
-        }).catch(() => {})
-      }
+      if (tables.includes("kb_collections")) void refreshCollections()
     })
     return () => {
-      active = false
       unsubscribe()
     }
-  }, [refreshDocuments])
+  }, [refreshDocuments, refreshCollections])
 
   useEffect(() => {
     const update = () => setPendingUploads(listPendingUploads())
@@ -465,11 +479,12 @@ export function LibraryHubPage() {
   const jobDocIds = new Set(jobs.map((job) => job.document_id))
 
   function changeFilter(nextFilter: LibraryFilter) {
-    if (nextFilter !== "真题试卷") setMaterialFilter(nextFilter)
+    if (nextFilter !== "真题试卷" && nextFilter !== "公开资料") setMaterialFilter(nextFilter)
     if (nextFilter === filter) return
     const next = new URLSearchParams(searchParams)
     if (nextFilter === "真题试卷") next.set("tab", "papers")
     else if (nextFilter === "正在学习") next.set("tab", "studying")
+    else if (nextFilter === "公开资料") next.set("tab", "public")
     else next.delete("tab")
     setSearchParams(next, { replace: true })
   }
@@ -544,7 +559,7 @@ export function LibraryHubPage() {
             <SearchInput
               ref={searchRef}
               aria-label="搜索资料"
-              placeholder="搜索讲义、真题…"
+              placeholder={isPublicView ? "搜索公开资料…" : "搜索讲义、真题…"}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
@@ -555,16 +570,18 @@ export function LibraryHubPage() {
               {ongoingCount > 0 ? `继续刷题 · ${ongoingCount} 场` : "刷题记录"}
             </Link>
           </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            className={TOUCH_TARGET}
-            disabled={!hasSelectedCollection}
-            onClick={(event) => openPanel({ kind: "create" }, event.currentTarget)}
-          >
-            <FolderPlus aria-hidden />新建资料组
-          </Button>
+          {!isPublicView && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className={TOUCH_TARGET}
+              disabled={!hasSelectedCollection}
+              onClick={(event) => openPanel({ kind: "create" }, event.currentTarget)}
+            >
+              <FolderPlus aria-hidden />新建资料组
+            </Button>
+          )}
         </div>
 
         <div role="group" aria-label="资料类型" className="ios-scroll flex gap-1.5 overflow-x-auto p-0.5">
@@ -583,7 +600,7 @@ export function LibraryHubPage() {
           ))}
         </div>
 
-        {visibleCollections.length > 1 && (
+        {!isPublicView && visibleCollections.length > 1 && (
           <div role="group" aria-label="资料分区" className="ios-scroll flex gap-1.5 overflow-x-auto p-0.5">
             {visibleCollections.map((collection) => (
               <button
@@ -601,6 +618,10 @@ export function LibraryHubPage() {
           </div>
         )}
 
+        {isPublicView ? (
+          <PublicLibraryShelf query={query} onChanged={refreshAfterPublicChange} />
+        ) : (
+          <>
         {jobs.length > 0 && (
           <div className="tabular-nums [&>div:first-child]:divide-y [&>div:first-child]:divide-line-light [&>div:first-child]:rounded-none [&>div:first-child]:border-0 [&>div:first-child]:bg-transparent [&>div:first-child]:px-0 [&>div:first-child]:shadow-none max-md:[&_button]:min-h-[44px] max-md:[&_button]:min-w-[44px]">
             <QuestionGenJobsBanner jobs={jobs} />
@@ -711,6 +732,8 @@ export function LibraryHubPage() {
               <InsetGroup className={RESPONSIVE_LIST}><PlanRows plans={finishedPlans} /></InsetGroup>
             </CollapsibleContent>
           </Collapsible>
+        )}
+          </>
         )}
       </div>
 

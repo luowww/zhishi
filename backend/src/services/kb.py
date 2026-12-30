@@ -104,6 +104,8 @@ def _enqueue_document(db: Session, doc: Document) -> None:
                 "indexing_status": doc.indexing_status,
                 "segment_status": doc.segment_status,
                 "question_gen_status": doc.question_gen_status,
+                "public_item_id": doc.public_item_id,
+                "public_item_version": doc.public_item_version,
                 "created_at": doc.created_at.isoformat() if doc.created_at else None,
                 "updated_at": doc.updated_at.isoformat() if doc.updated_at else None,
             },
@@ -1165,8 +1167,15 @@ class KnowledgeBaseService:
         force_scanned: bool = False,
         async_parse: bool = False,
         group_id: Optional[str] = None,
+        public_item_id: Optional[str] = None,
+        public_item_version: Optional[str] = None,
+        allow_duplicate_content: bool = False,
     ) -> Document:
-        """上传入库：全局去重 + 存储 + 解析分发。async_parse=True 时解析放后台。"""
+        """上传入库：全局去重 + 存储 + 解析分发。async_parse=True 时解析放后台。
+
+        allow_duplicate_content=True（公开资料书架专用）：允许与已有文档内容相同，
+        生成一份归属独立的文档（不占用、不改动别人的文档）。普通上传仍按 409 拒绝。
+        """
         ext = parser.file_extension(filename)
         if ext not in parser.SUPPORTED_EXTENSIONS:
             raise AppError(f"不支持的文件类型: {ext}")
@@ -1176,7 +1185,7 @@ class KnowledgeBaseService:
 
         # 全局文件去重
         existing_doc = db.query(Document).filter(Document.content_hash == content_hash).first()
-        if existing_doc:
+        if existing_doc and not allow_duplicate_content:
             raise AppError("该文件已上传过，请勿重复上传", status_code=409)
 
         global_doc = db.query(GlobalDocument).filter(GlobalDocument.content_hash == content_hash).first()
@@ -1192,6 +1201,9 @@ class KnowledgeBaseService:
             # 那个窗口里数据库写着「排队中」但根本没人干活 —— 请求一旦在这窗口里中断
             # 或进程被杀，文档就永久卡在 pending（无线程、也没有任何重试能救）。
             indexing_status="processing",
+            # 公开资料书架下载入库时写入来源标识；普通上传保持 NULL
+            public_item_id=(public_item_id or None),
+            public_item_version=(public_item_version or None),
         )
         if not doc.id:
             from ..utils import new_id
@@ -1270,6 +1282,207 @@ class KnowledgeBaseService:
         # 另一台设备拉下来就是一堆指向不存在文档的孤儿分段（2026-12-04 平板上实测）。
         _enqueue_document(db, doc)
         _enqueue_segments(db, doc.id)
+        return doc
+
+    def _discard_staged_document(self, db: Session, doc_id: str) -> None:
+        """清理暂存/半成品文档：数据库行、分段、图片、文件都删掉，不动其它文档。"""
+        try:
+            db.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            db.query(DocumentSegment).filter(DocumentSegment.document_id == doc_id).delete(
+                synchronize_session=False
+            )
+            db.query(DocumentImage).filter(DocumentImage.document_id == doc_id).delete(
+                synchronize_session=False
+            )
+            db.query(Document).filter(Document.id == doc_id).delete(
+                synchronize_session=False
+            )
+            db.commit()
+        except Exception:  # noqa: BLE001
+            db.rollback()
+            logger.warning("清理暂存文档失败 doc=%s", doc_id, exc_info=True)
+        try:
+            storage.delete_document(doc_id)
+            storage.delete_thumbnail(doc_id)
+        except Exception:  # noqa: BLE001
+            logger.warning("清理暂存文档文件失败 doc=%s", doc_id, exc_info=True)
+
+    def replace_document_content(
+        self,
+        db: Session,
+        doc_id: str,
+        *,
+        filename: str,
+        content: bytes,
+        public_item_id: Optional[str] = None,
+        public_item_version: Optional[str] = None,
+    ) -> Document:
+        """用新文件原地替换已有文档的内容，**保留文档 ID 与全部学习记录**。
+
+        为什么这么做（Issue #26）：笔记、刷题会话/答题记录、辅导会话、学习计划都按
+        document_id 关联。以前更新公开资料是「先删旧文档再入库新文档」，删除会级联清掉
+        这些记录，且删除独立提交、新版本入库失败也回不来。这里改成：
+
+        1. 新版本先放进同库的**暂存文档**（独立 id、独立目录）完成解析与分段；
+        2. 暂存解析失败 → 丢弃暂存数据，正式文档的原文件、分段、版本号原样保留；
+        3. 暂存成功 → 文件目录与分段/图片行一次性切到正式文档 id 上，文档行原地更新
+           内容字段（id 不变），所有按 document_id 关联的用户数据继续有效；
+        4. 历史题目（question_provenance）保留，只把指向旧分段的 segment_id 置空
+           （与重新解析 `reparse_document` 的处理一致）。
+        """
+        doc = self.get_document(db, doc_id)
+        ext = parser.file_extension(filename)
+        if ext not in parser.SUPPORTED_EXTENSIONS:
+            raise AppError(f"不支持的文件类型: {ext}")
+        content_hash = sha256_hex(content)
+        from ..utils import new_id
+
+        staging_id = new_id()
+        staging = Document(
+            id=staging_id,
+            collection_id=doc.collection_id,
+            group_id=None,
+            display_name=filename[:255],
+            zone=doc.zone,
+            content_hash=content_hash,
+            file_type=parser.detect_file_type(filename),
+            indexing_status="processing",
+        )
+        db.add(staging)
+        db.commit()
+
+        try:
+            storage.save_original(staging_id, filename, content)
+            result = self._parse_and_ingest(db, staging, content, force_scanned=False)
+            if staging.indexing_status == "blocked":
+                raise AppError("新版本需要 OCR 解析，当前 OCR 服务不可用，已保留当前版本")
+            pages = result.get("pages") or []
+            staging.pdf_page_count = len(pages) if pages else None
+            staging.indexing_status = "completed"
+            staging.updated_at = datetime.now(timezone.utc)
+            db.commit()
+            self.segment_document(db, staging)
+            staging.segment_status = "completed"
+            db.commit()
+        except Exception as exc:
+            logger.warning(
+                "公开资料更新暂存失败，保留原版本 doc=%s: %s", doc_id, exc, exc_info=True
+            )
+            self._discard_staged_document(db, staging_id)
+            if isinstance(exc, AppError):
+                raise
+            raise AppError("新版本解析失败，已保留当前可用版本") from exc
+
+        # ---- 切换：先搬目录（出问题可恢复），再在一个事务里切 DB ----
+        _cancel_parse(doc_id)
+        docs_root = storage.document_dir(doc_id).parent
+        live_dir = storage.document_dir(doc_id)
+        stage_dir = storage.document_dir(staging_id)
+        backup_dir = docs_root / f".backup-{doc_id}-{new_id()[:8]}"
+        moved_old = False
+        try:
+            if live_dir.exists():
+                live_dir.rename(backup_dir)
+                moved_old = True
+            stage_dir.rename(live_dir)
+        except Exception as exc:
+            if moved_old and backup_dir.exists() and not live_dir.exists():
+                backup_dir.rename(live_dir)
+            self._discard_staged_document(db, staging_id)
+            raise AppError("更新失败，已保留当前可用版本") from exc
+
+        def _restore_dirs() -> None:
+            try:
+                if live_dir.exists():
+                    shutil.rmtree(str(live_dir), ignore_errors=True)
+                if moved_old and backup_dir.exists():
+                    backup_dir.rename(live_dir)
+            except Exception:  # noqa: BLE001
+                logger.error("恢复文档目录失败 doc=%s", doc_id, exc_info=True)
+
+        try:
+            existing_tables = set(sa_inspect(db.get_bind()).get_table_names())
+            for table in ("question_provenance", "user_question_refs", "tutor_sessions"):
+                if table in existing_tables:
+                    db.execute(
+                        sql_text(f"UPDATE {table} SET segment_id = NULL WHERE document_id = :d"),
+                        {"d": doc_id},
+                    )
+            db.query(DocumentSegment).filter(DocumentSegment.document_id == doc_id).delete(
+                synchronize_session=False
+            )
+            db.query(DocumentImage).filter(DocumentImage.document_id == doc_id).delete(
+                synchronize_session=False
+            )
+            # 暂存文档的分段/图片归到正式文档名下（ID 保留，引用不断）
+            db.query(DocumentSegment).filter(
+                DocumentSegment.document_id == staging_id
+            ).update({"document_id": doc_id}, synchronize_session=False)
+            db.query(DocumentImage).filter(
+                DocumentImage.document_id == staging_id
+            ).update({"document_id": doc_id}, synchronize_session=False)
+
+            doc = self.get_document(db, doc_id)
+            doc.display_name = filename[:255]
+            doc.content_hash = content_hash
+            doc.file_type = staging.file_type
+            doc.pdf_page_count = staging.pdf_page_count
+            doc.is_scanned_pdf = bool(staging.is_scanned_pdf)
+            doc.parse_reason = staging.parse_reason
+            doc.indexing_status = "completed"
+            doc.segment_status = "completed"
+            if public_item_id is not None:
+                doc.public_item_id = public_item_id
+            if public_item_version is not None:
+                doc.public_item_version = public_item_version
+            doc.updated_at = datetime.now(timezone.utc)
+
+            global_doc = (
+                db.query(GlobalDocument)
+                .filter(GlobalDocument.content_hash == content_hash)
+                .first()
+            )
+            if global_doc is None:
+                original_path = storage.original_path(doc_id)
+                global_doc = GlobalDocument(
+                    content_hash=content_hash,
+                    original_filename=filename[:255],
+                    mime_type=ext,
+                    file_size=len(content),
+                    storage_path=str(original_path or ""),
+                )
+                db.add(global_doc)
+                db.flush()
+            doc.global_document_id = global_doc.id
+
+            db.query(Document).filter(Document.id == staging_id).delete(
+                synchronize_session=False
+            )
+            db.commit()
+        except Exception as exc:
+            db.rollback()
+            _restore_dirs()
+            self._discard_staged_document(db, staging_id)
+            logger.warning("公开资料切换失败，已回滚 doc=%s: %s", doc_id, exc, exc_info=True)
+            raise AppError("更新失败，已保留当前可用版本") from exc
+
+        # 切换成功：清理旧目录备份与旧缩略图
+        shutil.rmtree(str(backup_dir), ignore_errors=True)
+        storage.delete_thumbnail(doc_id)
+
+        parsed_text = storage.read_parsed(doc_id) or ""
+        if parsed_text.strip():
+            try:
+                chroma_store.index_document(doc_id, parsed_text)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("向量化失败 doc=%s: %s", doc_id, e)
+        _emit_document_parsed(doc, text_len=len(parsed_text))
+        _emit_document_imported(doc, text_len=len(parsed_text), reparsed=True)
+        _enqueue_document(db, doc)
+        _enqueue_segments(db, doc_id)
         return doc
 
     def reparse_document(

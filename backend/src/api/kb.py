@@ -464,14 +464,23 @@ def _attach_material_kinds(db: Session, result: dict) -> dict:
     if not ids:
         return result
     kind_map: dict[str, tuple[str, str | None]] = {}
+    public_map: dict[str, tuple[str, str | None]] = {}
     try:
-        for doc_id, kind, title in (
-            db.query(Document.id, Document.material_kind, Document.material_kind_title)
+        for doc_id, kind, title, public_item_id, public_item_version in (
+            db.query(
+                Document.id,
+                Document.material_kind,
+                Document.material_kind_title,
+                Document.public_item_id,
+                Document.public_item_version,
+            )
             .filter(Document.id.in_(ids))
             .all()
         ):
             if kind:
                 kind_map[str(doc_id)] = (str(kind), title)
+            if public_item_id:
+                public_map[str(doc_id)] = (str(public_item_id), public_item_version)
     except Exception:  # noqa: BLE001
         pass
     try:
@@ -486,9 +495,13 @@ def _attach_material_kinds(db: Session, result: dict) -> dict:
     except Exception:  # noqa: BLE001
         exam_ids = set()
     for d in docs:
+        doc_id = str(d.get("id") or "")
+        if "public_item_id" not in d:
+            public = public_map.get(doc_id)
+            if public:
+                d["public_item_id"], d["public_item_version"] = public[0], public[1]
         if d.get("material_kind"):
             continue
-        doc_id = str(d.get("id") or "")
         kind = kind_map.get(doc_id)
         if kind:
             d["material_kind"], d["material_kind_title"] = kind[0], kind[1]
@@ -526,6 +539,8 @@ def _attach_material_kinds(db: Session, result: dict) -> dict:
             "group_id": doc.group_id,
             "material_kind": doc.material_kind,
             "material_kind_title": doc.material_kind_title,
+            "public_item_id": doc.public_item_id,
+            "public_item_version": doc.public_item_version,
             "created_at": doc.created_at.isoformat() if doc.created_at else None,
             "updated_at": doc.updated_at.isoformat() if doc.updated_at else None,
             "local_pending": True,
@@ -618,6 +633,8 @@ def list_documents(
             pdf_page_count=d.pdf_page_count,
             zone=d.zone,
             group_id=d.group_id,
+            public_item_id=d.public_item_id,
+            public_item_version=d.public_item_version,
         ))
     return {**data, "documents": docs}
 

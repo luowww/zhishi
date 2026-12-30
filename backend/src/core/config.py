@@ -39,6 +39,8 @@ _DEFAULTS = {
     # 扫描件优先走 zhixu 网关的 /v1/ocr（登录 zhixu 后就不用自己配 MinerU token）；
     # 关掉则回到本地 mineru-api / mineru.net。网关失败会自动回退本地。
     "ocr_via_gateway": True,
+    # 公开资料书架：远端 catalog.json 地址（HTTPS，同源下载 + 大小/SHA-256 校验）
+    "public_library_url": "https://bamborder.com/zhishi-updates/public-library/catalog.json",
 }
 
 class Config:
@@ -204,6 +206,16 @@ class Config:
     @property
     def question_gen_max_pages(self) -> int:
         return max(1, int(self._data.get("question_gen_max_pages", 30)))
+
+    @property
+    def public_library_url(self) -> str:
+        """公开资料目录地址：环境变量 > config.yml > 生产默认。"""
+        raw = (
+            os.environ.get("ZHISHI_PUBLIC_LIBRARY_URL")
+            or self._data.get("public_library_url")
+            or "https://bamborder.com/zhishi-updates/public-library/catalog.json"
+        )
+        return str(raw).strip()
 
     @property
     def mineru_mode(self) -> str:

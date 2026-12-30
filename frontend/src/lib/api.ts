@@ -1284,6 +1284,85 @@ export const kbApi = {
   },
 }
 
+// ─── 公开资料书架（官方公开资料 + 开放教材） ─────────────
+
+export interface PublicLibraryLicense {
+  id: string
+  name: string
+  url?: string | null
+  commercial_use?: boolean
+  share_alike?: boolean
+  attribution: string
+  modifications?: string | null
+  source_url?: string | null
+  notes?: string | null
+}
+
+export interface PublicLibraryInstalled {
+  document_id: string
+  version: string
+  status: string
+}
+
+export interface PublicLibraryItem {
+  id: string
+  group: string
+  title: string
+  subtitle?: string | null
+  summary: string
+  category: string
+  version: string
+  file_name: string
+  path: string
+  file_type: string
+  size: number
+  sha256: string
+  pages?: number | null
+  license: PublicLibraryLicense
+  installed: PublicLibraryInstalled | null
+  update_available: boolean
+}
+
+export interface PublicLibraryGroup {
+  id: string
+  name: string
+  description: string
+}
+
+export interface PublicLibraryCatalog {
+  schema_version: number
+  catalog_version: string
+  generated_at?: string
+  groups: PublicLibraryGroup[]
+  items: PublicLibraryItem[]
+  source?: string
+  fetched_at?: string
+}
+
+export interface PublicLibraryInstallStart {
+  status: string
+  job_id?: string | null
+  document_id?: string | null
+  message?: string
+}
+
+export const publicLibraryApi = {
+  /** 远端目录（后端缓存 5 分钟；refresh=true 立即重新拉取） */
+  catalog(refresh = false) {
+    return request<PublicLibraryCatalog>(
+      "GET",
+      `/api/v1/public-library/catalog${refresh ? "?refresh=true" : ""}`,
+    )
+  },
+  /** 开始下载并加入资料库；进度与结果轮询 kbApi.getJob(job_id) */
+  install(itemId: string, force = false) {
+    return request<PublicLibraryInstallStart>("POST", "/api/v1/public-library/install", {
+      item_id: itemId,
+      force,
+    })
+  },
+}
+
 // ─── 扫描件解析 ────────────────────────────────────────
 
 export interface DocParsePage {

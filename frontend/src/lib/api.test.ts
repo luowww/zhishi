@@ -17,6 +17,7 @@ import {
   companionApi,
   notesApi,
   normalizeApiBase,
+  publicLibraryApi,
   getApiBase,
   setApiBase,
   checkServerHealth,
@@ -407,6 +408,25 @@ describe("kbApi", () => {
     expect(calls[0].body).toBeInstanceOf(FormData)
     expect((calls[0].body as FormData).get("collection_id")).toBe("c1")
     expect(progress).toEqual([0.5])
+  })
+})
+
+describe("publicLibraryApi", () => {
+  it("catalog / catalog(refresh) 请求公开资料目录", async () => {
+    const { calls } = installFetchMock()
+    setApiBase(BASE)
+    await publicLibraryApi.catalog()
+    await publicLibraryApi.catalog(true)
+    expect(calls[0]).toMatchObject({ method: "GET", url: `${BASE}/api/v1/public-library/catalog` })
+    expect(calls[1]).toMatchObject({ method: "GET", url: `${BASE}/api/v1/public-library/catalog?refresh=true` })
+  })
+
+  it("install 提交 item_id 与 force", async () => {
+    const { calls } = installFetchMock()
+    setApiBase(BASE)
+    await publicLibraryApi.install("textbook-ula", true)
+    expect(calls[0]).toMatchObject({ method: "POST", url: `${BASE}/api/v1/public-library/install` })
+    expect(calls[0].body).toEqual({ item_id: "textbook-ula", force: true })
   })
 })
 

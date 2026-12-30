@@ -40,6 +40,8 @@ export function mapKbDocument(d: Record<string, unknown>, zone?: string): Knowle
     warning: d.warning ? String(d.warning) : undefined,
     zone: zone || (d.zone ? String(d.zone) : undefined),
     group_id: d.group_id ? String(d.group_id) : null,
+    public_item_id: d.public_item_id ? String(d.public_item_id) : null,
+    public_item_version: d.public_item_version ? String(d.public_item_version) : null,
     wordCount: Number(d.word_count || d.wordCount || 0),
     updatedAt: String(d.updated_at || d.updatedAt || "—"),
   }

@@ -48,6 +48,7 @@ docs/
 | [DEV_GUIDE.md](./guides/DEV_GUIDE.md) | 开发环境、代码结构、API 写法 |
 | [DEPLOY_FRONTEND.md](./guides/DEPLOY_FRONTEND.md) | 前端构建与部署 |
 | [electron-开发现状.md](./guides/electron-开发现状.md) | Electron 桌面端现状与打包 |
+| [公开资料书架.md](./guides/公开资料书架.md) | 公开资料/开放教材的 catalog 结构、发布流程、合规红线与测试 |
 | [FEATURES.md](./guides/FEATURES.md) | 功能全景、使用方式、逐功能实现拆解与设计说明 |
 | [IMPLEMENTATION.md](./guides/IMPLEMENTATION.md) | 实现总览 |
 | [PLAN.md](./guides/PLAN.md) | 计划/待办 |

@@ -17,6 +17,7 @@
 const crypto = require("crypto");
 const fs = require("fs");
 const fsp = require("fs/promises");
+const os = require("os");
 const path = require("path");
 const { Readable } = require("stream");
 const { pipeline } = require("stream/promises");
@@ -78,6 +79,16 @@ function readRuntimeVersion(backendDir) {
 
 function stagingRootFor(backendDir) {
   return path.join(backendDir, STAGING_DIR_NAME);
+}
+
+/**
+ * 整包安装器的默认下载目录（必须在安装目录之外）。
+ * 升级时 NSIS 会先跑旧卸载器，它会把整个 $INSTDIR 改名到临时目录；
+ * 如果安装包自身放在 $INSTDIR 内，正在运行的安装包被锁会导致旧卸载器失败：
+ * "Failed to uninstall old application files"，静默升级直接中断。
+ */
+function defaultInstallerDir() {
+  return path.join(os.tmpdir(), "zhishi-updates", "installers");
 }
 
 async function writeJsonAtomic(filePath, data) {
@@ -374,10 +385,16 @@ async function prepareInstallerDownload(options) {
   if (!artifact || !artifact.url) throw new Error("更新清单缺少安装包地址");
   const targetVersion = normalizeVersion(version);
   if (!targetVersion) throw new Error("更新清单缺少版本号");
+  // 安装包放到安装目录之外：升级时旧卸载器要改名 $INSTDIR 里的全部文件，不能锁住自己
+  const installerDir = options && options.installerDir
+    ? path.resolve(options.installerDir)
+    : defaultInstallerDir();
 
   const root = stagingRootFor(backendDir);
   await fsp.rm(root, { recursive: true, force: true }).catch(() => {});
-  await fsp.mkdir(path.join(root, "downloads"), { recursive: true });
+  await fsp.mkdir(root, { recursive: true });
+  await fsp.rm(installerDir, { recursive: true, force: true }).catch(() => {});
+  await fsp.mkdir(installerDir, { recursive: true });
   const urlPath = (() => {
     try {
       return new URL(artifact.url).pathname;
@@ -387,7 +404,7 @@ async function prepareInstallerDownload(options) {
   })();
   const baseName = path.basename(urlPath) || `Zhishi-Setup-${safeVersionTag(targetVersion)}.exe`;
   const fileName = baseName.replace(/[^0-9A-Za-z._-]/g, "_");
-  const installerPath = path.join(root, "downloads", fileName);
+  const installerPath = path.join(installerDir, fileName);
   await downloadFile(fetchImpl, artifact.url, installerPath, {
     expectedSha256: artifact.sha256,
     expectedSize: artifact.size,
@@ -582,7 +599,8 @@ async function rollbackAppliedUpdate(backendDir) {
  * 应用待生效更新（仅 frontend/runtime；安装包返回 installer-pending 由主进程提示）。
  * 替换成功后保留旧版本备份与 journal，等主进程确认启动成功后再清理。
  */
-async function applyPendingUpdate(backendDir) {
+async function applyPendingUpdate(backendDir, options) {
+  const opts = options || {};
   const recovery = await recoverInterruptedUpdate(backendDir);
   if (recovery.rolledBack) {
     return { applied: false, reason: "rolled-back-interrupted", version: recovery.version, type: recovery.type };
@@ -594,7 +612,8 @@ async function applyPendingUpdate(backendDir) {
   const pending = await readPending(backendDir);
   if (!pending) return { applied: false, reason: "no-pending" };
   if (pending.type === "installer") {
-    const installerPath = path.join(stagingRootFor(backendDir), "downloads", pending.file);
+    const installerDir = opts.installerDir ? path.resolve(opts.installerDir) : defaultInstallerDir();
+    const installerPath = path.join(installerDir, pending.file);
     if (!fs.existsSync(installerPath)) {
       await fsp.rm(path.join(stagingRootFor(backendDir), PENDING_FILE), { force: true }).catch(() => {});
       return { applied: false, reason: "installer-missing" };
@@ -660,6 +679,42 @@ async function cleanupOldBackups(backendDir) {
     /* ignore */
   }
   return { skipped: false };
+}
+
+/** 主进程传入 userData：安装包落在 userData/updates/installers，位于安装目录之外且跨重启保留。 */
+function installerDirFor(userDataDir) {
+  return path.join(userDataDir, "updates", "installers");
+}
+
+/**
+ * 清理不再需要的整包下载（启动时调用）：
+ * 只有「存在待安装的 installer pending 且当前版本仍低于它」时保留安装包与 pending；
+ * 已升级完成 / 安装包丢失 / 版本已达标时清掉安装包目录和 pending.json，避免残留 240MB。
+ */
+async function cleanupInstallerDownloads(backendDir, installerDir) {
+  const dir = installerDir ? path.resolve(installerDir) : defaultInstallerDir();
+  try {
+    const pending = await readPending(backendDir);
+    const current = readRuntimeVersion(backendDir);
+    const keep = Boolean(
+      pending &&
+        pending.type === "installer" &&
+        pending.file &&
+        fs.existsSync(path.join(dir, pending.file)) &&
+        compareVersions(current, pending.version) < 0,
+    );
+    if (keep) return { cleaned: false, kept: pending.file };
+    await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+    if (pending && pending.type === "installer") {
+      const root = stagingRootFor(backendDir);
+      await fsp.rm(path.join(root, PENDING_FILE), { force: true }).catch(() => {});
+      const left = await fsp.readdir(root).catch(() => []);
+      if (left.length === 0) await fsp.rm(root, { recursive: true, force: true }).catch(() => {});
+    }
+    return { cleaned: true, kept: "" };
+  } catch {
+    return { cleaned: false, kept: "" };
+  }
 }
 
 async function treeStats(target) {
@@ -756,17 +811,30 @@ async function removeUserDataBackup(backupDir) {
   return !fs.existsSync(backupDir);
 }
 
+/** 重启新版本时附加的命令行参数（仅测试环境用，如无 GPU 机器需 --disable-gpu）。 */
+function normalizeRelaunchArgs(value) {
+  const text = String(value == null ? "" : value).trim();
+  if (!text) return "";
+  // 会写进 .cmd 脚本，拒绝 cmd 元字符换行等危险字符
+  if (!/^[A-Za-z0-9 _\-=./:]+$/.test(text)) throw new Error("非法的重启参数");
+  return text;
+}
+
 function writeInstallerScript(options) {
   const { installerPath, appExePath, scriptPath, installDir } = options || {};
   if (!installerPath || !appExePath || !scriptPath) throw new Error("缺少安装脚本参数");
+  const relaunchArgs = normalizeRelaunchArgs(
+    options && options.relaunchArgs !== undefined ? options.relaunchArgs : process.env.ZHISHI_UPDATE_RELAUNCH_ARGS,
+  );
   const quote = (value) => `"${String(value).replace(/"/g, '""')}"`;
   // NSIS 的 /D= 必须放在最后且不能加引号（路径含空格时由 NSIS 读取整行剩余部分）
   const installerArgs = installDir ? `/S /D=${installDir}` : "/S";
+  const relaunch = `start "" ${quote(appExePath)}${relaunchArgs ? ` ${relaunchArgs}` : ""}`;
   const lines = [
     "@echo off",
     "timeout /t 2 /nobreak >nul",
     `start "" /wait ${quote(installerPath)} ${installerArgs}`,
-    `if exist ${quote(appExePath)} start "" ${quote(appExePath)}`,
+    `if exist ${quote(appExePath)} ${relaunch}`,
   ];
   fs.mkdirSync(path.dirname(scriptPath), { recursive: true });
   fs.writeFileSync(scriptPath, `${lines.join("\r\n")}\r\n`, "utf8");
@@ -787,6 +855,8 @@ module.exports = {
   safeVersionTag,
   readRuntimeVersion,
   stagingRootFor,
+  defaultInstallerDir,
+  installerDirFor,
   decideUpdate,
   fetchManifest,
   downloadFile,
@@ -800,6 +870,7 @@ module.exports = {
   confirmAppliedUpdate,
   rollbackAppliedUpdate,
   cleanupOldBackups,
+  cleanupInstallerDownloads,
   backupUserData,
   restoreUserDataBackup,
   removeUserDataBackup,

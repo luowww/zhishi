@@ -440,7 +440,7 @@ function registerIpc() {
         if (!pending)
             return { ok: false, message: "没有已下载的更新" };
         if (pending.type === "installer") {
-            const installerPath = path.join(updater.stagingRootFor(backendDir), "downloads", pending.file);
+            const installerPath = path.join(installerDownloadDir(), pending.file);
             return await launchDownloadedInstaller(installerPath);
         }
         return await restartAndApplyUpdate();
@@ -490,6 +490,12 @@ async function waitForBackendStopped(maxMs) {
         await new Promise((resolve) => setTimeout(resolve, 250));
     }
     return false;
+}
+/** 整包安装器的下载目录：放在 userData 下、安装目录之外。
+ *  若放在安装目录内，升级时旧卸载器改名 $INSTDIR 会因安装包自身被锁而失败
+ *  （"Failed to uninstall old application files"）。 */
+function installerDownloadDir() {
+    return updater.installerDirFor(electron_1.app.getPath("userData"));
 }
 /** 整包升级前的数据备份放在安装目录之外（userData），卸载/覆盖安装都碰不到 */
 function dataBackupDir() {
@@ -541,7 +547,7 @@ async function applyPendingResourceUpdateOnStartup() {
         await updater.cleanupOldBackups(backendDir);
         // 3. 有待应用更新：在启动后端之前分步替换，旧版本备份保留到启动成功后
         if (!pendingAppliedUpdateVersion) {
-            const result = await updater.applyPendingUpdate(backendDir);
+            const result = await updater.applyPendingUpdate(backendDir, { installerDir: installerDownloadDir() });
             if (result.applied) {
                 pendingAppliedUpdateVersion = result.version;
                 pushLog(`已应用更新 v${result.version}（${result.type}），等待后端启动确认`, "sys");
@@ -751,7 +757,7 @@ async function restartAndApplyUpdate() {
         return { ok: false, message };
     }
     try {
-        const result = await updater.applyPendingUpdate(currentBackendDir());
+        const result = await updater.applyPendingUpdate(currentBackendDir(), { installerDir: installerDownloadDir() });
         if (!result.applied) {
             const message = "没有找到可应用的更新包";
             emitUpdateState({ status: "error", error: message });
@@ -801,6 +807,7 @@ async function runInstallerUpdateFlow(decision) {
         version: decision.version,
         artifact,
         notes: decision.notes || "",
+        installerDir: installerDownloadDir(),
         fetchImpl: (url, init) => updatesFetch(url, init),
         onProgress: (p) => {
             const now = Date.now();
@@ -908,7 +915,7 @@ async function handleStartupUpdateFlow() {
     try {
         const pending = await updater.readPending(backendDir);
         if (pending && pending.type === "installer") {
-            const installerPath = path.join(updater.stagingRootFor(backendDir), "downloads", pending.file);
+            const installerPath = path.join(installerDownloadDir(), pending.file);
             if (fs.existsSync(installerPath)) {
                 updatePromptedVersion = pending.version;
                 emitUpdateState({
@@ -959,6 +966,14 @@ async function createWindow() {
     }
     await confirmStartupUpdate();
     await cleanupDataBackupAfterReady();
+    try {
+        const cleaned = await updater.cleanupInstallerDownloads(currentBackendDir(), installerDownloadDir());
+        if (cleaned.cleaned)
+            pushLog("已清理不再需要的安装包下载", "sys");
+    }
+    catch {
+        /* 清理失败不影响启动 */
+    }
     mainWindow = new electron_1.BrowserWindow({
         width: 1440,
         height: 960,

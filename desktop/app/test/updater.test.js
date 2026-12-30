@@ -313,13 +313,16 @@ test("运行时更新：替换 exe 与 _internal，保留用户数据；损坏�
   });
 });
 
-test("installer 更新：下载安装包、生成待安装记录与静默安装脚本", async () => {
+test("installer 更新：下载安装包、生成待安装记录与静默安装脚本（安装包落在安装目录之外）", async () => {
   await withTempDir(async (dir) => {
-    const backendDir = path.join(dir, "zhishi-backend");
+    const backendDir = path.join(dir, "app", "zhishi-backend");
+    const installerDir = path.join(dir, "userdata", "updates", "installers");
     await fsp.mkdir(backendDir, { recursive: true });
+    await fsp.writeFile(path.join(backendDir, "VERSION"), "0.5.0\n");
     const exeBuf = Buffer.from("fake-installer");
     const prepared = await updater.prepareInstallerDownload({
       backendDir,
+      installerDir,
       version: "0.6.0",
       artifact: {
         url: "https://example.com/Zhishi-Setup-0.6.0.exe",
@@ -331,7 +334,10 @@ test("installer 更新：下载安装包、生成待安装记录与静默安装�
     });
     assert.equal(prepared.file, "Zhishi-Setup-0.6.0.exe");
     assert.equal(await fsp.readFile(prepared.installerPath, "utf8"), "fake-installer");
-    const result = await updater.applyPendingUpdate(backendDir);
+    // 不能在安装目录内，否则升级时旧卸载器改名 $INSTDIR 会因安装包自身被锁而失败
+    assert.equal(prepared.installerPath, path.join(installerDir, "Zhishi-Setup-0.6.0.exe"));
+    assert.equal(fs.existsSync(path.join(backendDir, ".zhishi-updates", "downloads")), false);
+    const result = await updater.applyPendingUpdate(backendDir, { installerDir });
     assert.equal(result.applied, false);
     assert.equal(result.reason, "installer-pending");
     assert.equal(result.installerPath, prepared.installerPath);
@@ -346,6 +352,39 @@ test("installer 更新：下载安装包、生成待安装记录与静默安装�
     assert.match(script, /timeout \/t 2/);
     assert.match(script, /\/wait ".*Zhishi-Setup-0\.6\.0\.exe" \/S/);
     assert.match(script, /start "" "C:\\Program Files\\Zhishi\\Zhishi\.exe"/);
+  });
+});
+
+test("cleanupInstallerDownloads：有待安装且版本仍低时保留，升级完成后清除", async () => {
+  await withTempDir(async (dir) => {
+    const backendDir = path.join(dir, "app", "zhishi-backend");
+    const installerDir = path.join(dir, "userdata", "updates", "installers");
+    await fsp.mkdir(backendDir, { recursive: true });
+    await fsp.writeFile(path.join(backendDir, "VERSION"), "0.5.0\n");
+    const exeBuf = Buffer.from("fake-installer");
+    const prepared = await updater.prepareInstallerDownload({
+      backendDir,
+      installerDir,
+      version: "0.6.0",
+      artifact: {
+        url: "https://example.com/Zhishi-Setup-0.6.0.exe",
+        sha256: sha256(exeBuf),
+        size: exeBuf.length,
+      },
+      fetchImpl: fakeFetch(exeBuf),
+    });
+    const kept = await updater.cleanupInstallerDownloads(backendDir, installerDir);
+    assert.equal(kept.cleaned, false);
+    assert.equal(fs.existsSync(prepared.installerPath), true);
+    assert.ok(await updater.readPending(backendDir));
+
+    // 升级到 0.6.0 之后：旧安装包与 pending 都应清掉
+    await fsp.writeFile(path.join(backendDir, "VERSION"), "0.6.0\n");
+    const cleaned = await updater.cleanupInstallerDownloads(backendDir, installerDir);
+    assert.equal(cleaned.cleaned, true);
+    assert.equal(fs.existsSync(installerDir), false);
+    assert.equal(await updater.readPending(backendDir), null);
+    assert.equal(fs.existsSync(path.join(backendDir, ".zhishi-updates")), false);
   });
 });
 
@@ -589,6 +628,36 @@ test("安装脚本指定安装目录时 /D= 放在最后且不加引号", () => 
       /\/wait "C:\\Users\\a b\\downloads\\Zhishi-Setup-0\.6\.0\.exe" \/S \/D=C:\\Program Files\\Zhishi\r?\n/,
     );
     assert.doesNotMatch(script, /\/D="|"\/D=/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("安装脚本重启参数：仅在显式提供时附加，拒绝 cmd 元字符", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zhishi-installer-relaunch-"));
+  try {
+    const scriptPath = path.join(dir, "run.cmd");
+    const base = {
+      installerPath: "C:\\temp\\Zhishi-Setup-0.6.0.exe",
+      appExePath: "C:\\Program Files\\Zhishi\\Zhishi.exe",
+      scriptPath,
+    };
+    updater.writeInstallerScript({ ...base, relaunchArgs: "--disable-gpu --no-sandbox" });
+    const withArgs = fs.readFileSync(scriptPath, "utf8");
+    assert.match(withArgs, /start "" "C:\\Program Files\\Zhishi\\Zhishi\.exe" --disable-gpu --no-sandbox\r?\n/);
+
+    // 正常用户环境：不附加任何参数
+    updater.writeInstallerScript({ ...base, relaunchArgs: "" });
+    const plain = fs.readFileSync(scriptPath, "utf8");
+    assert.match(plain, /start "" "C:\\Program Files\\Zhishi\\Zhishi\.exe"\r?\n/);
+
+    for (const bad of ["--x & calc", "--x | more", "--x > out", "--x\r\nwhoami", "--x ^ y", "--x %PATH%"]) {
+      assert.throws(
+        () => updater.writeInstallerScript({ ...base, relaunchArgs: bad }),
+        /非法的重启参数/,
+        `应拒绝 ${JSON.stringify(bad)}`,
+      );
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

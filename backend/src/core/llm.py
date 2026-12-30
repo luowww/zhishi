@@ -39,30 +39,86 @@ MODEL_CONTEXT_TOKENS = max(
 _BACKEND_DIR = Path(__file__).resolve().parent.parent.parent
 
 
+_MODEL_ERROR_CODES = frozenset(
+    {
+        "MODEL_NOT_AVAILABLE",
+        "MODEL_FORBIDDEN",
+        "model_price_unavailable",
+        "model_output_budget_unavailable",
+    }
+)
+_MODEL_ERROR_HINTS = (
+    "MODEL_NOT_AVAILABLE",
+    "MODEL_FORBIDDEN",
+    "model_price_unavailable",
+    "model_output_budget_unavailable",
+    "该模型当前不可用",
+    "当前账号无权使用该模型",
+    "模型尚未配置完整计费价格",
+    "默认输出预算",
+)
+
+
+def _api_error_payload(exc: BaseException) -> tuple[str, str]:
+    """从 ``error_details`` 解析 ``(code, message)``，兼容 OpenAI 与 FastAPI 形状。"""
+    raw = getattr(exc, "error_details", "") or ""
+    if not isinstance(raw, str) or not raw.strip():
+        return "", ""
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return "", ""
+    if not isinstance(data, dict):
+        return "", ""
+    code = str(data.get("code") or "").strip()
+    message = ""
+    err = data.get("error")
+    if isinstance(err, dict):
+        code = code or str(err.get("code") or "").strip()
+        if isinstance(err.get("message"), str):
+            message = err["message"].strip()
+    detail = data.get("detail")
+    if isinstance(detail, dict):
+        code = code or str(detail.get("code") or "").strip()
+        if isinstance(detail.get("message"), str):
+            message = message or detail["message"].strip()
+    elif isinstance(detail, str) and detail.strip():
+        message = message or detail.strip()
+    if not message:
+        top_message = data.get("message")
+        if isinstance(top_message, str) and top_message.strip():
+            message = top_message.strip()
+    return code, message
+
+
 def _api_error_detail(exc: BaseException) -> str:
     """从 ``APIRequestFailed.error_details`` 里挖出服务端给的**人话**。
 
     两种形状都认：OpenAI 的 ``{"error": {"message": ...}}`` 和 FastAPI 的
-    ``{"detail": ...}``。挖不出来返回空串（调用方走兜底）。
+    ``{"detail": ...}``（含 ``detail`` 为 ``{code, message}`` 字典的形状）。
     """
-    raw = getattr(exc, "error_details", "") or ""
-    if not isinstance(raw, str) or not raw.strip():
+    _code, message = _api_error_payload(exc)
+    return message
+
+
+def _gateway_model_error_message(exc: BaseException) -> str:
+    """网关拒绝模型（不可用 / 无权 / 未配置计费）时给出明确且可执行的提示。
+
+    只影响用户可见文案：不重试、不自动切回默认模型、不绕过网关。
+    """
+    code, message = _api_error_payload(exc)
+    probe = f"{code} {message} {getattr(exc, 'error_details', '') or ''} {exc}"
+    if code not in _MODEL_ERROR_CODES and not any(hint in probe for hint in _MODEL_ERROR_HINTS):
         return ""
     try:
-        data = json.loads(raw)
-    except (TypeError, ValueError):
-        return ""
-    if not isinstance(data, dict):
-        return ""
-    err = data.get("error")
-    if isinstance(err, dict):
-        message = err.get("message")
-        if isinstance(message, str) and message.strip():
-            return message.strip()
-    detail = data.get("detail")
-    if isinstance(detail, str) and detail.strip():
-        return detail.strip()
-    return ""
+        from .config import config
+
+        current = config.gateway_model
+    except Exception:  # noqa: BLE001 - 读不到模型名也能给出提示
+        current = ""
+    reason = message or "云端网关未启用该模型"
+    label = f"（{current}）" if current else ""
+    return f"当前模型不可用{label}：{reason}。请到「设置 → 云端 LLM 网关」切换可用模型。"
 
 
 def format_agent_error(exc: BaseException) -> str:
@@ -77,6 +133,9 @@ def format_agent_error(exc: BaseException) -> str:
     非 HTTP 异常（``TimeoutError`` 等 ``str(e)`` 为空的）**必须带上类型名**，
     否则界面上只剩一对空括号。
     """
+    model_error = _gateway_model_error_message(exc)
+    if model_error:
+        return model_error
     detail = _api_error_detail(exc)
     try:
         from tina.core.error import classify_api_error

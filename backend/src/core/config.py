@@ -306,6 +306,19 @@ class Config:
         return str(raw).strip() or "deepseek-flash"
 
     @property
+    def gateway_model_source(self) -> str:
+        """当前 ``gateway_model`` 的来源：``env`` / ``config`` / ``default``。
+
+        设置页只改 ``config.yml`` 的 ``gateway_model``；若部署侧显式设置了
+        ``ZHIXU_GATEWAY_MODEL`` 环境变量，则以环境变量为准（设置页只读提示）。
+        """
+        if str(os.environ.get("ZHIXU_GATEWAY_MODEL") or "").strip():
+            return "env"
+        if str(self._data.get("gateway_model") or "").strip():
+            return "config"
+        return "default"
+
+    @property
     def zhixu_base_url(self) -> str:
         """zhixu 服务器地址（config.yml 的 ``zhixu.base_url``，默认 http://127.0.0.1:8765）。"""
         raw = self._data.get("zhixu") or {}

@@ -123,13 +123,25 @@ class MineruSettingsUpdate(BaseModel):
 # 旧接口兼容视图保留。
 
 
+class LlmModelOption(BaseModel):
+    """网关内可选模型（只含模型名与展示信息；供应商地址与密钥由服务端管理）。"""
+
+    model_id: str  # 网关实际接受的 model 值（LLM_MODEL_REGISTRY 的 model_id）
+    display_name: str
+    provider_id: str
+    provider_name: str
+    tags: list[str] = Field(default_factory=list)
+    recommended: bool = False
+    default: bool = False
+
+
 class LlmSettingsOut(BaseModel):
     api_key: str = ""  # 打码后的（sk-****abcd）
     api_key_set: bool = False
-    base_url: str = ""
-    model_name: str = ""
+    base_url: str = ""  # 网关地址（由云端下发，客户端不修改）
+    model_name: str = ""  # 当前请求携带的网关 model 值
     env_path: str = ""
-    # 路由状态：gateway=云端网关就绪；tina_env=旧接口兼容视图（运行时不会自动回退 tina.env）
+    # 路由状态：gateway=云端网关就绪；tina_env=旧接口兼容视图（运行时不会自动回退）
     provider: Literal["gateway", "tina_env"] = "tina_env"
     gateway_ready: bool = False
     gateway_email: Optional[str] = None
@@ -137,12 +149,17 @@ class LlmSettingsOut(BaseModel):
     local_key_set: bool = False
     # 扫描件是否用云端 OCR（网关）—— 和 MinerU 设置里的是同一个开关
     ocr_via_gateway: bool = True
+    # 当前 gateway_model 的来源：env（ZHIXU_GATEWAY_MODEL）/ config / default
+    model_source: Literal["env", "config", "default"] = "default"
+    # 网关内可选模型目录（顺序即推荐顺序，首位为默认模型）
+    models: list[LlmModelOption] = Field(default_factory=list)
 
 
 class LlmSettingsUpdate(BaseModel):
-    api_key: Optional[str] = None
-    base_url: Optional[str] = None
-    model_name: Optional[str] = None
+    # 选择网关内模型：只改请求携带的 model 名称，不涉及供应商地址/密钥
+    model_id: Optional[str] = None
+    # 兼容探测旧客户端：直连模式已移除，非 gateway 一律拒绝
+    mode: Optional[str] = None
     ocr_via_gateway: Optional[bool] = None
 
 
@@ -156,19 +173,20 @@ def _mask_key(key: str) -> str:
     return f"{value[:3]}****{value[-4:]}"
 
 
-def _write_tina_env(updates: dict) -> None:
-    """更新 tina.env 里指定的键，保留注释和顺序；新键追加到末尾。"""
-    tina_env.write_env(updates)
-
-
 def _llm_out(db: Optional[Session] = None) -> LlmSettingsOut:
-    """LLM 配置视图：网关就绪时显示云端网关（key 脱敏），否则返回旧接口兼容的 tina.env 视图。"""
-    from ..services import gateway
+    """LLM 配置视图：沿用云端网关凭据与地址，并返回可切换的网关模型目录。
 
+    未登录时保留旧 ``tina.env`` 兼容视图（运行时不生效）；模型名始终对应
+    下一次请求将携带的网关 ``model`` 值。
+    """
+    from ..services import gateway, llm_models
+
+    env = tina_env.read_env()
     status = gateway.gateway_status(db)
+    catalog = [LlmModelOption(**item) for item in llm_models.model_catalog()]
     return LlmSettingsOut(
-        api_key=status["api_key"] or _mask_key(tina_env.llm_key()),
-        api_key_set=bool(status["api_key"] or tina_env.llm_key()),
+        api_key=status["api_key"] or _mask_key(tina_env.llm_key(env)),
+        api_key_set=bool(status["api_key"] or tina_env.llm_key(env)),
         base_url=status["base_url"],
         model_name=status["model"],
         env_path=str(tina_env.env_path()),
@@ -177,6 +195,8 @@ def _llm_out(db: Optional[Session] = None) -> LlmSettingsOut:
         gateway_email=status["email"],
         local_key_set=bool(status["has_local_key"]),
         ocr_via_gateway=bool(status["ocr_via_gateway"]),
+        model_source=config.gateway_model_source,
+        models=catalog,
     )
 
 
@@ -223,37 +243,59 @@ def get_llm_settings(db: Session = Depends(get_db)) -> LlmSettingsOut:
 def put_llm_settings(
     body: LlmSettingsUpdate, db: Session = Depends(get_db)
 ) -> LlmSettingsOut:
-    """保存 LLM 兼容配置。
+    """在竹渐云端网关内切换模型（只改请求携带的 ``model`` 名称）。
 
-    - ``api_key`` / ``base_url`` / ``model_name`` 仅写入旧版 ``tina.env``（兼容保留；
-      运行时 LLM 固定走云端网关，不会自动回退 ``tina.env``）
-    - ``ocr_via_gateway`` 写进 ``config.yml``（扫描件是否优先走网关 OCR）
+    - ``model_id``：必须是网关内可选模型目录中的 ``model_id``，写入 ``config.yml``
+      的 ``gateway_model``；下一次聊天 / 出题等请求即携带该值，网关地址、短效 Key
+      与积分结算方式保持不变；
+    - 环境变量 ``ZHIXU_GATEWAY_MODEL`` 显式指定模型时，设置页不可覆盖（409）；
+    - 直连供应商模式已移除：``mode != gateway`` 返回 400 ``LLM_DIRECT_MODE_REMOVED``；
+    - ``ocr_via_gateway`` 仍写进 ``config.yml``（扫描件是否优先走网关 OCR）。
     """
-    updates: dict = {}
+    from ..services import llm_models
+
     data = (
         body.model_dump(exclude_unset=True)
         if hasattr(body, "model_dump")
         else body.dict(exclude_unset=True)
     )
-    if "api_key" in data and data["api_key"] is not None:
-        key = str(data["api_key"]).strip()
-        # 传空串表示"不改"（前端回显的是打码值，用户没动它就别覆盖真 key）
-        if key and "****" not in key:
-            updates["LLM_API_KEY"] = key
-    if "base_url" in data and data["base_url"] is not None:
-        updates["BASE_URL"] = str(data["base_url"]).strip().rstrip("/")
-    if "model_name" in data and data["model_name"] is not None:
-        updates["MODEL_NAME"] = str(data["model_name"]).strip()
+
+    mode = str(data.get("mode") or "").strip().lower()
+    if mode and mode != "gateway":
+        raise AppError(
+            "已移除直连模型供应商模式：请在竹渐网关内选择模型，供应商地址与密钥由服务端管理",
+            status_code=400,
+            code="LLM_DIRECT_MODE_REMOVED",
+        )
+
+    updates: dict = {}
+    if "model_id" in data and data["model_id"] is not None:
+        model_id = str(data["model_id"]).strip()
+        if not model_id:
+            raise AppError("请先选择要使用的模型", status_code=400, code="LLM_MODEL_REQUIRED")
+        model = llm_models.find_model(model_id)
+        if model is None:
+            raise AppError(
+                "不支持的模型，请从云端网关支持的模型列表中选择",
+                status_code=400,
+                code="LLM_MODEL_UNSUPPORTED",
+            )
+        if config.gateway_model_source == "env":
+            if config.gateway_model != str(model["model_id"]):
+                raise AppError(
+                    "当前模型由环境变量 ZHIXU_GATEWAY_MODEL 指定，设置页无法覆盖",
+                    status_code=409,
+                    code="LLM_MODEL_ENV_LOCKED",
+                )
+        else:
+            updates["gateway_model"] = str(model["model_id"])
+
+    if "ocr_via_gateway" in data and data["ocr_via_gateway"] is not None:
+        updates["ocr_via_gateway"] = bool(data["ocr_via_gateway"])
 
     if updates:
         try:
-            _write_tina_env(updates)
-        except OSError as e:
-            raise AppError(f"写入 tina.env 失败: {e}") from e
-
-    if "ocr_via_gateway" in data and data["ocr_via_gateway"] is not None:
-        try:
-            config.update_values({"ocr_via_gateway": bool(data["ocr_via_gateway"])})
+            config.update_values(updates)
         except OSError as e:
             raise AppError(f"写入配置文件失败: {e}") from e
 

@@ -43,6 +43,9 @@ export function SettingsPage() {
 
   const [llm, setLlm] = useState<LlmSettings | null>(null)
   const [llmStatus, setLlmStatus] = useState<"loading" | "ready" | "error">("loading")
+  /** 网关内选中的模型草稿（只切换请求携带的 model 名称） */
+  const [llmSelectedModelId, setLlmSelectedModelId] = useState("")
+  const [llmSaving, setLlmSaving] = useState(false)
 
   /** 关键词强调色与空白二刷偏好（纯前端偏好，存 localStorage） */
   const [emphasisColor, setEmphasisColor] = useState(() => getEmphasisColor())
@@ -170,15 +173,32 @@ export function SettingsPage() {
     }
   }, [])
 
+  const applyLlm = useCallback((data: LlmSettings) => {
+    setLlm(data)
+    const models = data.models ?? []
+    const current = data.model_name ?? ""
+    if (current) {
+      const matched = models.find((item) => item.model_id === current)
+      // 当前模型不在目录内（例如云端通过环境变量指定）时，仍回显实际模型名
+      setLlmSelectedModelId(matched ? matched.model_id : current)
+      return
+    }
+    const fallback =
+      models.find((item) => item.default) ||
+      models.find((item) => item.recommended) ||
+      models[0]
+    setLlmSelectedModelId(fallback?.model_id || "")
+  }, [])
+
   const loadLlm = useCallback(async () => {
     setLlmStatus((prev) => (prev === "ready" ? "ready" : "loading"))
     try {
-      setLlm(await systemApi.getLlm())
+      applyLlm(await systemApi.getLlm())
       setLlmStatus("ready")
     } catch {
       setLlmStatus("error")
     }
-  }, [])
+  }, [applyLlm])
 
   useEffect(() => {
     void loadLlm()
@@ -336,6 +356,28 @@ export function SettingsPage() {
     }
   }
 
+  const saveLlmModel = async () => {
+    if (llmSaving) return
+    const models = llm?.models ?? []
+    const selected = models.find((item) => item.model_id === llmSelectedModelId)
+    const targetModelId = selected?.model_id || llmSelectedModelId
+    if (!targetModelId) {
+      toast.error("请先选择要使用的模型")
+      return
+    }
+    setLlmSaving(true)
+    try {
+      // 只提交模型名称：网关地址、短效 Key 与积分结算方式保持不变
+      applyLlm(await systemApi.putLlm({ model_id: targetModelId }))
+      const label = selected ? `${selected.provider_name} · ${selected.display_name}` : targetModelId
+      toast.success(`已切换模型：${label}`)
+    } catch (err) {
+      toast.error(humanizeError(err, { context: "general" }).message)
+    } finally {
+      setLlmSaving(false)
+    }
+  }
+
   const saveProfile = async () => {
     const name = nickname.trim()
     if (!name) {
@@ -419,6 +461,12 @@ export function SettingsPage() {
       setSavingMineru(false)
     }
   }
+
+  const llmModels = llm?.models ?? []
+  const selectedLlmModel = llmModels.find((item) => item.model_id === llmSelectedModelId) ?? null
+  const llmModelLockedByEnv = llm?.model_source === "env"
+  const customCurrentModel =
+    llm?.model_name && !llmModels.some((item) => item.model_id === llm.model_name) ? llm.model_name : ""
 
   return (
     <AppShell maxWidth={720}>
@@ -850,7 +898,11 @@ export function SettingsPage() {
           </button>
           {advancedOpen && (
             <div className="divide-y divide-line-light">
-              <SettingsGroup id="llm" title="云端 LLM 网关">
+              <SettingsGroup
+                id="llm"
+                title="云端 LLM 网关"
+                description="沿用竹渐云端网关与短效 Key，只切换请求携带的模型名称；供应商路由与积分结算由云端统一处理。"
+              >
                 {llmStatus === "loading" && !llm ? (
                   <p className="text-small text-ink-soft">正在读取云端网关状态…</p>
                 ) : llmStatus === "error" && !llm ? (
@@ -869,6 +921,77 @@ export function SettingsPage() {
                       ? "短效网关 Key 未就绪，AI 功能暂不可用。"
                       : "需登录竹渐账号以获取云端短效网关 Key。"}
                   </p>
+                )}
+
+                {llm && llm.provider === "gateway" && (
+                  <div className="mt-3 space-y-3 rounded-md border border-line-light bg-paper-2/50 p-3">
+                    <div>
+                      <label
+                        htmlFor="llm-model-select"
+                        className="text-small font-medium text-ink-soft"
+                      >
+                        选择模型（网关内切换）
+                      </label>
+                      <select
+                        id="llm-model-select"
+                        aria-label="选择模型"
+                        value={llmSelectedModelId}
+                        disabled={llmSaving || llmModelLockedByEnv}
+                        onChange={(e) => setLlmSelectedModelId(e.target.value)}
+                        className="mt-1.5 min-h-10 h-10 w-full rounded-md bg-surface border border-line-strong px-3 text-[16px] lg:text-[14px] text-ink-primary focus:outline-none focus-visible:border-sea focus-visible:ring-2 focus-visible:ring-sea/20 disabled:opacity-50"
+                      >
+                        {customCurrentModel && (
+                          <option value={customCurrentModel}>
+                            {customCurrentModel}（当前云端配置）
+                          </option>
+                        )}
+                        {llmModels.map((model) => (
+                          <option key={model.model_id} value={model.model_id}>
+                            {model.provider_name} · {model.display_name}
+                            {model.recommended ? "（推荐）" : ""}
+                          </option>
+                        ))}
+                      </select>
+                      {llmModels.length === 0 && (
+                        <p className="mt-1.5 text-[11px] text-ink-tertiary">
+                          模型目录暂未加载，请刷新重试。
+                        </p>
+                      )}
+                    </div>
+
+                    {selectedLlmModel && (
+                      <p className="text-caption text-ink-soft leading-relaxed">
+                        网关模型值：
+                        <span className="mx-1 font-mono text-ink">{selectedLlmModel.model_id}</span>
+                        {selectedLlmModel.tags && selectedLlmModel.tags.length > 0
+                          ? `（${selectedLlmModel.tags.join(" · ")}）`
+                          : ""}
+                        。切换只改变请求中的 model 字段，仍走同一竹渐网关并按竹渐积分结算。
+                      </p>
+                    )}
+
+                    {llmModelLockedByEnv && (
+                      <p className="text-caption text-warning leading-relaxed">
+                        当前模型由环境变量 ZHIXU_GATEWAY_MODEL 指定，设置页仅回显不可修改。
+                      </p>
+                    )}
+
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        onClick={() => void saveLlmModel()}
+                        disabled={llmSaving || llmModelLockedByEnv || !llmSelectedModelId}
+                      >
+                        {llmSaving ? "保存中…" : "保存模型"}
+                      </Button>
+                      {selectedLlmModel && selectedLlmModel.model_id === llm.model_name && (
+                        <span className="text-caption text-ink-tertiary">当前使用中</span>
+                      )}
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-ink-tertiary">
+                      模型可用性以云端网关配置为准；若网关未启用所选模型，请求会提示「当前模型不可用」，不会自动绕过网关。
+                    </p>
+                  </div>
                 )}
               </SettingsGroup>
               <SettingsGroup

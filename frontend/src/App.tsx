@@ -11,6 +11,7 @@ import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { DesktopTitlebar } from "@/components/layout/DesktopTitlebar"
 import { GlobalTipCapture } from "@/components/layout/GlobalTipCapture"
+import { UpdatePrompt } from "@/features/updates/UpdatePrompt"
 import { useActiveTime } from "@/hooks/useActiveTime"
 import { useCloudActivityHeartbeat } from "@/hooks/useCloudActivityHeartbeat"
 import { achievementsApi, tasksApi } from "@/lib/api"
@@ -135,6 +136,7 @@ function App() {
                     </TooltipProvider>
                     <GlobalTipCapture />
                     <AuthenticatedWatchers />
+                    <UpdatePrompt />
                     <Toaster closeButton />
                   </TinaCrisisProvider>
                 </SyncStatusProvider>

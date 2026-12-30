@@ -6,6 +6,22 @@ plugins {
 // Chaquopy 由根 build.gradle 的 buildscript 引入（绕过 17.x 的 marker 解析问题）
 apply plugin: 'com.chaquo.python'
 
+// 版本号可被构建命令覆盖（发布 APK 时 -PzhishiVersionCode=N 必须递增）：
+//   ./gradlew assembleDebug -PzhishiVersionName=0.5.1 -PzhishiVersionCode=3
+// 自动更新清单默认取正式机静态目录，可用 -PzhishiUpdateManifestUrl=... 调试。
+def zhishiVersionName = (project.findProperty("zhishiVersionName") ?: "0.5.0").toString()
+def zhishiVersionCode = (project.findProperty("zhishiVersionCode") ?: "2").toString().toInteger()
+def zhishiUpdateManifestUrl = (project.findProperty("zhishiUpdateManifestUrl")
+    ?: "https://bamborder.com/zhishi-updates/android/latest.json").toString()
+
+// 正式发布签名：key.properties 不入库（见 .gitignore），缺失时 release 包不签名（会被发布脚本拒绝）。
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file("key.properties")
+def hasReleaseKeystore = keystorePropertiesFile.exists()
+if (hasReleaseKeystore) {
+    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+}
+
 android {
     namespace 'com.zhishi.probe'
     compileSdk 35
@@ -14,8 +30,10 @@ android {
         applicationId "com.zhishi.probe"
         minSdk 24
         targetSdk 35
-        versionCode 1
-        versionName "0.1"
+        versionCode zhishiVersionCode
+        versionName zhishiVersionName
+        // 供 AppUpdater 读取，写入 BuildConfig.UPDATE_MANIFEST_URL
+        buildConfigField "String", "UPDATE_MANIFEST_URL", "\"${zhishiUpdateManifestUrl}\""
 
         ndk {
             // 只出 arm64：平板基本都是 arm64，构建也快
@@ -78,12 +96,27 @@ android {
             keyAlias "androiddebugkey"
             keyPassword "android"
         }
+        if (hasReleaseKeystore) {
+            release {
+                storeFile file(keystoreProperties["storeFile"])
+                storePassword keystoreProperties["storePassword"]
+                keyAlias keystoreProperties["keyAlias"]
+                keyPassword keystoreProperties["keyPassword"]
+            }
+        }
     }
 
     buildTypes {
         debug {
             minifyEnabled false
             signingConfig signingConfigs.debug
+        }
+        release {
+            minifyEnabled false
+            // 正式包用 release keystore；本地/CI 没有 key.properties 时保持未签名，避免误发 debug 签名的正式包
+            if (hasReleaseKeystore) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 
@@ -95,6 +128,11 @@ android {
     // Kotlin 也要跟 Java 同版本，否则 AGP 8.x 会报 jvmTarget 不一致
     kotlinOptions {
         jvmTarget = "17"
+    }
+
+    buildFeatures {
+        // 自动更新需要 BuildConfig.VERSION_CODE / VERSION_NAME / UPDATE_MANIFEST_URL
+        buildConfig true
     }
 
     androidResources {

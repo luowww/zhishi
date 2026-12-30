@@ -12,7 +12,8 @@ desktop/
 │   ├── electron-builder.yml
 │   ├── electron/
 │   │   ├── main.js         主进程：拉起后端、splash、日志 IPC
-│   │   └── preload.js      暴露 window.zhishi
+│   │   ├── updater.js      自动更新：清单/下载校验/解压/替换/安装包
+│   │   └── preload.js      暴露 window.zhishi（含更新桥接）
 │   └── build/
 │       ├── icon.ico        （gitignore，用 npm run icon 生成）
 │       └── installer.nsh   卸载时问要不要删用户数据
@@ -90,9 +91,15 @@ cmd /c mklink /J "release\win-unpacked\zhishi-backend" "..\..\zhishi-backend"
 5. **`electronDist: node_modules/electron/dist`**：不加这行 electron-builder 会
    每次从 GitHub 重下 115 MB 的 electron zip。
 
+## 自动更新
+
+`electron/updater.js` 负责清单检查、下载校验与替换；`main.js` 启动时应用待更新并在窗口出现后自动检查（每 6 小时一次）；设置页「关于与更新」卡片可手动检查。
+
+- 流程、清单格式与发布命令见 `docs/guides/桌面端自动更新.md`
+- 发布脚本：`desktop/publish_update.ps1`（`frontend` / `runtime` 日常资源更新，`installer` 重大更新完整安装包）
+- 本地测试：`npm test`（`node --test test/updater.test.js`）
+
 ## 待办
 
 - 向量模型（`~/.cache/zhishi/fastembed`，约 100 MB）现在是**首次用到时**才下载，
   第一次导入文档会卡住。计划改成应用启动后后台预热 + 设置页显示下载进度。
-- `npm run dist`（NSIS 安装包）还没接：需要先把后端程序（不含 `storage/` `data/`）
-  准备成干净目录，用 `extraFiles` 打进去。

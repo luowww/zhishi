@@ -651,12 +651,180 @@ test("升级前备份用户数据到安装目录之外，安装后恢复并核�
     assert.equal((await fsp.readFile(path.join(backendDir, "VERSION"), "utf8")).trim(), "0.6.0");
 
     // 新版本确认可用后才允许删除备份
+    assert.equal(fs.existsSync(backupDir), true);
+    const manifest = JSON.parse(await fsp.readFile(path.join(backupDir, "manifest.json"), "utf8"));
+    assert.equal(manifest.schema, 2);
+    assert.equal(typeof manifest.stats.data.sha256, "string");
+    assert.equal(fs.readdirSync(backendDir).some((name) => name.startsWith(".zhishi-restore-")), false);
     assert.equal(await updater.removeUserDataBackup(backupDir), true);
     assert.equal(fs.existsSync(backupDir), false);
     // 备份已删时恢复是安全的空操作
     const missing = await updater.restoreUserDataBackup(backendDir, backupDir);
     assert.equal(missing.restored, false);
     assert.equal(missing.reason, "no-backup");
+  });
+});
+
+test("恢复前校验：清单声明的条目缺失时拒绝恢复，已有数据不被覆盖、备份保留", async () => {
+  await withTempDir(async (dir) => {
+    const backendDir = await makeOldRuntime(dir);
+    await fsp.writeFile(path.join(backendDir, "config.yml"), "old-config\n");
+    const backupDir = path.join(dir, "backup");
+    await updater.backupUserData(backendDir, backupDir, { version: "0.5.0" });
+
+    // 模拟整包升级后的干净安装目录：已有新版本默认数据
+    await fsp.rm(backendDir, { recursive: true, force: true });
+    await fsp.mkdir(path.join(backendDir, "_internal"), { recursive: true });
+    await fsp.writeFile(path.join(backendDir, "zhishi-backend.exe"), "clean-0.6.0");
+    await fsp.writeFile(path.join(backendDir, "VERSION"), "0.6.0\n");
+    await fsp.writeFile(path.join(backendDir, "config.yml"), "default-new\n");
+    await fsp.mkdir(path.join(backendDir, "data"), { recursive: true });
+    await fsp.writeFile(path.join(backendDir, "data", "questions.db"), "new-data");
+
+    // 备份里缺了清单声明的 storage
+    await fsp.rm(path.join(backupDir, "data", "storage"), { recursive: true, force: true });
+
+    const first = await updater.restoreUserDataBackup(backendDir, backupDir);
+    assert.equal(first.restored, false);
+    assert.equal(first.reason, "missing-backup-entry");
+    assert.deepEqual(first.missing, ["storage"]);
+    assert.deepEqual(first.entries, []);
+    // 目标目录已有数据未被覆盖
+    assert.equal(await fsp.readFile(path.join(backendDir, "config.yml"), "utf8"), "default-new\n");
+    assert.equal(await fsp.readFile(path.join(backendDir, "data", "questions.db"), "utf8"), "new-data");
+    assert.equal(fs.existsSync(path.join(backendDir, "storage")), false);
+    // 失败后备份保留；重启再次尝试仍报缺失，不会半恢复
+    assert.equal(fs.existsSync(backupDir), true);
+    const second = await updater.restoreUserDataBackup(backendDir, backupDir);
+    assert.equal(second.restored, false);
+    assert.equal(second.reason, "missing-backup-entry");
+    assert.equal(await fsp.readFile(path.join(backendDir, "config.yml"), "utf8"), "default-new\n");
+    assert.equal(fs.existsSync(path.join(backendDir, "storage")), false);
+    assert.equal(
+      fs.readdirSync(backendDir).some((name) => name.startsWith(".zhishi-restore-")),
+      false,
+    );
+  });
+});
+
+test("恢复前校验：备份文件损坏（同样大小内容被改）时拒绝恢复且不动目标数据", async () => {
+  await withTempDir(async (dir) => {
+    const backendDir = await makeOldRuntime(dir);
+    await fsp.writeFile(path.join(backendDir, "config.yml"), "old-config\n");
+    const backupDir = path.join(dir, "backup");
+    await updater.backupUserData(backendDir, backupDir, { version: "0.5.0" });
+
+    await fsp.rm(backendDir, { recursive: true, force: true });
+    await fsp.mkdir(path.join(backendDir, "data"), { recursive: true });
+    await fsp.writeFile(path.join(backendDir, "config.yml"), "default-new\n");
+
+    // 篡改备份内容：note -> evil（同样 4 字节，只看大小发现不了）
+    await fsp.writeFile(path.join(backupDir, "data", "storage", "note.md"), "evil");
+
+    const result = await updater.restoreUserDataBackup(backendDir, backupDir);
+    assert.equal(result.restored, false);
+    assert.equal(result.reason, "corrupted-backup-entry");
+    assert.deepEqual(result.corrupted, ["storage"]);
+    assert.equal(await fsp.readFile(path.join(backendDir, "config.yml"), "utf8"), "default-new\n");
+    assert.equal(fs.existsSync(path.join(backendDir, "storage")), false);
+    assert.equal(fs.existsSync(backupDir), true);
+    assert.equal(
+      fs.readdirSync(backendDir).some((name) => name.startsWith(".zhishi-restore-")),
+      false,
+    );
+  });
+});
+
+test("恢复切换中途异常：回滚到恢复前的目标数据、保留备份，重试可完整恢复", async () => {
+  await withTempDir(async (dir) => {
+    const backendDir = await makeOldRuntime(dir);
+    await fsp.writeFile(path.join(backendDir, "config.yml"), "old-config\n");
+    const backupDir = path.join(dir, "backup");
+    await updater.backupUserData(backendDir, backupDir, { version: "0.5.0" });
+
+    // 升级后的干净安装目录：已有新版本默认数据
+    await fsp.rm(backendDir, { recursive: true, force: true });
+    await fsp.mkdir(path.join(backendDir, "_internal"), { recursive: true });
+    await fsp.writeFile(path.join(backendDir, "config.yml"), "clean-config\n");
+    await fsp.mkdir(path.join(backendDir, "data"), { recursive: true });
+    await fsp.writeFile(path.join(backendDir, "data", "questions.db"), "new-data");
+    await fsp.writeFile(path.join(backendDir, "tina.env"), "TINA=clean\n");
+
+    const fsPromises = require("fs/promises");
+    const originalRename = fsPromises.rename;
+    let injected = false;
+    fsPromises.rename = async (src, dest) => {
+      const s = String(src).replace(/\\/g, "/");
+      const d = String(dest).replace(/\\/g, "/");
+      if (!injected && s.includes("/.zhishi-restore-") && s.includes("/staged/") && d.endsWith("/data")) {
+        injected = true;
+        throw new Error("injected switch failure");
+      }
+      return originalRename(src, dest);
+    };
+    let failed;
+    try {
+      failed = await updater.restoreUserDataBackup(backendDir, backupDir);
+    } finally {
+      fsPromises.rename = originalRename;
+    }
+    assert.equal(injected, true);
+    assert.equal(failed.restored, false);
+    assert.equal(failed.reason, "switch-failed");
+    // 回滚后目标目录回到恢复前的数据，没有半恢复
+    assert.equal(await fsp.readFile(path.join(backendDir, "config.yml"), "utf8"), "clean-config\n");
+    assert.equal(await fsp.readFile(path.join(backendDir, "data", "questions.db"), "utf8"), "new-data");
+    assert.equal(await fsp.readFile(path.join(backendDir, "tina.env"), "utf8"), "TINA=clean\n");
+    assert.equal(fs.existsSync(path.join(backendDir, "storage")), false);
+    // 备份保留；再次启动（重试）可以完整恢复
+    assert.equal(fs.existsSync(backupDir), true);
+    assert.equal(
+      fs.readdirSync(backendDir).some((name) => name.startsWith(".zhishi-restore-")),
+      false,
+    );
+    const retried = await updater.restoreUserDataBackup(backendDir, backupDir);
+    assert.equal(retried.restored, true);
+    assert.deepEqual(retried.entries.sort(), ["config.yml", "data", "storage"]);
+    assert.equal(await fsp.readFile(path.join(backendDir, "storage", "note.md"), "utf8"), "note");
+    assert.equal(await fsp.readFile(path.join(backendDir, "config.yml"), "utf8"), "old-config\n");
+    // 备份文件本身不被恢复过程修改
+    assert.equal(await fsp.readFile(path.join(backupDir, "data", "storage", "note.md"), "utf8"), "note");
+  });
+});
+
+test("兼容旧版（schema 1）备份清单：缺少摘要时按文件数与字节数校验恢复", async () => {
+  await withTempDir(async (dir) => {
+    const backendDir = await makeOldRuntime(dir);
+    const backupDir = path.join(dir, "backup");
+    await updater.backupUserData(backendDir, backupDir, { version: "0.5.0" });
+    const manifestPath = path.join(backupDir, "manifest.json");
+    const manifest = JSON.parse(await fsp.readFile(manifestPath, "utf8"));
+    manifest.schema = 1;
+    for (const name of Object.keys(manifest.stats || {})) delete manifest.stats[name].sha256;
+    await fsp.writeFile(manifestPath, JSON.stringify(manifest, null, 2), "utf8");
+
+    await fsp.rm(backendDir, { recursive: true, force: true });
+    await fsp.mkdir(path.join(backendDir, "data"), { recursive: true });
+    const restored = await updater.restoreUserDataBackup(backendDir, backupDir);
+    assert.equal(restored.restored, true);
+    assert.equal(await fsp.readFile(path.join(backendDir, "data", "questions.db"), "utf8"), "q");
+    assert.equal(await fsp.readFile(path.join(backendDir, "storage", "note.md"), "utf8"), "note");
+  });
+});
+
+test("备份清单声明了白名单之外的条目时拒绝恢复", async () => {
+  await withTempDir(async (dir) => {
+    const backendDir = await makeOldRuntime(dir);
+    const backupDir = path.join(dir, "backup");
+    await updater.backupUserData(backendDir, backupDir, { version: "0.5.0" });
+    const manifestPath = path.join(backupDir, "manifest.json");
+    const manifest = JSON.parse(await fsp.readFile(manifestPath, "utf8"));
+    manifest.entries.push("../outside");
+    await fsp.writeFile(manifestPath, JSON.stringify(manifest, null, 2), "utf8");
+    const result = await updater.restoreUserDataBackup(backendDir, backupDir);
+    assert.equal(result.restored, false);
+    assert.equal(result.reason, "invalid-manifest");
+    assert.equal(fs.existsSync(backupDir), true);
   });
 });
 

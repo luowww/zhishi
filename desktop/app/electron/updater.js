@@ -758,22 +758,50 @@ async function cleanupInstallerDownloads(backendDir, installerDir) {
   }
 }
 
-async function treeStats(target) {
+/**
+ * 文件树指纹：相对路径 + 文件内容 → sha256，连同文件数/字节数一起用于备份与恢复校验。
+ * 只看文件数/字节数发现不了「同样大小但内容被改写」的损坏，所以打内容摘要。
+ */
+async function treeDigest(target, rel = "") {
   const stat = await fsp.lstat(target);
-  if (!stat.isDirectory()) return { files: 1, bytes: stat.size };
-  let files = 0;
-  let bytes = 0;
-  const entries = await fsp.readdir(target, { withFileTypes: true });
-  for (const entry of entries) {
-    const child = await treeStats(path.join(target, entry.name));
-    files += child.files;
-    bytes += child.bytes;
+  if (stat.isDirectory()) {
+    const hash = crypto.createHash("sha256");
+    const entries = (await fsp.readdir(target, { withFileTypes: true })).sort((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    );
+    let files = 0;
+    let bytes = 0;
+    for (const entry of entries) {
+      const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+      const child = await treeDigest(path.join(target, entry.name), childRel);
+      hash.update(`D:${childRel}\n${child.sha256}\n`);
+      files += child.files;
+      bytes += child.bytes;
+    }
+    return { files, bytes, sha256: hash.digest("hex") };
   }
-  return { files, bytes };
+  const data = await fsp.readFile(target);
+  return {
+    files: 1,
+    bytes: data.length,
+    sha256: crypto.createHash("sha256").update(`F:${rel}\n`).update(data).digest("hex"),
+  };
 }
 
+/** 备份时记录的统计与当前实际是否一致（sha256 可选：兼容旧版 schema 1 清单）。 */
+function digestMatches(expected, actual) {
+  if (!expected || typeof expected !== "object") return false;
+  if (expected.files !== actual.files || expected.bytes !== actual.bytes) return false;
+  if (typeof expected.sha256 === "string" && expected.sha256 && expected.sha256 !== actual.sha256) {
+    return false;
+  }
+  return true;
+}
+
+const RESTORE_WORK_PREFIX = ".zhishi-restore-";
+
 /**
- * 整包升级前把用户数据复制到安装目录之外，并逐项核对文件数与字节数。
+ * 整包升级前把用户数据复制到安装目录之外，并逐项核对文件数、字节数与内容摘要。
  * 备份目录独立于安装目录，旧版卸载器清空 $INSTDIR 也不会影响它。
  */
 async function backupUserData(backendDir, backupDir, meta) {
@@ -788,17 +816,17 @@ async function backupUserData(backendDir, backupDir, meta) {
     const src = path.join(backendDir, name);
     if (!fs.existsSync(src)) continue;
     const dst = path.join(dataRoot, name);
-    const before = await treeStats(src);
+    const before = await treeDigest(src);
     await fsp.cp(src, dst, { recursive: true, force: true });
-    const after = await treeStats(dst);
-    if (before.files !== after.files || before.bytes !== after.bytes) {
+    const after = await treeDigest(dst);
+    if (!digestMatches(before, after)) {
       throw new Error(`用户数据备份校验失败：${name}`);
     }
     entries.push(name);
     stats[name] = after;
   }
   const manifest = {
-    schema: 1,
+    schema: 2,
     version: normalizeVersion(info.version || ""),
     backendDir,
     entries,
@@ -809,39 +837,170 @@ async function backupUserData(backendDir, backupDir, meta) {
   return { backedUp: entries.length > 0, dir: backupDir, entries };
 }
 
-/** 读取安装前的用户数据备份并恢复到安装目录（覆盖前先移除同名项，避免新旧混杂）。 */
+/**
+ * 恢复安装前的用户数据备份（Issue #26）：
+ *
+ * 1. 写入前先校验 manifest 声明的**全部**条目：缺失、统计不符或内容摘要不符都直接拒绝，
+ *    一个字节都不改目标目录；未在清单里的项（备份时本来就不存在）不算缺失。
+ * 2. 先在目标目录旁的临时目录里恢复并逐项复核，全部通过后再切换；
+ * 3. 切换时先把目标里已有的同名项挪进回滚区而不是删除，任何一步失败都回滚，
+ *    原有数据不被覆盖；失败时不清理备份，供下次启动重试；
+ * 4. 只有全部条目恢复并校验通过才返回 restored:true（调用方据此才允许清理备份）。
+ */
 async function restoreUserDataBackup(backendDir, backupDir) {
-  if (!backendDir || !backupDir) return { restored: false, reason: "no-backup" };
+  if (!backendDir || !backupDir) return { restored: false, reason: "no-backup", entries: [] };
   let manifest;
   try {
     manifest = JSON.parse(await fsp.readFile(path.join(backupDir, "manifest.json"), "utf8"));
   } catch {
-    return { restored: false, reason: "no-backup" };
+    return { restored: false, reason: "no-backup", dir: backupDir, entries: [] };
   }
-  const entries = (Array.isArray(manifest.entries) ? manifest.entries : []).filter((name) =>
-    PROTECTED_DATA_ENTRIES.includes(name),
-  );
-  if (entries.length === 0) return { restored: false, reason: "empty-backup", dir: backupDir };
-  const restored = [];
+  const declared = Array.isArray(manifest && manifest.entries) ? manifest.entries : [];
+  const entries = [];
+  for (const name of declared) {
+    if (!PROTECTED_DATA_ENTRIES.includes(name) || entries.includes(name)) {
+      return { restored: false, reason: "invalid-manifest", dir: backupDir, entries: [] };
+    }
+    entries.push(name);
+  }
+  if (entries.length === 0) {
+    return {
+      restored: false,
+      reason: declared.length > 0 ? "invalid-manifest" : "empty-backup",
+      dir: backupDir,
+      entries: [],
+    };
+  }
+  const stats = manifest.stats && typeof manifest.stats === "object" ? manifest.stats : {};
+
+  // ---- 1) 写入前校验全部声明的备份项 ----
+  const missing = [];
+  const corrupted = [];
   for (const name of entries) {
     const src = path.join(backupDir, "data", name);
-    if (!fs.existsSync(src)) continue;
-    const dst = path.join(backendDir, name);
-    await fsp.rm(dst, { recursive: true, force: true }).catch(() => {});
-    await fsp.cp(src, dst, { recursive: true, force: true });
-    const expected = manifest.stats && manifest.stats[name];
-    if (expected) {
-      const actual = await treeStats(dst);
-      if (actual.files !== expected.files || actual.bytes !== expected.bytes) {
-        throw new Error(`用户数据恢复校验失败：${name}`);
+    let sourceStat = null;
+    try {
+      sourceStat = await fsp.lstat(src);
+    } catch {
+      sourceStat = null;
+    }
+    if (!sourceStat) {
+      missing.push(name);
+      continue;
+    }
+    try {
+      const actual = await treeDigest(src);
+      if (!digestMatches(stats[name], actual)) corrupted.push(name);
+    } catch {
+      corrupted.push(name);
+    }
+  }
+  if (missing.length > 0 || corrupted.length > 0) {
+    return {
+      restored: false,
+      reason: missing.length > 0 ? "missing-backup-entry" : "corrupted-backup-entry",
+      missing,
+      corrupted,
+      dir: backupDir,
+      entries: [],
+    };
+  }
+
+  // 备份完整：顺手清掉上次恢复中断留下的临时目录（备份还在，不影响重试）
+  try {
+    const rootEntries = await fsp.readdir(backendDir, { withFileTypes: true });
+    for (const entry of rootEntries) {
+      if (entry.isDirectory() && entry.name.startsWith(RESTORE_WORK_PREFIX)) {
+        await fsp
+          .rm(path.join(backendDir, entry.name), { recursive: true, force: true })
+          .catch(() => {});
       }
     }
-    restored.push(name);
+  } catch {
+    /* 清理临时目录失败不影响恢复 */
   }
+
+  // ---- 2) 先在临时目录恢复并校验 ----
+  const token = `${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
+  const workRoot = path.join(backendDir, `${RESTORE_WORK_PREFIX}${token}`);
+  const stagingDir = path.join(workRoot, "staged");
+  const rollbackDir = path.join(workRoot, "rollback");
+  try {
+    await fsp.mkdir(stagingDir, { recursive: true });
+    await fsp.mkdir(rollbackDir, { recursive: true });
+    for (const name of entries) {
+      const dst = path.join(stagingDir, name);
+      await fsp.cp(path.join(backupDir, "data", name), dst, { recursive: true, force: true });
+      const actual = await treeDigest(dst);
+      if (!digestMatches(stats[name], actual)) {
+        throw Object.assign(new Error(`恢复校验失败：${name}`), {
+          reason: "verify-failed",
+          entry: name,
+        });
+      }
+    }
+  } catch (err) {
+    await fsp.rm(workRoot, { recursive: true, force: true }).catch(() => {});
+    return {
+      restored: false,
+      reason: err && err.reason ? err.reason : "restore-failed",
+      error: err && err.message ? err.message : String(err),
+      dir: backupDir,
+      entries: [],
+    };
+  }
+
+  // ---- 3) 切换：旧数据先挪进回滚区，新数据就位；任何失败都回滚 ----
+  const moved = [];
+  const installed = [];
+  try {
+    for (const name of entries) {
+      const target = path.join(backendDir, name);
+      if (fs.existsSync(target)) {
+        await fsp.rename(target, path.join(rollbackDir, name));
+        moved.push(name);
+      }
+    }
+    for (const name of entries) {
+      await fsp.rename(path.join(stagingDir, name), path.join(backendDir, name));
+      installed.push(name);
+    }
+  } catch (err) {
+    let rollbackOk = true;
+    for (const name of installed.slice().reverse()) {
+      try {
+        await fsp.rm(path.join(backendDir, name), { recursive: true, force: true });
+      } catch {
+        rollbackOk = false;
+      }
+    }
+    for (const name of moved.slice().reverse()) {
+      const from = path.join(rollbackDir, name);
+      if (!fs.existsSync(from)) continue;
+      try {
+        await fsp.rm(path.join(backendDir, name), { recursive: true, force: true });
+        await fsp.rename(from, path.join(backendDir, name));
+      } catch {
+        rollbackOk = false;
+      }
+    }
+    if (rollbackOk) await fsp.rm(workRoot, { recursive: true, force: true }).catch(() => {});
+    return {
+      restored: false,
+      reason: "switch-failed",
+      error: err && err.message ? err.message : String(err),
+      dir: backupDir,
+      entries: [],
+      recoveryDir: rollbackOk ? "" : workRoot,
+    };
+  }
+
+  // ---- 4) 全部切换完成：清理临时区（含旧数据副本） ----
+  await fsp.rm(workRoot, { recursive: true, force: true }).catch(() => {});
   return {
-    restored: restored.length > 0,
+    restored: true,
     dir: backupDir,
-    entries: restored,
+    entries: entries.slice(),
     version: manifest.version || "",
   };
 }

@@ -93,6 +93,8 @@ let installerBackgroundRequested = false;
 let pendingAppliedUpdateVersion = "";
 /** 已从整包升级备份恢复用户数据，等新版本启动成功后删除备份 */
 let pendingDataRestoreCleanup = false;
+/** 启动时数据恢复失败：等窗口就绪后弹一次明确提示，备份保留供重试 */
+let pendingDataRestoreNotice = null;
 function repoRoot() {
     return path.resolve(__dirname, "..", "..", "..");
 }
@@ -541,8 +543,35 @@ function dataBackupDir() {
     return path.join(electron_1.app.getPath("userData"), "update-data-backup");
 }
 /**
+ * 把数据恢复失败的返回结果翻成用户能看懂的一句话（缺失/损坏/回滚分别说明）。
+ * 依据 Issue #26：缺失、损坏或部分恢复都必须明确提示异常，不能当成恢复成功。
+ */
+function describeDataRestoreFailure(result) {
+    const r = result || {};
+    const names = (value) => (Array.isArray(value) && value.length ? value.join("、") : "");
+    switch (r.reason) {
+        case "missing-backup-entry":
+            return `备份中缺少清单声明的数据：${names(r.missing) || "部分条目"}`;
+        case "corrupted-backup-entry":
+            return `备份文件损坏或与备份时的校验值不符：${names(r.corrupted) || "部分条目"}`;
+        case "verify-failed":
+            return `恢复后校验失败${r.error ? `（${r.error}）` : ""}`;
+        case "switch-failed":
+            return `写入安装目录失败${r.error ? `（${r.error}）` : ""}，原有数据已回滚保留`;
+        case "empty-backup":
+            return "备份清单里没有可恢复的用户数据";
+        case "invalid-manifest":
+            return "备份清单格式无效";
+        case "no-backup":
+            return "备份目录里缺少可读的清单文件";
+        default:
+            return r.error || r.reason || "未知原因";
+    }
+}
+/**
  * 整包升级后首次启动、拉起后端之前：把升级前的用户数据（storage/data/config.yml/tina.env）
- * 从安装目录之外的备份恢复回 zhishi-backend/。恢复成功也要等新版本启动成功后才会删除备份。
+ * 从安装目录之外的备份恢复回 zhishi-backend/。恢复成功也要等新版本启动成功后才会删除备份；
+ * 校验失败或恢复失败时不改动现有数据、保留备份并明确提示异常（Issue #26）。
  */
 async function restoreDataBackupBeforeStart() {
     const backupDir = dataBackupDir();
@@ -553,14 +582,25 @@ async function restoreDataBackupBeforeStart() {
         const result = await updater.restoreUserDataBackup(backendDir, backupDir);
         if (result.restored) {
             pendingDataRestoreCleanup = true;
-            pushLog(`已恢复升级前的用户数据：${result.entries.join("、")}`, "sys");
+            pushLog(`已恢复升级前的用户数据：${result.entries.join("、")}（待新版本启动成功后清理备份）`, "sys");
         }
         else {
-            pushLog(`存在数据备份但未能恢复（${result.reason || "unknown"}），备份保留在 ${backupDir}`, "err");
+            const detail = describeDataRestoreFailure(result);
+            pendingDataRestoreNotice = {
+                message: "升级后的用户数据未能完整恢复，已保留备份",
+                detail: `${detail}\n\n当前安装目录里的数据没有被改动；备份保留在：\n${backupDir}\n\n请关闭软件后重新启动重试恢复，或把备份目录交给技术支持排查。`,
+            };
+            pushLog(`存在数据备份但未能完整恢复（${detail}），当前数据未改动，备份保留在 ${backupDir}`, "err");
+            emitUpdateState({ status: "error", error: `升级后用户数据未完整恢复，备份已保留：${backupDir}` });
         }
     }
     catch (err) {
-        pushLog(`恢复升级前的用户数据失败：${err && err.message ? err.message : err}；备份保留在 ${backupDir}`, "err");
+        const message = err && err.message ? err.message : String(err);
+        pendingDataRestoreNotice = {
+            message: "升级后的用户数据恢复失败，已保留备份",
+            detail: `${message}\n\n备份保留在：\n${backupDir}\n\n请关闭软件后重新启动重试恢复，或把备份目录交给技术支持排查。`,
+        };
+        pushLog(`恢复升级前的用户数据失败：${message}；备份保留在 ${backupDir}`, "err");
         emitUpdateState({ status: "error", error: "升级后恢复用户数据失败，备份目录已保留" });
     }
 }
@@ -1071,6 +1111,11 @@ async function createWindow() {
     }
     gpuGuard.markWindowReady(userDataDir);
     mainWindow.show();
+    if (pendingDataRestoreNotice) {
+        const notice = pendingDataRestoreNotice;
+        pendingDataRestoreNotice = null;
+        void showUpdateDialog({ type: "warning", message: notice.message, detail: notice.detail });
+    }
     if (!updateServiceStarted) {
         updateServiceStarted = true;
         void handleStartupUpdateFlow();

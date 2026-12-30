@@ -155,6 +155,49 @@ test("decideUpdate 区分前端/运行时/完整安装包", () => {
   assert.equal(updater.decideUpdate({ version: "" }, ctx).reason, "invalid-manifest");
 });
 
+test("decideUpdate 透传结构化更新说明与历史，并对非法字段降级", () => {
+  const manifest = {
+    version: "0.6.0",
+    update_type: "installer",
+    min_shell_version: "0.5.0",
+    notes: "新增：A\n优化：B",
+    highlights: [
+      { type: "new", text: " A " },
+      { type: "unknown", text: "B" },
+      { type: "fix", text: "   " },
+      "bad",
+    ],
+    releases: [
+      { version: "v0.6.0", date: "2026-12-30", highlights: [{ type: "new", text: "A" }] },
+      { version: "", highlights: [] },
+    ],
+    installer: { url: "https://example.com/setup.exe", sha256: "def", size: 100 },
+  };
+  const decision = updater.decideUpdate(manifest, { shellVersion: "0.5.0", runtimeVersion: "0.5.0" });
+  assert.equal(decision.action, "installer");
+  assert.equal(decision.notes, "新增：A\n优化：B");
+  assert.deepEqual(decision.highlights, [
+    { type: "new", text: "A" },
+    { type: "note", text: "B" },
+  ]);
+  assert.deepEqual(decision.releases, [
+    { version: "0.6.0", date: "2026-12-30", highlights: [{ type: "new", text: "A" }] },
+  ]);
+  // 老清单没有新字段时返回空数组，不报错
+  const legacy = updater.decideUpdate(
+    {
+      version: "0.5.1",
+      update_type: "frontend",
+      notes: "旧说明",
+      artifact: { url: "https://example.com/a.zip" },
+    },
+    { shellVersion: "0.5.0", runtimeVersion: "0.5.0" },
+  );
+  assert.deepEqual(legacy.highlights, []);
+  assert.deepEqual(legacy.releases, []);
+  assert.equal(legacy.notes, "旧说明");
+});
+
 test("downloadFile 校验 sha256 与大小，并上报进度", async () => {
   await withTempDir(async (dir) => {
     const content = Buffer.from("hello-update".repeat(100), "utf8");
@@ -330,9 +373,14 @@ test("installer 更新：下载安装包、生成待安装记录与静默安装�
         size: exeBuf.length,
       },
       notes: "重大更新",
+      highlights: [{ type: "new", text: "支持手写公式识别" }, { type: "improve", text: "  " }],
       fetchImpl: fakeFetch(exeBuf),
     });
     assert.equal(prepared.file, "Zhishi-Setup-0.6.0.exe");
+    assert.deepEqual(prepared.highlights, [{ type: "new", text: "支持手写公式识别" }]);
+    assert.deepEqual((await updater.readPending(backendDir)).highlights, [
+      { type: "new", text: "支持手写公式识别" },
+    ]);
     assert.equal(await fsp.readFile(prepared.installerPath, "utf8"), "fake-installer");
     // 不能在安装目录内，否则升级时旧卸载器改名 $INSTDIR 会因安装包自身被锁而失败
     assert.equal(prepared.installerPath, path.join(installerDir, "Zhishi-Setup-0.6.0.exe"));

@@ -1,9 +1,31 @@
 export {}
 
+export type UpdateHighlightType = "new" | "improve" | "fix" | "note"
+
+export interface UpdateHighlight {
+  type: UpdateHighlightType
+  text: string
+}
+
+export interface UpdateRelease {
+  version: string
+  date?: string
+  highlights: UpdateHighlight[]
+}
+
 export interface UpdateState {
   supported?: boolean
   platform?: string
-  status: "idle" | "checking" | "up-to-date" | "downloading" | "ready" | "installing" | "error" | string
+  status:
+    | "idle"
+    | "checking"
+    | "available"
+    | "up-to-date"
+    | "downloading"
+    | "ready"
+    | "installing"
+    | "error"
+    | string
   shellVersion?: string
   currentVersion?: string
   currentVersionCode?: number
@@ -11,6 +33,9 @@ export interface UpdateState {
   latestVersionCode?: number
   updateType?: string
   notes?: string
+  highlights?: UpdateHighlight[]
+  releases?: UpdateRelease[]
+  size?: number
   progress?: { received: number; total: number; percent: number } | null
   error?: string
   checkedAt?: string
@@ -37,6 +62,8 @@ declare global {
       getUpdateState?: () => Promise<UpdateState>
       checkForUpdates?: () => Promise<UpdateState>
       restartToUpdate?: () => Promise<{ ok: boolean; message?: string }>
+      startUpdate?: () => Promise<UpdateState | { ok: boolean }>
+      backgroundUpdate?: () => Promise<{ ok: boolean }>
       onUpdateStatus?: (handler: (state: UpdateState) => void) => () => void
     }
   }

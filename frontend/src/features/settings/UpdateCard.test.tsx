@@ -20,6 +20,8 @@ function installBridge(overrides: Record<string, unknown> = {}) {
       shellVersion: "0.5.0",
     }),
     restartToUpdate: vi.fn().mockResolvedValue({ ok: true }),
+    startUpdate: vi.fn().mockResolvedValue({ status: "idle" }),
+    backgroundUpdate: vi.fn().mockResolvedValue({ ok: true }),
     onUpdateStatus: vi.fn().mockReturnValue(() => undefined),
     ...overrides,
   }
@@ -91,6 +93,58 @@ describe("UpdateCard", () => {
     fireEvent.click(await screen.findByRole("button", { name: "检查更新" }))
     await waitFor(() => expect(bridge.checkForUpdates).toHaveBeenCalledTimes(1))
     expect(await screen.findByText("更新失败：检查更新超时，请检查网络连接")).toBeInTheDocument()
+  })
+
+  it("发现新版本（available）时展示结构化说明并可立即更新", async () => {
+    const bridge = installBridge({
+      getUpdateState: vi.fn().mockResolvedValue({
+        supported: true,
+        status: "available",
+        currentVersion: "0.5.0",
+        shellVersion: "0.5.0",
+        latestVersion: "0.6.0",
+        updateType: "installer",
+        highlights: [
+          { type: "new", text: "拍照搜题支持手写公式识别" },
+          { type: "fix", text: "修复部分电脑上启动失败的问题" },
+        ],
+        releases: [
+          {
+            version: "0.6.0",
+            date: "2026-12-30",
+            highlights: [{ type: "new", text: "拍照搜题支持手写公式识别" }],
+          },
+        ],
+      }),
+      startUpdate: vi.fn().mockResolvedValue({ status: "downloading" }),
+    })
+    render(<UpdateCard />)
+    expect(await screen.findByText(/发现新版本 v0\.6\.0/)).toBeInTheDocument()
+    expect(screen.getByText("新增")).toBeInTheDocument()
+    expect(screen.getByText("拍照搜题支持手写公式识别")).toBeInTheDocument()
+    expect(screen.getByText("可更新")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "立即更新" }))
+    await waitFor(() => expect(bridge.startUpdate).toHaveBeenCalledTimes(1))
+
+    fireEvent.click(screen.getByRole("button", { name: /查看完整更新日志/ }))
+    expect(await screen.findByText("更新日志")).toBeInTheDocument()
+  })
+
+  it("没有说明时在设置页也展示内置通用文案", async () => {
+    installBridge({
+      getUpdateState: vi.fn().mockResolvedValue({
+        supported: true,
+        status: "ready",
+        currentVersion: "0.5.0",
+        latestVersion: "0.5.1",
+        updateType: "frontend",
+      }),
+    })
+    render(<UpdateCard />)
+    expect(
+      await screen.findByText(/本次更新包含界面与功能改进 v0\.5\.1/),
+    ).toBeInTheDocument()
   })
 
   it("下载中展示百分比进度", async () => {

@@ -7,6 +7,13 @@
 #   powershell -ExecutionPolicy Bypass -File desktop\publish_update.ps1 -Version 0.5.1 -Mode frontend -Notes "..."
 #   powershell -ExecutionPolicy Bypass -File desktop\publish_update.ps1 -Version 0.5.2 -Mode runtime -Notes "..."
 #
+# Release notes (optional but recommended):
+#   Put desktop\release-notes\<version>.md (or pass -HighlightsFile <file>). One item per line,
+#   prefixed with the Chinese tags (see desktop\release-notes\TEMPLATE.md) or new: / improve: / fix:.
+#   Parsed into manifest.highlights [{type,text}], merged into desktop\release-notes\releases.json
+#   and manifest.releases; manifest.notes is auto-filled from highlights when -Notes is empty.
+#   No file -> warning only; the app falls back to notes, then to built-in generic copy.
+#
 # Modes:
 #   frontend  -> zip of frontend/dist (archive root: frontend_dist/). Smallest update.
 #   runtime   -> zip of zhishi-backend.exe + _internal (archive root: zhishi-backend/).
@@ -20,6 +27,7 @@ param(
   [ValidateSet("frontend", "runtime", "installer")][string]$Mode = "frontend",
   [string]$Notes = "",
   [string]$NotesFile = "",
+  [string]$HighlightsFile = "",
   [string]$MinShellVersion = "",
   [switch]$SkipFrontendBuild,
   [switch]$SkipBackendBuild,
@@ -122,6 +130,62 @@ if (-not (Test-Path (Join-Path $Root "desktop\app\package.json"))) {
 if ($NotesFile) {
   if (-not (Test-Path $NotesFile)) { throw "NotesFile not found: $NotesFile" }
   $Notes = [System.IO.File]::ReadAllText($NotesFile, [System.Text.Encoding]::UTF8)
+}
+
+# ---- 0. 更新说明（highlights）：发布前填写 desktop/release-notes/<version>.md ----
+# 脚本文件保持纯 ASCII，中文标签用字符码拼出来（Windows PowerShell 5.1 读 BOM-less UTF-8 会乱码）
+$tags = @{
+  New     = -join ([char[]](0x65B0, 0x589E))
+  Improve = -join ([char[]](0x4F18, 0x5316))
+  Fix     = -join ([char[]](0x4FEE, 0x590D))
+  Colon   = [string][char]0xFF1A
+}
+$notesDir = Join-Path $Root "desktop\release-notes"
+if (-not $HighlightsFile) {
+  $autoNotes = Join-Path $notesDir "$Version.md"
+  if (Test-Path $autoNotes) { $HighlightsFile = $autoNotes }
+}
+$highlights = @()
+if ($HighlightsFile) {
+  if (-not (Test-Path $HighlightsFile)) { throw "HighlightsFile not found: $HighlightsFile" }
+  $rawLines = [System.IO.File]::ReadAllText($HighlightsFile, [System.Text.Encoding]::UTF8) -split '\r?\n'
+  $pattern = '^\s*[-*]?\s*(' + [regex]::Escape($tags.New) + '|' + [regex]::Escape($tags.Improve) + '|' + [regex]::Escape($tags.Fix) + '|new|improve|fix)\s*[:' + [regex]::Escape($tags.Colon) + ']\s*(.+?)\s*$'
+  foreach ($rawLine in $rawLines) {
+    $line = $rawLine.Trim()
+    if (-not $line) { continue }
+    if ($line.StartsWith("#")) { continue }
+    $line = $line.TrimStart([char[]]@('-', '*', ' ')).Trim()
+    if (-not $line) { continue }
+    $m = [regex]::Match($line, $pattern, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    if ($m.Success) {
+      $tag = $m.Groups[1].Value
+      if ($tag -eq "new" -or $tag -eq $tags.New) { $type = "new" }
+      elseif ($tag -eq "improve" -or $tag -eq $tags.Improve) { $type = "improve" }
+      else { $type = "fix" }
+      $text = $m.Groups[2].Value.Trim()
+    }
+    else {
+      $type = "note"
+      $text = $line
+    }
+    if (-not $text) { continue }
+    if ($text.Length -gt 80) { throw "Release note item too long (max 80 chars): $text" }
+    $highlights += [ordered]@{ type = $type; text = $text }
+  }
+  if ($highlights.Count -gt 8) { throw "Too many release note items (max 8, got $($highlights.Count)): $HighlightsFile" }
+  Write-Host "Highlights: $HighlightsFile ($($highlights.Count) items)"
+}
+else {
+  Write-Warning "No release notes for v$Version (desktop\release-notes\$Version.md not found); clients will fall back to notes / generic copy."
+}
+if (-not $Notes -and $highlights.Count -gt 0) {
+  $noteLines = foreach ($item in $highlights) {
+    if ($item.type -eq "new") { $tags.New + $tags.Colon + $item.text }
+    elseif ($item.type -eq "improve") { $tags.Improve + $tags.Colon + $item.text }
+    elseif ($item.type -eq "fix") { $tags.Fix + $tags.Colon + $item.text }
+    else { $item.text }
+  }
+  $Notes = ($noteLines -join "`n")
 }
 
 $pkgPath = Join-Path $Root "desktop\app\package.json"
@@ -268,6 +332,44 @@ $size = (Get-Item $artifactPath).Length
 $base = $PublicBase.TrimEnd("/")
 $artifactUrl = "$base/$Version/$artifactName"
 
+# ---- 更新历史（查看完整更新日志用）：维护在 desktop/release-notes/releases.json ----
+$releasesPath = Join-Path $notesDir "releases.json"
+$historyFromFile = @()
+if (Test-Path $releasesPath) {
+  $rawHistory = [System.IO.File]::ReadAllText($releasesPath, [System.Text.Encoding]::UTF8)
+  if ($rawHistory.Trim()) {
+    $parsedHistory = $rawHistory | ConvertFrom-Json
+    foreach ($item in @($parsedHistory)) {
+      if (-not $item -or -not $item.version) { continue }
+      $entryHighlights = @()
+      foreach ($h in @($item.highlights)) {
+        if ($h -and $h.text) {
+          $entryHighlights += [ordered]@{ type = [string]$h.type; text = [string]$h.text }
+        }
+      }
+      $historyFromFile += [ordered]@{
+        version    = [string]$item.version
+        date       = [string]$item.date
+        highlights = $entryHighlights
+      }
+    }
+  }
+}
+$releases = @()
+foreach ($item in $historyFromFile) {
+  if ($item.version -ne $Version) { $releases += $item }
+}
+if ($highlights.Count -gt 0) {
+  $releases += [ordered]@{
+    version    = $Version
+    date       = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd")
+    highlights = $highlights
+  }
+}
+$releases = @($releases | Sort-Object -Property @{ Expression = { [version]$_.version }; Descending = $true })
+New-Item -ItemType Directory -Force -Path $notesDir | Out-Null
+Write-Utf8NoBom $releasesPath ((ConvertTo-Json -InputObject $releases -Depth 6) + "`n")
+
 $artifactObj = [ordered]@{
   url    = $artifactUrl
   sha256 = $hash
@@ -280,13 +382,15 @@ $manifest = [ordered]@{
   min_shell_version = $MinShellVersion
   published_at      = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
   notes             = $Notes
+  highlights        = $highlights
+  releases          = $releases
   artifact          = $artifactObj
 }
 if ($Mode -eq "installer") {
   $manifest["installer"] = $artifactObj
 }
 $manifestPath = Join-Path $StageRoot "latest.json"
-Write-Utf8NoBom $manifestPath (($manifest | ConvertTo-Json -Depth 5) + "`n")
+Write-Utf8NoBom $manifestPath ((ConvertTo-Json -InputObject $manifest -Depth 6) + "`n")
 
 Write-Host ""
 Write-Host "Artifact : $artifactName"

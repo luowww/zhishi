@@ -25,6 +25,8 @@ electron_1.contextBridge.exposeInMainWorld("zhishi", {
     getUpdateState: () => electron_1.ipcRenderer.invoke("zhishi:update-get-state"),
     checkForUpdates: () => electron_1.ipcRenderer.invoke("zhishi:update-check"),
     restartToUpdate: () => electron_1.ipcRenderer.invoke("zhishi:update-restart"),
+    startUpdate: () => electron_1.ipcRenderer.invoke("zhishi:update-start"),
+    backgroundUpdate: () => electron_1.ipcRenderer.invoke("zhishi:update-background"),
     onUpdateStatus: (handler) => {
         const listener = (_event, state) => handler(state);
         electron_1.ipcRenderer.on("zhishi:update-status", listener);

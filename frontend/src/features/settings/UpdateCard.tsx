@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useState } from "react"
 import { Loader2, RefreshCw } from "lucide-react"
 
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { UpdateHistoryDialog } from "@/features/updates/UpdateHistoryDialog"
+import { UpdateNotesList } from "@/features/updates/UpdateNotesList"
+import { cleanReleases, resolveUpdateNotes } from "@/features/updates/updateNotes"
 import type { UpdateState } from "@/types/electron"
 
 function formatMegabytes(bytes?: number): string {
@@ -17,6 +21,10 @@ function statusText(state: UpdateState | null, isAndroid: boolean): string {
       return "正在检查更新…"
     case "up-to-date":
       return "当前已是最新版本"
+    case "available": {
+      const version = state.latestVersion ? ` v${state.latestVersion}` : ""
+      return `发现新版本${version}，点击「立即更新」下载并安装`
+    }
     case "downloading": {
       const version = state.latestVersion ? ` v${state.latestVersion}` : ""
       if (progress && progress.total > 0) {
@@ -68,6 +76,7 @@ export function UpdateCard() {
   const isAndroid = Boolean(bridge?.isAndroid)
   const [state, setState] = useState<UpdateState | null>(null)
   const [busy, setBusy] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
 
   useEffect(() => {
     if (!bridgeReady || !bridge) return
@@ -124,64 +133,119 @@ export function UpdateCard() {
     }
   }, [bridge])
 
+  const startUpdate = useCallback(async () => {
+    if (!bridge?.startUpdate) return
+    setBusy(true)
+    try {
+      await bridge.startUpdate()
+    } catch (err) {
+      setState((prev) => ({
+        ...prev,
+        status: "error",
+        error: err instanceof Error ? err.message : String(err),
+      }))
+    } finally {
+      setBusy(false)
+    }
+  }, [bridge])
+
   if (!bridgeReady || !bridge || (state && state.supported === false)) return null
 
   const status = state?.status || "idle"
   const working = busy || ["checking", "downloading", "installing"].includes(status)
   const ready = status === "ready"
+  const available = status === "available"
+  const showNotes = ready || available
+  const resolved = resolveUpdateNotes(state)
+  const releases = cleanReleases(state?.releases)
+  const hasHistory = releases.some((release) => release.highlights.length > 0)
   const current = state?.currentVersion || "0.0.0"
   const shell = state?.shellVersion
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2 text-[14px] font-medium text-ink">
-            <span>{isAndroid ? "安卓端版本" : "桌面端版本"}</span>
-            <span className="font-mono text-small text-ink-soft">v{current}</span>
-            {shell && shell !== current && (
-              <span className="text-caption text-ink-disabled">客户端 {shell}</span>
-            )}
+    <>
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-[14px] font-medium text-ink">
+              <span>{isAndroid ? "安卓端版本" : "桌面端版本"}</span>
+              <span className="font-mono text-small text-ink-soft">v{current}</span>
+              {shell && shell !== current && (
+                <span className="text-caption text-ink-disabled">客户端 {shell}</span>
+              )}
+              {available || ready ? (
+                <Badge variant="primary" size="sm">
+                  可更新
+                </Badge>
+              ) : null}
+            </div>
+            <p
+              className={
+                status === "error"
+                  ? "mt-1 text-caption text-warning"
+                  : "mt-1 text-caption text-ink-soft"
+              }
+              role="status"
+            >
+              {statusText(state, isAndroid)}
+            </p>
+            {showNotes ? (
+              <div className="mt-2">
+                <UpdateNotesList
+                  highlights={resolved.highlights}
+                  lines={resolved.source === "notes" ? resolved.lines : []}
+                  fallback={resolved.source === "fallback" ? resolved.fallback : undefined}
+                  className="text-caption"
+                />
+                {hasHistory ? (
+                  <button
+                    type="button"
+                    onClick={() => setHistoryOpen(true)}
+                    className="mt-1.5 text-caption font-medium text-sea transition-colors can-hover:hover:text-sea-bright focus:outline-none focus-visible:ring-2 focus-visible:ring-sea/35"
+                  >
+                    查看完整更新日志 →
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
-          <p
-            className={
-              status === "error"
-                ? "mt-1 text-caption text-warning"
-                : "mt-1 text-caption text-ink-soft"
-            }
-            role="status"
-          >
-            {statusText(state, isAndroid)}
-          </p>
-          {ready && state?.notes ? (
-            <p className="mt-1 whitespace-pre-line text-caption text-ink-soft">{state.notes}</p>
-          ) : null}
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {ready && (
-            <Button size="sm" onClick={() => void restart()} disabled={busy}>
-              {isAndroid
-                ? "立即安装"
-                : state?.updateType === "installer"
-                  ? "安装并重启"
-                  : "重启并更新"}
-            </Button>
-          )}
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => void check()}
-            disabled={working || ready}
-          >
-            {working && status === "checking" ? (
-              <Loader2 className="mr-1 size-3.5 animate-spin" />
-            ) : (
-              <RefreshCw className="mr-1 size-3.5" />
+          <div className="flex shrink-0 items-center gap-2">
+            {available && (
+              <Button size="sm" onClick={() => void startUpdate()} disabled={busy}>
+                立即更新
+              </Button>
             )}
-            {status === "checking" ? "检查中…" : "检查更新"}
-          </Button>
+            {ready && (
+              <Button size="sm" onClick={() => void restart()} disabled={busy}>
+                {isAndroid
+                  ? "立即安装"
+                  : state?.updateType === "installer"
+                    ? "安装并重启"
+                    : "重启并更新"}
+              </Button>
+            )}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void check()}
+              disabled={working || ready || available}
+            >
+              {working && status === "checking" ? (
+                <Loader2 className="mr-1 size-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="mr-1 size-3.5" />
+              )}
+              {status === "checking" ? "检查中…" : "检查更新"}
+            </Button>
+          </div>
         </div>
       </div>
-    </div>
+      <UpdateHistoryDialog
+        open={historyOpen}
+        onOpenChange={setHistoryOpen}
+        releases={releases}
+        latestVersion={state?.latestVersion}
+      />
+    </>
   )
 }

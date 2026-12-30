@@ -76,13 +76,19 @@ const updateState = {
     latestVersion: "",
     updateType: "",
     notes: "",
+    highlights: [],
+    releases: [],
+    size: 0,
     progress: null,
     error: "",
     checkedAt: "",
 };
 let updateServiceStarted = false;
 let updateChecking = false;
-let updatePromptedVersion = "";
+/** 已发现、等待用户在应用内弹窗确认下载的整包更新决策 */
+let pendingInstallerDecision = null;
+/** 用户在下载进度弹窗里点了「后台下载」：下载完停在 ready，不自动安装重启 */
+let installerBackgroundRequested = false;
 /** 本次启动前已替换文件、等待后端健康检查确认的更新版本（启动失败会回滚） */
 let pendingAppliedUpdateVersion = "";
 /** 已从整包升级备份恢复用户数据，等新版本启动成功后删除备份 */
@@ -449,6 +455,24 @@ function registerIpc() {
     electron_1.ipcMain.handle("zhishi:update-check", async () => {
         return await checkForUpdates({ manual: true });
     });
+    electron_1.ipcMain.handle("zhishi:update-start", async () => {
+        // 应用内弹窗点了「立即更新」：确认后开始下载整包安装包
+        if (updateState.status === "available" && pendingInstallerDecision) {
+            const decision = pendingInstallerDecision;
+            pendingInstallerDecision = null;
+            installerBackgroundRequested = false;
+            await runInstallerUpdateFlow(decision);
+        }
+        return snapshotUpdateState();
+    });
+    electron_1.ipcMain.handle("zhishi:update-background", () => {
+        // 下载进度弹窗里点「后台下载」：安装包下载完先停在 ready，不自动重启安装
+        if (updateState.status === "downloading" && updateState.updateType === "installer") {
+            installerBackgroundRequested = true;
+            return { ok: true };
+        }
+        return { ok: false };
+    });
     electron_1.ipcMain.handle("zhishi:update-restart", async () => {
         const backendDir = currentBackendDir();
         const pending = await updater.readPending(backendDir);
@@ -637,6 +661,8 @@ async function checkForUpdates(options) {
         return snapshotUpdateState();
     if (updateState.status === "ready")
         return snapshotUpdateState();
+    if (updateState.status === "available" && !opts.manual)
+        return snapshotUpdateState();
     updateChecking = true;
     const backendDir = currentBackendDir();
     const shellVersion = electron_1.app.getVersion();
@@ -657,6 +683,9 @@ async function checkForUpdates(options) {
                 latestVersion: decision.version || runtimeVersion,
                 updateType: "",
                 notes: "",
+                highlights: [],
+                releases: [],
+                size: 0,
                 progress: null,
             });
             if (opts.manual) {
@@ -674,6 +703,8 @@ async function checkForUpdates(options) {
                 latestVersion: decision.version,
                 updateType: "installer",
                 notes: decision.notes || "",
+                highlights: decision.highlights || [],
+                releases: decision.releases || [],
                 error: errorText,
                 progress: null,
             });
@@ -687,7 +718,7 @@ async function checkForUpdates(options) {
             return snapshotUpdateState();
         }
         if (decision.action === "installer")
-            return await runInstallerUpdateFlow(decision);
+            return showInstallerAvailable(decision);
         return await runResourceUpdateFlow(decision, backendDir);
     }
     catch (err) {
@@ -701,6 +732,23 @@ async function checkForUpdates(options) {
         updateChecking = false;
     }
 }
+/** 发现整包更新：只广播状态，由应用内弹窗展示更新说明并等待用户点「立即更新」 */
+function showInstallerAvailable(decision) {
+    pendingInstallerDecision = decision;
+    emitUpdateState({
+        status: "available",
+        latestVersion: decision.version,
+        updateType: "installer",
+        notes: decision.notes || "",
+        highlights: decision.highlights || [],
+        releases: decision.releases || [],
+        size: Number((decision.artifact && decision.artifact.size) || 0),
+        progress: null,
+        error: "",
+    });
+    pushLog(`发现整包更新 v${decision.version}，等待用户确认下载`, "sys");
+    return snapshotUpdateState();
+}
 async function runResourceUpdateFlow(decision, backendDir) {
     const artifact = decision.artifact || {};
     emitUpdateState({
@@ -708,6 +756,9 @@ async function runResourceUpdateFlow(decision, backendDir) {
         latestVersion: decision.version,
         updateType: decision.action,
         notes: decision.notes || "",
+        highlights: decision.highlights || [],
+        releases: decision.releases || [],
+        size: Number(artifact.size) || 0,
         progress: { received: 0, total: Number(artifact.size) || 0, percent: 0 },
     });
     let lastEmit = 0;
@@ -717,6 +768,7 @@ async function runResourceUpdateFlow(decision, backendDir) {
         updateType: decision.action,
         artifact,
         notes: decision.notes || "",
+        highlights: decision.highlights || [],
         fetchImpl: (url, init) => updatesFetch(url, init),
         onProgress: (p) => {
             const now = Date.now();
@@ -743,23 +795,8 @@ async function runResourceUpdateFlow(decision, backendDir) {
         }
     }
     emitUpdateState({ status: "ready", progress: null });
-    pushLog(`更新 v${decision.version} 已下载并暂存（${decision.action}）`, "sys");
-    await promptRestartForReadyUpdate(decision);
+    pushLog(`更新 v${decision.version} 已下载并暂存（${decision.action}），等待用户在弹窗中确认重启`, "sys");
     return snapshotUpdateState();
-}
-async function promptRestartForReadyUpdate(decision) {
-    if (updatePromptedVersion === decision.version)
-        return;
-    updatePromptedVersion = decision.version;
-    const res = await showUpdateDialog({
-        message: `新版本 v${decision.version} 已下载完成`,
-        detail: `${decision.notes ? decision.notes + "\n\n" : ""}重启竹渐后生效；选择「稍后」会在下次启动时自动更新。`,
-        buttons: ["立即重启并更新", "稍后"],
-        defaultId: 0,
-        cancelId: 1,
-    });
-    if (res && res.response === 0)
-        await restartAndApplyUpdate();
 }
 async function restartAndApplyUpdate() {
     emitUpdateState({ status: "installing" });
@@ -792,54 +829,57 @@ async function restartAndApplyUpdate() {
 }
 async function runInstallerUpdateFlow(decision) {
     const artifact = decision.artifact || {};
-    const confirm = await showUpdateDialog({
-        message: `发现新版本 v${decision.version}（重大更新）`,
-        detail: `${decision.notes ? decision.notes + "\n\n" : ""}本次更新需要下载并安装完整安装包，下载完成后会自动安装并重启竹渐。`,
-        buttons: ["下载并安装", "稍后"],
-        defaultId: 0,
-        cancelId: 1,
-    });
-    if (!confirm || confirm.response !== 0) {
-        emitUpdateState({
-            status: "idle",
-            latestVersion: decision.version,
-            updateType: "installer",
-            notes: decision.notes || "",
-            progress: null,
-        });
-        return snapshotUpdateState();
-    }
     emitUpdateState({
         status: "downloading",
         latestVersion: decision.version,
         updateType: "installer",
         notes: decision.notes || "",
+        highlights: decision.highlights || [],
+        releases: decision.releases || [],
+        size: Number(artifact.size) || 0,
         progress: { received: 0, total: Number(artifact.size) || 0, percent: 0 },
     });
     let lastEmit = 0;
-    const prepared = await updater.prepareInstallerDownload({
-        backendDir: currentBackendDir(),
-        version: decision.version,
-        artifact,
-        notes: decision.notes || "",
-        installerDir: installerDownloadDir(),
-        fetchImpl: (url, init) => updatesFetch(url, init),
-        onProgress: (p) => {
-            const now = Date.now();
-            if (now - lastEmit < 300 && p.percent < 100)
-                return;
-            lastEmit = now;
-            emitUpdateState({ progress: p });
-            if (mainWindow && !mainWindow.isDestroyed()) {
-                try {
-                    mainWindow.setProgressBar(p.percent > 0 ? Math.min(1, p.percent / 100) : 2);
+    let prepared;
+    try {
+        prepared = await updater.prepareInstallerDownload({
+            backendDir: currentBackendDir(),
+            version: decision.version,
+            artifact,
+            notes: decision.notes || "",
+            highlights: decision.highlights || [],
+            installerDir: installerDownloadDir(),
+            fetchImpl: (url, init) => updatesFetch(url, init),
+            onProgress: (p) => {
+                const now = Date.now();
+                if (now - lastEmit < 300 && p.percent < 100)
+                    return;
+                lastEmit = now;
+                emitUpdateState({ progress: p });
+                if (mainWindow && !mainWindow.isDestroyed()) {
+                    try {
+                        mainWindow.setProgressBar(p.percent > 0 ? Math.min(1, p.percent / 100) : 2);
+                    }
+                    catch {
+                        /* ignore */
+                    }
                 }
-                catch {
-                    /* ignore */
-                }
+            },
+        });
+    }
+    catch (err) {
+        const message = err && err.message ? err.message : String(err);
+        emitUpdateState({ status: "error", error: `下载更新失败：${message}`, progress: null });
+        if (mainWindow && !mainWindow.isDestroyed()) {
+            try {
+                mainWindow.setProgressBar(-1);
             }
-        },
-    });
+            catch {
+                /* ignore */
+            }
+        }
+        return snapshotUpdateState();
+    }
     if (mainWindow && !mainWindow.isDestroyed()) {
         try {
             mainWindow.setProgressBar(-1);
@@ -850,6 +890,13 @@ async function runInstallerUpdateFlow(decision) {
     }
     emitUpdateState({ status: "ready", progress: null });
     pushLog(`安装包 v${decision.version} 已下载，准备安装`, "sys");
+    if (installerBackgroundRequested) {
+        // 用户在进度弹窗里选择了后台下载：停在 ready，由弹窗/设置页让用户决定何时安装重启
+        installerBackgroundRequested = false;
+        pushLog("已转入后台下载，安装包已就绪，等待用户确认安装", "sys");
+        return snapshotUpdateState();
+    }
+    installerBackgroundRequested = false;
     return await launchDownloadedInstaller(prepared.installerPath);
 }
 async function launchDownloadedInstaller(installerPath) {
@@ -939,25 +986,15 @@ async function handleStartupUpdateFlow() {
         if (pending && pending.type === "installer") {
             const installerPath = path.join(installerDownloadDir(), pending.file);
             if (fs.existsSync(installerPath)) {
-                updatePromptedVersion = pending.version;
+                // 半透明的已下载整包：只广播 ready，由应用内弹窗展示说明并让用户选「立即安装 / 稍后」
                 emitUpdateState({
                     status: "ready",
                     latestVersion: pending.version,
                     updateType: "installer",
                     notes: pending.notes || "",
+                    highlights: pending.highlights || [],
+                    progress: null,
                 });
-                const res = await showUpdateDialog({
-                    message: `已下载新版本 v${pending.version} 安装包`,
-                    detail: `${pending.notes ? pending.notes + "\n\n" : ""}是否现在安装并重启竹渐？`,
-                    buttons: ["立即安装", "稍后"],
-                    defaultId: 0,
-                    cancelId: 1,
-                });
-                if (res && res.response === 0) {
-                    await launchDownloadedInstaller(installerPath);
-                    return;
-                }
-                emitUpdateState({ status: "idle" });
             }
         }
     }

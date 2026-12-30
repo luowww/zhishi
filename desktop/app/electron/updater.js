@@ -98,6 +98,41 @@ async function writeJsonAtomic(filePath, data) {
   await fsp.rename(tmp, filePath);
 }
 
+const HIGHLIGHT_TYPES = ["new", "improve", "fix", "note"];
+const MAX_HIGHLIGHTS = 12;
+const MAX_HIGHLIGHT_TEXT = 120;
+const MAX_RELEASES = 30;
+
+/** 规整清单里的 highlights 为 [{type, text}]；非法项丢弃，老清单没有该字段时返回 [] */
+function normalizeHighlights(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const text = typeof item.text === "string" ? item.text.trim() : "";
+    if (!text) continue;
+    const type = HIGHLIGHT_TYPES.includes(item.type) ? item.type : "note";
+    out.push({ type, text: text.slice(0, MAX_HIGHLIGHT_TEXT) });
+    if (out.length >= MAX_HIGHLIGHTS) break;
+  }
+  return out;
+}
+
+/** 规整更新历史（「查看完整更新日志」用）；缺失或非法时返回 [] */
+function normalizeReleases(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const version = normalizeVersion(item.version);
+    if (!version) continue;
+    const date = typeof item.date === "string" ? item.date.trim().slice(0, 32) : "";
+    out.push({ version, date, highlights: normalizeHighlights(item.highlights) });
+    if (out.length >= MAX_RELEASES) break;
+  }
+  return out;
+}
+
 /**
  * 根据清单和本地版本决定更新动作。
  * 返回 action: "none" | "frontend" | "runtime" | "installer" | "manual"
@@ -122,13 +157,15 @@ function decideUpdate(manifest, ctx) {
   const minShell = normalizeVersion(manifest.min_shell_version) || "0.0.0";
   const shellTooOld = compareVersions(shellVersion, minShell) < 0;
   const notes = typeof manifest.notes === "string" ? manifest.notes : "";
+  const highlights = normalizeHighlights(manifest.highlights);
+  const releases = normalizeReleases(manifest.releases);
 
   if (updateType === "installer" || shellTooOld) {
     const installer = manifest.installer;
     if (installer && typeof installer === "object" && installer.url) {
-      return { action: "installer", version: target, artifact: installer, notes };
+      return { action: "installer", version: target, artifact: installer, notes, highlights, releases };
     }
-    return { action: "manual", version: target, notes, reason: "installer-required" };
+    return { action: "manual", version: target, notes, highlights, releases, reason: "installer-required" };
   }
 
   const artifact = manifest.artifact;
@@ -140,6 +177,8 @@ function decideUpdate(manifest, ctx) {
     version: target,
     artifact,
     notes,
+    highlights,
+    releases,
   };
 }
 
@@ -322,7 +361,7 @@ async function writePending(backendDir, pending) {
 }
 
 async function prepareResourceUpdate(options) {
-  const { backendDir, version, updateType, artifact, notes, fetchImpl, onProgress } = options || {};
+  const { backendDir, version, updateType, artifact, notes, highlights, fetchImpl, onProgress } = options || {};
   if (!backendDir) throw new Error("缺少后端目录");
   if (!["frontend", "runtime"].includes(updateType)) throw new Error(`不支持的资源更新类型：${updateType}`);
   if (!artifact || !artifact.url) throw new Error("更新清单缺少资源包地址");
@@ -373,6 +412,7 @@ async function prepareResourceUpdate(options) {
     dir: dirName,
     created_at: new Date().toISOString(),
     notes: typeof notes === "string" ? notes : "",
+    highlights: normalizeHighlights(highlights),
   };
   await writePending(backendDir, pending);
   await fsp.rm(path.join(root, "downloads"), { recursive: true, force: true }).catch(() => {});
@@ -380,7 +420,7 @@ async function prepareResourceUpdate(options) {
 }
 
 async function prepareInstallerDownload(options) {
-  const { backendDir, version, artifact, notes, fetchImpl, onProgress } = options || {};
+  const { backendDir, version, artifact, notes, highlights, fetchImpl, onProgress } = options || {};
   if (!backendDir) throw new Error("缺少后端目录");
   if (!artifact || !artifact.url) throw new Error("更新清单缺少安装包地址");
   const targetVersion = normalizeVersion(version);
@@ -416,6 +456,7 @@ async function prepareInstallerDownload(options) {
     file: fileName,
     created_at: new Date().toISOString(),
     notes: typeof notes === "string" ? notes : "",
+    highlights: normalizeHighlights(highlights),
   };
   await writePending(backendDir, pending);
   return { ...pending, installerPath };
@@ -857,6 +898,8 @@ module.exports = {
   stagingRootFor,
   defaultInstallerDir,
   installerDirFor,
+  normalizeHighlights,
+  normalizeReleases,
   decideUpdate,
   fetchManifest,
   downloadFile,

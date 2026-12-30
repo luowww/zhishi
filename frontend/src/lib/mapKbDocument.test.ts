@@ -67,4 +67,16 @@ describe("mapKbDocument", () => {
     expect(d.status).toBe("pending")
     expect(d.wordCount).toBe(0)
   })
+
+  it("保留公开资料来源标识，普通资料为空", () => {
+    const pub = mapKbDocument({
+      id: "doc3", name: "考研数学一_101考点清单.md",
+      public_item_id: "math1-knowledge-points", public_item_version: "2026.12",
+    })
+    expect(pub.public_item_id).toBe("math1-knowledge-points")
+    expect(pub.public_item_version).toBe("2026.12")
+    const own = mapKbDocument({ id: "doc4", name: "私有讲义.pdf" })
+    expect(own.public_item_id).toBeNull()
+    expect(own.public_item_version).toBeNull()
+  })
 })

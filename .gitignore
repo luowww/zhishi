@@ -177,3 +177,6 @@ data/*.db.pre-multiuser.bak
 docs/ssh_key/
 *.pem
 
+
+# 公开资料构建产物（PDF 不进库，仅提交 catalog.json 与文本类资料）
+public-library/dist/

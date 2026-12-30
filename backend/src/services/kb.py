@@ -104,6 +104,8 @@ def _enqueue_document(db: Session, doc: Document) -> None:
                 "indexing_status": doc.indexing_status,
                 "segment_status": doc.segment_status,
                 "question_gen_status": doc.question_gen_status,
+                "public_item_id": doc.public_item_id,
+                "public_item_version": doc.public_item_version,
                 "created_at": doc.created_at.isoformat() if doc.created_at else None,
                 "updated_at": doc.updated_at.isoformat() if doc.updated_at else None,
             },
@@ -1165,6 +1167,8 @@ class KnowledgeBaseService:
         force_scanned: bool = False,
         async_parse: bool = False,
         group_id: Optional[str] = None,
+        public_item_id: Optional[str] = None,
+        public_item_version: Optional[str] = None,
     ) -> Document:
         """上传入库：全局去重 + 存储 + 解析分发。async_parse=True 时解析放后台。"""
         ext = parser.file_extension(filename)
@@ -1192,6 +1196,9 @@ class KnowledgeBaseService:
             # 那个窗口里数据库写着「排队中」但根本没人干活 —— 请求一旦在这窗口里中断
             # 或进程被杀，文档就永久卡在 pending（无线程、也没有任何重试能救）。
             indexing_status="processing",
+            # 公开资料书架下载入库时写入来源标识；普通上传保持 NULL
+            public_item_id=(public_item_id or None),
+            public_item_version=(public_item_version or None),
         )
         if not doc.id:
             from ..utils import new_id

@@ -95,6 +95,9 @@ class Document(Base):
     indexing_status: Mapped[str] = mapped_column(String(20), default="pending")
     segment_status: Mapped[str] = mapped_column(String(20), default="not_started")
     question_gen_status: Mapped[str] = mapped_column(String(20), default="not_started")
+    # 公开资料（官方书架）：来自 catalog 的条目 id 与版本；用户自己上传的资料为 NULL
+    public_item_id: Mapped[str | None] = mapped_column(String(80), index=True)
+    public_item_version: Mapped[str | None] = mapped_column(String(40))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_now, onupdate=_now)
 

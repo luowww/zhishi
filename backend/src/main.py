@@ -27,6 +27,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .api.kb import router as kb_router
+from .api.public_library import router as public_library_router
 from .api.questions import router as questions_router
 from .api.exam_papers import router as exam_papers_router
 from .api.materials import router as materials_router
@@ -390,6 +391,7 @@ async def _c6_failure_headers(request: Request, call_next):
 
 app.include_router(auth_router)
 app.include_router(kb_router)
+app.include_router(public_library_router)
 app.include_router(questions_router)
 app.include_router(exam_papers_router)
 app.include_router(materials_router)

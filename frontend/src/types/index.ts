@@ -64,6 +64,9 @@ export interface KnowledgeDoc {
   questionCount?: number
   zone?: string
   group_id?: string | null
+  /** 公开资料（官方书架）来源标识；普通上传为空 */
+  public_item_id?: string | null
+  public_item_version?: string | null
   wordCount: number
   updatedAt: string
 }

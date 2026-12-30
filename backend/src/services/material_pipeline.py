@@ -1174,13 +1174,103 @@ def _extract_json_object(text: str) -> Optional[dict]:
     return None
 
 
+_CLASSIFY_CACHE_FILE = "material_classify_cache.json"
+_CLASSIFY_CACHE_MAX = 512
+_CLASSIFY_CACHE_LOCK = threading.Lock()
+_CLASSIFY_CACHE: "OrderedDict[str, str]" | None = None
+
+
+def _classify_cache_path():
+    from ..core.config import config
+
+    return config.device_storage_dir / _CLASSIFY_CACHE_FILE
+
+
+def _load_classify_cache() -> "OrderedDict[str, str]":
+    """设备级分类缓存（同一份资料无论谁上传都复用同一次分类结果）。"""
+    global _CLASSIFY_CACHE
+    if _CLASSIFY_CACHE is not None:
+        return _CLASSIFY_CACHE
+    cache: "OrderedDict[str, str]" = OrderedDict()
+    try:
+        path = _classify_cache_path()
+        if path.is_file():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                for key, value in list(data.items())[-_CLASSIFY_CACHE_MAX:]:
+                    if isinstance(key, str) and isinstance(value, str):
+                        cache[key] = value
+    except Exception:  # noqa: BLE001 - 缓存坏了不影响分类
+        cache = OrderedDict()
+    _CLASSIFY_CACHE = cache
+    return cache
+
+
+def _save_classify_cache() -> None:
+    cache = _CLASSIFY_CACHE
+    if cache is None:
+        return
+    try:
+        path = _classify_cache_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(cache, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+    except Exception:  # noqa: BLE001 - 写缓存失败不影响分类
+        logger.debug("写入资料分类缓存失败", exc_info=True)
+
+
+def _cacheable_classification(raw: Any) -> bool:
+    """模型输出是否是可复用的合法分类 JSON：失败/非法输出不能进缓存。"""
+    if not isinstance(raw, str) or not raw.strip():
+        return False
+    data = _extract_json_object(raw)
+    if not isinstance(data, dict):
+        return False
+    if not isinstance(data.get("kind"), str):
+        return False
+    if _finite_confidence(data.get("confidence")) is None:
+        return False
+    return True
+
+
 def _call_classifier(prompt: str) -> str:
-    """真正调宿主 LLM 做分类（**测试 monkeypatch 这个函数**，避免真实费用）。"""
-    return _generate_text(
+    """真正调宿主 LLM 做分类（**测试 monkeypatch 这个函数**，避免真实费用）。
+
+    - 固定 temperature=0，尽量让同一份资料每次分类一致；
+    - 按 prompt 内容 hash 做设备级缓存：同一份资料不同人上传直接复用分类结果，
+      不会因为模型采样随机性被分到不同类型；
+    - 只缓存结构合法的 JSON 输出：报错/截断/非 JSON/缺字段的结果不缓存，
+      下次上传还能重新调用模型，不会被一次失败永久钉死。
+    """
+    import hashlib
+
+    key = hashlib.sha256(prompt.encode("utf-8")).hexdigest()
+    with _CLASSIFY_CACHE_LOCK:
+        cache = _load_classify_cache()
+        hit = cache.get(key)
+        if hit is not None:
+            if _cacheable_classification(hit):
+                cache.move_to_end(key)
+                return hit
+            # 历史版本可能缓存过非法输出：丢弃，重新分类
+            cache.pop(key, None)
+            _save_classify_cache()
+    raw = _generate_text(
         prompt,
         system_prompt=_CLASSIFY_SYSTEM_PROMPT,
         timeout=CLASSIFY_TIMEOUT_SECONDS,
+        temperature=0.0,
     )
+    if _cacheable_classification(raw):
+        with _CLASSIFY_CACHE_LOCK:
+            cache = _load_classify_cache()
+            cache[key] = raw
+            cache.move_to_end(key)
+            while len(cache) > _CLASSIFY_CACHE_MAX:
+                cache.popitem(last=False)
+            _save_classify_cache()
+    return raw
 
 
 # ---------------------------------------------------------------- handler 上下文
@@ -1706,7 +1796,9 @@ def _plugin_log(plugin_id: str, level: str, message: str) -> None:
         pass
 
 
-def _generate_text(prompt: str, *, system_prompt: str, timeout: float) -> str:
+def _generate_text(
+    prompt: str, *, system_prompt: str, timeout: float, temperature: float = 0.5
+) -> str:
     """一次宿主 LLM 调用（流式消费到底，返回纯文本）。
 
     超时处理是**尽力而为**的：流式 chunk 之间检查墙钟，超时就抛 ``TimeoutError``
@@ -1724,7 +1816,7 @@ def _generate_text(prompt: str, *, system_prompt: str, timeout: float) -> str:
     started = time.monotonic()
 
     async def _consume() -> None:
-        stream = agent.apredict(prompt)
+        stream = agent.apredict(prompt, temperature=temperature)
         try:
             async for chunk in stream:
                 content, _reasoning = visible_assistant_delta(chunk)

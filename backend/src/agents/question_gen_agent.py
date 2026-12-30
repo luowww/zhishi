@@ -251,20 +251,23 @@ def _load_learning_path(db, document_id: str) -> dict | None:
     return learning_path
 
 
-def _store_questions(document_id: str, questions: list) -> tuple[int, int]:
+def _store_questions(document_id: str, questions: list) -> tuple[int, int, list[str]]:
     created = reused = 0
+    stored_ids: list[str] = []
     if not questions:
-        return 0, 0
+        return 0, 0, stored_ids
     db = SessionLocal()
     try:
         document = db.get(Document, document_id)
         if not document:
-            return 0, 0
+            return 0, 0, stored_ids
         for q in questions:
             try:
                 _gq, is_new = question_service.store_question(db, document, q)
                 db.commit()
                 _enqueue_question(db, _gq)
+                if _gq is not None and _gq.id and _gq.id not in stored_ids:
+                    stored_ids.append(_gq.id)
                 if is_new:
                     created += 1
                 else:
@@ -272,7 +275,7 @@ def _store_questions(document_id: str, questions: list) -> tuple[int, int]:
             except Exception as e:
                 db.rollback()
                 logger.warning("题目入库失败: %s", e)
-        return created, reused
+        return created, reused, stored_ids
     finally:
         db.close()
 
@@ -378,6 +381,7 @@ async def generate_for_document(
 
     created = reused = 0
     submitted_all: list = []
+    stored_ids: list[str] = []
     gen_ok = False
     tallies = {"created": 0, "reused": 0, "ok": 0, "fail": 0}
     try:
@@ -455,11 +459,14 @@ async def generate_for_document(
                         page_counts=page_counts,
                     )
                     async with db_lock:
-                        c, r = await asyncio.to_thread(_store_questions, document_id, questions)
+                        c, r, ids = await asyncio.to_thread(_store_questions, document_id, questions)
                         tallies["created"] += c
                         tallies["reused"] += r
                         tallies["ok"] += 1
                         submitted_all.extend(questions)
+                        for qid in ids:
+                            if qid not in stored_ids:
+                                stored_ids.append(qid)
                     question_gen_jobs.upsert_agent(
                         job_id, agent_id, page=page_number, status="done",
                         submitted=len(questions),
@@ -552,6 +559,9 @@ async def generate_for_document(
         "questions_created": created,
         "questions_reused": reused,
         "total_questions": len(submitted_all),
+        # 本次实际入库的题目 id（新题 + 复用的旧题）：给调用方按 id 精确回填章节，
+        # 不再按页码范围扫全表把别章的题一起改掉。
+        "question_ids": stored_ids,
     }
     if stream_handler:
         stream_handler({
@@ -560,6 +570,7 @@ async def generate_for_document(
             "questions_created": created,
             "questions_reused": reused,
             "total_questions": len(submitted_all),
+            "question_ids": stored_ids,
         })
     return result
 

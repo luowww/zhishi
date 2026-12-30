@@ -339,8 +339,8 @@ export const DocsCanvas = forwardRef<DocsCanvasHandle, CanvasCommonProps>(functi
       <input
         ref={fileInputRef}
         type="file"
-        accept=".pdf,.doc,.docx,.md,.markdown,.txt,.png,.jpg,.jpeg,.webp,.bmp"
-        className="hidden"
+        accept=".pdf,.docx,.md,.markdown,.txt,.png,.jpg,.jpeg,.webp,.bmp"
+        className="sr-only"
         onChange={handlePickFile}
         aria-hidden="true"
         tabIndex={-1}

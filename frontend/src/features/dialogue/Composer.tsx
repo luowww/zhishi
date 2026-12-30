@@ -28,7 +28,7 @@ import { toReadableError } from "./utils"
 
 /** 与上传页保持一致的资料格式（另加图片：后端会走 OCR） */
 const DOC_ACCEPT =
-  ".txt,.md,.markdown,.csv,.json,.html,.htm,.pdf,.docx,.doc,.png,.jpg,.jpeg,.webp,.bmp"
+  ".txt,.md,.markdown,.csv,.json,.html,.htm,.pdf,.docx,.png,.jpg,.jpeg,.webp,.bmp"
 
 export type ComposerProps = {
   /** 发送消息（文本 + 已上传图片 id）；由壳层决定怎么发 */

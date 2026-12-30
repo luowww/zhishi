@@ -42,6 +42,60 @@ def _apply_question_extensions(data):
     return data
 
 
+def _merge_cloud_and_local_questions(cloud: dict, local: dict) -> dict:
+    """合并云端与本地题目列表。
+
+    云端列表可能滞后于本地刚生成的题（出题/同步是异步的）：如果云优先直接整体
+    返回，刚出好的题在资料页/题库里会显示「没有题目」。这里以云端为底，把本地
+    有而云端没有的题补进去（按 id 与规范化内容双重去重）。
+    """
+    from ..services.question import _canonical
+
+    def _key(item: dict) -> str:
+        material = item.get("material") if isinstance(item.get("material"), dict) else {}
+        # 优先 material_id（云端/本地都有），没有再退回材料内容 hash
+        material_ref = (
+            item.get("material_id")
+            or material.get("id")
+            or material.get("content_hash")
+            or None
+        )
+        return _canonical(
+            {
+                "stem": item.get("stem", ""),
+                "question_type": item.get("question_type") or "single_choice",
+                "options": item.get("options") or [],
+                "answer": item.get("answer", ""),
+            },
+            material_ref,
+        )
+
+    cloud_items = [q for q in (cloud.get("questions") or []) if isinstance(q, dict)]
+    local_items = [q for q in (local.get("questions") or []) if isinstance(q, dict)]
+    seen_ids: set[str] = set()
+    seen_keys: set[str] = set()
+    merged: list[dict] = []
+    for item in [*cloud_items, *local_items]:
+        qid = str(item.get("id") or "")
+        try:
+            key = _key(item)
+        except Exception:  # noqa: BLE001 - 单题字段异常不影响整个列表
+            key = ""
+        if qid and qid in seen_ids:
+            continue
+        if key and key in seen_keys:
+            continue
+        if qid:
+            seen_ids.add(qid)
+        if key:
+            seen_keys.add(key)
+        merged.append(item)
+    out = dict(cloud)
+    out["questions"] = merged
+    out["total"] = len(merged)
+    return out
+
+
 @router.get("", response_model=q_schemas.QuestionListResult)
 def list_questions(
     document_id: Optional[str] = None,
@@ -63,6 +117,20 @@ def list_questions(
         chapter_id=chapter_id,
     )
     if cloud is not None:
+        # 云端可用时也合并本地：刚出的题还没同步上云时不能从列表里消失
+        try:
+            local = question_service.list_questions(
+                db,
+                document_id=document_id,
+                collection_id=collection_id,
+                keyword=keyword,
+                group_id=group_id,
+                chapter_id=chapter_id,
+            )
+        except Exception:  # noqa: BLE001 - 本地合并失败就返回云端结果
+            local = None
+        if isinstance(local, dict):
+            cloud = _merge_cloud_and_local_questions(cloud, local)
         return _apply_question_extensions(cloud)
 
     data = question_service.list_questions(

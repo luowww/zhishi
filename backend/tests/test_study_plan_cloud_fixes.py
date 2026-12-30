@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -105,8 +105,9 @@ def _cloud_row(
     status: str = "active",
     advanced_completed: bool = False,
     session_id: str | None = None,
+    updated_at: str | None = None,
 ) -> dict:
-    return {
+    row = {
         "plan_id": plan.id,
         "current_level": current_level,
         "queue_json": json.dumps(queue or [], ensure_ascii=False),
@@ -117,6 +118,13 @@ def _cloud_row(
         "advanced_completed": advanced_completed,
         "session_id": session_id,
     }
+    if updated_at is not None:
+        row["updated_at"] = updated_at
+    return row
+
+
+# 云端明确比本地新（多设备场景）：本地刚写入的 updated_at 是当前时间
+_CLOUD_NEWER_TS = "2099-01-01T00:00:00+00:00"
 
 
 def _mock_cloud_row(monkeypatch, row: dict) -> None:
@@ -285,6 +293,7 @@ def test_level_writes_start_from_cloud_progress(
         attempts={"q_test_2": 2},
         doubts=old_doubts,
         advanced_completed=True,
+        updated_at=_CLOUD_NEWER_TS,
     )
     _mock_cloud_row(monkeypatch, cloud)
     calls = _capture_progress_sync(monkeypatch, cloud)
@@ -306,7 +315,12 @@ def test_level_writes_start_from_cloud_progress(
 def test_answer_uses_cloud_queue_and_attempts(db, service, monkeypatch):
     """本地队列为空时，只要云端有待答题就应能作答并累加云端 attempts。"""
     plan = _make_plan(db, queue=[], attempts={})
-    cloud = _cloud_row(plan, queue=["q_test_1"], attempts={"q_test_1": 2})
+    cloud = _cloud_row(
+        plan,
+        queue=["q_test_1"],
+        attempts={"q_test_1": 2},
+        updated_at=_CLOUD_NEWER_TS,
+    )
     _mock_cloud_row(monkeypatch, cloud)
     calls = _capture_progress_sync(monkeypatch, cloud)
 
@@ -343,7 +357,7 @@ def test_record_doubt_appends_to_cloud_history_and_enqueues(db, service, monkeyp
         "0": {"free": [{"question": "云端已有问题", "answer": "云端回答", "at": "cloud"}]}
     }
     plan = _make_plan(db, doubts=local_doubts)
-    cloud = _cloud_row(plan, doubts=cloud_doubts)
+    cloud = _cloud_row(plan, doubts=cloud_doubts, updated_at=_CLOUD_NEWER_TS)
     _mock_cloud_row(monkeypatch, cloud)
     calls = _capture_progress_sync(monkeypatch, cloud)
 
@@ -363,3 +377,60 @@ def test_record_doubt_appends_to_cloud_history_and_enqueues(db, service, monkeyp
     assert len(calls) == 1
     synced_entries = json.loads(calls[0]["doubts_json"])["0"]["free"]
     assert [item["question"] for item in synced_entries] == ["云端已有问题", "新问题"]
+
+
+def test_stale_read(db, service, monkeypatch):
+    """云端旧记录没有 updated_at 且仍是旧队列：答题响应必须用本次写入后的进度。"""
+    plan = _make_plan(db, queue=["q_test_1"])
+    _mock_cloud_row(monkeypatch, _cloud_row(plan, queue=["q_test_1"]))
+    monkeypatch.setattr(study_plan_module, "_enqueue_progress", lambda *args: None)
+
+    async def correct(*args, **kwargs):
+        return {"status": "correct"}
+
+    monkeypatch.setattr(study_plan_module.quiz_service, "submit_answer", correct)
+    out = asyncio.run(
+        service.answer(
+            db,
+            plan.id,
+            question_id="q_test_1",
+            user_answer="4",
+            time_spent_seconds=1,
+        )
+    )
+    assert out["level_cleared"] is True
+    assert out["next_question_id"] is None
+    assert out["next_question"] is None
+    assert json.loads(db.get(ChapterStudyPlanProgress, plan.id).queue_json) == []
+
+
+def _set_local_progress(db, plan, *, queue, ts):
+    row = db.get(ChapterStudyPlanProgress, plan.id)
+    row.queue_json = json.dumps(queue, ensure_ascii=False)
+    row.updated_at = ts
+    db.commit()
+
+
+@pytest.mark.parametrize(
+    ("cloud_offset", "expect_queue"),
+    [
+        (None, ["q_test_1"]),  # 云端时间戳缺失：无法证明云端更新，以本地为准
+        (0, ["q_test_1"]),  # 时间戳相同：本地是刚写入的那份
+        (-60, ["q_test_1"]),  # 云端更旧：本地为准
+        (60, ["q_test_2"]),  # 云端确实更新：云端为准（多设备）
+    ],
+)
+def test_cloud_progress_timestamp_priority(
+    db, service, monkeypatch, cloud_offset, expect_queue
+):
+    """云端进度与本地进度的新旧比较：缺失 / 相同 / 更旧 / 确实更新。"""
+    base = datetime(2026, 1, 1, 10, 0, tzinfo=timezone.utc)
+    plan = _make_plan(db, queue=[])
+    _set_local_progress(db, plan, queue=["q_test_1"], ts=base)
+    cloud = _cloud_row(plan, queue=["q_test_2"])
+    if cloud_offset is not None:
+        cloud["updated_at"] = (base + timedelta(seconds=cloud_offset)).isoformat()
+    _mock_cloud_row(monkeypatch, cloud)
+
+    out = service.plan_out(db, plan)
+    assert out["progress"]["queue"] == expect_queue

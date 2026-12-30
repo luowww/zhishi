@@ -90,6 +90,7 @@ async def answer(
         stuck_reason=body.stuck_reason,
         time_spent_seconds=body.time_spent_seconds,
         attachments=body.attachments,
+        attempt_id=body.attempt_id,
     )
 
 

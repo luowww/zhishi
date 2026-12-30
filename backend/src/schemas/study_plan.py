@@ -32,6 +32,8 @@ class StudyPlanAnswerSubmit(BaseModel):
     stuck_reason: Optional[str] = None
     time_spent_seconds: Optional[int] = None
     attachments: list[str] = []
+    # 作答幂等键：同一次提交（弱网重试 / 连点）复用同一个 id，后端返回第一次的结果
+    attempt_id: Optional[str] = None
 
 
 class StudyPlanAskDoubt(BaseModel):

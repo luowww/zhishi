@@ -19,7 +19,7 @@ import { toast } from "sonner"
 import { addPendingUpload, removePendingUpload } from "./pendingUploads"
 import type { DocumentGroupItem, KbCollection } from "@/types"
 
-const DOCUMENT_EXTENSIONS = [".txt", ".md", ".csv", ".json", ".html", ".htm", ".pdf", ".docx"]
+const DOCUMENT_EXTENSIONS = [".txt", ".md", ".markdown", ".csv", ".json", ".html", ".htm", ".pdf", ".docx"]
 const IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp", ".bmp"]
 const SUPPORTED_EXTENSIONS = [...DOCUMENT_EXTENSIONS, ...IMAGE_EXTENSIONS]
 const SUPPORTED_LABEL = "PDF、Word、文本、表格和常见图片"
@@ -58,6 +58,8 @@ interface UploadTask {
   /** 自定进度文案（导入书本包时用它自己的阶段，如「解包中…」） */
   stage?: string
   errorMessage?: string
+  /** 上传进度 0-100（大文件分片上传时实时更新） */
+  progress?: number
   completedSegments?: number
   totalSegments?: number
   ocrCurrentPage?: number
@@ -320,7 +322,11 @@ export function UploadPage() {
             file,
             selectedCollectionId || undefined,
             forceScanned,
-            selectedGroupId || undefined
+            selectedGroupId || undefined,
+            (pct) =>
+              setTasks((prev) =>
+                prev.map((t) => (t.id === tempId ? { ...t, progress: pct } : t))
+              )
           )
           notifyCompletedTasks(res)
 
@@ -487,7 +493,7 @@ export function UploadPage() {
   )
 
   const onImportDrop = useCallback(
-    (e: React.DragEvent<HTMLButtonElement>) => {
+    (e: React.DragEvent<HTMLElement>) => {
       e.preventDefault()
       setDragging(false)
       const file = e.dataTransfer.files?.[0]
@@ -519,28 +525,41 @@ export function UploadPage() {
 
       {/* 导入文件选择器 */}
       <input
+        id="kb-import-input"
         ref={importInputRef}
         type="file"
         accept=".zip"
-        className="hidden"
+        className="sr-only"
         onChange={onImportInputChange}
       />
 
-      {/* 隐藏的文件选择器 */}
+      {/* 文件选择器：sr-only 而不是 hidden —— 部分手机/平板浏览器对 display:none 的
+          file input 不弹选择器（下面用 <label htmlFor> 原生触发，不靠 JS click） */}
       <input
+        id="kb-upload-input"
         ref={fileInputRef}
         type="file"
         accept={currentAccept}
         capture={active === "camera" ? "environment" : undefined}
         multiple={active !== "camera"}
-        className="hidden"
+        className="sr-only"
         onChange={onFileInputChange}
       />
 
       {/* 拖拽上传区（第 4 个方式「导入书本包」复用这块，只是换成选 zip + 显示作业进度） */}
-      <button
-        type="button"
+      <label
+        htmlFor={busy ? undefined : isPackageMode ? "kb-import-input" : "kb-upload-input"}
+        role="button"
+        tabIndex={busy ? -1 : 0}
         aria-disabled={busy}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" && e.key !== " ") return
+          e.preventDefault()
+          if (busy) return
+          const id = isPackageMode ? "kb-import-input" : "kb-upload-input"
+          const input = document.getElementById(id) as HTMLInputElement | null
+          input?.click()
+        }}
         onDragOver={(e) => {
           e.preventDefault()
           if (!busy) setDragging(true)
@@ -555,13 +574,12 @@ export function UploadPage() {
           if (isPackageMode) onImportDrop(e)
           else onDrop(e)
         }}
-        onClick={() => {
-          if (busy) return
-          if (isPackageMode) importInputRef.current?.click()
-          else fileInputRef.current?.click()
+        onClick={(e) => {
+          // 上传中阻止原生 label 触发文件选择
+          if (busy) e.preventDefault()
         }}
         className={cn(
-          "block w-full rounded-lg border border-dashed p-10 text-center tabular-nums transition-colors focus-ring",
+          "block w-full cursor-pointer rounded-lg border border-dashed p-10 text-center tabular-nums transition-colors focus-ring",
           dragging
             ? "border-primary bg-primary-soft/50 scale-[1.01]"
             : "border-line bg-surface",
@@ -594,7 +612,7 @@ export function UploadPage() {
             </span>
           </>
         )}
-      </button>
+      </label>
 
       <div className="my-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line-light pb-3 text-small text-ink-soft">
         <label className="flex items-center gap-2">
@@ -686,7 +704,9 @@ export function UploadPage() {
                   task.stage
                     ? task.stage
                     : task.status === "uploading"
-                    ? "正在上传资料…"
+                    ? task.progress != null && task.progress > 0 && task.progress < 100
+                      ? `正在上传资料… ${task.progress}%`
+                      : "正在上传资料…"
                     : task.status === "ocr"
                       ? task.ocrTotalPages
                         ? `正在识别第 ${task.ocrCurrentPage ?? 0}/${task.ocrTotalPages} 页`

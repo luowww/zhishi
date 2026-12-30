@@ -23,7 +23,7 @@ from ..core.errors import AppError
 
 logger = logging.getLogger(__name__)
 
-TEXT_EXTENSIONS = {".txt", ".md", ".csv", ".json", ".html", ".htm"}
+TEXT_EXTENSIONS = {".txt", ".md", ".markdown", ".csv", ".json", ".html", ".htm"}
 RICH_EXTENSIONS = {".docx"}
 PDF_EXTENSIONS = {".pdf"}
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
@@ -42,7 +42,7 @@ def detect_file_type(filename: str) -> str:
     """返回前端 KnowledgeDoc.type 所需类型。"""
     ext = file_extension(filename)
     if ext in TEXT_EXTENSIONS:
-        return "md" if ext == ".md" else "txt"
+        return "md" if ext in (".md", ".markdown") else "txt"
     if ext in RICH_EXTENSIONS:
         return "docx"
     if ext in PDF_EXTENSIONS:

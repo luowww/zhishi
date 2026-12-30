@@ -483,6 +483,9 @@ export function TinaPanel({
     async (id: string) => {
       if (escaping) return
       glitchRun.current += 1
+      // 同会话刷新（窗口聚焦 / 20 秒轮询 / 页面同步）与切会话要分开处理：
+      // 刷新时不能重设「历史收起到哪里」，否则刚问出来的回复会被一起收掉。
+      const sameSession = appliedSessionRef.current === id
       appliedSessionRef.current = id
       commitSessionId(id)
       setLoadingHistory(true)
@@ -491,6 +494,10 @@ export function TinaPanel({
       try {
         const res = await chatApi.getHistory(id)
         const msgs = mapHistoryItems(normalizeChatHistory(res))
+        if (sameSession && msgs.length === 0) {
+          // 同会话刷新拿到空响应（云端同步竞态 / 暂时没数据）：保留当前对话，别清屏
+          return
+        }
         let painted: ChatMessage[]
         if (msgs.length === 0) {
           setCrisisMode(active || Boolean(res.crisis))
@@ -504,12 +511,16 @@ export function TinaPanel({
         // 「收起此刻之前的消息」这个意图要跨会话保持：学习页的 chat_session_id 是异步回来的，
         // 收起常常先打在空会话上（标记指向欢迎语），等历史加载进来那条已经不在了，
         // 过滤会整段放弃（visibleMessages 里 idx<0 的兜底）——编排卡片就又露出来。
-        // 所以会话换了就把标记换成这个会话的最后一条。
-        setHideThroughId((prev) =>
-          prev ? painted[painted.length - 1]?.id ?? null : prev,
-        )
+        // 所以**切会话**时把标记换成这个会话的最后一条；**同会话刷新**时保持原位，
+        // 当前题刚问出来的提问和回复要继续显示。
+        setHideThroughId((prev) => {
+          if (!prev) return prev
+          if (sameSession) return prev
+          return painted[painted.length - 1]?.id ?? null
+        })
       } catch {
-        setMessages([welcomeMessage])
+        // 同会话刷新失败保留当前对话；切会话失败才回到欢迎语
+        if (!sameSession) setMessages([welcomeMessage])
       } finally {
         setLoadingHistory(false)
       }

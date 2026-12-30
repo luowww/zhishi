@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+import unicodedata
 from typing import Optional
 
 from sqlalchemy import func
@@ -30,11 +32,98 @@ from ..utils import (
 
 # ---- 纯函数工具 ----
 
-def _canonical(question: dict, material_hash: Optional[str] = None) -> str:
-    """规范化题目用于 hash：材料内容 + 题干 + 选项 + 答案。
+_WS_RE = re.compile(r"\s+")
+_LEAD_NUM_RE = re.compile(r"^\s*(?:第?\s*\d+\s*[题、.．)）]|[（(]\s*\d+\s*[)）])\s*")
+_OPTION_PREFIX_RE = re.compile(r"^\s*[a-zA-Z]\s*[.、．:：)）]\s*")
+_TRAILING_PUNCT = "。．.？?！!；;：:，,、 "
 
-    带 material_hash 时纳入 hash，避免不同材料下同一道子题被误判为重复。
+
+def _norm_text(value) -> str:
+    """题干/选项/答案的归一化文本：全角转半角、折叠空白、去尾部标点、忽略大小写。"""
+    text = unicodedata.normalize("NFKC", str(value or ""))
+    text = text.replace("\u3000", " ")
+    text = _WS_RE.sub(" ", text).strip()
+    text = text.rstrip(_TRAILING_PUNCT).strip()
+    return text.lower()
+
+
+def _norm_stem(value) -> str:
+    text = _norm_text(value)
+    # 去掉题号前缀（模型偶尔把「1.」「（2）」带进题干，同一道题会因此算成两道）
+    text = _LEAD_NUM_RE.sub("", text).strip()
+    return text
+
+
+def _option_pairs(options) -> list[tuple[str, str]]:
+    """把选项统一成 [(key, normalized_text)]；字符串选项视为没有 key。"""
+    pairs: list[tuple[str, str]] = []
+    if isinstance(options, dict):
+        options = [options]
+    for opt in options or []:
+        if isinstance(opt, dict):
+            key = str(opt.get("key") or "").strip().upper()
+            text = _norm_text(opt.get("text") or opt.get("content") or "")
+            pairs.append((key, text))
+        else:
+            text = _norm_text(opt)
+            # 字符串选项可能自带 "A. xxx" 前缀，去掉后再参与比较
+            text = _OPTION_PREFIX_RE.sub("", text).strip()
+            pairs.append(("", text))
+    return pairs
+
+
+def _norm_options(options) -> list[str]:
+    """选项文本集合（忽略选项顺序和 A/B/C/D 字母）。"""
+    return sorted(text for _key, text in _option_pairs(options) if text)
+
+
+def _norm_answer(answer, options) -> str:
+    """答案归一：如果答案写的是选项字母，就折算成对应选项文本再比较。
+
+    这样同一道题「选项打乱 + 答案字母跟着变」也能识别成重复题。
     """
+    mapping = {key: text for key, text in _option_pairs(options) if key and text}
+    if isinstance(answer, (list, tuple, set)):
+        raw_items = [str(a) for a in answer]
+    else:
+        raw_items = [str(answer or "")]
+    resolved: list[str] = []
+    for item in raw_items:
+        token = _norm_text(item).replace(" ", "").upper()
+        if mapping and token:
+            letters = [ch for ch in token if ch.isalpha()]
+            other = [ch for ch in token if not ch.isalpha() and ch not in ",，、;；/"]
+            if letters and not other and all(ch in mapping for ch in letters):
+                resolved.extend(mapping[ch] for ch in letters)
+                continue
+        text = _norm_text(item)
+        if text:
+            resolved.append(text)
+    return "|".join(sorted(set(resolved)))
+
+
+def _canonical(question: dict, material_hash: Optional[str] = None) -> str:
+    """规范化题目用于 hash：材料内容 + 题型 + 题干 + 选项 + 答案。
+
+    - 题干/选项/答案做归一化（空白、全角半角、尾部标点、大小写、题号前缀），
+      避免同一道题因为格式微差被当成新题重复入库；
+    - 选项按文本排序、答案字母折算为选项文本，选项顺序变化也能识别为同一题；
+    - 带 material_hash 时纳入 hash，避免不同材料下同一道子题被误判为重复。
+    """
+    options = question.get("options") or []
+    parts = [
+        _norm_stem(question.get("stem", "")),
+        str(question.get("question_type") or "single_choice").strip().lower(),
+        "|".join(_norm_options(options)),
+        _norm_answer(question.get("answer", ""), options),
+    ]
+    if material_hash:
+        parts.insert(0, f"material:{material_hash}")
+    return "|".join(parts)
+
+
+def _legacy_canonical(question: dict, material_hash: Optional[str] = None) -> str:
+    """旧版 hash 规则（保留用于兼容已入库题目的 content_hash）。"""
     parts = [
         str(question.get("stem", "")),
         json.dumps(question.get("options", []), ensure_ascii=False, sort_keys=True),
@@ -47,6 +136,10 @@ def _canonical(question: dict, material_hash: Optional[str] = None) -> str:
 
 def _hash_question(question: dict, material_hash: Optional[str] = None) -> str:
     return sha256_hex(_canonical(question, material_hash).encode("utf-8"))
+
+
+def _hash_legacy_question(question: dict, material_hash: Optional[str] = None) -> str:
+    return sha256_hex(_legacy_canonical(question, material_hash).encode("utf-8"))
 
 
 def _hash_material(kind: str, content: str) -> str:
@@ -289,6 +382,19 @@ class QuestionService:
         content_hash = _hash_question(q, material.content_hash if material else None)
 
         gq = db.query(GlobalQuestion).filter(GlobalQuestion.content_hash == content_hash).first()
+        if gq is None:
+            # 兼容旧数据：老题目存的是旧规则 hash，按旧规则再查一次
+            legacy_hash = _hash_legacy_question(q, material.content_hash if material else None)
+            if legacy_hash != content_hash:
+                gq = (
+                    db.query(GlobalQuestion)
+                    .filter(GlobalQuestion.content_hash == legacy_hash)
+                    .first()
+                )
+        if gq is None:
+            # 老题目的 hash 是「原始文本」算的，归一化后仍可能撞不上：
+            # 在同一文档已有题目里按新规范化规则比对一次，避免历史重复题继续累加。
+            gq = self._find_normalized_duplicate(db, document, q, material)
         created = gq is None
         if created:
             gq = GlobalQuestion(
@@ -347,6 +453,52 @@ class QuestionService:
             ))
 
         return gq, created
+
+    def _find_normalized_duplicate(
+        self,
+        db: Session,
+        document: Document,
+        q: dict,
+        material: Optional[QuestionMaterial],
+    ) -> Optional[GlobalQuestion]:
+        """在本文档已有题目里按归一化规则找同题（兼容旧 hash 的历史数据）。"""
+        try:
+            rows = (
+                db.query(GlobalQuestion)
+                .join(QuestionProvenance, QuestionProvenance.question_id == GlobalQuestion.id)
+                .filter(QuestionProvenance.document_id == document.id)
+                .limit(2000)
+                .all()
+            )
+            if not rows:
+                return None
+            target = _canonical(q, material.content_hash if material else None)
+            material_cache: dict[str, Optional[str]] = {}
+            for row in rows:
+                try:
+                    options = json.loads(row.options) if row.options else []
+                except (TypeError, ValueError):
+                    options = []
+                mat_hash = None
+                if row.material_id:
+                    if row.material_id not in material_cache:
+                        mat = db.get(QuestionMaterial, row.material_id)
+                        material_cache[row.material_id] = mat.content_hash if mat else None
+                    mat_hash = material_cache[row.material_id]
+                candidate = _canonical(
+                    {
+                        "stem": row.stem,
+                        "question_type": row.question_type,
+                        "options": options,
+                        "answer": row.answer,
+                    },
+                    mat_hash,
+                )
+                if candidate == target:
+                    return row
+        except Exception:  # noqa: BLE001 - 去重兜底失败不影响入库
+            logger.warning("规范化去重查询失败 doc=%s", document.id, exc_info=True)
+        return None
 
     def get_or_create_material(
         self,

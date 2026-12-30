@@ -23,7 +23,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
   }
 })
 
-import { chatApi, kbApi, pluginUiApi, quizApi } from "@/lib/api"
+import { authApi, chatApi, kbApi, pluginUiApi, quizApi } from "@/lib/api"
 import { TinaPanel, type TinaPanelHandle } from "./TinaPanel"
 
 function renderPanel(props: Partial<React.ComponentProps<typeof TinaPanel>> = {}) {
@@ -243,6 +243,77 @@ describe("TinaPanel", () => {
     await waitFor(() => expect(screen.getByText("你好呀")).toBeInTheDocument())
     expect(screen.getByText("这一关我没看懂")).toBeInTheDocument()
     expect(screen.queryByText("历史消息甲")).not.toBeInTheDocument()
+  })
+
+  it("同会话刷新保留回复", async () => {
+    const panelRef: { current: TinaPanelHandle | null } = { current: null }
+    renderPanel({ ref: panelRef })
+    await waitFor(() => expect(screen.getByText("历史消息甲")).toBeInTheDocument())
+
+    panelRef.current?.hideHistoryFromNow()
+    await waitFor(() => expect(screen.queryByText("历史消息甲")).not.toBeInTheDocument())
+
+    // 收起之后新说的一轮照常显示（学习页换题后只留当前这题的对话）
+    const box = screen.getByPlaceholderText("有什么想问 Tina 的…")
+    fireEvent.change(box, { target: { value: "这一关我没看懂" } })
+    fireEvent.keyDown(box, { key: "Enter" })
+    await waitFor(() => expect(screen.getByText("你好呀")).toBeInTheDocument())
+    expect(screen.getByText("这一关我没看懂")).toBeInTheDocument()
+    expect(screen.queryByText("历史消息甲")).not.toBeInTheDocument()
+
+    // 同会话刷新（窗口聚焦同步）：云端返回完整历史后，当前题的提问与回复仍要显示，旧历史仍收起
+    vi.spyOn(authApi, "zhixuPull").mockResolvedValue({} as never)
+    vi.mocked(chatApi.getHistory).mockClear().mockResolvedValue({ messages: [
+      {id:"m1", role:"assistant", content:"历史消息甲"},
+      {id:"m2", role:"user", content:"这一关我没看懂"},
+      {id:"real-1", role:"assistant", content:"你好呀"}
+    ]} as never)
+    fireEvent.focus(window)
+    await waitFor(() => expect(chatApi.getHistory).toHaveBeenCalled())
+    expect(screen.queryByText("你好呀")).toBeInTheDocument()
+    expect(screen.getByText("这一关我没看懂")).toBeInTheDocument()
+    expect(screen.queryByText("历史消息甲")).not.toBeInTheDocument()
+  })
+
+  it("同会话刷新失败保留当前对话", async () => {
+    const panelRef: { current: TinaPanelHandle | null } = { current: null }
+    renderPanel({ ref: panelRef })
+    await waitFor(() => expect(screen.getByText("历史消息甲")).toBeInTheDocument())
+
+    panelRef.current?.hideHistoryFromNow()
+    const box = screen.getByPlaceholderText("有什么想问 Tina 的…")
+    fireEvent.change(box, { target: { value: "这一关我没看懂" } })
+    fireEvent.keyDown(box, { key: "Enter" })
+    await waitFor(() => expect(screen.getByText("你好呀")).toBeInTheDocument())
+
+    // 聚焦同步失败：不清空当前对话，也不拿旧历史覆盖
+    const pull = vi.spyOn(authApi, "zhixuPull").mockRejectedValue(new Error("network down"))
+    vi.mocked(chatApi.getHistory).mockClear()
+    fireEvent.focus(window)
+    await waitFor(() => expect(pull).toHaveBeenCalled())
+    expect(chatApi.getHistory).not.toHaveBeenCalled()
+    expect(screen.getByText("你好呀")).toBeInTheDocument()
+    expect(screen.getByText("这一关我没看懂")).toBeInTheDocument()
+  })
+
+  it("同会话刷新拿到空响应保留当前对话", async () => {
+    const panelRef: { current: TinaPanelHandle | null } = { current: null }
+    renderPanel({ ref: panelRef })
+    await waitFor(() => expect(screen.getByText("历史消息甲")).toBeInTheDocument())
+
+    panelRef.current?.hideHistoryFromNow()
+    const box = screen.getByPlaceholderText("有什么想问 Tina 的…")
+    fireEvent.change(box, { target: { value: "这一关我没看懂" } })
+    fireEvent.keyDown(box, { key: "Enter" })
+    await waitFor(() => expect(screen.getByText("你好呀")).toBeInTheDocument())
+
+    // 同步成功但历史暂时为空（云端竞态）：保留当前对话，别清成欢迎语
+    vi.spyOn(authApi, "zhixuPull").mockResolvedValue({} as never)
+    vi.mocked(chatApi.getHistory).mockClear().mockResolvedValue({ messages: [] } as never)
+    fireEvent.focus(window)
+    await waitFor(() => expect(chatApi.getHistory).toHaveBeenCalled())
+    expect(screen.getByText("你好呀")).toBeInTheDocument()
+    expect(screen.getByText("这一关我没看懂")).toBeInTheDocument()
   })
 
   it("hideHistoryFromNow：新对话里收起历史不会把欢迎语也收掉", async () => {

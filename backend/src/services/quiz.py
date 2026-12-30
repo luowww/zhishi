@@ -423,7 +423,7 @@ class QuizService:
                 ids = candidates
         if sort == "type":
             ids = self._order_ids_by_type(db, ids)
-        return self._expand_material_questions(db, ids)
+        return list(dict.fromkeys(self._expand_material_questions(db, ids)))
 
     def _order_ids_by_type(self, db: Session, ids: list[str]) -> list[str]:
         """按题型固定顺序稳定排序（单选→多选→填空→简答→应用→自定义），同类型保持原顺序。"""

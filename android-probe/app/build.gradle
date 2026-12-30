@@ -14,6 +14,14 @@ def zhishiVersionCode = (project.findProperty("zhishiVersionCode") ?: "2").toStr
 def zhishiUpdateManifestUrl = (project.findProperty("zhishiUpdateManifestUrl")
     ?: "https://bamborder.com/zhishi-updates/android/latest.json").toString()
 
+// 正式发布签名：key.properties 不入库（见 .gitignore），缺失时 release 包不签名（会被发布脚本拒绝）。
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file("key.properties")
+def hasReleaseKeystore = keystorePropertiesFile.exists()
+if (hasReleaseKeystore) {
+    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+}
+
 android {
     namespace 'com.zhishi.probe'
     compileSdk 35
@@ -88,12 +96,27 @@ android {
             keyAlias "androiddebugkey"
             keyPassword "android"
         }
+        if (hasReleaseKeystore) {
+            release {
+                storeFile file(keystoreProperties["storeFile"])
+                storePassword keystoreProperties["storePassword"]
+                keyAlias keystoreProperties["keyAlias"]
+                keyPassword keystoreProperties["keyPassword"]
+            }
+        }
     }
 
     buildTypes {
         debug {
             minifyEnabled false
             signingConfig signingConfigs.debug
+        }
+        release {
+            minifyEnabled false
+            // 正式包用 release keystore；本地/CI 没有 key.properties 时保持未签名，避免误发 debug 签名的正式包
+            if (hasReleaseKeystore) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 

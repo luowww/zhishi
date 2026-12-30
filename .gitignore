@@ -180,3 +180,7 @@ data/*.db.pre-multiuser.bak
 docs/ssh_key/
 *.pem
 
+
+# Android release 正式签名（勿提交）
+android-probe/key.properties
+android-probe/*.jks
